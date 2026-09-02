@@ -1,0 +1,1060 @@
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { Supervisor, Separador, CaixaBase, Lancamento, RankingSummary, SSEMessage, PeriodoFiltro, TempoOcioso, TipoTempoOcioso } from '../types';
+import { getPeriodDates } from '../utils/dateUtils';
+import { safeFetchJson } from '../utils/apiUtils';
+
+interface NotificationToast {
+  id: string;
+  message: string;
+  sender: string;
+  type: 'info' | 'success' | 'warning' | 'error';
+  timestamp: string;
+}
+
+interface AppContextType {
+  // Current user & Auth
+  currentSupervisor: Supervisor | null;
+  supervisores: Supervisor[];
+  login: (email: string) => Promise<void>;
+  logout: () => void;
+  registerSupervisor: (data: {
+    name: string;
+    email: string;
+    cargo: string;
+    turno: Supervisor['turno'];
+    role?: Supervisor['role'];
+    avatarColor?: string;
+  }) => Promise<Supervisor>;
+  updateSupervisor: (id: string, updates: Partial<Supervisor>) => Promise<Supervisor>;
+  deleteSupervisor: (id: string) => Promise<void>;
+  
+  // Real-time connection
+  isConnected: boolean;
+  onlineSupervisores: { name: string; email: string }[];
+  notifications: NotificationToast[];
+  addNotification: (message: string, sender?: string, type?: 'info' | 'success' | 'warning' | 'error') => void;
+  addToast: (toast: { title?: string; message: string; type?: 'info' | 'success' | 'warning' | 'error' }) => void;
+  dismissNotification: (id: string) => void;
+
+  // Data collections
+  lancamentos: Lancamento[];
+  caixasBase: CaixaBase[];
+  separadores: Separador[];
+  temposOciosos: TempoOcioso[];
+  
+  // Loading states
+  isLoading: boolean;
+  
+  // Actions - Lancamentos
+  addLancamento: (data: {
+    separador_id: string;
+    caixa: string;
+    pedido?: string;
+    itens?: number;
+    observacoes?: string;
+  }) => Promise<{ lancamento: Lancamento; isDuplicateWarning: boolean; previousLaunchCount: number }>;
+  addLancamentoBatch: (entries: {
+    separador_id: string;
+    caixa: string;
+    pedido?: string;
+    itens?: number;
+    observacoes?: string;
+  }[]) => Promise<{ lancamentos: Lancamento[]; totalInserted: number; duplicatesCount: number }>;
+  updateLancamento: (id: string, updates: Partial<Lancamento>) => Promise<void>;
+  deleteLancamento: (id: string) => Promise<void>;
+  deleteLancamentosBatch: (ids: string[]) => Promise<{ deletedCount: number }>;
+  updateLancamentosBatch: (ids: string[], updates: { separador_id?: string; observacoes?: string; itens?: number }) => Promise<{ updatedCount: number }>;
+  
+  // Actions - Base Geral
+  lookupCaixa: (caixaCode: string) => Promise<{ caixa: CaixaBase; jaLancada: boolean; historicoLancamentos: Lancamento[] } | null>;
+  addOrUpdateCaixa: (caixa: Omit<CaixaBase, 'id' | 'updatedAt'>) => Promise<void>;
+  importCaixas: (rows: any[]) => Promise<{ inserted: number; updated: number; total: number }>;
+  deleteCaixa: (id: string) => Promise<void>;
+  clearBaseGeral: () => Promise<void>;
+  
+  // Actions - Separadores
+  addSeparador: (nome: string) => Promise<void>;
+  updateSeparador: (id: string, updates: { nome?: string; ativo?: boolean }) => Promise<void>;
+  deleteSeparador: (id: string) => Promise<void>;
+  importSeparadores: (rows: any[]) => Promise<{ inserted: number; updated: number; total: number }>;
+
+  // Actions - Tempo Ocioso & Pausas / Almoço
+  iniciarTempoOcioso: (data: {
+    separador_id: string;
+    tipo?: TipoTempoOcioso;
+    observacao?: string;
+    hora_inicio?: string;
+    data?: string;
+  }) => Promise<TempoOcioso>;
+  finalizarTempoOcioso: (id: string, observacao?: string, hora_fim?: string) => Promise<TempoOcioso>;
+  addTempoOciosoManual: (data: {
+    separador_id: string;
+    tipo: TipoTempoOcioso;
+    data: string;
+    hora_inicio: string;
+    hora_fim?: string;
+    duracao_minutos?: number;
+    observacao?: string;
+  }) => Promise<TempoOcioso>;
+  updateTempoOcioso: (id: string, updates: Partial<TempoOcioso>) => Promise<TempoOcioso>;
+  deleteTempoOcioso: (id: string) => Promise<void>;
+  
+  // Ranking calculation
+  getRanking: (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive?: boolean) => Promise<RankingSummary>;
+
+  // System
+  refreshAll: () => Promise<void>;
+  resetDemoSeeds: () => Promise<void>;
+}
+
+const AppContext = createContext<AppContextType | undefined>(undefined);
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Default supervisor Carlos Mendonça (Turno Manhã)
+  const [currentSupervisor, setCurrentSupervisor] = useState<Supervisor | null>(() => {
+    const saved = localStorage.getItem('cd_current_supervisor');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {
+        return null;
+      }
+    }
+    return {
+      id: 'sup_1',
+      name: 'Carlos Mendonça',
+      email: 'supervisor1@cdlog.com',
+      cargo: 'Supervisor Geral de Operações',
+      turno: 'Manhã',
+      avatarColor: '#f59e0b',
+      role: 'administrador'
+    };
+  });
+
+  const [supervisores, setSupervisores] = useState<Supervisor[]>([]);
+  const [onlineSupervisores, setOnlineSupervisores] = useState<{ name: string; email: string }[]>([]);
+  const [isConnected, setIsConnected] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationToast[]>([]);
+
+  const [lancamentos, setLancamentos] = useState<Lancamento[]>([]);
+  const [caixasBase, setCaixasBase] = useState<CaixaBase[]>([]);
+  const [separadores, setSeparadores] = useState<Separador[]>([]);
+  const [temposOciosos, setTemposOciosos] = useState<TempoOcioso[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Save current supervisor to localStorage
+  useEffect(() => {
+    if (currentSupervisor) {
+      localStorage.setItem('cd_current_supervisor', JSON.stringify(currentSupervisor));
+    } else {
+      localStorage.removeItem('cd_current_supervisor');
+    }
+  }, [currentSupervisor]);
+
+  const addNotification = (message: string, sender: string = 'Sistema', type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
+    const toast: NotificationToast = {
+      id: `toast_${Date.now()}_${Math.random()}`,
+      message,
+      sender,
+      type,
+      timestamp: new Date().toISOString()
+    };
+    setNotifications(prev => [toast, ...prev.slice(0, 4)]);
+
+    // Auto dismiss after 6 seconds
+    setTimeout(() => {
+      setNotifications(prev => prev.filter(t => t.id !== toast.id));
+    }, 6000);
+  };
+
+  const addToast = (opts: { title?: string; message: string; type?: 'info' | 'success' | 'warning' | 'error' }) => {
+    addNotification(opts.message, opts.title || 'Sistema', opts.type || 'info');
+  };
+
+  const dismissNotification = (id: string) => {
+    setNotifications(prev => prev.filter(t => t.id !== id));
+  };
+
+  // Fetch all initial data
+  const fetchData = useCallback(async () => {
+    try {
+      const [lancRes, caixasRes, sepRes, supRes, tempoRes] = await Promise.all([
+        fetch('/api/lancamentos'),
+        fetch('/api/caixas_base'),
+        fetch('/api/separadores'),
+        fetch('/api/auth/supervisores'),
+        fetch('/api/tempo_ocioso')
+      ]);
+
+      if (lancRes.ok) {
+        const data = await lancRes.json();
+        setLancamentos(data);
+      }
+      if (caixasRes.ok) {
+        const json = await caixasRes.json();
+        setCaixasBase(json.data || []);
+      }
+      if (sepRes.ok) {
+        const data = await sepRes.json();
+        setSeparadores(data);
+      }
+      if (supRes.ok) {
+        const data = await supRes.json();
+        setSupervisores(data);
+      }
+      if (tempoRes.ok) {
+        const data = await tempoRes.json();
+        setTemposOciosos(data);
+      }
+    } catch (err) {
+      console.error('Error loading data:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  // Connect to SSE stream for real-time multi-user updates
+  useEffect(() => {
+    if (!currentSupervisor) return;
+
+    const query = new URLSearchParams({
+      name: currentSupervisor.name,
+      email: currentSupervisor.email
+    }).toString();
+
+    let eventSource: EventSource | null = null;
+    let reconnectTimeout: any = null;
+
+    const connectSSE = () => {
+      try {
+        eventSource = new EventSource(`/api/events?${query}`);
+
+        eventSource.onopen = () => {
+          setIsConnected(true);
+        };
+
+        eventSource.onmessage = (event) => {
+          try {
+            if (!event.data || event.data.startsWith(':')) return; // ignore comments/heartbeats
+            const sse: SSEMessage = JSON.parse(event.data);
+
+            switch (sse.type) {
+              case 'LANCAMENTO_CREATED': {
+                const { lancamento, warning } = sse.payload;
+                setLancamentos(prev => {
+                  const exists = prev.some(l => l.id === lancamento.id);
+                  if (exists) return prev;
+                  return [lancamento, ...prev];
+                });
+
+                if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    `Lançou caixa ${lancamento.caixa} (${lancamento.itens} itens) para ${lancamento.separador_nome}`,
+                    sse.sender,
+                    'info'
+                  );
+                }
+                break;
+              }
+
+              case 'LANCAMENTOS_BATCH_CREATED': {
+                const { lancamentos: newItems, count } = sse.payload;
+                if (Array.isArray(newItems) && newItems.length > 0) {
+                  setLancamentos(prev => {
+                    const existingIds = new Set(prev.map(l => l.id));
+                    const toAdd = newItems.filter(l => !existingIds.has(l.id));
+                    return [...toAdd, ...prev];
+                  });
+                }
+                if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    `Lançou lote com ${count || newItems?.length || 'vários'} picklists`,
+                    sse.sender,
+                    'info'
+                  );
+                }
+                break;
+              }
+
+              case 'LANCAMENTO_UPDATED': {
+                const { lancamento } = sse.payload;
+                setLancamentos(prev => prev.map(l => l.id === lancamento.id ? lancamento : l));
+                break;
+              }
+
+              case 'LANCAMENTO_DELETED': {
+                const { id } = sse.payload;
+                setLancamentos(prev => prev.filter(l => l.id !== id));
+                break;
+              }
+
+              case 'LANCAMENTOS_BULK_DELETED': {
+                const { ids } = sse.payload;
+                if (Array.isArray(ids)) {
+                  const idSet = new Set(ids);
+                  setLancamentos(prev => prev.filter(l => !idSet.has(l.id)));
+                }
+                if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    `Excluiu lote de ${sse.payload.count || ids?.length || 'vários'} lançamentos`,
+                    sse.sender,
+                    'warning'
+                  );
+                }
+                break;
+              }
+
+              case 'LANCAMENTOS_BULK_UPDATED': {
+                const { updated } = sse.payload;
+                if (Array.isArray(updated)) {
+                  const updatedMap = new Map(updated.map((u: Lancamento) => [u.id, u]));
+                  setLancamentos(prev => prev.map(l => updatedMap.get(l.id) || l));
+                }
+                if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    `Atualizou lote de ${sse.payload.count || updated?.length || 'vários'} lançamentos`,
+                    sse.sender,
+                    'info'
+                  );
+                }
+                break;
+              }
+
+              case 'BASE_IMPORTED': {
+                fetchData();
+                if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    sse.payload.action === 'cleared'
+                      ? 'Base geral foi limpa'
+                      : `Importou nova base (${sse.payload.count || 'múltiplas'} caixas)`,
+                    sse.sender,
+                    'warning'
+                  );
+                }
+                break;
+              }
+
+              case 'CAIXA_UPDATED': {
+                const updatedCaixa = sse.payload;
+                setCaixasBase(prev => {
+                  const idx = prev.findIndex(c => c.caixa === updatedCaixa.caixa);
+                  if (idx >= 0) {
+                    const copy = [...prev];
+                    copy[idx] = updatedCaixa;
+                    return copy;
+                  }
+                  return [updatedCaixa, ...prev];
+                });
+                break;
+              }
+
+              case 'SEPARADOR_CREATED': {
+                const newSep = sse.payload;
+                setSeparadores(prev => [...prev, newSep]);
+                break;
+              }
+
+              case 'SEPARADOR_UPDATED': {
+                const updated = sse.payload;
+                setSeparadores(prev => prev.map(s => s.id === updated.id ? updated : s));
+                break;
+              }
+
+              case 'SEPARADOR_DELETED': {
+                const { id } = sse.payload;
+                setSeparadores(prev => prev.filter(s => s.id !== id));
+                break;
+              }
+
+              case 'SEPARADORES_IMPORTED': {
+                fetchData();
+                if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    `Importou planilha de colaboradores (${sse.payload.count || 'múltiplos'} registros)`,
+                    sse.sender,
+                    'info'
+                  );
+                }
+                break;
+              }
+
+              case 'SUPERVISOR_CREATED': {
+                const newSup: Supervisor = sse.payload;
+                setSupervisores(prev => {
+                  if (prev.some(s => s.id === newSup.id)) return prev;
+                  return [...prev, newSup];
+                });
+                if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    `Novo supervisor cadastrado: ${newSup.name} (${newSup.cargo || 'Supervisor'})`,
+                    sse.sender,
+                    'info'
+                  );
+                }
+                break;
+              }
+
+              case 'SUPERVISOR_UPDATED': {
+                const updatedSup: Supervisor = sse.payload;
+                setSupervisores(prev => prev.map(s => s.id === updatedSup.id ? updatedSup : s));
+                if (currentSupervisor.id === updatedSup.id) {
+                  setCurrentSupervisor(updatedSup);
+                }
+                if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    `Dados do supervisor ${updatedSup.name} foram atualizados`,
+                    sse.sender,
+                    'info'
+                  );
+                }
+                break;
+              }
+
+              case 'SUPERVISOR_DELETED': {
+                const { id, name } = sse.payload;
+                setSupervisores(prev => prev.filter(s => s.id !== id));
+                if (currentSupervisor.id === id) {
+                  setCurrentSupervisor(null);
+                  addNotification(
+                    `Seu perfil de supervisor (${name}) foi removido do sistema.`,
+                    'Sistema',
+                    'warning'
+                  );
+                } else if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    `Supervisor ${name} foi removido do sistema`,
+                    sse.sender,
+                    'warning'
+                  );
+                }
+                break;
+              }
+
+              case 'SUPERVISOR_PRESENCE': {
+                if (sse.payload.activeSupervisors) {
+                  setOnlineSupervisores(sse.payload.activeSupervisors);
+                }
+                break;
+              }
+
+              case 'TEMPO_OCIOSO_STARTED': {
+                const item: TempoOcioso = sse.payload;
+                setTemposOciosos(prev => {
+                  const filtered = prev.filter(t => t.id !== item.id);
+                  return [item, ...filtered];
+                });
+                if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    `${item.separador_nome} iniciou pausa (${item.tipo}) às ${item.hora_inicio}`,
+                    sse.sender,
+                    'info'
+                  );
+                }
+                break;
+              }
+
+              case 'TEMPO_OCIOSO_FINISHED': {
+                const item: TempoOcioso = sse.payload;
+                setTemposOciosos(prev => prev.map(t => t.id === item.id ? item : t));
+                if (sse.sender !== currentSupervisor.name) {
+                  addNotification(
+                    `${item.separador_nome} retornou da pausa (${item.tipo}) às ${item.hora_fim}${item.duracao_minutos ? ` (${item.duracao_minutos} min)` : ''}`,
+                    sse.sender,
+                    'success'
+                  );
+                }
+                break;
+              }
+
+              case 'TEMPO_OCIOSO_CREATED': {
+                const item: TempoOcioso = sse.payload;
+                setTemposOciosos(prev => [item, ...prev.filter(t => t.id !== item.id)]);
+                break;
+              }
+
+              case 'TEMPO_OCIOSO_UPDATED': {
+                const item: TempoOcioso = sse.payload;
+                setTemposOciosos(prev => prev.map(t => t.id === item.id ? item : t));
+                break;
+              }
+
+              case 'TEMPO_OCIOSO_DELETED': {
+                const { id } = sse.payload;
+                setTemposOciosos(prev => prev.filter(t => t.id !== id));
+                break;
+              }
+
+              case 'FULL_SYNC': {
+                fetchData();
+                break;
+              }
+            }
+          } catch (err) {
+            console.warn('Error parsing SSE data:', err);
+          }
+        };
+
+        eventSource.onerror = () => {
+          setIsConnected(false);
+          if (eventSource) {
+            eventSource.close();
+          }
+          // Reconnect after 3 seconds
+          reconnectTimeout = setTimeout(connectSSE, 3000);
+        };
+      } catch (err) {
+        setIsConnected(false);
+        reconnectTimeout = setTimeout(connectSSE, 3000);
+      }
+    };
+
+    connectSSE();
+
+    return () => {
+      if (eventSource) eventSource.close();
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
+    };
+  }, [currentSupervisor, fetchData]);
+
+  // Auth methods
+  const login = async (email: string) => {
+    const data = await safeFetchJson<{ supervisor: Supervisor }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email })
+      },
+      'Erro ao realizar login'
+    );
+    setCurrentSupervisor(data.supervisor);
+    await fetchData();
+  };
+
+  const logout = () => {
+    setCurrentSupervisor(null);
+  };
+
+  const registerSupervisor = async (data: {
+    name: string;
+    email: string;
+    cargo: string;
+    turno: Supervisor['turno'];
+    role?: Supervisor['role'];
+    avatarColor?: string;
+  }): Promise<Supervisor> => {
+    const newSup = await safeFetchJson<Supervisor>(
+      '/api/auth/register',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+      },
+      'Erro ao cadastrar supervisor'
+    );
+    setSupervisores(prev => {
+      if (prev.some(s => s.id === newSup.id)) return prev;
+      return [...prev, newSup];
+    });
+    setCurrentSupervisor(newSup);
+    return newSup;
+  };
+
+  const updateSupervisor = async (id: string, updates: Partial<Supervisor>): Promise<Supervisor> => {
+    const updatedSup = await safeFetchJson<Supervisor>(
+      `/api/auth/supervisores/${id}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      },
+      'Erro ao atualizar supervisor'
+    );
+    setSupervisores(prev => prev.map(s => s.id === id ? updatedSup : s));
+    if (currentSupervisor?.id === id) {
+      setCurrentSupervisor(updatedSup);
+    }
+    return updatedSup;
+  };
+
+  const deleteSupervisor = async (id: string): Promise<void> => {
+    await safeFetchJson(
+      `/api/auth/supervisores/${id}`,
+      {
+        method: 'DELETE'
+      },
+      'Erro ao excluir supervisor'
+    );
+    setSupervisores(prev => prev.filter(s => s.id !== id));
+    if (currentSupervisor?.id === id) {
+      setCurrentSupervisor(null);
+    }
+  };
+
+  // Lancamentos Actions
+  const addLancamento = async (data: {
+    separador_id: string;
+    caixa: string;
+    pedido?: string;
+    itens?: number;
+    observacoes?: string;
+  }) => {
+    if (!currentSupervisor) throw new Error('É necessário estar autenticado como supervisor');
+
+    const result = await safeFetchJson<{
+      lancamento: Lancamento;
+      isDuplicateWarning: boolean;
+      previousLaunchCount: number;
+    }>(
+      '/api/lancamentos',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...data,
+          autor: currentSupervisor.name,
+          autor_email: currentSupervisor.email
+        })
+      },
+      'Erro ao salvar lançamento'
+    );
+
+    setLancamentos(prev => {
+      const exists = prev.some(l => l.id === result.lancamento.id);
+      if (exists) return prev;
+      return [result.lancamento, ...prev];
+    });
+
+    return result;
+  };
+
+  const addLancamentoBatch = async (entries: {
+    separador_id: string;
+    caixa: string;
+    pedido?: string;
+    itens?: number;
+    observacoes?: string;
+  }[]) => {
+    if (!currentSupervisor) throw new Error('É necessário estar autenticado como supervisor');
+
+    const result = await safeFetchJson<{
+      lancamentos: Lancamento[];
+      totalInserted: number;
+      duplicatesCount: number;
+    }>(
+      '/api/lancamentos/batch',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          entries,
+          autor: currentSupervisor.name,
+          autor_email: currentSupervisor.email
+        })
+      },
+      'Erro ao salvar lote de lançamentos'
+    );
+
+    if (result.lancamentos && Array.isArray(result.lancamentos)) {
+      setLancamentos(prev => {
+        const existingIds = new Set(prev.map(l => l.id));
+        const toAdd = result.lancamentos.filter((l: Lancamento) => !existingIds.has(l.id));
+        return [...toAdd, ...prev];
+      });
+    }
+
+    return result;
+  };
+
+  const updateLancamento = async (id: string, updates: Partial<Lancamento>) => {
+    const updated = await safeFetchJson<Lancamento>(
+      `/api/lancamentos/${id}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      },
+      'Erro ao atualizar lançamento'
+    );
+    setLancamentos(prev => prev.map(l => l.id === id ? updated : l));
+  };
+
+  const deleteLancamento = async (id: string) => {
+    await safeFetchJson(
+      `/api/lancamentos/${id}`,
+      {
+        method: 'DELETE'
+      },
+      'Erro ao excluir lançamento'
+    );
+    setLancamentos(prev => prev.filter(l => l.id !== id));
+  };
+
+  const deleteLancamentosBatch = async (ids: string[]) => {
+    if (!ids || ids.length === 0) return { deletedCount: 0 };
+    const result = await safeFetchJson<{ deletedCount: number }>(
+      '/api/lancamentos/bulk-delete',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ids,
+          autor: currentSupervisor?.name || 'Supervisor'
+        })
+      },
+      'Erro ao excluir lote de lançamentos'
+    );
+    const idSet = new Set(ids);
+    setLancamentos(prev => prev.filter(l => !idSet.has(l.id)));
+    return { deletedCount: result.deletedCount || ids.length };
+  };
+
+  const updateLancamentosBatch = async (ids: string[], updates: { separador_id?: string; observacoes?: string; itens?: number }) => {
+    if (!ids || ids.length === 0) return { updatedCount: 0 };
+    const result = await safeFetchJson<{ updated: Lancamento[]; updatedCount: number }>(
+      '/api/lancamentos/bulk-update',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ids,
+          updates,
+          autor: currentSupervisor?.name || 'Supervisor'
+        })
+      },
+      'Erro ao atualizar lote de lançamentos'
+    );
+    if (result.updated && Array.isArray(result.updated)) {
+      const updatedMap = new Map<string, Lancamento>(result.updated.map((u: Lancamento) => [u.id, u]));
+      setLancamentos(prev => prev.map(l => {
+        const found = updatedMap.get(l.id);
+        return found ? found : l;
+      }));
+    }
+    return { updatedCount: result.updatedCount || ids.length };
+  };
+
+  // Base Geral Actions
+  const lookupCaixa = async (caixaCode: string) => {
+    const clean = caixaCode.trim().toUpperCase();
+    if (!clean) return null;
+
+    try {
+      return await safeFetchJson<{ caixa: CaixaBase; jaLancada: boolean; historicoLancamentos: Lancamento[] } | null>(
+        `/api/caixas_base/${encodeURIComponent(clean)}`,
+        undefined,
+        'Erro ao buscar caixa'
+      );
+    } catch {
+      return null;
+    }
+  };
+
+  const addOrUpdateCaixa = async (caixa: Omit<CaixaBase, 'id' | 'updatedAt'>) => {
+    const result = await safeFetchJson<{ caixa: CaixaBase; isNew: boolean }>(
+      '/api/caixas_base',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(caixa)
+      },
+      'Erro ao salvar caixa na base'
+    );
+    setCaixasBase(prev => {
+      const idx = prev.findIndex(c => c.caixa === result.caixa.caixa);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = result.caixa;
+        return copy;
+      }
+      return [result.caixa, ...prev];
+    });
+  };
+
+  const importCaixas = async (rows: any[]) => {
+    if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    const data = await safeFetchJson<{ inserted: number; updated: number; total: number }>(
+      '/api/caixas_base/import',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rows,
+          autor: currentSupervisor.name
+        })
+      },
+      'Erro ao importar caixas'
+    );
+    await fetchData();
+    return data;
+  };
+
+  const deleteCaixa = async (id: string) => {
+    await safeFetchJson(
+      `/api/caixas_base/${id}`,
+      { method: 'DELETE' },
+      'Erro ao excluir caixa'
+    );
+    setCaixasBase(prev => prev.filter(c => c.id !== id));
+  };
+
+  const clearBaseGeral = async () => {
+    await safeFetchJson(
+      '/api/caixas_base',
+      { method: 'DELETE' },
+      'Erro ao limpar base geral'
+    );
+    setCaixasBase([]);
+  };
+
+  // Separadores Actions
+  const addSeparador = async (nome: string) => {
+    if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    const newSep = await safeFetchJson<Separador>(
+      '/api/separadores',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nome, autor: currentSupervisor.name })
+      },
+      'Erro ao cadastrar separador'
+    );
+    setSeparadores(prev => [...prev, newSep]);
+  };
+
+  const updateSeparador = async (id: string, updates: { nome?: string; ativo?: boolean }) => {
+    if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    const updated = await safeFetchJson<Separador>(
+      `/api/separadores/${id}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...updates, autor: currentSupervisor.name })
+      },
+      'Erro ao atualizar separador'
+    );
+    setSeparadores(prev => prev.map(s => s.id === id ? updated : s));
+  };
+
+  const deleteSeparador = async (id: string) => {
+    await safeFetchJson(
+      `/api/separadores/${id}`,
+      { method: 'DELETE' },
+      'Erro ao remover separador'
+    );
+    setSeparadores(prev => prev.filter(s => s.id !== id));
+  };
+
+  const importSeparadores = async (rows: any[]) => {
+    if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    const data = await safeFetchJson<{ inserted: number; updated: number; total: number }>(
+      '/api/separadores/import',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rows,
+          autor: currentSupervisor.name
+        })
+      },
+      'Erro ao importar colaboradores'
+    );
+    await fetchData();
+    return data;
+  };
+
+  // Tempo Ocioso & Pausas / Almoço Actions
+  const iniciarTempoOcioso = async (data: {
+    separador_id: string;
+    tipo?: TipoTempoOcioso;
+    observacao?: string;
+    hora_inicio?: string;
+    data?: string;
+  }): Promise<TempoOcioso> => {
+    if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    const record = await safeFetchJson<TempoOcioso>(
+      '/api/tempo_ocioso/iniciar',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...data,
+          autor_nome: currentSupervisor.name,
+          autor_email: currentSupervisor.email
+        })
+      },
+      'Erro ao iniciar registro de tempo ocioso'
+    );
+    setTemposOciosos(prev => [record, ...prev.filter(t => t.id !== record.id)]);
+    return record;
+  };
+
+  const finalizarTempoOcioso = async (id: string, observacao?: string, hora_fim?: string): Promise<TempoOcioso> => {
+    if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    const updated = await safeFetchJson<TempoOcioso>(
+      '/api/tempo_ocioso/finalizar',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id,
+          observacao,
+          hora_fim,
+          autor_nome: currentSupervisor.name
+        })
+      },
+      'Erro ao finalizar pausa'
+    );
+    setTemposOciosos(prev => prev.map(t => t.id === updated.id ? updated : t));
+    return updated;
+  };
+
+  const addTempoOciosoManual = async (data: {
+    separador_id: string;
+    tipo: TipoTempoOcioso;
+    data: string;
+    hora_inicio: string;
+    hora_fim?: string;
+    duracao_minutos?: number;
+    observacao?: string;
+  }): Promise<TempoOcioso> => {
+    if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    const record = await safeFetchJson<TempoOcioso>(
+      '/api/tempo_ocioso/manual',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...data,
+          autor_nome: currentSupervisor.name,
+          autor_email: currentSupervisor.email
+        })
+      },
+      'Erro ao lançar tempo ocioso manual'
+    );
+    setTemposOciosos(prev => [record, ...prev.filter(t => t.id !== record.id)]);
+    return record;
+  };
+
+  const updateTempoOcioso = async (id: string, updates: Partial<TempoOcioso>): Promise<TempoOcioso> => {
+    if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    const updated = await safeFetchJson<TempoOcioso>(
+      `/api/tempo_ocioso/${id}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...updates,
+          autor_nome: currentSupervisor.name
+        })
+      },
+      'Erro ao atualizar registro'
+    );
+    setTemposOciosos(prev => prev.map(t => t.id === updated.id ? updated : t));
+    return updated;
+  };
+
+  const deleteTempoOcioso = async (id: string): Promise<void> => {
+    if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    await safeFetchJson(
+      `/api/tempo_ocioso/${id}?autor=${encodeURIComponent(currentSupervisor.name)}`,
+      {
+        method: 'DELETE'
+      },
+      'Erro ao excluir registro de tempo ocioso'
+    );
+    setTemposOciosos(prev => prev.filter(t => t.id !== id));
+  };
+
+  // Ranking calculation
+  const getRanking = async (
+    periodo: PeriodoFiltro,
+    customStart?: string,
+    customEnd?: string,
+    onlyActive = false
+  ): Promise<RankingSummary> => {
+    const { startDate, endDate, label } = getPeriodDates(periodo, customStart, customEnd);
+    const params = new URLSearchParams();
+    if (startDate) params.set('startDate', startDate);
+    if (endDate) params.set('endDate', endDate);
+    if (onlyActive) params.set('onlyActive', 'true');
+    params.set('periodo', label);
+
+    return await safeFetchJson<RankingSummary>(
+      `/api/ranking?${params.toString()}`,
+      undefined,
+      'Erro ao calcular ranking'
+    );
+  };
+
+  const resetDemoSeeds = async () => {
+    await safeFetchJson(
+      '/api/admin/reset-seeds',
+      { method: 'POST' },
+      'Erro ao restaurar dados de demonstração'
+    );
+    await fetchData();
+  };
+
+  return (
+    <AppContext.Provider
+      value={{
+        currentSupervisor,
+        supervisores,
+        login,
+        logout,
+        registerSupervisor,
+        updateSupervisor,
+        deleteSupervisor,
+        isConnected,
+        onlineSupervisores,
+        notifications,
+        addNotification,
+        addToast,
+        dismissNotification,
+        lancamentos,
+        caixasBase,
+        separadores,
+        temposOciosos,
+        isLoading,
+        addLancamento,
+        addLancamentoBatch,
+        updateLancamento,
+        deleteLancamento,
+        deleteLancamentosBatch,
+        updateLancamentosBatch,
+        lookupCaixa,
+        addOrUpdateCaixa,
+        importCaixas,
+        deleteCaixa,
+        clearBaseGeral,
+        addSeparador,
+        updateSeparador,
+        deleteSeparador,
+        importSeparadores,
+        iniciarTempoOcioso,
+        finalizarTempoOcioso,
+        addTempoOciosoManual,
+        updateTempoOcioso,
+        deleteTempoOcioso,
+        getRanking,
+        refreshAll: fetchData,
+        resetDemoSeeds
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+};
+
+export const useApp = () => {
+  const context = useContext(AppContext);
+  if (!context) {
+    throw new Error('useApp must be used within an AppProvider');
+  }
+  return context;
+};

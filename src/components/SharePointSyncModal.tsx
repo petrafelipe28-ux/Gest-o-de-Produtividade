@@ -1,0 +1,488 @@
+import React, { useState, useEffect } from 'react';
+import { useApp } from '../context/AppContext';
+import {
+  Cloud,
+  Share2,
+  CheckCircle2,
+  AlertCircle,
+  Play,
+  RotateCw,
+  Copy,
+  ExternalLink,
+  ShieldCheck,
+  Zap,
+  Info,
+  X,
+  FileSpreadsheet,
+  Layers,
+  Lock
+} from 'lucide-react';
+
+interface SharePointConfigData {
+  webhookUrl: string;
+  enabled: boolean;
+  syncLancamentos: boolean;
+  syncTemposOciosos: boolean;
+  lastSync?: string;
+  lastStatus?: 'success' | 'error' | 'idle';
+  lastMessage?: string;
+  totalSyncedCount: number;
+  queueSize: number;
+}
+
+interface SharePointSyncModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
+  isOpen,
+  onClose
+}) => {
+  const { currentSupervisor } = useApp();
+  const [config, setConfig] = useState<SharePointConfigData>({
+    webhookUrl: '',
+    enabled: false,
+    syncLancamentos: true,
+    syncTemposOciosos: true,
+    lastStatus: 'idle',
+    lastMessage: 'Aguardando configuração de Webhook.',
+    totalSyncedCount: 0,
+    queueSize: 0
+  });
+
+  const [loading, setLoading] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [copiedJson, setCopiedJson] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  const [syncingHistory, setSyncingHistory] = useState(false);
+  const [historyResult, setHistoryResult] = useState<string | null>(null);
+
+  const fetchConfig = async () => {
+    try {
+      setLoading(true);
+      const res = await fetch('/api/sharepoint/config');
+      if (res.ok) {
+        const data = await res.json();
+        setConfig(data);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      fetchConfig();
+      setTestResult(null);
+      setHistoryResult(null);
+    }
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const handleSave = async () => {
+    try {
+      setSaving(true);
+      const willEnable = config.webhookUrl.trim().length > 0 ? true : config.enabled;
+      const res = await fetch('/api/sharepoint/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          webhookUrl: config.webhookUrl.trim(),
+          enabled: willEnable,
+          syncLancamentos: config.syncLancamentos,
+          syncTemposOciosos: config.syncTemposOciosos
+        })
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setConfig(updated);
+        setTestResult({
+          success: true,
+          message: 'Configurações de sincronização salvas e ativadas com sucesso!'
+        });
+      }
+    } catch (err: any) {
+      setTestResult({
+        success: false,
+        message: err.message || 'Erro ao salvar configurações'
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSyncHistory = async () => {
+    if (!config.webhookUrl.trim()) {
+      setHistoryResult('Por favor, informe a URL do Webhook antes de sincronizar.');
+      return;
+    }
+    try {
+      setSyncingHistory(true);
+      setHistoryResult(null);
+      const res = await fetch('/api/sharepoint/sync-history', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const data = await res.json();
+      setHistoryResult(data.message || 'Sincronização iniciada com sucesso!');
+      fetchConfig();
+    } catch (err: any) {
+      setHistoryResult(err.message || 'Falha ao sincronizar histórico');
+    } finally {
+      setSyncingHistory(false);
+    }
+  };
+
+  const handleTest = async () => {
+    if (!config.webhookUrl.trim()) {
+      setTestResult({
+        success: false,
+        message: 'Por favor, informe a URL do Webhook do Power Automate antes de testar.'
+      });
+      return;
+    }
+
+    try {
+      setTesting(true);
+      setTestResult(null);
+      const res = await fetch('/api/sharepoint/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          webhookUrl: config.webhookUrl.trim()
+        })
+      });
+      const data = await res.json();
+      setTestResult(data);
+      fetchConfig();
+    } catch (err: any) {
+      setTestResult({
+        success: false,
+        message: err.message || 'Erro de comunicação ao testar webhook'
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const jsonSchemaExample = `{
+  "type": "object",
+  "properties": {
+    "tipo_evento": { "type": "string" },
+    "data": { "type": "string" },
+    "hora": { "type": "string" },
+    "colaborador": { "type": "string" },
+    "caixa": { "type": "string" },
+    "pedido": { "type": "string" },
+    "itens": { "type": "number" },
+    "tipo_pausa": { "type": "string" },
+    "hora_inicio": { "type": "string" },
+    "hora_fim": { "type": "string" },
+    "duracao_minutos": { "type": "number" },
+    "ociosidade_excedente_minutos": { "type": "number" },
+    "observacao": { "type": "string" },
+    "supervisor": { "type": "string" },
+    "timestamp": { "type": "string" }
+  }
+}`;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="bg-[#121622] border border-slate-700/80 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+        {/* Modal Header */}
+        <div className="px-6 py-4 border-b border-slate-800 bg-[#0e121a] flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-400 border border-sky-500/30 flex items-center justify-center shadow-lg">
+              <Cloud className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
+                <span>Sincronização com SharePoint / OneDrive</span>
+                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono">
+                  100% Blindado
+                </span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Envio automático em segundo plano sem travar a operação nem a tela
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Modal Body */}
+        <div className="p-6 overflow-y-auto space-y-5 text-xs text-slate-300">
+          {/* Status Banner */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* Box 1: Status */}
+            <div className="bg-[#161c28] border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">
+                  Status do Envio
+                </span>
+                <div className="flex items-center gap-1.5 mt-1 font-bold">
+                  {config.enabled && config.webhookUrl ? (
+                    config.lastStatus === 'success' ? (
+                      <span className="text-emerald-400 flex items-center gap-1">
+                        <CheckCircle2 className="w-4 h-4" /> Ativo e Conectado
+                      </span>
+                    ) : config.lastStatus === 'error' ? (
+                      <span className="text-amber-400 flex items-center gap-1">
+                        <AlertCircle className="w-4 h-4" /> Instabilidade (Fila Ativa)
+                      </span>
+                    ) : (
+                      <span className="text-sky-400 flex items-center gap-1">
+                        <Zap className="w-4 h-4" /> Pronto para Sincronizar
+                      </span>
+                    )
+                  ) : (
+                    <span className="text-slate-400">Pausado / Desativado</span>
+                  )}
+                </div>
+              </div>
+              <div className="w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center text-slate-400">
+                <Cloud className="w-4 h-4" />
+              </div>
+            </div>
+
+            {/* Box 2: Total Sincronizados */}
+            <div className="bg-[#161c28] border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">
+                  Total Enviado com Sucesso
+                </span>
+                <div className="text-xl font-extrabold font-mono text-emerald-400 mt-0.5">
+                  {config.totalSyncedCount || 0}
+                </div>
+              </div>
+              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
+                <CheckCircle2 className="w-4 h-4" />
+              </div>
+            </div>
+
+            {/* Box 3: Fila de Contingência */}
+            <div className="bg-[#161c28] border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">
+                  Fila de Retentativa
+                </span>
+                <div className="flex items-baseline gap-1 mt-0.5">
+                  <span className="text-xl font-extrabold font-mono text-amber-400">
+                    {config.queueSize || 0}
+                  </span>
+                  <span className="text-[10px] text-slate-500">pendentes</span>
+                </div>
+              </div>
+              <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center justify-center">
+                <Layers className="w-4 h-4" />
+              </div>
+            </div>
+          </div>
+
+          {/* Blindagem Explanation */}
+          <div className="bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 flex items-start gap-2.5 text-emerald-300">
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <div className="text-[11px] leading-relaxed">
+              <strong>Garantia de Não-Travamento:</strong> Todo envio para o Power Automate roda em <em>background (segundo plano não-bloqueante)</em> com timeout de 8 segundos. Se a Microsoft demorar para responder ou o Excel Online estiver aberto por outra pessoa, o sistema <strong>continua 100% rápido</strong> e guarda os registros na fila para reenvio automático.
+            </div>
+          </div>
+
+          {/* Form Configuration */}
+          <div className="bg-[#151a24] border border-slate-800 rounded-xl p-4 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-slate-200 text-xs uppercase tracking-wider">
+                Configuração do Webhook
+              </h3>
+              <label className="flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={config.enabled}
+                  onChange={(e) => setConfig({ ...config, enabled: e.target.checked })}
+                  className="rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-0 w-4 h-4"
+                />
+                <span className="text-xs font-semibold text-slate-200">
+                  {config.enabled ? 'Sincronização Ativa' : 'Sincronização Desativada'}
+                </span>
+              </label>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                URL HTTP POST do Power Automate
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  placeholder="https://prod-xx.brazilsouth.logic.azure.com:443/workflows/..."
+                  value={config.webhookUrl}
+                  onChange={(e) => setConfig({ ...config, webhookUrl: e.target.value })}
+                  className="flex-1 bg-[#0d111a] border border-slate-700 focus:border-sky-500 rounded-xl px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-slate-600"
+                />
+                <button
+                  type="button"
+                  onClick={handleTest}
+                  disabled={testing || !config.webhookUrl.trim()}
+                  className="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 active:bg-sky-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>{testing ? 'Testando...' : 'Testar Conexão'}</span>
+                </button>
+              </div>
+              <p className="text-[10px] text-slate-500 mt-1">
+                Copie esta URL gerada na etapa <em>"Quando uma solicitação HTTP é recebida"</em> do Power Automate.
+              </p>
+            </div>
+
+            {/* Event Filter Options */}
+            <div className="pt-2 border-t border-slate-800/80">
+              <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
+                Quais dados enviar automaticamente:
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[#0d111a] border border-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={config.syncLancamentos}
+                    onChange={(e) => setConfig({ ...config, syncLancamentos: e.target.checked })}
+                    className="rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-0 w-3.5 h-3.5"
+                  />
+                  <div>
+                    <span className="font-semibold text-slate-200 block text-xs">Lançamentos de Expedição</span>
+                    <span className="text-[10px] text-slate-400">Caixas bipadas, pedidos, itens e horários</span>
+                  </div>
+                </label>
+
+                <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[#0d111a] border border-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={config.syncTemposOciosos}
+                    onChange={(e) => setConfig({ ...config, syncTemposOciosos: e.target.checked })}
+                    className="rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0 w-3.5 h-3.5"
+                  />
+                  <div>
+                    <span className="font-semibold text-slate-200 block text-xs">Pausas e Tempo Ocioso</span>
+                    <span className="text-[10px] text-slate-400">Almoço, café, banheiro, duração e excedentes</span>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            {/* Sync History & Diagnostics */}
+            <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-3">
+              <div>
+                <span className="font-semibold text-slate-200 block text-xs">Sincronizar Histórico Já Lançado</span>
+                <span className="text-[10px] text-slate-400">Envia todos os bipes registrados no sistema para a lista do SharePoint</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleSyncHistory}
+                disabled={syncingHistory || !config.webhookUrl.trim()}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-900 border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-sky-400 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
+              >
+                <RotateCw className={`w-3.5 h-3.5 ${syncingHistory ? 'animate-spin' : ''}`} />
+                <span>{syncingHistory ? 'Enviando...' : 'Sincronizar Bipes Anteriores'}</span>
+              </button>
+            </div>
+
+            {historyResult && (
+              <div className="p-2.5 rounded-lg bg-sky-950/40 border border-sky-500/40 text-sky-300 text-xs flex items-center gap-2">
+                <Info className="w-4 h-4 text-sky-400 shrink-0" />
+                <span>{historyResult}</span>
+              </div>
+            )}
+
+            {/* Test Result Message */}
+            {testResult && (
+              <div
+                className={`p-3 rounded-xl border flex items-start gap-2 text-xs animate-in fade-in ${
+                  testResult.success
+                    ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                    : 'bg-rose-950/40 border-rose-500/40 text-rose-300'
+                }`}
+              >
+                {testResult.success ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                )}
+                <div>
+                  <span className="font-bold block">
+                    {testResult.success ? 'Conexão Confirmada!' : 'Falha na Validação'}
+                  </span>
+                  <span>{testResult.message}</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Quick Guide / JSON Schema for Power Automate */}
+          <div className="bg-[#151a24] border border-slate-800 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                <h3 className="font-bold text-slate-200 text-xs">
+                  Esquema JSON do Power Automate (Copiar e Colar)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(jsonSchemaExample);
+                  setCopiedJson(true);
+                  setTimeout(() => setCopiedJson(false), 2000);
+                }}
+                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                <Copy className="w-3 h-3" />
+                <span>{copiedJson ? 'Copiado!' : 'Copiar JSON'}</span>
+              </button>
+            </div>
+
+            <p className="text-[11px] text-slate-400">
+              No seu fluxo do Power Automate, clique em <strong>"Usar amostra de carga para gerar o esquema"</strong> e cole este código:
+            </p>
+
+            <pre className="bg-[#0b0e15] border border-slate-800 rounded-lg p-3 text-[10px] font-mono text-slate-300 overflow-x-auto max-h-36">
+              {jsonSchemaExample}
+            </pre>
+          </div>
+        </div>
+
+        {/* Modal Footer */}
+        <div className="px-6 py-3.5 border-t border-slate-800 bg-[#0e121a] flex items-center justify-between">
+          <span className="text-[10px] text-slate-500 font-mono">
+            {config.lastSync ? `Última sincronização: ${new Date(config.lastSync).toLocaleTimeString('pt-BR')}` : 'Nenhuma sincronização realizada'}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition-colors cursor-pointer"
+            >
+              Fechar
+            </button>
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-slate-950 font-bold text-xs shadow-md transition-colors cursor-pointer flex items-center gap-1.5"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{saving ? 'Salvando...' : 'Salvar Configurações'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

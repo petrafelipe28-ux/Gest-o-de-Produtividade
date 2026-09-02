@@ -1,0 +1,6 @@
+{
+  "name": "Gestão de Produtividade CD",
+  "description": "Sistema multiusuário em tempo real para controle de produtividade e ranking de separadores de pedidos com integração de base geral de caixas e exportação de dados.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

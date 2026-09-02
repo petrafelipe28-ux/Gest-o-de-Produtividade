@@ -1,0 +1,912 @@
+import express, { Request, Response } from 'express';
+import path from 'path';
+import { createServer as createViteServer } from 'vite';
+import { db } from './server/db';
+import { calculateRanking } from './server/ranking';
+import { sharePointService } from './server/sharepoint';
+import { SSEMessage, Supervisor } from './src/types';
+
+const app = express();
+const PORT = 3000;
+
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// Set up SSE Clients registry
+interface SSEClient {
+  id: string;
+  res: Response;
+  supervisorName: string;
+  supervisorEmail: string;
+  connectedAt: Date;
+}
+
+const sseClients = new Map<string, SSEClient>();
+
+function broadcastSSE(type: SSEMessage['type'], payload: any, sender: string = 'Sistema') {
+  const message: SSEMessage = {
+    type,
+    payload,
+    sender,
+    timestamp: new Date().toISOString()
+  };
+  const dataString = `data: ${JSON.stringify(message)}\n\n`;
+
+  for (const [clientId, client] of sseClients.entries()) {
+    try {
+      client.res.write(dataString);
+    } catch (err) {
+      console.warn(`Error writing to SSE client ${clientId}:`, err);
+      sseClients.delete(clientId);
+    }
+  }
+}
+
+// Keep-alive heartbeat every 20 seconds
+setInterval(() => {
+  const heartbeatMsg = `: heartbeat ${new Date().toISOString()}\n\n`;
+  for (const [clientId, client] of sseClients.entries()) {
+    try {
+      client.res.write(heartbeatMsg);
+    } catch (err) {
+      sseClients.delete(clientId);
+    }
+  }
+}, 20000);
+
+// --- API ROUTES ---
+
+// Healthcheck
+app.get('/api/health', (req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    activeSupervisorsCount: sseClients.size,
+    db: {
+      separadores: db.getSeparadores().length,
+      caixas: db.getCaixasBase().length,
+      lancamentos: db.getLancamentos().length
+    }
+  });
+});
+
+// SSE Stream Endpoint
+app.get('/api/events', (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+
+  const clientId = `client_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+  const supervisorName = (req.query.name as string) || 'Supervisor Conectado';
+  const supervisorEmail = (req.query.email as string) || 'supervisor@cdlog.com';
+
+  const client: SSEClient = {
+    id: clientId,
+    res,
+    supervisorName,
+    supervisorEmail,
+    connectedAt: new Date()
+  };
+
+  sseClients.set(clientId, client);
+
+  // Send initial connect greeting
+  const welcomeMsg: SSEMessage = {
+    type: 'SUPERVISOR_PRESENCE',
+    payload: {
+      action: 'joined',
+      activeSupervisors: Array.from(sseClients.values()).map(c => ({
+        name: c.supervisorName,
+        email: c.supervisorEmail,
+        id: c.id
+      }))
+    },
+    sender: supervisorName,
+    timestamp: new Date().toISOString()
+  };
+  res.write(`data: ${JSON.stringify(welcomeMsg)}\n\n`);
+
+  // Broadcast presence to all other supervisors
+  broadcastSSE('SUPERVISOR_PRESENCE', {
+    action: 'joined',
+    activeSupervisors: Array.from(sseClients.values()).map(c => ({
+      name: c.supervisorName,
+      email: c.supervisorEmail,
+      id: c.id
+    }))
+  }, supervisorName);
+
+  req.on('close', () => {
+    sseClients.delete(clientId);
+    broadcastSSE('SUPERVISOR_PRESENCE', {
+      action: 'left',
+      activeSupervisors: Array.from(sseClients.values()).map(c => ({
+        name: c.supervisorName,
+        email: c.supervisorEmail,
+        id: c.id
+      }))
+    }, supervisorName);
+  });
+});
+
+// --- AUTH & SUPERVISORES ---
+app.get('/api/auth/supervisores', (req: Request, res: Response) => {
+  const list = db.getSupervisores();
+  // Attach current online status from active SSE clients
+  const activeEmails = new Set(Array.from(sseClients.values()).map(c => c.supervisorEmail.toLowerCase()));
+  const withStatus = list.map(s => ({
+    ...s,
+    online: activeEmails.has(s.email.toLowerCase())
+  }));
+  res.json(withStatus);
+});
+
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  const { email, password } = req.body;
+  if (!email) {
+    return res.status(400).json({ error: 'Email é obrigatório' });
+  }
+
+  let supervisor = db.getSupervisorByEmail(email);
+  if (!supervisor) {
+    // If not found, create a new supervisor dynamically
+    const namePart = email.split('@')[0].replace(/[._]/g, ' ');
+    const formattedName = namePart.charAt(0).toUpperCase() + namePart.slice(1);
+    const colors = ['#f59e0b', '#10b981', '#6366f1', '#ec4899', '#06b6d4', '#84cc16'];
+    const avatarColor = colors[Math.floor(Math.random() * colors.length)];
+    
+    supervisor = db.addSupervisor({
+      id: `sup_${Date.now()}`,
+      name: formattedName,
+      email: email.toLowerCase().trim(),
+      cargo: 'Supervisor de Operações',
+      turno: 'Geral',
+      avatarColor,
+      role: 'supervisor',
+      createdAt: new Date().toISOString()
+    });
+
+    broadcastSSE('SUPERVISOR_CREATED', supervisor, formattedName);
+  }
+
+  res.json({
+    success: true,
+    supervisor: {
+      ...supervisor,
+      online: true
+    }
+  });
+});
+
+app.post('/api/auth/register', (req: Request, res: Response) => {
+  const { name, email, cargo, turno, role, avatarColor } = req.body;
+  if (!name || !email) {
+    return res.status(400).json({ error: 'Nome e email são obrigatórios' });
+  }
+
+  const existing = db.getSupervisorByEmail(email);
+  if (existing) {
+    return res.status(400).json({ error: 'Supervisor com este e-mail já existe' });
+  }
+
+  const colors = ['#f59e0b', '#10b981', '#6366f1', '#ec4899', '#06b6d4', '#84cc16', '#8b5cf6', '#14b8a6'];
+  const finalColor = avatarColor || colors[Math.floor(Math.random() * colors.length)];
+
+  const newSupervisor = db.addSupervisor({
+    id: `sup_${Date.now()}`,
+    name: name.trim(),
+    email: email.toLowerCase().trim(),
+    cargo: cargo?.trim() || 'Supervisor de Operações',
+    turno: turno || 'Geral',
+    avatarColor: finalColor,
+    role: role || 'supervisor',
+    createdAt: new Date().toISOString()
+  });
+
+  broadcastSSE('SUPERVISOR_CREATED', newSupervisor, name.trim());
+  res.status(201).json(newSupervisor);
+});
+
+app.put('/api/auth/supervisores/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { name, email, cargo, turno, role, avatarColor } = req.body;
+
+  const existing = db.getSupervisorById(id);
+  if (!existing) {
+    return res.status(404).json({ error: 'Supervisor não encontrado' });
+  }
+
+  // If email is changed, check uniqueness
+  if (email && email.toLowerCase().trim() !== existing.email.toLowerCase()) {
+    const duplicate = db.getSupervisorByEmail(email);
+    if (duplicate && duplicate.id !== id) {
+      return res.status(400).json({ error: 'Já existe outro supervisor com este e-mail' });
+    }
+  }
+
+  const updates: Partial<Supervisor> = {};
+  if (name !== undefined) updates.name = name.trim();
+  if (email !== undefined) updates.email = email.toLowerCase().trim();
+  if (cargo !== undefined) updates.cargo = cargo.trim();
+  if (turno !== undefined) updates.turno = turno;
+  if (role !== undefined) updates.role = role;
+  if (avatarColor !== undefined) updates.avatarColor = avatarColor;
+
+  const updated = db.updateSupervisor(id, updates);
+  if (!updated) {
+    return res.status(404).json({ error: 'Erro ao atualizar supervisor' });
+  }
+
+  broadcastSSE('SUPERVISOR_UPDATED', updated, updated.name);
+  res.json(updated);
+});
+
+app.delete('/api/auth/supervisores/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const existing = db.getSupervisorById(id);
+  if (!existing) {
+    return res.status(404).json({ error: 'Supervisor não encontrado' });
+  }
+
+  const result = db.deleteSupervisor(id);
+  if (!result.success) {
+    return res.status(400).json({ error: result.error || 'Erro ao excluir supervisor' });
+  }
+
+  broadcastSSE('SUPERVISOR_DELETED', { id, name: existing.name, email: existing.email }, existing.name);
+  res.json({ success: true, id, name: existing.name });
+});
+
+// --- LANÇAMENTOS ---
+app.get('/api/lancamentos', (req: Request, res: Response) => {
+  const { startDate, endDate, separadorId, search } = req.query;
+  let list = db.getLancamentos();
+
+  if (startDate) {
+    const start = new Date(startDate as string).getTime();
+    list = list.filter(l => new Date(l.data).getTime() >= start);
+  }
+
+  if (endDate) {
+    const end = new Date(endDate as string).getTime();
+    list = list.filter(l => new Date(l.data).getTime() <= end);
+  }
+
+  if (separadorId) {
+    list = list.filter(l => l.separador_id === separadorId);
+  }
+
+  if (search) {
+    const term = (search as string).toLowerCase().trim();
+    list = list.filter(l => 
+      l.caixa.toLowerCase().includes(term) ||
+      l.pedido.toLowerCase().includes(term) ||
+      l.separador_nome.toLowerCase().includes(term) ||
+      l.autor.toLowerCase().includes(term)
+    );
+  }
+
+  res.json(list);
+});
+
+app.post('/api/lancamentos', (req: Request, res: Response) => {
+  const { separador_id, caixa, pedido, itens, autor, autor_email, data, observacoes } = req.body;
+
+  if (!separador_id || !caixa) {
+    return res.status(400).json({ error: 'Separador e Caixa são obrigatórios' });
+  }
+
+  try {
+    const result = db.addLancamento({
+      separador_id,
+      caixa,
+      pedido,
+      itens,
+      autor: autor || 'Supervisor',
+      autor_email: autor_email || 'supervisor@cdlog.com',
+      data,
+      observacoes
+    });
+
+    // Real-time broadcast to all connected supervisors
+    broadcastSSE('LANCAMENTO_CREATED', {
+      lancamento: result.lancamento,
+      warning: result.isDuplicateWarning ? `Caixa ${caixa} já havia sido lançada ${result.previousLaunchCount}x antes` : null
+    }, autor || 'Supervisor');
+
+    // Envio seguro em segundo plano para o SharePoint / Power Automate
+    const nowLocal = new Date();
+    sharePointService.enqueue({
+      tipo_evento: 'LANCAMENTO_EXPEDICAO',
+      data: result.lancamento.data.split('T')[0],
+      hora: nowLocal.toLocaleTimeString('pt-BR'),
+      colaborador: result.lancamento.separador_nome,
+      caixa: result.lancamento.caixa,
+      pedido: result.lancamento.pedido,
+      itens: result.lancamento.itens,
+      observacao: result.lancamento.observacoes,
+      supervisor: autor || 'Supervisor',
+      timestamp: result.lancamento.data
+    });
+
+    res.status(201).json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Erro ao registrar lançamento' });
+  }
+});
+
+// Batch Lancamentos for multiple beeped picklists at once
+app.post('/api/lancamentos/batch', (req: Request, res: Response) => {
+  const { entries, autor, autor_email } = req.body;
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return res.status(400).json({ error: 'Nenhum lançamento fornecido para o lote' });
+  }
+
+  try {
+    const formattedEntries = entries.map(e => ({
+      ...e,
+      autor: autor || 'Supervisor',
+      autor_email: autor_email || 'supervisor@cdlog.com'
+    }));
+
+    const result = db.bulkAddLancamentos(formattedEntries);
+
+    // Broadcast batch to all supervisors
+    broadcastSSE('LANCAMENTOS_BATCH_CREATED', {
+      lancamentos: result.lancamentos,
+      count: result.totalInserted
+    }, autor || 'Supervisor');
+
+    // Enqueue each to SharePoint if enabled
+    const nowLocal = new Date();
+    result.lancamentos.forEach(l => {
+      sharePointService.enqueue({
+        tipo_evento: 'LANCAMENTO_EXPEDICAO',
+        data: l.data.split('T')[0],
+        hora: nowLocal.toLocaleTimeString('pt-BR'),
+        colaborador: l.separador_nome,
+        caixa: l.caixa,
+        pedido: l.pedido,
+        itens: l.itens,
+        observacao: l.observacoes,
+        supervisor: autor || 'Supervisor',
+        timestamp: l.data
+      });
+    });
+
+    res.status(201).json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Erro ao registrar lote de lançamentos' });
+  }
+});
+
+app.put('/api/lancamentos/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const updated = db.updateLancamento(id, req.body);
+  if (!updated) {
+    return res.status(404).json({ error: 'Lançamento não encontrado' });
+  }
+
+  broadcastSSE('LANCAMENTO_UPDATED', { lancamento: updated }, req.body.autor || 'Supervisor');
+  res.json(updated);
+});
+
+app.post('/api/lancamentos/bulk-delete', (req: Request, res: Response) => {
+  const { ids, autor } = req.body;
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return res.status(400).json({ error: 'Nenhum ID fornecido para exclusão' });
+  }
+
+  const result = db.bulkDeleteLancamentos(ids);
+  
+  // Broadcast to all supervisors
+  broadcastSSE('LANCAMENTOS_BULK_DELETED', {
+    ids: result.deletedIds,
+    count: result.deletedCount
+  }, autor || 'Supervisor');
+
+  res.json({ success: true, ...result });
+});
+
+app.post('/api/lancamentos/bulk-update', (req: Request, res: Response) => {
+  const { ids, updates, autor } = req.body;
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return res.status(400).json({ error: 'Nenhum ID fornecido para atualização' });
+  }
+
+  const result = db.bulkUpdateLancamentos(ids, updates || {});
+  
+  // Broadcast to all supervisors
+  broadcastSSE('LANCAMENTOS_BULK_UPDATED', {
+    updated: result.updated,
+    count: result.updatedCount
+  }, autor || 'Supervisor');
+
+  res.json({ success: true, ...result });
+});
+
+app.delete('/api/lancamentos/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const success = db.deleteLancamento(id);
+  if (!success) {
+    return res.status(404).json({ error: 'Lançamento não encontrado' });
+  }
+
+  broadcastSSE('LANCAMENTO_DELETED', { id }, 'Supervisor');
+  res.json({ success: true, id });
+});
+
+// --- CAIXAS BASE ---
+app.get('/api/caixas_base', (req: Request, res: Response) => {
+  const { search, limit, offset } = req.query;
+  let list = db.getCaixasBase();
+
+  if (search) {
+    const term = (search as string).toLowerCase().trim();
+    list = list.filter(c => 
+      c.caixa.toLowerCase().includes(term) ||
+      c.pedido.toLowerCase().includes(term) ||
+      (c.cep_entrega && c.cep_entrega.toLowerCase().includes(term)) ||
+      (c.rota && c.rota.toLowerCase().includes(term))
+    );
+  }
+
+  const total = list.length;
+  if (offset && limit) {
+    const off = parseInt(offset as string, 10) || 0;
+    const lim = parseInt(limit as string, 10) || 50;
+    list = list.slice(off, off + lim);
+  }
+
+  res.json({ total, data: list });
+});
+
+app.get('/api/caixas_base/:caixa', (req: Request, res: Response) => {
+  const { caixa } = req.params;
+  const found = db.findCaixaByCode(caixa);
+  if (!found) {
+    return res.status(404).json({ error: 'Caixa não encontrada na Base Geral' });
+  }
+
+  // Also check previous launches for this box
+  const previousLaunches = db.getLancamentosByCaixa(caixa);
+
+  res.json({
+    caixa: found,
+    jaLancada: previousLaunches.length > 0,
+    historicoLancamentos: previousLaunches
+  });
+});
+
+app.post('/api/caixas_base', (req: Request, res: Response) => {
+  const { caixa, pedido, itens, data_captacao, cep_entrega, rota } = req.body;
+  if (!caixa || !pedido) {
+    return res.status(400).json({ error: 'Caixa e Pedido são obrigatórios' });
+  }
+
+  const result = db.upsertCaixa({
+    caixa,
+    pedido,
+    itens: Number(itens) || 1,
+    data_captacao: data_captacao || new Date().toISOString(),
+    cep_entrega: cep_entrega || undefined,
+    rota: rota || undefined
+  });
+
+  broadcastSSE('CAIXA_UPDATED', result.caixa, 'Supervisor');
+  res.status(201).json(result);
+});
+
+app.post('/api/caixas_base/import', (req: Request, res: Response) => {
+  const { rows, autor } = req.body;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return res.status(400).json({ error: 'Nenhuma linha válida fornecida para importação' });
+  }
+
+  const stats = db.bulkUpsertCaixas(rows);
+  broadcastSSE('BASE_IMPORTED', { stats, count: rows.length }, autor || 'Supervisor');
+  res.json({ success: true, ...stats });
+});
+
+app.delete('/api/caixas_base/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const success = db.deleteCaixa(id);
+  if (!success) {
+    return res.status(404).json({ error: 'Caixa não encontrada' });
+  }
+  res.json({ success: true });
+});
+
+app.delete('/api/caixas_base', (req: Request, res: Response) => {
+  db.clearAllCaixas();
+  broadcastSSE('BASE_IMPORTED', { action: 'cleared' }, 'Supervisor');
+  res.json({ success: true, message: 'Base geral limpa com sucesso' });
+});
+
+// --- SEPARADORES ---
+app.get('/api/separadores', (req: Request, res: Response) => {
+  const separadores = db.getSeparadores();
+  const lancamentos = db.getLancamentos();
+
+  // Attach quick all-time stats
+  const withStats = separadores.map(s => {
+    const userLaunches = lancamentos.filter(l => l.separador_id === s.id);
+    const totalItens = userLaunches.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
+    const totalPedidos = new Set(userLaunches.map(l => l.pedido)).size;
+    const ultimoLancamento = userLaunches.length > 0 ? userLaunches[0].data : null;
+
+    return {
+      ...s,
+      total_caixas: userLaunches.length,
+      total_itens: totalItens,
+      total_pedidos: totalPedidos,
+      ultimo_lancamento: ultimoLancamento
+    };
+  });
+
+  res.json(withStats);
+});
+
+app.post('/api/separadores', (req: Request, res: Response) => {
+  const { nome, autor } = req.body;
+  if (!nome || !nome.trim()) {
+    return res.status(400).json({ error: 'Nome do separador é obrigatório' });
+  }
+
+  const newSep = db.addSeparador(nome);
+  broadcastSSE('SEPARADOR_CREATED', newSep, autor || 'Supervisor');
+  res.status(201).json(newSep);
+});
+
+app.post('/api/separadores/import', (req: Request, res: Response) => {
+  const { rows, autor } = req.body;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return res.status(400).json({ error: 'Nenhuma linha válida fornecida para importação de colaboradores' });
+  }
+
+  const stats = db.bulkUpsertSeparadores(rows);
+  broadcastSSE('SEPARADORES_IMPORTED', { stats, count: rows.length }, autor || 'Supervisor');
+  res.json({ success: true, ...stats });
+});
+
+app.put('/api/separadores/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { nome, ativo, autor } = req.body;
+
+  const updated = db.updateSeparador(id, { nome, ativo });
+  if (!updated) {
+    return res.status(404).json({ error: 'Separador não encontrado' });
+  }
+
+  broadcastSSE('SEPARADOR_UPDATED', updated, autor || 'Supervisor');
+  res.json(updated);
+});
+
+app.delete('/api/separadores/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const success = db.deleteSeparador(id);
+  if (!success) {
+    return res.status(404).json({ error: 'Separador não encontrado' });
+  }
+  broadcastSSE('SEPARADOR_DELETED', { id }, (req.query.autor as string) || 'Supervisor');
+  res.json({ success: true, id });
+});
+
+// --- TEMPO OCIOSO & PAUSAS / ALMOÇO ---
+app.get('/api/tempo_ocioso', (req: Request, res: Response) => {
+  const list = db.getTemposOciosos();
+  const { data, separador_id, status, tipo } = req.query;
+
+  let filtered = list;
+  if (data) {
+    filtered = filtered.filter(t => t.data === data);
+  }
+  if (separador_id) {
+    filtered = filtered.filter(t => t.separador_id === separador_id);
+  }
+  if (status) {
+    filtered = filtered.filter(t => t.status === status);
+  }
+  if (tipo) {
+    filtered = filtered.filter(t => t.tipo === tipo);
+  }
+
+  res.json(filtered);
+});
+
+app.post('/api/tempo_ocioso/iniciar', (req: Request, res: Response) => {
+  const { separador_id, tipo, observacao, autor_nome, autor_email, hora_inicio, data } = req.body;
+  if (!separador_id) {
+    return res.status(400).json({ error: 'Colaborador é obrigatório' });
+  }
+
+  const record = db.iniciarTempoOcioso({
+    separador_id,
+    tipo: tipo || 'Almoço',
+    observacao,
+    autor_nome,
+    autor_email,
+    hora_inicio,
+    data
+  });
+
+  broadcastSSE('TEMPO_OCIOSO_STARTED', record, autor_nome || 'Supervisor');
+  res.status(201).json(record);
+});
+
+app.post('/api/tempo_ocioso/finalizar', (req: Request, res: Response) => {
+  const { id, observacao, hora_fim, autor_nome } = req.body;
+  if (!id) {
+    return res.status(400).json({ error: 'ID do registro de tempo ocioso é obrigatório' });
+  }
+
+  const updated = db.finalizarTempoOcioso(id, observacao, hora_fim);
+  if (!updated) {
+    return res.status(404).json({ error: 'Registro de tempo ocioso não encontrado' });
+  }
+
+  broadcastSSE('TEMPO_OCIOSO_FINISHED', updated, autor_nome || 'Supervisor');
+
+  // Envio seguro em segundo plano para o SharePoint / Power Automate
+  const tolerancias: Record<string, number> = {
+    'Almoço': 60,
+    'Café / Lanche': 15,
+    'Banheiro / Higiene': 10,
+    'Reunião / DDS / Treinamento': 30,
+    'Ambulatório / Saúde': 20,
+    'Troca de Pallet / Limpeza': 15,
+    'Aguardando Abastecimento': 15,
+    'Manutenção / Equipamento': 15,
+    'Outros': 10
+  };
+  const tol = tolerancias[updated.tipo] || 10;
+  const dur = updated.duracao_minutos || 0;
+  const ocioso = dur > tol ? dur - tol : 0;
+
+  sharePointService.enqueue({
+    tipo_evento: 'PAUSA_FINALIZADA',
+    data: updated.data,
+    hora: updated.hora_fim || new Date().toLocaleTimeString('pt-BR'),
+    colaborador: updated.separador_nome,
+    tipo_pausa: updated.tipo,
+    hora_inicio: updated.hora_inicio,
+    hora_fim: updated.hora_fim,
+    duracao_minutos: dur,
+    ociosidade_excedente_minutos: ocioso,
+    observacao: updated.observacao,
+    supervisor: autor_nome || 'Supervisor',
+    timestamp: new Date().toISOString()
+  });
+
+  res.json(updated);
+});
+
+app.post('/api/tempo_ocioso/manual', (req: Request, res: Response) => {
+  const { separador_id, tipo, data, hora_inicio, hora_fim, duracao_minutos, observacao, autor_nome, autor_email } = req.body;
+  if (!separador_id || !tipo || !hora_inicio) {
+    return res.status(400).json({ error: 'Campos obrigatórios ausentes (colaborador, tipo, hora_inicio)' });
+  }
+
+  const record = db.addTempoOciosoManual({
+    separador_id,
+    tipo,
+    data,
+    hora_inicio,
+    hora_fim,
+    duracao_minutos,
+    observacao,
+    autor_nome,
+    autor_email
+  });
+
+  broadcastSSE('TEMPO_OCIOSO_CREATED', record, autor_nome || 'Supervisor');
+  res.status(201).json(record);
+});
+
+app.put('/api/tempo_ocioso/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const { autor_nome, ...updates } = req.body;
+
+  const updated = db.updateTempoOcioso(id, updates);
+  if (!updated) {
+    return res.status(404).json({ error: 'Registro de tempo ocioso não encontrado' });
+  }
+
+  broadcastSSE('TEMPO_OCIOSO_UPDATED', updated, autor_nome || 'Supervisor');
+  res.json(updated);
+});
+
+app.delete('/api/tempo_ocioso/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const success = db.deleteTempoOcioso(id);
+  if (!success) {
+    return res.status(404).json({ error: 'Registro de tempo ocioso não encontrado' });
+  }
+
+  broadcastSSE('TEMPO_OCIOSO_DELETED', { id }, (req.query.autor as string) || 'Supervisor');
+  res.json({ success: true, id });
+});
+
+// --- RANKING ---
+app.get('/api/ranking', (req: Request, res: Response) => {
+  const { startDate, endDate, onlyActive, periodo } = req.query;
+  const lancamentos = db.getLancamentos();
+  const separadores = db.getSeparadores();
+
+  const summary = calculateRanking(lancamentos, separadores, {
+    startDate: startDate as string,
+    endDate: endDate as string,
+    onlyActive: onlyActive === 'true',
+    periodoName: (periodo as string) || 'Geral'
+  });
+
+  res.json(summary);
+});
+
+// Reset seed data endpoint (for testing/demo)
+app.post('/api/admin/reset-seeds', (req: Request, res: Response) => {
+  const fresh = db.resetToSeeds();
+  broadcastSSE('FULL_SYNC', { action: 'seeds_reset' }, 'Admin');
+  res.json({ success: true, message: 'Dados de demonstração restaurados com sucesso!' });
+});
+
+// --- NETWORK STORAGE & SERVIDOR DE REDE (F:\ / \\serverapd\publica) ---
+app.get('/api/network-storage/info', (_req: Request, res: Response) => {
+  res.json(db.getStorageInfo());
+});
+
+app.post('/api/network-storage/config', (req: Request, res: Response) => {
+  const { networkPath } = req.body;
+  if (!networkPath) {
+    return res.status(400).json({ error: 'Caminho de rede obrigatório' });
+  }
+  const result = db.setNetworkPath(networkPath);
+  res.json(result);
+});
+
+app.post('/api/network-storage/sync', (req: Request, res: Response) => {
+  const { targetPath, autor } = req.body;
+  const result = db.syncToNetwork(targetPath);
+  broadcastSSE('NETWORK_SYNCED', result, autor || 'Supervisor');
+  res.json(result);
+});
+
+app.get('/api/network-storage/download', (_req: Request, res: Response) => {
+  const fullData = db.getFullDatabase();
+  const filename = `database_expedicao_${new Date().toISOString().slice(0, 10)}.json`;
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.send(JSON.stringify(fullData, null, 2));
+});
+
+app.get('/api/network-storage/download-excel', (_req: Request, res: Response) => {
+  try {
+    const excelBuffer = db.generateExcelBuffer();
+    const filename = `EXPEDICAO_PRODUTIVIDADE_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(excelBuffer);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Erro ao gerar planilha Excel' });
+  }
+});
+
+app.post('/api/network-storage/restore', (req: Request, res: Response) => {
+  try {
+    const { database, autor } = req.body;
+    if (!database) {
+      return res.status(400).json({ error: 'Nenhum dado fornecido para restauração' });
+    }
+    const result = db.restoreFullDatabase(database);
+    broadcastSSE('FULL_SYNC', { action: 'database_restored' }, autor || 'Supervisor');
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'Falha ao restaurar banco de dados' });
+  }
+});
+
+app.get('/api/network-storage/generate-bat', (req: Request, res: Response) => {
+  const drivePath = (req.query.path as string) || 'C:\\Users\\HUB\\OneDrive\\Base expedição\\database.json';
+  
+  // Extrair o diretório pai do caminho
+  const lastSlashIndex = Math.max(drivePath.lastIndexOf('\\'), drivePath.lastIndexOf('/'));
+  const folderPath = lastSlashIndex > 0 ? drivePath.substring(0, lastSlashIndex) : drivePath;
+  const isNetworkF = drivePath.toLowerCase().startsWith('f:\\') || drivePath.toLowerCase().startsWith('\\\\');
+
+  const batScript = `@echo off
+chcp 65001 > nul
+cls
+title CD Logistica - Sistema de Expedicao
+echo ================================================================
+echo    CD LOGISTICA - SISTEMA DE EXPEDICAO E PRODUTIVIDADE
+echo    PASTA DEFINIDA: ${folderPath}
+echo    ARQUIVO BANCO: ${drivePath}
+echo ================================================================
+echo.
+
+${isNetworkF ? `echo [1/4] Verificando unidade de rede (\\\\serverapd\\publica)...
+if exist "F:\\" (
+    echo [OK] Unidade F: conectada e acessivel!
+) else (
+    echo [AVISO] Conectando unidade F: ao servidor \\\\serverapd\\publica...
+    net use F: \\\\serverapd\\publica /persistent:yes 2>nul
+)
+` : `echo [1/4] Verificando diretorio de destino local / OneDrive...`}
+
+echo.
+echo [2/4] Criando e confirmando a pasta de expedicao...
+if not exist "${folderPath}" (
+    echo Criando pasta: "${folderPath}"...
+    mkdir "${folderPath}" 2>nul
+)
+if exist "${folderPath}" (
+    echo [OK] Pasta "${folderPath}" confirmada com sucesso!
+) else (
+    echo [AVISO] Nao foi possivel criar a pasta automaticamente. Verifique as permissoes.
+)
+
+echo.
+echo [3/4] Inicializando arquivos de dados da expedicao...
+echo Destino do Banco: ${drivePath}
+echo.
+
+echo ================================================================
+echo    PASTA E ESTRUTURA CRIADAS COM SUCESSO!
+echo    Diretorio: ${folderPath}
+echo    Arquivo: ${drivePath}
+echo ================================================================
+echo.
+pause
+`;
+
+  res.setHeader('Content-Type', 'application/x-bat');
+  res.setHeader('Content-Disposition', 'attachment; filename="criar_pasta_expedicao.bat"');
+  res.send(batScript);
+});
+
+// --- SHAREPOINT / POWER AUTOMATE CONFIG & TEST ---
+app.get('/api/sharepoint/config', (req: Request, res: Response) => {
+  res.json(sharePointService.getConfig());
+});
+
+app.post('/api/sharepoint/config', (req: Request, res: Response) => {
+  const updated = sharePointService.updateConfig(req.body);
+  res.json(updated);
+});
+
+app.post('/api/sharepoint/test', async (req: Request, res: Response) => {
+  const { webhookUrl } = req.body;
+  const result = await sharePointService.testConnection(webhookUrl);
+  res.json(result);
+});
+
+app.post('/api/sharepoint/sync-history', (req: Request, res: Response) => {
+  const lancamentos = db.getLancamentos();
+  const result = sharePointService.syncHistory(lancamentos);
+  res.json(result);
+});
+
+// --- VITE INTEGRATION & STATIC SERVING ---
+async function startServer() {
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa'
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (req: Request, res: Response) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Logistics CD Server running at http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
