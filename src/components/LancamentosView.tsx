@@ -634,35 +634,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     <div className="space-y-6">
       {/* SECTION 1: SCAN & LAUNCH INTERFACE WITH BATCH & SINGLE MODES */}
       <div className="bg-[#18181b] border border-zinc-800 rounded-xl shadow-xl overflow-hidden">
-        {/* Firebase Cloud Official Data Destination Banner */}
-        <div className="px-5 py-2.5 bg-gradient-to-r from-amber-950/40 via-[#181a24] to-[#121620] border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span className="text-zinc-200 font-semibold">
-              Destino dos Dados: <strong className="text-amber-400 font-bold">Google Firebase Firestore</strong>
-            </span>
-            <span className="text-zinc-400 text-[11px] hidden md:inline font-mono">
-              (Coleção oficial: lancamentos • Sincronização Cloud Ativa)
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[11px] font-bold">
-              {lancamentos.length} caixas salvas no Firebase
-            </span>
-            {onOpenFirebase && (
-              <button
-                type="button"
-                onClick={onOpenFirebase}
-                className="px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <Cloud className="w-3 h-3" />
-                <span>Status Firebase</span>
-              </button>
-            )}
-          </div>
-        </div>
-
         {/* Mode Switcher Tab Header */}
         <div className="px-5 py-3.5 border-b border-zinc-800 bg-[#141416] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -862,8 +833,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                       {batchTotalItems} itens no total
                     </span>
                     <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-amber-300/80 bg-amber-500/10 px-2.5 py-0.5 rounded border border-amber-500/20">
-                      <Cloud className="w-3 h-3 text-amber-400" />
-                      <span>Aguardando confirmação para enviar ao Firebase</span>
+                      <Clock className="w-3 h-3 text-amber-400" />
+                      <span>Aguardando confirmação</span>
                     </span>
                   </div>
 
@@ -885,7 +856,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                       <Barcode className="w-7 h-7 mx-auto text-zinc-600 mb-1.5" />
                       <p className="font-semibold text-zinc-400">Nenhum picklist na fila ainda</p>
                       <p className="text-zinc-500 text-[11px] mt-0.5 max-w-md mx-auto">
-                        Bipe as caixas em sequência com o leitor de código de barras. Elas são acumuladas nesta fila para conferência e, ao clicar em "Confirmar e Gravar no Firebase", todo o lote é gravado na nuvem.
+                        Bipe as caixas em sequência com o leitor de código de barras. Elas são acumuladas nesta fila para conferência e, ao clicar em "Confirmar", todo o lote é gravado.
                       </p>
                     </div>
                   ) : (
@@ -985,12 +956,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     {saving ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Gravando no Firebase...</span>
+                        <span>Confirmando...</span>
                       </>
                     ) : (
                       <>
-                        <Cloud className="w-4 h-4" />
-                        <span>Confirmar e Gravar no Firebase ({batchItems.length} caixas • {batchTotalItems} itens)</span>
+                        <Check className="w-4 h-4" />
+                        <span>Confirmar</span>
                       </>
                     )}
                   </button>
@@ -1156,8 +1127,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               <div className="pt-3 border-t border-zinc-800/80 space-y-2">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-zinc-300 flex items-center gap-1.5">
-                    <Cloud className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Últimas Bipagens Salvas no Firebase:</span>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Últimas Bipagens Salvas:</span>
                   </span>
                   <span className="text-[11px] font-mono text-zinc-500">
                     {recentSaved.length} registros neste turno
@@ -1642,9 +1613,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 ({selectedIds.size} selecionados)
               </span>
             )}
-          </span>
-          <span className="text-[11px] font-mono text-zinc-500">
-            Atualização em tempo real
           </span>
         </div>
       </div>
