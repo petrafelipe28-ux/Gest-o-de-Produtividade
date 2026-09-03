@@ -888,6 +888,25 @@ app.post('/api/sharepoint/sync-history', (req: Request, res: Response) => {
   res.json(result);
 });
 
+// --- FIREBASE FIRESTORE DIRECT ENDPOINTS ---
+app.get('/api/firebase/status', (req: Request, res: Response) => {
+  try {
+    const status = db.getFirebaseStatus();
+    res.json(status);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Erro ao verificar status do Firebase' });
+  }
+});
+
+app.post('/api/firebase/sync', async (req: Request, res: Response) => {
+  try {
+    const success = await db.forceReloadFromFirestore();
+    res.json({ success, status: db.getFirebaseStatus() });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Erro ao sincronizar com Firebase' });
+  }
+});
+
 // --- VITE INTEGRATION & STATIC SERVING ---
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {

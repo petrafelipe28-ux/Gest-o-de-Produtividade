@@ -11,6 +11,7 @@ import { AuthModal } from './components/AuthModal';
 import { FiscalTimingModal } from './components/FiscalTimingModal';
 import { NetworkStorageModal } from './components/NetworkStorageModal';
 import { SharePointSyncModal } from './components/SharePointSyncModal';
+import { FirebaseModal } from './components/FirebaseModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Boxes, Loader2, ShieldAlert } from 'lucide-react';
 
@@ -22,6 +23,7 @@ const MainApp: React.FC = () => {
   const [isFiscalTimingOpen, setIsFiscalTimingOpen] = useState(false);
   const [isNetworkStorageOpen, setIsNetworkStorageOpen] = useState(false);
   const [isSharePointOpen, setIsSharePointOpen] = useState(false);
+  const [isFirebaseOpen, setIsFirebaseOpen] = useState(false);
 
   const handleOpenAuth = (tab: 'quick' | 'login' | 'register' | 'manage' = 'quick') => {
     setAuthTab(tab);
@@ -38,6 +40,10 @@ const MainApp: React.FC = () => {
 
   const handleOpenSharePoint = () => {
     setIsSharePointOpen(true);
+  };
+
+  const handleOpenFirebase = () => {
+    setIsFirebaseOpen(true);
   };
 
   if (isLoading) {
@@ -69,6 +75,7 @@ const MainApp: React.FC = () => {
         onOpenFiscalTiming={handleOpenFiscalTiming}
         onOpenNetworkStorage={handleOpenNetworkStorage}
         onOpenSharePoint={handleOpenSharePoint}
+        onOpenFirebase={handleOpenFirebase}
       />
 
       {/* Main Content Area */}
@@ -94,7 +101,10 @@ const MainApp: React.FC = () => {
         {/* View Routing with Error Boundary */}
         <ErrorBoundary>
           {activeTab === 'lancamentos' && (
-            <LancamentosView onOpenFiscalTiming={handleOpenFiscalTiming} />
+            <LancamentosView
+              onOpenFiscalTiming={handleOpenFiscalTiming}
+              onOpenFirebase={handleOpenFirebase}
+            />
           )}
           {activeTab === 'ranking' && <RankingView />}
           {activeTab === 'base' && <BaseGeralView />}
@@ -138,6 +148,12 @@ const MainApp: React.FC = () => {
       <SharePointSyncModal
         isOpen={isSharePointOpen}
         onClose={() => setIsSharePointOpen(false)}
+      />
+
+      {/* Firebase Cloud Firestore Modal */}
+      <FirebaseModal
+        isOpen={isFirebaseOpen}
+        onClose={() => setIsFirebaseOpen(false)}
       />
 
       {/* Real-time multi-user live notifications */}

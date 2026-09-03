@@ -1,0 +1,89 @@
+{
+  "entities": {
+    "supervisores": {
+      "title": "Supervisor",
+      "description": "Supervisores e administradores de expedição",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "cargo": { "type": "string" },
+        "turno": { "type": "string" },
+        "avatarColor": { "type": "string" },
+        "role": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["name", "email"]
+    },
+    "separadores": {
+      "title": "Separador",
+      "description": "Colaboradores separadores de pedidos da operação logística",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "nome": { "type": "string" },
+        "ativo": { "type": "boolean" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["nome", "ativo"]
+    },
+    "caixas_base": {
+      "title": "Caixa Base",
+      "description": "Base referencial de caixas/picklists importada da expedição",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "caixa": { "type": "string" },
+        "pedido": { "type": "string" },
+        "itens": { "type": "number" },
+        "rota": { "type": "string" },
+        "cep_entrega": { "type": "string" },
+        "data_captacao": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["caixa", "pedido", "itens"]
+    },
+    "lancamentos": {
+      "title": "Lançamento",
+      "description": "Apontamentos individuais e em lote de caixas bipadas por separador",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "data": { "type": "string" },
+        "separador_id": { "type": "string" },
+        "separador_nome": { "type": "string" },
+        "caixa": { "type": "string" },
+        "pedido": { "type": "string" },
+        "itens": { "type": "number" },
+        "autor": { "type": "string" },
+        "autor_email": { "type": "string" },
+        "observacoes": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["caixa", "separador_id", "itens", "data"]
+    },
+    "tempos_ociosos": {
+      "title": "Tempo Ocioso",
+      "description": "Registros de pausas, almoço, DDS e ociosidades operacionais",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "separador_id": { "type": "string" },
+        "separador_nome": { "type": "string" },
+        "tipo": { "type": "string" },
+        "data": { "type": "string" },
+        "hora_inicio": { "type": "string" },
+        "hora_fim": { "type": "string" },
+        "duracao_minutos": { "type": "number" },
+        "status": { "type": "string" },
+        "observacao": { "type": "string" },
+        "autor_nome": { "type": "string" },
+        "autor_email": { "type": "string" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["separador_id", "tipo", "data", "hora_inicio", "status"]
+    }
+  }
+}

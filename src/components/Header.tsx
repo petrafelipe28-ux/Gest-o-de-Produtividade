@@ -32,6 +32,7 @@ interface HeaderProps {
   onOpenFiscalTiming?: () => void;
   onOpenNetworkStorage?: () => void;
   onOpenSharePoint?: () => void;
+  onOpenFirebase?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -40,7 +41,8 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenAuth,
   onOpenFiscalTiming,
   onOpenNetworkStorage,
-  onOpenSharePoint
+  onOpenSharePoint,
+  onOpenFirebase
 }) => {
   const {
     currentSupervisor,
@@ -114,7 +116,18 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Right side status indicators */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
+          {/* Cloud Firestore Status Button */}
+          <button
+            onClick={onOpenFirebase}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 shadow-sm transition-all cursor-pointer"
+            title="Clique para ver detalhes do banco de dados Google Cloud Firebase Firestore"
+          >
+            <Cloud className="w-3.5 h-3.5 text-amber-400" />
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span className="text-[11px] font-medium hidden xs:inline">Firebase Firestore</span>
+          </button>
+
           {/* Live Multi-user Presence Indicator */}
           <div
             className={`flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all ${

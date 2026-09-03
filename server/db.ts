@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
 import { Supervisor, Separador, CaixaBase, Lancamento, TempoOcioso, TipoTempoOcioso } from '../src/types';
+import { syncFromFirestore, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, batchDeleteFromFirestore, getFirebaseConfigDetails } from './firebase';
 
 interface DatabaseSchema {
   supervisores: Supervisor[];
@@ -12,8 +13,8 @@ interface DatabaseSchema {
 }
 
 const DATA_DIR = path.join(process.cwd(), 'data');
-const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'database.json');
-const DEFAULT_NETWORK_PATH = process.env.NETWORK_DB_PATH || 'F:\\Base Server\\database.json';
+const LOCAL_EXCEL_PATH = path.join(DATA_DIR, 'EXPEDICAO_BASE_COMPLETA.xlsx');
+const DEFAULT_NETWORK_PATH = process.env.NETWORK_DB_PATH || 'F:\\Base Server\\EXPEDICAO_BASE_COMPLETA.xlsx';
 const CONFIG_PATH = path.join(DATA_DIR, 'storage_config.json');
 
 const INITIAL_SEPARADORES_NAMES = [
@@ -164,10 +165,75 @@ class Database {
   private data: DatabaseSchema;
   private isWriting = false;
   private writeQueue: (() => void)[] = [];
+  private lastFirebaseSync: string = new Date().toISOString();
+  private isCloudReady: boolean = false;
 
   constructor() {
     this.ensureDataDir();
-    this.data = this.loadData();
+    this.data = generateInitialData();
+    this.initFirestoreSync();
+  }
+
+  public async initFirestoreSync(): Promise<boolean> {
+    try {
+      console.log('🔥 [Firestore Primary Engine] Conectando ao Firebase Firestore Cloud...');
+      const cloudData = await syncFromFirestore();
+      if (cloudData) {
+        if (Array.isArray(cloudData.supervisores) && cloudData.supervisores.length > 0) {
+          this.data.supervisores = cloudData.supervisores;
+        }
+        if (Array.isArray(cloudData.separadores) && cloudData.separadores.length > 0) {
+          this.data.separadores = cloudData.separadores;
+        }
+        if (Array.isArray(cloudData.caixas_base)) {
+          this.data.caixas_base = cloudData.caixas_base;
+        }
+        if (Array.isArray(cloudData.lancamentos)) {
+          this.data.lancamentos = cloudData.lancamentos;
+        }
+        if (Array.isArray(cloudData.tempos_ociosos)) {
+          this.data.tempos_ociosos = cloudData.tempos_ociosos;
+        }
+        this.isCloudReady = true;
+        this.lastFirebaseSync = new Date().toISOString();
+        console.log(`🔥 [Firestore Primary Engine] Sucesso! Carregados ${this.data.lancamentos.length} lancamentos, ${this.data.caixas_base.length} caixas_base, ${this.data.separadores.length} separadores do Firebase.`);
+        this.saveExcelWorkbookDirect(this.data);
+        return true;
+      } else {
+        console.log('🔥 [Firestore Primary Engine] Banco Firebase vazio. Populando coleções padrão na nuvem...');
+        if (this.data.supervisores.length > 0) await batchSaveToFirestore('supervisores', this.data.supervisores);
+        if (this.data.separadores.length > 0) await batchSaveToFirestore('separadores', this.data.separadores);
+        if (this.data.tempos_ociosos.length > 0) await batchSaveToFirestore('tempos_ociosos', this.data.tempos_ociosos);
+        this.isCloudReady = true;
+        this.lastFirebaseSync = new Date().toISOString();
+        this.saveExcelWorkbookDirect(this.data);
+        return true;
+      }
+    } catch (e) {
+      console.warn('Notice: Firestore primary sync note:', e);
+      return false;
+    }
+  }
+
+  public async forceReloadFromFirestore(): Promise<boolean> {
+    return this.initFirestoreSync();
+  }
+
+  public getFirebaseStatus() {
+    const config = getFirebaseConfigDetails();
+    return {
+      connected: this.isCloudReady,
+      projectId: config?.projectId || 'giga-wharf-3xfhk',
+      firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
+      lastSync: this.lastFirebaseSync,
+      counts: {
+        lancamentos: this.data.lancamentos.length,
+        separadores: this.data.separadores.length,
+        caixas_base: this.data.caixas_base.length,
+        supervisores: this.data.supervisores.length,
+        tempos_ociosos: this.data.tempos_ociosos.length
+      }
+    };
   }
 
   private ensureDataDir() {
@@ -176,110 +242,17 @@ class Database {
     }
   }
 
-  private loadData(): DatabaseSchema {
-    try {
-      if (fs.existsSync(DB_PATH)) {
-        const fileContent = fs.readFileSync(DB_PATH, 'utf-8');
-        const parsed = JSON.parse(fileContent);
-        // Validate basic integrity
-        if (parsed.supervisores && parsed.separadores && parsed.caixas_base && parsed.lancamentos) {
-          let modified = false;
-
-          if (!Array.isArray(parsed.tempos_ociosos)) {
-            parsed.tempos_ociosos = [];
-            modified = true;
-          } else {
-            // Sanitize durations: recalculate in clean minutes whenever start/end exist
-            parsed.tempos_ociosos.forEach((t: TempoOcioso) => {
-              if (t.hora_inicio && t.hora_fim) {
-                try {
-                  const [hIni, mIni] = t.hora_inicio.split(':').map(Number);
-                  const [hFim, mFim] = t.hora_fim.split(':').map(Number);
-                  if (!isNaN(hIni) && !isNaN(mIni) && !isNaN(hFim) && !isNaN(mFim)) {
-                    let diff = (hFim * 60 + mFim) - (hIni * 60 + mIni);
-                    if (diff < 0) diff += 24 * 60;
-                    if (t.duracao_minutos !== diff) {
-                      t.duracao_minutos = diff;
-                      modified = true;
-                    }
-                  }
-                } catch {
-                  // Ignore
-                }
-              }
-            });
-          }
-
-          // Ensure cep_entrega is present on loaded caixas
-          const ceps = ['04571-010', '13010-111', '03001-000', '30130-110', '20040-002', '80020-310', '89201-005', '90010-150'];
-          parsed.caixas_base.forEach((c: CaixaBase, idx: number) => {
-            if (!c.cep_entrega) {
-              c.cep_entrega = ceps[idx % ceps.length];
-              modified = true;
-            }
-          });
-
-          // Ensure cargo and role are present on loaded supervisores
-          const defaultCargos: Record<string, string> = {
-            'sup_1': 'Supervisor Geral de Operações',
-            'sup_2': 'Supervisora de Expedição',
-            'sup_3': 'Líder Operacional de Logística'
-          };
-          parsed.supervisores.forEach((s: Supervisor) => {
-            if (!s.cargo) {
-              s.cargo = defaultCargos[s.id] || 'Supervisor de Operações';
-              modified = true;
-            }
-            if (!s.role) {
-              s.role = s.id === 'sup_1' ? 'administrador' : 'supervisor';
-              modified = true;
-            }
-            if (!s.createdAt) {
-              s.createdAt = new Date().toISOString();
-              modified = true;
-            }
-          });
-
-          if (modified) {
-            this.saveDataDirect(parsed);
-          }
-          return parsed;
-        }
-      }
-    } catch (err) {
-      console.error('Error loading database.json, initializing fresh seed data:', err);
-    }
-
-    // Initialize fresh seed data
-    const initial = generateInitialData();
-    this.saveDataDirect(initial);
-    return initial;
-  }
-
-  private saveDataDirect(data: DatabaseSchema) {
-    try {
-      const tempPath = `${DB_PATH}.tmp`;
-      fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
-      fs.renameSync(tempPath, DB_PATH);
-
-      // Also automatically save / update Excel workbook in the same folder
-      this.saveExcelWorkbookDirect(data);
-    } catch (err) {
-      console.error('Error persisting database:', err);
-    }
+  private persist() {
+    // Keep local Excel workbook updated as an exportable artifact, without saving to database.json
+    this.saveExcelWorkbookDirect(this.data);
+    this.lastFirebaseSync = new Date().toISOString();
   }
 
   private saveExcelWorkbookDirect(data: DatabaseSchema) {
     try {
-      // 1. Generate Excel Buffer
       const excelBuffer = this.generateExcelBuffer(data);
+      fs.writeFileSync(LOCAL_EXCEL_PATH, excelBuffer);
 
-      // 2. Save locally next to database.json (e.g. data/database_expedicao.xlsx or custom DB_PATH.xlsx)
-      const baseDir = path.dirname(DB_PATH);
-      const localExcelPath = path.join(baseDir, 'EXPEDICAO_BASE_COMPLETA.xlsx');
-      fs.writeFileSync(localExcelPath, excelBuffer);
-
-      // 3. If a network folder is configured (e.g. F:\Base Server), also write direct Excel there!
       const networkTarget = this.getSavedNetworkPath();
       if (networkTarget) {
         const netDir = path.dirname(networkTarget);
@@ -289,8 +262,7 @@ class Database {
         }
       }
     } catch (err) {
-      // Non-blocking for JSON operations
-      console.warn('Excel auto-save notice:', err);
+      // Non-blocking
     }
   }
 
@@ -416,10 +388,6 @@ class Database {
     return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
   }
 
-  private persist() {
-    this.saveDataDirect(this.data);
-  }
-
   // --- Supervisores ---
   public getSupervisores(): Supervisor[] {
     return this.data.supervisores;
@@ -436,6 +404,7 @@ class Database {
   public addSupervisor(supervisor: Supervisor): Supervisor {
     this.data.supervisores.push(supervisor);
     this.persist();
+    saveDocumentToFirestore('supervisores', supervisor.id, supervisor);
     return supervisor;
   }
 
@@ -452,6 +421,7 @@ class Database {
 
     this.data.supervisores[supIndex] = updated;
     this.persist();
+    saveDocumentToFirestore('supervisores', updated.id, updated);
     return updated;
   }
 
@@ -470,6 +440,7 @@ class Database {
 
     this.data.supervisores.splice(supIndex, 1);
     this.persist();
+    deleteDocumentFromFirestore('supervisores', id);
     return { success: true };
   }
 
@@ -493,6 +464,7 @@ class Database {
     };
     this.data.separadores.push(newSep);
     this.persist();
+    saveDocumentToFirestore('separadores', newSep.id, newSep);
     return newSep;
   }
 
@@ -514,6 +486,7 @@ class Database {
     if (updates.ativo !== undefined) sep.ativo = updates.ativo;
     sep.updatedAt = new Date().toISOString();
     this.persist();
+    saveDocumentToFirestore('separadores', sep.id, sep);
     return sep;
   }
 
@@ -567,6 +540,9 @@ class Database {
     }
 
     this.persist();
+    if (this.data.separadores.length > 0) {
+      batchSaveToFirestore('separadores', this.data.separadores);
+    }
     return { inserted, updated, total: this.data.separadores.length };
   }
 
@@ -575,6 +551,7 @@ class Database {
     if (index === -1) return false;
     this.data.separadores.splice(index, 1);
     this.persist();
+    deleteDocumentFromFirestore('separadores', id);
     return true;
   }
 
@@ -602,6 +579,7 @@ class Database {
       if (caixaData.rota !== undefined) existing.rota = caixaData.rota.trim();
       existing.updatedAt = now;
       this.persist();
+      saveDocumentToFirestore('caixas_base', existing.id, existing);
       return { caixa: existing, isNew: false };
     } else {
       const newCaixa: CaixaBase = {
@@ -616,6 +594,7 @@ class Database {
       };
       this.data.caixas_base.push(newCaixa);
       this.persist();
+      saveDocumentToFirestore('caixas_base', newCaixa.id, newCaixa);
       return { caixa: newCaixa, isNew: true };
     }
   }
@@ -624,6 +603,7 @@ class Database {
     let inserted = 0;
     let updated = 0;
     const now = new Date().toISOString();
+    const toSave: CaixaBase[] = [];
 
     for (const row of rows) {
       if (!row.caixa || !row.pedido) continue;
@@ -641,9 +621,10 @@ class Database {
         if (cepStr) existing.cep_entrega = cepStr;
         if (rotaStr) existing.rota = rotaStr;
         existing.updatedAt = now;
+        toSave.push(existing);
         updated++;
       } else {
-        this.data.caixas_base.push({
+        const newBox: CaixaBase = {
           id: `cx_${Date.now()}_${Math.floor(Math.random() * 1000000)}`,
           caixa: cleanCode,
           pedido: String(row.pedido).trim(),
@@ -652,12 +633,17 @@ class Database {
           cep_entrega: cepStr || undefined,
           rota: rotaStr || undefined,
           updatedAt: now
-        });
+        };
+        this.data.caixas_base.push(newBox);
+        toSave.push(newBox);
         inserted++;
       }
     }
 
     this.persist();
+    if (toSave.length > 0) {
+      batchSaveToFirestore('caixas_base', toSave);
+    }
     return { inserted, updated, total: this.data.caixas_base.length };
   }
 
@@ -666,12 +652,17 @@ class Database {
     if (index === -1) return false;
     this.data.caixas_base.splice(index, 1);
     this.persist();
+    deleteDocumentFromFirestore('caixas_base', id);
     return true;
   }
 
   public clearAllCaixas(): void {
+    const ids = this.data.caixas_base.map(c => c.id);
     this.data.caixas_base = [];
     this.persist();
+    if (ids.length > 0) {
+      batchDeleteFromFirestore('caixas_base', ids);
+    }
   }
 
   // --- Lancamentos ---
@@ -734,6 +725,7 @@ class Database {
 
     this.data.lancamentos.push(newLancamento);
     this.persist();
+    saveDocumentToFirestore('lancamentos', newLancamento.id, newLancamento);
 
     return {
       lancamento: newLancamento,
@@ -798,6 +790,9 @@ class Database {
     }
 
     this.persist();
+    if (results.length > 0) {
+      batchSaveToFirestore('lancamentos', results);
+    }
     return { lancamentos: results, totalInserted: results.length, duplicatesCount };
   }
 
@@ -817,6 +812,7 @@ class Database {
     item.updatedAt = new Date().toISOString();
 
     this.persist();
+    saveDocumentToFirestore('lancamentos', item.id, item);
     return item;
   }
 
@@ -825,6 +821,7 @@ class Database {
     if (index === -1) return false;
     this.data.lancamentos.splice(index, 1);
     this.persist();
+    deleteDocumentFromFirestore('lancamentos', id);
     return true;
   }
 
@@ -842,6 +839,7 @@ class Database {
 
     if (deletedIds.length > 0) {
       this.persist();
+      deletedIds.forEach(did => deleteDocumentFromFirestore('lancamentos', did));
     }
     return { deletedCount: deletedIds.length, deletedIds };
   }
@@ -871,6 +869,7 @@ class Database {
 
     if (updated.length > 0) {
       this.persist();
+      batchSaveToFirestore('lancamentos', updated);
     }
     return { updatedCount: updated.length, updated };
   }
@@ -955,6 +954,7 @@ class Database {
 
     this.data.tempos_ociosos.push(newRecord);
     this.persist();
+    saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     return newRecord;
   }
 
@@ -987,6 +987,7 @@ class Database {
 
     record.updatedAt = new Date().toISOString();
     this.persist();
+    saveDocumentToFirestore('tempos_ociosos', record.id, record);
     return record;
   }
 
@@ -1041,6 +1042,7 @@ class Database {
 
     this.data.tempos_ociosos.push(newRecord);
     this.persist();
+    saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     return newRecord;
   }
 
@@ -1080,6 +1082,7 @@ class Database {
 
     record.updatedAt = new Date().toISOString();
     this.persist();
+    saveDocumentToFirestore('tempos_ociosos', record.id, record);
     return record;
   }
 
@@ -1089,6 +1092,7 @@ class Database {
     if (index === -1) return false;
     this.data.tempos_ociosos.splice(index, 1);
     this.persist();
+    deleteDocumentFromFirestore('tempos_ociosos', id);
     return true;
   }
 
@@ -1099,8 +1103,8 @@ class Database {
     let lastModified: string | null = null;
 
     try {
-      if (fs.existsSync(DB_PATH)) {
-        const stats = fs.statSync(DB_PATH);
+      if (fs.existsSync(LOCAL_EXCEL_PATH)) {
+        const stats = fs.statSync(LOCAL_EXCEL_PATH);
         localFileSize = stats.size;
         localFileExists = true;
         lastModified = stats.mtime.toISOString();
@@ -1124,15 +1128,16 @@ class Database {
     }
 
     return {
-      localDbPath: DB_PATH,
+      localDbPath: LOCAL_EXCEL_PATH,
       localFileSize,
       localFileExists,
       lastModified,
       networkPath: networkPath,
-      defaultNetworkShare: '\\\\serverapd\\publica\\Base Server\\database.json',
+      defaultNetworkShare: '\\\\serverapd\\publica\\Base Server\\EXPEDICAO_BASE_COMPLETA.xlsx',
       networkDriveLetter: 'F:\\',
       networkAccessible,
       networkStatusMsg,
+      firebaseStatus: this.getFirebaseStatus(),
       counts: {
         supervisores: this.data.supervisores.length,
         separadores: this.data.separadores.length,
@@ -1207,6 +1212,13 @@ class Database {
 
     this.data = newData;
     this.persist();
+
+    // Direct synchronization of restored data to Firestore
+    if (this.data.supervisores.length > 0) batchSaveToFirestore('supervisores', this.data.supervisores);
+    if (this.data.separadores.length > 0) batchSaveToFirestore('separadores', this.data.separadores);
+    if (this.data.caixas_base.length > 0) batchSaveToFirestore('caixas_base', this.data.caixas_base);
+    if (this.data.lancamentos.length > 0) batchSaveToFirestore('lancamentos', this.data.lancamentos);
+    if (this.data.tempos_ociosos.length > 0) batchSaveToFirestore('tempos_ociosos', this.data.tempos_ociosos);
 
     return {
       success: true,

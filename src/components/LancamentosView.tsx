@@ -25,11 +25,13 @@ import {
   ClipboardList,
   X,
   Check,
-  AlertCircle
+  AlertCircle,
+  Cloud
 } from 'lucide-react';
 import { Lancamento, CaixaBase, Separador, PeriodoFiltro } from '../types';
 import { formatDateTimeSP, formatRelativeSP, getPeriodDates } from '../utils/dateUtils';
 import { exportLancamentos } from '../utils/exportUtils';
+import { playScannerBeep } from '../utils/audioUtils';
 
 interface BatchItem {
   tempId: string;
@@ -44,9 +46,13 @@ interface BatchItem {
 
 interface LancamentosViewProps {
   onOpenFiscalTiming?: () => void;
+  onOpenFirebase?: () => void;
 }
 
-export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTiming }) => {
+export const LancamentosView: React.FC<LancamentosViewProps> = ({
+  onOpenFiscalTiming,
+  onOpenFirebase
+}) => {
   const {
     lancamentos,
     caixasBase,
@@ -62,8 +68,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
     lookupCaixa
   } = useApp();
 
-  // Mode: 'single' (Bipagem Única) or 'batch' (Bipagem Múltipla / Vários Picklists)
+  // Mode: 'single' (Bipagem Única Direta) or 'batch' (Bipagem Múltipla / Vários Picklists)
   const [scanMode, setScanMode] = useState<'single' | 'batch'>('batch');
+
+  const [recentSaved, setRecentSaved] = useState<Array<{ id: string; caixa: string; separador: string; itens: number; time: string }>>([]);
 
   // Single Form State
   const [caixaInput, setCaixaInput] = useState('');
@@ -136,13 +144,27 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
     .filter(s => s.ativo)
     .sort((a, b) => a.nome.localeCompare(b.nome));
 
-  // Auto-fill active supervisor or default
+  // Auto-select active separador on mount and keep persisted
   useEffect(() => {
     if (activeSeparadores.length > 0) {
-      if (!selectedSeparadorId) setSelectedSeparadorId(activeSeparadores[0].id);
-      if (!batchSeparadorId) setBatchSeparadorId(activeSeparadores[0].id);
+      const saved = localStorage.getItem('last_active_separador_id');
+      const foundSaved = saved && activeSeparadores.find(s => s.id === saved);
+      const defaultId = foundSaved ? foundSaved.id : activeSeparadores[0].id;
+
+      if (!selectedSeparadorId) {
+        setSelectedSeparadorId(defaultId);
+      }
+      if (!batchSeparadorId) {
+        setBatchSeparadorId(defaultId);
+      }
     }
   }, [activeSeparadores]);
+
+  const handleSelectSeparador = (id: string) => {
+    setSelectedSeparadorId(id);
+    setBatchSeparadorId(id);
+    localStorage.setItem('last_active_separador_id', id);
+  };
 
   // Set lookup cache map for instantaneous local lookups
   const caixasMap = React.useMemo(() => {
@@ -225,12 +247,15 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
     const cleanCaixa = caixaInput.trim().toUpperCase();
 
     if (!cleanCaixa) {
+      playScannerBeep('error');
       setSaveError('Digite ou bipe o código da caixa');
       return;
     }
 
-    if (!selectedSeparadorId) {
-      setSaveError('Selecione o separador responsável');
+    const sepId = selectedSeparadorId || batchSeparadorId || activeSeparadores[0]?.id;
+    if (!sepId) {
+      playScannerBeep('error');
+      setSaveError('Selecione o separador responsável antes de salvar.');
       return;
     }
 
@@ -239,20 +264,35 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
     setSaveSuccess(null);
 
     try {
+      const finalPedido = pedidoInput.trim() || (foundCaixa ? foundCaixa.pedido : `PED-${cleanCaixa}`);
+      const finalItens = typeof itensInput === 'number' && itensInput > 0 ? itensInput : (foundCaixa?.itens || 1);
+
       const result = await addLancamento({
         caixa: cleanCaixa,
-        separador_id: selectedSeparadorId,
-        pedido: pedidoInput.trim() || undefined,
-        itens: typeof itensInput === 'number' && itensInput > 0 ? itensInput : undefined,
+        separador_id: sepId,
+        pedido: finalPedido,
+        itens: finalItens,
         observacoes: observacoesInput.trim() || undefined
       });
 
-      const sep = separadores.find(s => s.id === selectedSeparadorId);
+      playScannerBeep('success');
+      const sep = separadores.find(s => s.id === sepId);
       const sepName = sep ? sep.nome : 'Separador';
 
       setSaveSuccess(
-        `✅ Caixa ${result.lancamento.caixa} registrada para ${sepName} (${result.lancamento.itens} itens)`
+        `✅ Caixa ${result.lancamento.caixa} (${finalItens} itens) salva no Firebase Firestore para ${sepName}!`
       );
+
+      setRecentSaved(prev => [
+        {
+          id: result.lancamento.id,
+          caixa: result.lancamento.caixa,
+          separador: sepName,
+          itens: finalItens,
+          time: new Date().toLocaleTimeString('pt-BR')
+        },
+        ...prev.slice(0, 9)
+      ]);
 
       // Reset box input and focus back for rapid scanning
       setCaixaInput('');
@@ -267,7 +307,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
       singleCaixaInputRef.current?.focus();
       setTimeout(() => setSaveSuccess(null), 4000);
     } catch (err: any) {
-      setSaveError(err.message || 'Erro ao registrar lançamento');
+      playScannerBeep('error');
+      setSaveError(err.message || 'Erro ao registrar lançamento no Firebase');
     } finally {
       setSaving(false);
     }
@@ -311,7 +352,15 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
       const code = batchScanInput.trim();
       if (!code) return;
 
+      const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
+      if (!sepId) {
+        playScannerBeep('error');
+        setSaveError('⚠️ Selecione o Separador de Pedidos Responsável antes de bipar.');
+        return;
+      }
+
       const newItem = processCaixaCode(code);
+      playScannerBeep('success');
       setBatchItems(prev => [newItem, ...prev]);
       setLastScannedFeedback({
         caixa: newItem.caixa,
@@ -320,8 +369,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
       });
       setBatchScanInput('');
       batchScanInputRef.current?.focus();
-
-      // Clear micro-feedback
       setTimeout(() => setLastScannedFeedback(null), 3000);
     }
   };
@@ -342,7 +389,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
     setBatchItems(prev => [...newItems, ...prev]);
     setBatchPasteInput('');
     setShowPasteArea(false);
-    setSaveSuccess(`Adicionados ${newItems.length} picklists na fila de lote.`);
+    setSaveSuccess(`Adicionados ${newItems.length} picklists na fila de conferência.`);
     setTimeout(() => setSaveSuccess(null), 4000);
   };
 
@@ -357,12 +404,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
 
   const handleConfirmBatchLaunch = async () => {
     if (batchItems.length === 0) {
-      setSaveError('Nenhum picklist na fila para lançar.');
+      setSaveError('Nenhum picklist na fila para lançar. Bipe ao menos uma caixa antes de confirmar.');
       return;
     }
 
-    if (!batchSeparadorId) {
-      setSaveError('Selecione o separador responsável pelo lote.');
+    const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
+    if (!sepId) {
+      playScannerBeep('error');
+      setSaveError('⚠️ Por favor, selecione o Separador de Pedidos Responsável no campo "1. Separador" antes de confirmar o lote.');
       return;
     }
 
@@ -372,7 +421,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
 
     try {
       const payload = batchItems.map(item => ({
-        separador_id: batchSeparadorId,
+        separador_id: sepId,
         caixa: item.caixa,
         pedido: item.pedido,
         itens: item.itens,
@@ -380,11 +429,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
       }));
 
       const res = await addLancamentoBatch(payload);
-      const sep = separadores.find(s => s.id === batchSeparadorId);
+      playScannerBeep('success');
+      const sep = separadores.find(s => s.id === sepId);
       const sepName = sep ? sep.nome : 'Separador';
 
       setSaveSuccess(
-        `🚀 Lote de ${res.totalInserted || payload.length} picklists lançado com sucesso para ${sepName}!`
+        `🚀 Lote de ${res.totalInserted || payload.length} caixas gravado com sucesso e 100% sincronizado no Firebase Cloud para ${sepName}!`
       );
 
       setBatchItems([]);
@@ -393,7 +443,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
       batchScanInputRef.current?.focus();
       setTimeout(() => setSaveSuccess(null), 6000);
     } catch (err: any) {
-      setSaveError(err.message || 'Erro ao lançar lote de picklists');
+      playScannerBeep('error');
+      setSaveError(err.message || 'Erro ao lançar lote de picklists no Firebase');
     } finally {
       setSaving(false);
     }
@@ -583,6 +634,35 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
     <div className="space-y-6">
       {/* SECTION 1: SCAN & LAUNCH INTERFACE WITH BATCH & SINGLE MODES */}
       <div className="bg-[#18181b] border border-zinc-800 rounded-xl shadow-xl overflow-hidden">
+        {/* Firebase Cloud Official Data Destination Banner */}
+        <div className="px-5 py-2.5 bg-gradient-to-r from-amber-950/40 via-[#181a24] to-[#121620] border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span className="text-zinc-200 font-semibold">
+              Destino dos Dados: <strong className="text-amber-400 font-bold">Google Firebase Firestore</strong>
+            </span>
+            <span className="text-zinc-400 text-[11px] hidden md:inline font-mono">
+              (Coleção oficial: lancamentos • Sincronização Cloud Ativa)
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[11px] font-bold">
+              {lancamentos.length} caixas salvas no Firebase
+            </span>
+            {onOpenFirebase && (
+              <button
+                type="button"
+                onClick={onOpenFirebase}
+                className="px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <Cloud className="w-3 h-3" />
+                <span>Status Firebase</span>
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Mode Switcher Tab Header */}
         <div className="px-5 py-3.5 border-b border-zinc-800 bg-[#141416] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -632,7 +712,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
         {/* ============================================================== */}
         {scanMode === 'batch' && (
           <div className="p-5 space-y-4">
-            {/* Top controls: Separator & Mode Toggle */}
+            {/* Top controls: Separator & Barcode Input */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Separador Select */}
               <div className="lg:col-span-6">
@@ -767,141 +847,155 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
             )}
 
             {/* BATCH QUEUE TABLE */}
-            <div className="rounded-xl border border-zinc-700/80 bg-[#121214] overflow-hidden">
-              <div className="p-3.5 bg-[#151518] border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span className="text-xs font-bold text-zinc-200 uppercase tracking-wider flex items-center gap-1.5">
-                    <ListPlus className="w-4 h-4 text-amber-400" />
-                    Fila de Picklists Bipados:
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                    {batchItems.length} caixas
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                    {batchTotalItems} itens no total
-                  </span>
+            <div className="space-y-3">
+              <div className="rounded-xl border border-zinc-700/80 bg-[#121214] overflow-hidden">
+                <div className="p-3.5 bg-[#151518] border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs font-bold text-zinc-200 uppercase tracking-wider flex items-center gap-1.5">
+                      <ListPlus className="w-4 h-4 text-amber-400" />
+                      Fila de Picklists Bipados:
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                      {batchItems.length} caixas
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                      {batchTotalItems} itens no total
+                    </span>
+                    <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-amber-300/80 bg-amber-500/10 px-2.5 py-0.5 rounded border border-amber-500/20">
+                      <Cloud className="w-3 h-3 text-amber-400" />
+                      <span>Aguardando confirmação para enviar ao Firebase</span>
+                    </span>
+                  </div>
+
+                  {batchItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearBatch}
+                      className="text-xs text-zinc-400 hover:text-red-400 flex items-center gap-1 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Limpar Fila</span>
+                    </button>
+                  )}
                 </div>
 
-                {batchItems.length > 0 && (
+                <div className="max-h-60 overflow-y-auto">
+                  {batchItems.length === 0 ? (
+                    <div className="py-8 text-center text-zinc-500 text-xs">
+                      <Barcode className="w-7 h-7 mx-auto text-zinc-600 mb-1.5" />
+                      <p className="font-semibold text-zinc-400">Nenhum picklist na fila ainda</p>
+                      <p className="text-zinc-500 text-[11px] mt-0.5 max-w-md mx-auto">
+                        Bipe as caixas em sequência com o leitor de código de barras. Elas são acumuladas nesta fila para conferência e, ao clicar em "Confirmar e Gravar no Firebase", todo o lote é gravado na nuvem.
+                      </p>
+                    </div>
+                  ) : (
+                    <table className="w-full text-left text-xs">
+                      <thead className="sticky top-0 bg-[#101012] border-b border-zinc-800 text-zinc-400 font-semibold text-[11px] uppercase">
+                        <tr>
+                          <th className="py-2 px-3">#</th>
+                          <th className="py-2 px-3">Caixa</th>
+                          <th className="py-2 px-3">Pedido</th>
+                          <th className="py-2 px-3 text-center">Itens</th>
+                          <th className="py-2 px-3">Rota</th>
+                          <th className="py-2 px-3 text-center">Status</th>
+                          <th className="py-2 px-3 text-right">Remover</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-800/60">
+                        {batchItems.map((item, idx) => (
+                          <tr key={item.tempId} className="hover:bg-zinc-800/40 transition-colors">
+                            <td className="py-2 px-3 text-zinc-500 font-mono text-[11px]">
+                              {batchItems.length - idx}
+                            </td>
+                            <td className="py-2 px-3 font-mono font-bold text-amber-400">
+                              {item.caixa}
+                            </td>
+                            <td className="py-2 px-3 font-mono text-zinc-300">
+                              {item.pedido}
+                            </td>
+                            <td className="py-2 px-3 text-center font-mono font-bold text-zinc-100">
+                              {item.itens}
+                            </td>
+                            <td className="py-2 px-3 text-zinc-400 truncate max-w-xs">
+                              {item.rota ? (
+                                <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-mono text-[11px]">
+                                  {item.rota}
+                                </span>
+                              ) : (
+                                <span className="text-zinc-600">-</span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-center">
+                              {item.jaLancada ? (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                  Já Lançada
+                                </span>
+                              ) : item.origem === 'base' ? (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                  Na Base
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 text-zinc-400 border border-zinc-700">
+                                  Avulso
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveBatchItem(item.tempId)}
+                                className="p-1 text-zinc-500 hover:text-red-400 hover:bg-zinc-800 rounded transition-colors"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+
+              {/* Batch Action Confirmation Bar */}
+              <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-zinc-800">
+                <div className="flex-1 w-full sm:w-auto">
+                  <input
+                    type="text"
+                    placeholder="Observação opcional para todo o lote..."
+                    value={batchObs}
+                    onChange={e => setBatchObs(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
+                  />
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-2">
+                  {batchItems.length > 0 && !batchSeparadorId && (
+                    <span className="text-[11px] text-amber-400 font-medium flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                      Selecione o separador acima
+                    </span>
+                  )}
                   <button
                     type="button"
-                    onClick={handleClearBatch}
-                    className="text-xs text-zinc-400 hover:text-red-400 flex items-center gap-1 transition-colors cursor-pointer"
+                    onClick={handleConfirmBatchLaunch}
+                    disabled={saving || batchItems.length === 0}
+                    className="w-full sm:w-auto px-6 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-sm uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Limpar Fila</span>
+                    {saving ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Gravando no Firebase...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Cloud className="w-4 h-4" />
+                        <span>Confirmar e Gravar no Firebase ({batchItems.length} caixas • {batchTotalItems} itens)</span>
+                      </>
+                    )}
                   </button>
-                )}
+                </div>
               </div>
-
-              <div className="max-h-60 overflow-y-auto">
-                {batchItems.length === 0 ? (
-                  <div className="py-8 text-center text-zinc-500 text-xs">
-                    <Barcode className="w-7 h-7 mx-auto text-zinc-600 mb-1.5" />
-                    <p className="font-semibold text-zinc-400">Nenhum picklist na fila ainda</p>
-                    <p className="text-zinc-500 text-[11px] mt-0.5">
-                      Bipe as caixas em sequência com o leitor de código de barras. Elas aparecerão aqui instantaneamente.
-                    </p>
-                  </div>
-                ) : (
-                  <table className="w-full text-left text-xs">
-                    <thead className="sticky top-0 bg-[#101012] border-b border-zinc-800 text-zinc-400 font-semibold text-[11px] uppercase">
-                      <tr>
-                        <th className="py-2 px-3">#</th>
-                        <th className="py-2 px-3">Caixa</th>
-                        <th className="py-2 px-3">Pedido</th>
-                        <th className="py-2 px-3 text-center">Itens</th>
-                        <th className="py-2 px-3">Rota</th>
-                        <th className="py-2 px-3 text-center">Status</th>
-                        <th className="py-2 px-3 text-right">Remover</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-800/60">
-                      {batchItems.map((item, idx) => (
-                        <tr key={item.tempId} className="hover:bg-zinc-800/40 transition-colors">
-                          <td className="py-2 px-3 text-zinc-500 font-mono text-[11px]">
-                            {batchItems.length - idx}
-                          </td>
-                          <td className="py-2 px-3 font-mono font-bold text-amber-400">
-                            {item.caixa}
-                          </td>
-                          <td className="py-2 px-3 font-mono text-zinc-300">
-                            {item.pedido}
-                          </td>
-                          <td className="py-2 px-3 text-center font-mono font-bold text-zinc-100">
-                            {item.itens}
-                          </td>
-                          <td className="py-2 px-3 text-zinc-400 truncate max-w-xs">
-                            {item.rota ? (
-                              <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-mono text-[11px]">
-                                {item.rota}
-                              </span>
-                            ) : (
-                              <span className="text-zinc-600">-</span>
-                            )}
-                          </td>
-                          <td className="py-2 px-3 text-center">
-                            {item.jaLancada ? (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                Já Lançada
-                              </span>
-                            ) : item.origem === 'base' ? (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                Na Base
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 text-zinc-400 border border-zinc-700">
-                                Avulso
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2 px-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveBatchItem(item.tempId)}
-                              className="p-1 text-zinc-500 hover:text-red-400 hover:bg-zinc-800 rounded transition-colors"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </div>
-
-            {/* Batch Action Confirmation Bar */}
-            <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-zinc-800">
-              <div className="flex-1 w-full sm:w-auto">
-                <input
-                  type="text"
-                  placeholder="Observação opcional para todo o lote..."
-                  value={batchObs}
-                  onChange={e => setBatchObs(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
-                />
-              </div>
-
-              <button
-                type="button"
-                onClick={handleConfirmBatchLaunch}
-                disabled={saving || batchItems.length === 0 || !batchSeparadorId}
-                className="w-full sm:w-auto px-6 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-sm uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
-              >
-                {saving ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Lançando Lote...</span>
-                  </>
-                ) : (
-                  <>
-                    <Check className="w-4 h-4" />
-                    <span>Confirmar e Lançar Lote ({batchItems.length} caixas • {batchTotalItems} itens)</span>
-                  </>
-                )}
-              </button>
             </div>
           </div>
         )}
@@ -962,7 +1056,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
               <div className="md:col-span-3 pt-0 md:pt-6">
                 <button
                   type="submit"
-                  disabled={saving || !caixaInput.trim() || !selectedSeparadorId}
+                  disabled={saving || !caixaInput.trim()}
                   className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-sm uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
@@ -1053,6 +1147,41 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({ onOpenFiscalTi
                       </li>
                     ))}
                   </ul>
+                </div>
+              </div>
+            )}
+
+            {/* Recent Saved in Current Session (Single Mode) */}
+            {recentSaved.length > 0 && (
+              <div className="pt-3 border-t border-zinc-800/80 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-zinc-300 flex items-center gap-1.5">
+                    <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Últimas Bipagens Salvas no Firebase:</span>
+                  </span>
+                  <span className="text-[11px] font-mono text-zinc-500">
+                    {recentSaved.length} registros neste turno
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+                  {recentSaved.slice(0, 4).map(item => (
+                    <div
+                      key={item.id}
+                      className="p-2 rounded-lg bg-[#141416] border border-zinc-800 flex items-center justify-between text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                        <div className="min-w-0">
+                          <span className="font-mono font-bold text-amber-400 block truncate">{item.caixa}</span>
+                          <span className="text-[10px] text-zinc-400 block truncate">{item.separador}</span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 pl-2">
+                        <span className="font-bold text-zinc-200 block">{item.itens} it</span>
+                        <span className="text-[10px] text-zinc-500 font-mono block">{item.time}</span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

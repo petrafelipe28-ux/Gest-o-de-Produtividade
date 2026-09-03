@@ -1,0 +1,84 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Regras de validação de tamanho e tipo
+    function isValidString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isValidSupervisor(data) {
+      return (
+        (!('name' in data) || isValidString(data.name, 100)) &&
+        (!('email' in data) || isValidString(data.email, 120)) &&
+        (!('cargo' in data) || isValidString(data.cargo, 100))
+      );
+    }
+
+    function isValidSeparador(data) {
+      return (
+        (!('nome' in data) || isValidString(data.nome, 100)) &&
+        (!('ativo' in data) || data.ativo is bool)
+      );
+    }
+
+    function isValidCaixaBase(data) {
+      return (
+        (!('caixa' in data) || isValidString(data.caixa, 100)) &&
+        (!('itens' in data) || data.itens is int || data.itens is float)
+      );
+    }
+
+    function isValidLancamento(data) {
+      return (
+        (!('caixa' in data) || isValidString(data.caixa, 100)) &&
+        (!('separador_id' in data) || isValidString(data.separador_id, 100)) &&
+        (!('itens' in data) || data.itens is int || data.itens is float)
+      );
+    }
+
+    function isValidTempoOcioso(data) {
+      return (
+        (!('separador_id' in data) || isValidString(data.separador_id, 100)) &&
+        (!('tipo' in data) || isValidString(data.tipo, 100))
+      );
+    }
+
+    // Regras específicas por coleção
+    match /supervisores/{supervisorId} {
+      allow read: if true;
+      allow create, update: if isValidSupervisor(request.resource.data);
+      allow delete: if true;
+    }
+
+    match /separadores/{separadorId} {
+      allow read: if true;
+      allow create, update: if isValidSeparador(request.resource.data);
+      allow delete: if true;
+    }
+
+    match /caixas_base/{caixaId} {
+      allow read: if true;
+      allow create, update: if isValidCaixaBase(request.resource.data);
+      allow delete: if true;
+    }
+
+    match /lancamentos/{lancamentoId} {
+      allow read: if true;
+      allow create, update: if isValidLancamento(request.resource.data);
+      allow delete: if true;
+    }
+
+    match /tempos_ociosos/{tempoOciosoId} {
+      allow read: if true;
+      allow create, update: if isValidTempoOcioso(request.resource.data);
+      allow delete: if true;
+    }
+
+    // Bloqueia qualquer outra coleção não reconhecida
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+
