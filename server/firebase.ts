@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, collection, getDocs, doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
+import { getFirestore, collection, getDocs, query, limit, doc, setDoc, deleteDoc, writeBatch } from 'firebase/firestore';
 import fs from 'fs';
 import path from 'path';
 
@@ -41,7 +41,9 @@ export async function syncFromFirestore(): Promise<any | null> {
 
     for (const colName of collectionsToFetch) {
       const colRef = collection(db, colName);
-      const snapshot = await getDocs(colRef);
+      const snapshot = await getDocs(
+  query(colRef, limit(50))
+);
       result[colName] = snapshot.docs
         .filter(doc => !doc.id.startsWith('_'))
         .map(doc => ({ id: doc.id, ...doc.data() }));
