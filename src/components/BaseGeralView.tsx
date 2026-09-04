@@ -27,7 +27,7 @@ import { exportBaseGeral, downloadSampleBaseTemplate } from '../utils/exportUtil
 import { parseBaseFile } from '../utils/importParser';
 
 export const BaseGeralView: React.FC = () => {
-  const { caixasBase, lancamentos, importCaixas, addOrUpdateCaixa, deleteCaixa, clearBaseGeral } = useApp();
+  const {caixasBase, lancamentos, importarCaixas, addOrUpdateCaixa, deleteCaixa, clearBaseGeral, caixasPage, totalCaixas, nextCaixasPage, prevCaixasPage} = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [isDragging, setIsDragging] = useState(false);
