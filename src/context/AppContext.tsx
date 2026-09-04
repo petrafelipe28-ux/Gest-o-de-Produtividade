@@ -151,9 +151,9 @@ const PAGE_SIZE = 500;
   const [isLoading, setIsLoading] = useState(true);
 const nextCaixasPage = () => {
   if (caixasPage + PAGE_SIZE < totalCaixas) {
-    setCaixasPage(prev => prev + PAGE_SIZE);
+  setCaixasPage(prev => prev + PAGE_SIZE);
   }
-
+};
 const prevCaixasPage = () => {
   setCaixasPage(prev => Math.max(0, prev - PAGE_SIZE));
 };
