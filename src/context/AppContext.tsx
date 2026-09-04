@@ -1070,8 +1070,12 @@ const prevCaixasPage = () => {
         updateTempoOcioso,
         deleteTempoOcioso,
         getRanking,
-        refreshAll: fetchData,
-        resetDemoSeeds
+      refreshAll: fetchData,
+        caixasPage,
+       totalCaixas,
+      nextCaixasPage,
+      prevCaixasPage,
+      resetDemoSeeds
       }}
     >
       {children}
