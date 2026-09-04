@@ -36,7 +36,7 @@ export async function syncFromFirestore(): Promise<any | null> {
   if (!db) return null;
 
   try {
-    const collectionsToFetch = ['supervisores', 'separadores', 'caixas_base ', 'lancamentos', 'tempos_ociosos'];
+    const collectionsToFetch = ['supervisores', 'separadores', 'caixas_base', 'lancamentos', 'tempos_ociosos'];
     const result: Record<string, any[]> = {};
     let totalDocs = 0;
 
