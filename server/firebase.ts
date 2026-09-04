@@ -36,7 +36,7 @@ export async function syncFromFirestore(): Promise<any | null> {
   if (!db) return null;
 
   try {
-    const collectionsToFetch = ['supervisores', 'separadores', 'lancamentos', 'tempos_ociosos'];
+    const collectionsToFetch = ['supervisores', 'separadores', 'caixas_base ', 'lancamentos', 'tempos_ociosos'];
     const result: Record<string, any[]> = {};
     let totalDocs = 0;
 
@@ -59,13 +59,13 @@ if (colName === 'lancamentos') {
 } else {
   snapshot = await getDocs(colRef);
 }
-} 
+
     result[colName] = snapshot.docs
         .filter(doc => !doc.id.startsWith('_'))
         .map(doc => ({ id: doc.id, ...doc.data() }));
       totalDocs += snapshot.docs.length;
     }
-
+    
     if (totalDocs > 0) {
       console.log(`🔥 Loaded ${totalDocs} documents from Firebase Firestore.`);
       return result;
