@@ -104,6 +104,10 @@ interface AppContextType {
 
   // System
   refreshAll: () => Promise<void>;
+  caixasPage: number;
+totalCaixas: number;
+nextCaixasPage: () => void;
+prevCaixasPage: () => void;
   resetDemoSeeds: () => Promise<void>;
 }
 
