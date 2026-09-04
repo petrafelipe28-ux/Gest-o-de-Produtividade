@@ -52,10 +52,6 @@ if (colName === 'lancamentos') {
   snapshot = await getDocs(
     query(colRef, limit(200))
   );
-} else if (colName === 'caixas_base') {
-  snapshot = await getDocs(
-    query(colRef, limit(500))
-  );
 } else {
   snapshot = await getDocs(colRef);
 }
