@@ -1,6 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, collection, getDocs, query, limit, doc, setDoc, deleteDoc, writeBatch
-} from 'firebase/firestore';
+import { getFirestore, collection, getDocs, doc, setDoc, deleteDoc, writeBatch, query, orderBy, limit } from 'firebase/firestore';
 import fs from 'fs';
 import path from 'path';
 
@@ -31,39 +30,77 @@ export function getFirestoreDb() {
   }
 }
 
-export async function syncFromFirestore(): Promise<any | null> {
+export interface SyncOptions {
+  skipCaixasBaseIfHasLocal?: boolean;
+  maxLancamentos?: number;
+}
+
+export async function syncFromFirestore(options?: SyncOptions): Promise<any | null> {
   const db = getFirestoreDb();
   if (!db) return null;
 
   try {
-    const collectionsToFetch = ['supervisores', 'separadores', 'caixas_base', 'lancamentos', 'tempos_ociosos'];
     const result: Record<string, any[]> = {};
     let totalDocs = 0;
 
-    for (const colName of collectionsToFetch) {
-      const colRef = collection(db, colName);
- let snapshot;
-      
-if (colName === 'lancamentos') {
-  snapshot = await getDocs(
-    query(colRef, limit(50))
-  );
-} else if (colName === 'tempos_ociosos') {
-  snapshot = await getDocs(
-    query(colRef, limit(200))
-  );
-} else {
-  snapshot = await getDocs(colRef);
-}
+    // 1. Supervisores (poucos documentos: ~2 a 10)
+    const supRef = collection(db, 'supervisores');
+    const supSnap = await getDocs(supRef);
+    result['supervisores'] = supSnap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+    totalDocs += supSnap.docs.length;
 
-    result[colName] = snapshot.docs
+    // 2. Separadores (poucos documentos: ~20 a 30)
+    const sepRef = collection(db, 'separadores');
+    const sepSnap = await getDocs(sepRef);
+    result['separadores'] = sepSnap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+    totalDocs += sepSnap.docs.length;
+
+    // 3. Tempos Ociosos (poucos documentos)
+    const toRef = collection(db, 'tempos_ociosos');
+    const toSnap = await getDocs(toRef);
+    result['tempos_ociosos'] = toSnap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+    totalDocs += toSnap.docs.length;
+
+    // 4. Caixas Base (MUITOS DOCUMENTOS - Economia de milhares de leituras!)
+    // Se a máquina já tem as caixas no cache do disco, pula a leitura no Firestore
+    if (options?.skipCaixasBaseIfHasLocal) {
+      console.log('⚡ [Economia Firestore] Leitura de caixas_base ignorada: base já carregada no cache local (Economizou milhares de leituras).');
+    } else {
+      const cxRef = collection(db, 'caixas_base');
+      const cxSnap = await getDocs(cxRef);
+      result['caixas_base'] = cxSnap.docs
         .filter(doc => !doc.id.startsWith('_'))
         .map(doc => ({ id: doc.id, ...doc.data() }));
-      totalDocs += snapshot.docs.length;
+      totalDocs += cxSnap.docs.length;
     }
-    
+
+    // 5. Lançamentos (Usa limite se já temos histórico local)
+    if (options?.maxLancamentos && options.maxLancamentos > 0) {
+      const lancRef = collection(db, 'lancamentos');
+      const lancQ = query(lancRef, orderBy('data', 'desc'), limit(options.maxLancamentos));
+      const lancSnap = await getDocs(lancQ);
+      result['lancamentos'] = lancSnap.docs
+        .filter(doc => !doc.id.startsWith('_'))
+        .map(doc => ({ id: doc.id, ...doc.data() }));
+      totalDocs += lancSnap.docs.length;
+      console.log(`⚡ [Economia Firestore] Carregados apenas os ${lancSnap.docs.length} lançamentos mais recentes.`);
+    } else {
+      const lancRef = collection(db, 'lancamentos');
+      const lancSnap = await getDocs(lancRef);
+      result['lancamentos'] = lancSnap.docs
+        .filter(doc => !doc.id.startsWith('_'))
+        .map(doc => ({ id: doc.id, ...doc.data() }));
+      totalDocs += lancSnap.docs.length;
+    }
+
     if (totalDocs > 0) {
-      console.log(`🔥 Loaded ${totalDocs} documents from Firebase Firestore.`);
+      console.log(`🔥 [Firestore] Sincronização concluída com ${totalDocs} leituras otimizadas.`);
       return result;
     }
     return null;
@@ -174,3 +211,82 @@ export function getFirebaseConfigDetails() {
     return null;
   }
 }
+
+// -------------------------------------------------------------
+// FIRESTORE: Rota 1 - Bipar produto individual
+// -------------------------------------------------------------
+export async function biparProduto(item: { codigo: string; validade: string; operador?: string }): Promise<string> {
+  const db = getFirestoreDb();
+  if (!db) {
+    throw new Error('Firestore não inicializado');
+  }
+
+  const colRef = collection(db, 'produtos');
+  const docRef = doc(colRef);
+  await setDoc(docRef, {
+    codigo: item.codigo,
+    validade: item.validade,
+    operador: item.operador || 'Sistema',
+    criadoEm: new Date().toISOString()
+  });
+
+  console.log(`🔥 [Firestore] Produto individual bipado gravado: ID ${docRef.id}, Código: ${item.codigo}`);
+  return docRef.id;
+}
+
+// -------------------------------------------------------------
+// FIRESTORE: Rota 2 - Lote de produtos (Batch Write até 500 por transação)
+// -------------------------------------------------------------
+export async function salvarProdutosLote(produtos: Array<{ codigo: string; validade: string; operador?: string }>): Promise<number> {
+  const db = getFirestoreDb();
+  if (!db) {
+    throw new Error('Firestore não inicializado');
+  }
+
+  const TAMANHO_LOTE = 500;
+  for (let i = 0; i < produtos.length; i += TAMANHO_LOTE) {
+    const pedacoLote = produtos.slice(i, i + TAMANHO_LOTE);
+    const batch = writeBatch(db);
+    const colRef = collection(db, 'produtos');
+
+    pedacoLote.forEach(item => {
+      const docRef = doc(colRef);
+      batch.set(docRef, {
+        codigo: item.codigo,
+        validade: item.validade,
+        operador: item.operador || 'Sistema',
+        criadoEm: new Date().toISOString()
+      });
+    });
+
+    await batch.commit();
+  }
+
+  console.log(`🔥 [Firestore] Processado lote de ${produtos.length} produtos no Firestore.`);
+  return produtos.length;
+}
+
+// -------------------------------------------------------------
+// FIRESTORE: Rota 3 - Listagem ordenada por validade com limite
+// -------------------------------------------------------------
+export async function listarProdutos(limite: number = 50): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) {
+    return [];
+  }
+
+  try {
+    const colRef = collection(db, 'produtos');
+    const q = query(colRef, orderBy('validade', 'asc'), limit(limite));
+    const snapshot = await getDocs(q);
+
+    return snapshot.docs.map(docSnap => ({
+      id: docSnap.id,
+      ...docSnap.data()
+    }));
+  } catch (err) {
+    console.error('Erro ao consultar produtos no Firestore:', err);
+    return [];
+  }
+}
+

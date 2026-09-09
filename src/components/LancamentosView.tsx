@@ -26,7 +26,9 @@ import {
   X,
   Check,
   AlertCircle,
-  Cloud
+  Cloud,
+  ShieldAlert,
+  Ban
 } from 'lucide-react';
 import { Lancamento, CaixaBase, Separador, PeriodoFiltro } from '../types';
 import { formatDateTimeSP, formatRelativeSP, getPeriodDates } from '../utils/dateUtils';
@@ -65,7 +67,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     deleteLancamento,
     deleteLancamentosBatch,
     updateLancamentosBatch,
-    lookupCaixa
+    lookupCaixa,
+    addToast
   } = useApp();
 
   // Mode: 'single' (Bipagem Única Direta) or 'batch' (Bipagem Múltipla / Vários Picklists)
@@ -104,6 +107,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   // Global feedback and loading
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [duplicateBlockedError, setDuplicateBlockedError] = useState<{
+    caixa: string;
+    pedido: string;
+    separadorOriginal?: string;
+    dataOriginal?: string;
+    detalhes: string;
+  } | null>(null);
+  const [flashDuplicateAlert, setFlashDuplicateAlert] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Filters state
@@ -113,6 +124,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [filterSupervisor, setFilterSupervisor] = useState<string>('todos');
   const [filterSeparador, setFilterSeparador] = useState<string>('todos');
+  const [filterOnlyDuplicates, setFilterOnlyDuplicates] = useState<boolean>(false);
+  const [batchFilterOnlyDuplicates, setBatchFilterOnlyDuplicates] = useState<boolean>(false);
 
   // Edit Modal State
   const [editingLancamento, setEditingLancamento] = useState<Lancamento | null>(null);
@@ -138,6 +151,21 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
   const singleCaixaInputRef = useRef<HTMLInputElement>(null);
   const batchScanInputRef = useRef<HTMLInputElement>(null);
+
+  // Refs síncronos para conferência instantânea em milissegundos (evita atraso de ciclo do React e rajadas de leitor)
+  const batchItemsRef = useRef<BatchItem[]>([]);
+  const lancamentosRef = useRef<Lancamento[]>([]);
+  const isSubmittingSingleRef = useRef<boolean>(false);
+  const scanLockRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
+
+  // Mantém os refs sempre sincronizados em tempo real com o estado
+  useEffect(() => {
+    batchItemsRef.current = batchItems;
+  }, [batchItems]);
+
+  useEffect(() => {
+    lancamentosRef.current = lancamentos;
+  }, [lancamentos]);
 
   // Active pickers sorted alphabetically
   const activeSeparadores = separadores
@@ -166,11 +194,52 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     localStorage.setItem('last_active_separador_id', id);
   };
 
-  // Set lookup cache map for instantaneous local lookups
+  // Comparador e normalizador rigoroso para detecção de duplicidades
+  const areCodesMatching = (codeA: string | undefined | null, codeB: string | undefined | null): boolean => {
+    if (!codeA || !codeB) return false;
+    // Remove caracteres de controle do leitor de código de barras e espaços
+    const cleanStr = (s: any) => String(s || '').replace(/[\x00-\x1F\x7F]/g, '').trim().toUpperCase();
+    const a = cleanStr(codeA);
+    const b = cleanStr(codeB);
+    if (!a || !b) return false;
+    if (a === b) return true;
+
+    // Desconsidera placeholders genéricos
+    if (a === 'PED-000' || b === 'PED-000' || a === 'PED-' || b === 'PED-') return false;
+
+    // Compara removendo prefixos usuais (CX-, PED-, BOX-, CAIXA-, PEDIDO-)
+    const stripPrefix = (str: string) => str.replace(/^(CX|PED|BOX|CAIXA|PEDIDO)[-_:\s]*/i, '');
+    const stripA = stripPrefix(a);
+    const stripB = stripPrefix(b);
+    if (stripA && stripB && stripA === stripB) return true;
+
+    // Compara apenas dígitos numéricos se ambos possuírem dígitos
+    const digA = stripA.replace(/\D/g, '');
+    const digB = stripB.replace(/\D/g, '');
+    if (digA && digB) {
+      if (digA === digB) return true;
+      if (digA.replace(/^0+/, '') === digB.replace(/^0+/, '')) return true;
+    }
+
+    return false;
+  };
+
+  // Mapa de busca ultra-rápido com suporte a códigos com ou sem prefixo
   const caixasMap = React.useMemo(() => {
     const map = new Map<string, CaixaBase>();
     caixasBase.forEach(c => {
-      map.set(c.caixa.trim().toUpperCase(), c);
+      if (c.caixa) {
+        const norm = String(c.caixa).trim().toUpperCase();
+        map.set(norm, c);
+        const strip = norm.replace(/^(CX|PED|BOX|CAIXA|PEDIDO)[-_:\s]*/i, '');
+        if (strip) map.set(strip, c);
+      }
+      if (c.pedido) {
+        const norm = String(c.pedido).trim().toUpperCase();
+        map.set(norm, c);
+        const strip = norm.replace(/^(CX|PED|BOX|CAIXA|PEDIDO)[-_:\s]*/i, '');
+        if (strip) map.set(strip, c);
+      }
     });
     return map;
   }, [caixasBase]);
@@ -182,6 +251,80 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     });
     return set;
   }, [lancamentos]);
+
+  // Helper para verificar duplicidade contra lançamentos já salvos (combina SEMPRE estado e ref síncrono)
+  const findDuplicateInDb = (caixaCode: string, pedidoCode?: string): Lancamento | undefined => {
+    const cleanCaixa = caixaCode.trim().toUpperCase();
+    const cleanPedido = pedidoCode ? pedidoCode.trim().toUpperCase() : '';
+
+    const baseBox = caixasMap.get(cleanCaixa) || (cleanPedido ? caixasMap.get(cleanPedido) : undefined);
+    const knownCaixa = baseBox?.caixa?.trim().toUpperCase();
+    const knownPedido = baseBox?.pedido?.trim().toUpperCase();
+
+    // Combina SEMPRE todos os lançamentos do estado do app e do ref local síncrono sem deixar nenhum de fora
+    const combinedMap = new Map<string, Lancamento>();
+    (lancamentos || []).forEach(l => combinedMap.set(l.id, l));
+    (lancamentosRef.current || []).forEach(l => combinedMap.set(l.id, l));
+    const list = Array.from(combinedMap.values());
+
+    return list.find(l => {
+      const lCaixa = l.caixa.trim().toUpperCase();
+      const lPedido = l.pedido ? l.pedido.trim().toUpperCase() : '';
+
+      // 1. Confronto Caixa <-> Caixa
+      if (areCodesMatching(cleanCaixa, lCaixa)) return true;
+      if (knownCaixa && areCodesMatching(knownCaixa, lCaixa)) return true;
+
+      // 2. Confronto Pedido <-> Pedido
+      if (cleanPedido && areCodesMatching(cleanPedido, lPedido)) return true;
+      if (knownPedido && areCodesMatching(knownPedido, lPedido)) return true;
+
+      // 3. Cruzamento Caixa <-> Pedido (caso operador tenha bipado o código de barras do pedido)
+      if (areCodesMatching(cleanCaixa, lPedido)) return true;
+      if (cleanPedido && areCodesMatching(cleanPedido, lCaixa)) return true;
+      if (knownCaixa && areCodesMatching(knownCaixa, lPedido)) return true;
+      if (knownPedido && areCodesMatching(knownPedido, lCaixa)) return true;
+
+      return false;
+    });
+  };
+
+  // Helper para verificar duplicidade contra a fila de conferência em lote atual (combina fila do estado e ref síncrono)
+  const findDuplicateInBatch = (caixaCode: string, pedidoCode?: string): BatchItem | undefined => {
+    const cleanCaixa = caixaCode.trim().toUpperCase();
+    const cleanPedido = pedidoCode ? pedidoCode.trim().toUpperCase() : '';
+
+    const baseBox = caixasMap.get(cleanCaixa) || (cleanPedido ? caixasMap.get(cleanPedido) : undefined);
+    const knownCaixa = baseBox?.caixa?.trim().toUpperCase();
+    const knownPedido = baseBox?.pedido?.trim().toUpperCase();
+
+    // Combina a fila do estado e a fila síncrona
+    const combinedMap = new Map<string, BatchItem>();
+    (batchItems || []).forEach(item => combinedMap.set(item.tempId, item));
+    (batchItemsRef.current || []).forEach(item => combinedMap.set(item.tempId, item));
+    const list = Array.from(combinedMap.values());
+
+    return list.find(item => {
+      const itemCaixa = item.caixa.trim().toUpperCase();
+      const itemPedido = item.pedido ? item.pedido.trim().toUpperCase() : '';
+
+      // 1. Confronto Caixa <-> Caixa
+      if (areCodesMatching(cleanCaixa, itemCaixa)) return true;
+      if (knownCaixa && areCodesMatching(knownCaixa, itemCaixa)) return true;
+
+      // 2. Confronto Pedido <-> Pedido
+      if (cleanPedido && areCodesMatching(cleanPedido, itemPedido)) return true;
+      if (knownPedido && areCodesMatching(knownPedido, itemPedido)) return true;
+
+      // 3. Cruzamento Caixa <-> Pedido
+      if (areCodesMatching(cleanCaixa, itemPedido)) return true;
+      if (cleanPedido && areCodesMatching(cleanPedido, itemCaixa)) return true;
+      if (knownCaixa && areCodesMatching(knownCaixa, itemPedido)) return true;
+      if (knownPedido && areCodesMatching(knownPedido, itemCaixa)) return true;
+
+      return false;
+    });
+  };
 
   // -------------------------------------------------------------
   // SINGLE SCAN MODE LOOKUP
@@ -201,35 +344,52 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       setLookupLoading(true);
       try {
         const result = await lookupCaixa(clean);
+        const targetPedido = result?.caixa?.pedido || `PED-${clean.replace(/\D/g, '') || clean}`;
+        
+        // Verifica se já foi bipado anteriormente
+        const dupInDb = findDuplicateInDb(clean, targetPedido);
+        if (dupInDb) {
+          playScannerBeep('error');
+          setFlashDuplicateAlert(true);
+          setDuplicateBlockedError({
+            caixa: clean,
+            pedido: dupInDb.pedido,
+            separadorOriginal: dupInDb.separador_nome,
+            dataOriginal: new Date(dupInDb.data).toLocaleString('pt-BR'),
+            detalhes: `🚫 DUPLICIDADE BLOQUEADA! O Pedido "${dupInDb.pedido}" (Caixa "${clean}") já foi registrado por ${dupInDb.separador_nome} às ${new Date(dupInDb.data).toLocaleTimeString('pt-BR')}. O segundo bip foi descartado automaticamente e o primeiro registro permanece mantido com segurança.`
+          });
+          addToast({
+            title: 'DUPLICIDADE BLOQUEADA',
+            message: `Caixa ${clean} (Pedido ${dupInDb.pedido}) já bipada por ${dupInDb.separador_nome}! Duplicidade bloqueada.`,
+            type: 'error'
+          });
+          setIsDuplicateWarning(true);
+          setDuplicateHistory([dupInDb]);
+          setLookupFeedback(`❌ ERRO: Caixa/Pedido já lançado anteriormente por ${dupInDb.separador_nome}. Duplicidade bloqueada!`);
+          setCaixaInput('');
+          setPedidoInput('');
+          setItensInput('');
+          setFoundCaixa(null);
+          singleCaixaInputRef.current?.focus();
+          return;
+        }
+
         if (result && result.caixa) {
           setFoundCaixa(result.caixa);
           setPedidoInput(result.caixa.pedido);
           setItensInput(result.caixa.itens);
+          setDuplicateBlockedError(null);
+          setIsDuplicateWarning(false);
+          setDuplicateHistory([]);
           setLookupFeedback(
             `Localizado na Base: Pedido ${result.caixa.pedido} • ${result.caixa.itens} itens${result.caixa.rota ? ` • Rota: ${result.caixa.rota}` : ''}${result.caixa.cep_entrega ? ` • CEP: ${result.caixa.cep_entrega}` : ''}`
           );
-
-          if (result.jaLancada) {
-            setIsDuplicateWarning(true);
-            setDuplicateHistory(result.historicoLancamentos);
-          } else {
-            setIsDuplicateWarning(false);
-            setDuplicateHistory([]);
-          }
         } else {
           setFoundCaixa(null);
-          const localMatch = lancamentos.filter(l => l.caixa.toUpperCase() === clean);
-          if (localMatch.length > 0) {
-            setIsDuplicateWarning(true);
-            setDuplicateHistory(localMatch);
-            setPedidoInput(localMatch[0].pedido);
-            setItensInput(localMatch[0].itens);
-            setLookupFeedback('⚠️ Caixa não encontrada na Base Geral, mas já foi lançada anteriormente.');
-          } else {
-            setIsDuplicateWarning(false);
-            setDuplicateHistory([]);
-            setLookupFeedback('ℹ️ Caixa não encontrada na Base Geral. Preencha o pedido e itens manualmente.');
-          }
+          setDuplicateBlockedError(null);
+          setIsDuplicateWarning(false);
+          setDuplicateHistory([]);
+          setLookupFeedback('ℹ️ Caixa não encontrada na Base Geral. Preencha o pedido e itens manualmente.');
         }
       } catch (err) {
         console.error('Lookup error:', err);
@@ -244,6 +404,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   // Handle Single Submit Form
   const handleSingleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingSingleRef.current) return;
+
     const cleanCaixa = caixaInput.trim().toUpperCase();
 
     if (!cleanCaixa) {
@@ -259,14 +421,44 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       return;
     }
 
+    const finalPedido = pedidoInput.trim() || (foundCaixa ? foundCaixa.pedido : `PED-${cleanCaixa.replace(/\D/g, '') || cleanCaixa}`);
+    const finalItens = typeof itensInput === 'number' && itensInput > 0 ? itensInput : (foundCaixa?.itens || 1);
+
+    // IMPEDE DUPLICIDADE: Verifica se já foi bipado anteriormente no banco
+    const existing = findDuplicateInDb(cleanCaixa, finalPedido);
+    if (existing) {
+      playScannerBeep('error');
+      setFlashDuplicateAlert(true);
+      setDuplicateBlockedError({
+        caixa: cleanCaixa,
+        pedido: existing.pedido,
+        separadorOriginal: existing.separador_nome,
+        dataOriginal: new Date(existing.data).toLocaleString('pt-BR'),
+        detalhes: `🚫 DUPLICIDADE BLOQUEADA! O Pedido "${existing.pedido}" (Caixa "${cleanCaixa}") já foi registrado por ${existing.separador_nome} às ${new Date(existing.data).toLocaleTimeString('pt-BR')}. A duplicidade foi bloqueada e descartada automaticamente. O primeiro registro permanece mantido com segurança.`
+      });
+      addToast({
+        title: 'DUPLICIDADE BLOQUEADA',
+        message: `Caixa ${cleanCaixa} (Pedido ${existing.pedido}) já bipada por ${existing.separador_nome}! Bip duplicado bloqueado.`,
+        type: 'error'
+      });
+
+      // Limpa os campos imediatamente para a próxima leitura e descarta a duplicidade
+      setCaixaInput('');
+      setPedidoInput('');
+      setItensInput('');
+      setFoundCaixa(null);
+      if (singleCaixaInputRef.current) singleCaixaInputRef.current.value = '';
+      singleCaixaInputRef.current?.focus();
+      return;
+    }
+
+    isSubmittingSingleRef.current = true;
     setSaving(true);
     setSaveError(null);
     setSaveSuccess(null);
+    setDuplicateBlockedError(null);
 
     try {
-      const finalPedido = pedidoInput.trim() || (foundCaixa ? foundCaixa.pedido : `PED-${cleanCaixa}`);
-      const finalItens = typeof itensInput === 'number' && itensInput > 0 ? itensInput : (foundCaixa?.itens || 1);
-
       const result = await addLancamento({
         caixa: cleanCaixa,
         separador_id: sepId,
@@ -274,6 +466,11 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         itens: finalItens,
         observacoes: observacoesInput.trim() || undefined
       });
+
+      // Atualiza imediatamente o ref síncrono para que o próximo bip já encontre este lançamento
+      if (result?.lancamento) {
+        lancamentosRef.current = [result.lancamento, ...lancamentosRef.current];
+      }
 
       playScannerBeep('success');
       const sep = separadores.find(s => s.id === sepId);
@@ -303,13 +500,29 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       setIsDuplicateWarning(false);
       setDuplicateHistory([]);
       setLookupFeedback(null);
+      if (singleCaixaInputRef.current) singleCaixaInputRef.current.value = '';
 
       singleCaixaInputRef.current?.focus();
       setTimeout(() => setSaveSuccess(null), 4000);
     } catch (err: any) {
       playScannerBeep('error');
-      setSaveError(err.message || 'Erro ao registrar lançamento no Firebase');
+      const msg = err.message || '';
+      if (msg.includes('DUPLICIDADE') || msg.includes('já foi bipado') || err.statusCode === 409) {
+        setFlashDuplicateAlert(true);
+        setDuplicateBlockedError({
+          caixa: cleanCaixa,
+          pedido: finalPedido,
+          detalhes: msg
+        });
+      } else {
+        setSaveError(msg || 'Erro ao registrar lançamento no Firebase');
+      }
+      // Garante a limpeza do campo mesmo em caso de erro para não travar o operador
+      setCaixaInput('');
+      if (singleCaixaInputRef.current) singleCaixaInputRef.current.value = '';
+      singleCaixaInputRef.current?.focus();
     } finally {
+      isSubmittingSingleRef.current = false;
       setSaving(false);
     }
   };
@@ -337,7 +550,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       return {
         tempId: `${clean}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         caixa: clean,
-        pedido: `PED-${clean}`,
+        pedido: `PED-${clean.replace(/\D/g, '') || clean}`,
         itens: 1,
         origem: 'manual',
         jaLancada
@@ -345,35 +558,143 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     }
   };
 
+  // Função centralizada para adicionar picklist/caixa na fila em lote com verificação rigorosa de duplicidade
+  const handleAddBatchCode = (rawCode: string) => {
+    const now = Date.now();
+    const code = String(rawCode || '').replace(/[\x00-\x1F\x7F]/g, '').trim();
+    if (!code) return;
+
+    const clean = code.toUpperCase();
+
+    const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
+    if (!sepId) {
+      playScannerBeep('error');
+      setSaveError('⚠️ Selecione o Separador de Pedidos Responsável antes de bipar.');
+      if (batchScanInputRef.current) batchScanInputRef.current.value = '';
+      setBatchScanInput('');
+      return;
+    }
+
+    const matched = caixasMap.get(clean);
+    const targetCaixa = matched ? matched.caixa : clean;
+    const targetPedido = matched ? matched.pedido : `PED-${clean.replace(/\D/g, '') || clean}`;
+
+    // 1. CHECAGEM ANTI-REPETIÇÃO RÁPIDA (se bipar o mesmo código duas vezes em menos de 1.5s)
+    if (scanLockRef.current.code === clean && (now - scanLockRef.current.time) < 1500) {
+      playScannerBeep('error');
+      setFlashDuplicateAlert(true);
+      const sep = activeSeparadores.find(s => s.id === sepId);
+      setDuplicateBlockedError({
+        caixa: clean,
+        pedido: targetPedido,
+        separadorOriginal: sep ? sep.nome : 'Separador Atual',
+        dataOriginal: 'Acabou de ser bipado nesta conferência',
+        detalhes: `🚫 BIP DUPLICADO BLOQUEADO! A caixa "${clean}" acabou de ser bipada e já está na fila de conferência. O segundo bip foi descartado automaticamente.`
+      });
+
+      addToast({
+        title: 'DUPLICIDADE BLOQUEADA',
+        message: `A caixa ${clean} já foi bipada! O segundo bip foi descartado automaticamente.`,
+        type: 'error'
+      });
+
+      setLastScannedFeedback(null);
+      setSaveSuccess(null);
+      if (batchScanInputRef.current) batchScanInputRef.current.value = '';
+      setBatchScanInput('');
+      batchScanInputRef.current?.focus();
+      return;
+    }
+
+    // 2. CHECAGEM DE DUPLICIDADE CONTRA LANÇAMENTOS JÁ SALVOS NO BANCO/FIREBASE
+    const duplicateInDb = findDuplicateInDb(clean, targetPedido) || findDuplicateInDb(targetCaixa, targetPedido);
+    // 3. CHECAGEM DE DUPLICIDADE CONTRA A FILA ATUAL (LOTE PENDENTE)
+    const duplicateInBatch = findDuplicateInBatch(clean, targetPedido) || findDuplicateInBatch(targetCaixa, targetPedido);
+
+    if (duplicateInDb || duplicateInBatch) {
+      // 🔊 SOM DE ERRO INDUSTRIAL NO LEITOR
+      playScannerBeep('error');
+      setFlashDuplicateAlert(true);
+
+      const originalSep = duplicateInDb
+        ? duplicateInDb.separador_nome
+        : (activeSeparadores.find(s => s.id === sepId)?.nome || 'Separador atual');
+
+      const originalData = duplicateInDb
+        ? new Date(duplicateInDb.data).toLocaleString('pt-BR')
+        : 'Já inserido na fila de conferência';
+
+      const originalPed = duplicateInDb ? duplicateInDb.pedido : (duplicateInBatch ? duplicateInBatch.pedido : targetPedido);
+      const originalCx = duplicateInDb ? duplicateInDb.caixa : (duplicateInBatch ? duplicateInBatch.caixa : targetCaixa);
+
+      // Adiciona na fila com jaLancada=true para aparecer em VERMELHO destacado na fila de bipados
+      const dupItem = processCaixaCode(code);
+      dupItem.jaLancada = true;
+      batchItemsRef.current = [dupItem, ...batchItemsRef.current];
+      setBatchItems(batchItemsRef.current);
+
+      setDuplicateBlockedError({
+        caixa: originalCx,
+        pedido: originalPed,
+        separadorOriginal: originalSep,
+        dataOriginal: originalData,
+        detalhes: `⚠️ ITEM DUPLICADO (EM VERMELHO): O Pedido "${originalPed}" (Caixa "${originalCx}") já foi registrado e está destacado em vermelho na fila.`
+      });
+
+      addToast({
+        title: 'DUPLICADO (EM VERMELHO)',
+        message: `Caixa ${originalCx} (Pedido ${originalPed}) inserida com destaque em vermelho na fila.`,
+        type: 'error'
+      });
+
+      // Limpa feedbacks de sucesso anteriores
+      setLastScannedFeedback(null);
+      setSaveSuccess(null);
+
+      // Limpa o input no DOM e no state para o operador continuar bipando o próximo pedido
+      if (batchScanInputRef.current) batchScanInputRef.current.value = '';
+      setBatchScanInput('');
+      batchScanInputRef.current?.focus();
+      return;
+    }
+
+    // Registra o lock para o código atual
+    scanLockRef.current = { code: clean, time: now };
+
+    // Se é um código único e válido:
+    const newItem = processCaixaCode(code);
+    playScannerBeep('success');
+
+    // ATUALIZA O REF SÍNCRONO IMEDIATAMENTE antes do próximo bip
+    batchItemsRef.current = [newItem, ...batchItemsRef.current];
+    setBatchItems(batchItemsRef.current);
+
+    setDuplicateBlockedError(null);
+    setLastScannedFeedback({
+      caixa: newItem.caixa,
+      itens: newItem.itens,
+      found: newItem.origem === 'base'
+    });
+    if (batchScanInputRef.current) batchScanInputRef.current.value = '';
+    setBatchScanInput('');
+    batchScanInputRef.current?.focus();
+    setTimeout(() => setLastScannedFeedback(null), 3500);
+  };
+
   // Continuous scanner: adds to batch queue on Enter/Beep
   const handleBatchScanKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      const code = batchScanInput.trim();
-      if (!code) return;
-
-      const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
-      if (!sepId) {
-        playScannerBeep('error');
-        setSaveError('⚠️ Selecione o Separador de Pedidos Responsável antes de bipar.');
-        return;
-      }
-
-      const newItem = processCaixaCode(code);
-      playScannerBeep('success');
-      setBatchItems(prev => [newItem, ...prev]);
-      setLastScannedFeedback({
-        caixa: newItem.caixa,
-        itens: newItem.itens,
-        found: newItem.origem === 'base'
-      });
+      const val = (e.currentTarget.value || batchScanInput).trim();
+      e.currentTarget.value = '';
       setBatchScanInput('');
-      batchScanInputRef.current?.focus();
-      setTimeout(() => setLastScannedFeedback(null), 3000);
+      if (val) {
+        handleAddBatchCode(val);
+      }
     }
   };
 
-  // Process pasted list of picklists
+  // Process pasted list of picklists with automatic duplicate exclusion
   const handleProcessPastedCodes = () => {
     if (!batchPasteInput.trim()) return;
 
@@ -385,19 +706,66 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
     if (codes.length === 0) return;
 
-    const newItems = codes.map(c => processCaixaCode(c));
-    setBatchItems(prev => [...newItems, ...prev]);
+    const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
+    if (!sepId) {
+      playScannerBeep('error');
+      setSaveError('⚠️ Selecione o Separador de Pedidos Responsável antes de processar as caixas.');
+      return;
+    }
+
+    const acceptedItems: BatchItem[] = [];
+    const rejectedDuplicatesList: Array<{ caixa: string; pedido: string; motivo: string }> = [];
+
+    for (const rawCode of codes) {
+      const clean = rawCode.trim().toUpperCase();
+      const matched = caixasMap.get(clean);
+      const targetCaixa = matched ? matched.caixa : clean;
+      const targetPedido = matched ? matched.pedido : `PED-${clean.replace(/\D/g, '') || clean}`;
+
+      const dupDb = findDuplicateInDb(targetCaixa, targetPedido) || findDuplicateInDb(clean, targetPedido);
+      const dupBatch = findDuplicateInBatch(targetCaixa, targetPedido) || findDuplicateInBatch(clean, targetPedido) ||
+        acceptedItems.some(it => areCodesMatching(it.caixa, targetCaixa) || areCodesMatching(it.pedido, targetPedido) || areCodesMatching(it.caixa, clean));
+
+      const newItem = processCaixaCode(rawCode);
+      if (dupDb || dupBatch) {
+        newItem.jaLancada = true;
+        rejectedDuplicatesList.push({
+          caixa: targetCaixa,
+          pedido: targetPedido,
+          motivo: dupDb ? `Já lançado anteriormente` : `Repetido no lote`
+        });
+      }
+      acceptedItems.push(newItem);
+    }
+
+    if (acceptedItems.length > 0) {
+      batchItemsRef.current = [...acceptedItems, ...batchItemsRef.current];
+      setBatchItems(batchItemsRef.current);
+      playScannerBeep(rejectedDuplicatesList.length > 0 ? 'error' : 'success');
+      setSaveSuccess(`✅ ${acceptedItems.length} picklist(s) processados. Itens duplicados aparecem destacados em vermelho na fila.`);
+      setTimeout(() => setSaveSuccess(null), 4000);
+    }
+
+    if (rejectedDuplicatesList.length > 0) {
+      setDuplicateBlockedError({
+        caixa: rejectedDuplicatesList[0].caixa,
+        pedido: rejectedDuplicatesList[0].pedido,
+        detalhes: `${rejectedDuplicatesList.length} duplicidade(s) detectadas e destacadas em VERMELHO na fila (${rejectedDuplicatesList.map(d => d.pedido).slice(0, 4).join(', ')}...).`
+      });
+    }
+
     setBatchPasteInput('');
     setShowPasteArea(false);
-    setSaveSuccess(`Adicionados ${newItems.length} picklists na fila de conferência.`);
-    setTimeout(() => setSaveSuccess(null), 4000);
+    batchScanInputRef.current?.focus();
   };
 
   const handleRemoveBatchItem = (tempId: string) => {
-    setBatchItems(prev => prev.filter(item => item.tempId !== tempId));
+    batchItemsRef.current = batchItemsRef.current.filter(item => item.tempId !== tempId);
+    setBatchItems(batchItemsRef.current);
   };
 
   const handleClearBatch = () => {
+    batchItemsRef.current = [];
     setBatchItems([]);
     setLastScannedFeedback(null);
   };
@@ -418,6 +786,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     setSaving(true);
     setSaveError(null);
     setSaveSuccess(null);
+    setDuplicateBlockedError(null);
 
     try {
       const payload = batchItems.map(item => ({
@@ -429,14 +798,29 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       }));
 
       const res = await addLancamentoBatch(payload);
+
+      // Sincroniza imediatamente o ref com os novos lançamentos confirmados
+      if (res?.lancamentos && res.lancamentos.length > 0) {
+        lancamentosRef.current = [...res.lancamentos, ...lancamentosRef.current];
+      }
+
       playScannerBeep('success');
       const sep = separadores.find(s => s.id === sepId);
       const sepName = sep ? sep.nome : 'Separador';
+
+      if (res.duplicatesCount && res.duplicatesCount > 0) {
+        setDuplicateBlockedError({
+          caixa: 'Lote Parcial',
+          pedido: `${res.duplicatesCount} duplicidade(s) descartada(s)`,
+          detalhes: `${res.duplicatesCount} duplicidade(s) foram detectadas e descartadas automaticamente. Apenas os ${res.totalInserted} pedidos originais foram gravados com sucesso.`
+        });
+      }
 
       setSaveSuccess(
         `🚀 Lote de ${res.totalInserted || payload.length} caixas gravado com sucesso e 100% sincronizado no Firebase Cloud para ${sepName}!`
       );
 
+      batchItemsRef.current = [];
       setBatchItems([]);
       setBatchObs('');
       setLastScannedFeedback(null);
@@ -578,27 +962,62 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   // Filtered Lancamentos calculations
   const { startDate, endDate, label: periodoLabel } = getPeriodDates(periodo, customStart, customEnd);
 
-  const filteredLancamentos = lancamentos.filter(l => {
-    const lTime = new Date(l.data).getTime();
-    if (startDate && lTime < new Date(startDate).getTime()) return false;
-    if (endDate && lTime > new Date(endDate).getTime()) return false;
+  const baseFilteredLancamentos = React.useMemo(() => {
+    return lancamentos.filter(l => {
+      const lTime = new Date(l.data).getTime();
+      if (startDate && lTime < new Date(startDate).getTime()) return false;
+      if (endDate && lTime > new Date(endDate).getTime()) return false;
 
-    if (filterSupervisor !== 'todos' && l.autor !== filterSupervisor) return false;
-    if (filterSeparador !== 'todos' && l.separador_id !== filterSeparador) return false;
+      if (filterSupervisor !== 'todos' && l.autor !== filterSupervisor) return false;
+      if (filterSeparador !== 'todos' && l.separador_id !== filterSeparador) return false;
 
-    if (searchTerm) {
-      const term = searchTerm.toLowerCase().trim();
-      const match =
-        l.caixa.toLowerCase().includes(term) ||
-        l.pedido.toLowerCase().includes(term) ||
-        l.separador_nome.toLowerCase().includes(term) ||
-        l.autor.toLowerCase().includes(term) ||
-        (l.observacoes && l.observacoes.toLowerCase().includes(term));
-      if (!match) return false;
+      if (searchTerm) {
+        const term = searchTerm.toLowerCase().trim();
+        const match =
+          l.caixa.toLowerCase().includes(term) ||
+          l.pedido.toLowerCase().includes(term) ||
+          l.separador_nome.toLowerCase().includes(term) ||
+          l.autor.toLowerCase().includes(term) ||
+          (l.observacoes && l.observacoes.toLowerCase().includes(term));
+        if (!match) return false;
+      }
+
+      return true;
+    });
+  }, [lancamentos, startDate, endDate, filterSupervisor, filterSeparador, searchTerm]);
+
+  // Agrupamento O(N) de alta performance por número de pedido para detectar duplicidades
+  const { duplicateOrdersSet, duplicateOrdersCount, orderOccurrencesMap } = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const l of baseFilteredLancamentos) {
+      const p = (l.pedido || '').trim().toUpperCase();
+      if (p) {
+        counts.set(p, (counts.get(p) || 0) + 1);
+      }
     }
 
-    return true;
-  });
+    const dupSet = new Set<string>();
+    for (const [pedido, count] of counts.entries()) {
+      if (count > 1) {
+        dupSet.add(pedido);
+      }
+    }
+
+    return {
+      duplicateOrdersSet: dupSet,
+      duplicateOrdersCount: dupSet.size,
+      orderOccurrencesMap: counts
+    };
+  }, [baseFilteredLancamentos]);
+
+  // Aplica filtro visual de "Mostrar apenas duplicados"
+  const filteredLancamentos = React.useMemo(() => {
+    if (!filterOnlyDuplicates) return baseFilteredLancamentos;
+    return baseFilteredLancamentos.filter(l => {
+      const p = (l.pedido || '').trim().toUpperCase();
+      return p && duplicateOrdersSet.has(p);
+    });
+  }, [baseFilteredLancamentos, filterOnlyDuplicates, duplicateOrdersSet]);
 
   const allFilteredSelected = filteredLancamentos.length > 0 && filteredLancamentos.every(l => selectedIds.has(l.id));
   const someFilteredSelected = filteredLancamentos.some(l => selectedIds.has(l.id));
@@ -627,8 +1046,39 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
   const uniqueSupervisors = Array.from(new Set(lancamentos.map(l => l.autor)));
 
-  // Batch queue calculations
+  // Batch queue calculations & duplicate detection
   const batchTotalItems = batchItems.reduce((acc, i) => acc + i.itens, 0);
+
+  const { batchDuplicateOrdersSet, batchDuplicateOrdersCount, batchOrderOccurrencesMap } = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of batchItems) {
+      const p = (item.pedido || '').trim().toUpperCase();
+      if (p) {
+        counts.set(p, (counts.get(p) || 0) + 1);
+      }
+    }
+
+    const dupSet = new Set<string>();
+    for (const [pedido, count] of counts.entries()) {
+      if (count > 1) {
+        dupSet.add(pedido);
+      }
+    }
+
+    return {
+      batchDuplicateOrdersSet: dupSet,
+      batchDuplicateOrdersCount: dupSet.size,
+      batchOrderOccurrencesMap: counts
+    };
+  }, [batchItems]);
+
+  const displayedBatchItems = React.useMemo(() => {
+    if (!batchFilterOnlyDuplicates) return batchItems;
+    return batchItems.filter(item => {
+      const p = (item.pedido || '').trim().toUpperCase();
+      return p && (batchDuplicateOrdersSet.has(p) || item.jaLancada || findDuplicateInDb(item.caixa, item.pedido));
+    });
+  }, [batchItems, batchFilterOnlyDuplicates, batchDuplicateOrdersSet, findDuplicateInDb]);
 
   return (
     <div className="space-y-6">
@@ -679,6 +1129,59 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         </div>
 
         {/* ============================================================== */}
+        {/* ALERTA DE DUPLICIDADE EM VERMELHO VIBRANTE (DESTAQUE MÁXIMO) */}
+        {/* ============================================================== */}
+        {duplicateBlockedError && (
+          <div className="mx-5 mt-4 p-4 rounded-xl bg-red-950/95 border-4 border-red-500 text-red-100 shadow-2xl shadow-red-950/90 ring-4 ring-red-500/30 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="p-2.5 rounded-lg bg-red-600 text-white font-bold shrink-0 mt-0.5 shadow-lg shadow-red-600/50">
+                  <ShieldAlert className="w-8 h-8 animate-pulse" />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-black uppercase tracking-wider px-3 py-1 rounded bg-red-600 text-white shadow-md">
+                      🚫 BIP DUPLICADO BLOQUEADO E DESCARTADO
+                    </span>
+                    <span className="text-xs font-mono font-black text-red-100 bg-red-900/90 px-2.5 py-0.5 rounded border border-red-400">
+                      Caixa: {duplicateBlockedError.caixa}
+                    </span>
+                    {duplicateBlockedError.pedido && (
+                      <span className="text-xs font-mono font-black text-red-100 bg-red-900/90 px-2.5 py-0.5 rounded border border-red-400">
+                        Pedido: {duplicateBlockedError.pedido}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-base font-black text-white leading-snug">
+                    {duplicateBlockedError.detalhes}
+                  </p>
+                  {duplicateBlockedError.separadorOriginal && (
+                    <div className="text-xs text-red-200 flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 font-semibold">
+                      <span>👤 1º Bip registrado para: <strong className="text-amber-300 text-sm font-black">{duplicateBlockedError.separadorOriginal}</strong></span>
+                      {duplicateBlockedError.dataOriginal && (
+                        <span>🕒 Horário: <strong className="text-white">{duplicateBlockedError.dataOriginal}</strong></span>
+                      )}
+                      <span className="text-emerald-300 font-bold bg-emerald-950/90 px-2.5 py-0.5 rounded border border-emerald-500/50">✓ 1º registro original permanece seguro</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDuplicateBlockedError(null);
+                  setFlashDuplicateAlert(false);
+                }}
+                className="p-1.5 rounded-lg bg-red-900 text-red-200 hover:text-white hover:bg-red-700 transition-colors shrink-0 cursor-pointer border border-red-500/60"
+                title="Fechar alerta"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
         {/* MODE A: BATCH SCANNING (MÚLTIPLOS PICKLISTS POR VEZ) */}
         {/* ============================================================== */}
         {scanMode === 'batch' && (
@@ -724,7 +1227,18 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   </button>
                 </div>
 
-                <div className="relative">
+                <form
+                  onSubmit={e => {
+                    e.preventDefault();
+                    const val = (batchScanInputRef.current?.value || batchScanInput).trim();
+                    if (batchScanInputRef.current) batchScanInputRef.current.value = '';
+                    setBatchScanInput('');
+                    if (val) {
+                      handleAddBatchCode(val);
+                    }
+                  }}
+                  className="relative"
+                >
                   <Barcode className="w-5 h-5 text-amber-400 absolute left-3 top-3" />
                   <input
                     ref={batchScanInputRef}
@@ -732,31 +1246,71 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     autoFocus
                     placeholder="Bipe o código do picklist/caixa aqui..."
                     value={batchScanInput}
-                    onChange={e => setBatchScanInput(e.target.value.toUpperCase())}
+                    onChange={e => {
+                      setBatchScanInput(e.target.value.toUpperCase());
+                      if (flashDuplicateAlert) setFlashDuplicateAlert(false);
+                    }}
                     onKeyDown={handleBatchScanKeyDown}
-                    className="w-full pl-10 pr-28 py-2.5 bg-[#101012] border-2 border-amber-500/60 rounded-lg text-base font-mono font-bold text-amber-300 placeholder-zinc-600 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-500/30 transition-all uppercase"
+                    className={`w-full pl-10 pr-28 py-2.5 bg-[#101012] border-2 rounded-lg text-base font-mono font-bold placeholder-zinc-600 focus:outline-none transition-all uppercase ${
+                      flashDuplicateAlert
+                        ? 'border-red-500 ring-4 ring-red-500/50 text-red-200 bg-red-950/40 animate-pulse'
+                        : 'border-amber-500/60 text-amber-300 focus:border-amber-400 focus:ring-2 focus:ring-amber-500/30'
+                    }`}
                   />
                   <button
-                    type="button"
-                    onClick={() => {
-                      if (batchScanInput.trim()) {
-                        const newItem = processCaixaCode(batchScanInput.trim());
-                        setBatchItems(prev => [newItem, ...prev]);
-                        setLastScannedFeedback({
-                          caixa: newItem.caixa,
-                          itens: newItem.itens,
-                          found: newItem.origem === 'base'
-                        });
-                        setBatchScanInput('');
-                        batchScanInputRef.current?.focus();
-                      }
-                    }}
+                    type="submit"
                     className="absolute right-1.5 top-1.5 bottom-1.5 px-3 rounded-md bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Adicionar</span>
                   </button>
-                </div>
+                </form>
+
+                {/* ALERTA IMEDIATO DE DUPLICIDADE EM LINHA (LOGO ABAIXO DO CAMPO DE BIPAGEM) */}
+                {duplicateBlockedError && (
+                  <div className="mt-2.5 p-3 rounded-xl bg-red-950/95 border-2 border-red-500 text-red-100 shadow-xl shadow-red-950/80 animate-in fade-in duration-150">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5 animate-bounce" />
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2 py-0.5 rounded text-[11px] font-black uppercase tracking-wider bg-red-600 text-white">
+                              Bip Duplicado Bloqueado
+                            </span>
+                            <span className="font-mono text-xs font-bold text-red-200">
+                              Caixa: <strong className="text-white underline">{duplicateBlockedError.caixa}</strong>
+                            </span>
+                            {duplicateBlockedError.pedido && (
+                              <span className="font-mono text-xs font-bold text-red-200">
+                                • Pedido: <strong className="text-white">{duplicateBlockedError.pedido}</strong>
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-bold text-red-100">
+                            {duplicateBlockedError.detalhes}
+                          </p>
+                          {duplicateBlockedError.separadorOriginal && (
+                            <p className="text-[11px] text-amber-300 font-semibold">
+                              👤 1º Bip por: <strong>{duplicateBlockedError.separadorOriginal}</strong> ({duplicateBlockedError.dataOriginal})
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDuplicateBlockedError(null);
+                          setFlashDuplicateAlert(false);
+                          batchScanInputRef.current?.focus();
+                        }}
+                        className="text-red-400 hover:text-white p-1 rounded hover:bg-red-900/60 cursor-pointer"
+                        title="Fechar alerta"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -832,6 +1386,27 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                       {batchTotalItems} itens no total
                     </span>
+                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border inline-flex items-center gap-1 ${
+                      batchDuplicateOrdersCount > 0
+                        ? 'bg-red-500/20 text-red-400 border-red-500/30'
+                        : 'bg-zinc-800 text-zinc-400 border-zinc-700'
+                    }`}>
+                      <AlertTriangle className="w-3 h-3" />
+                      Pedidos Duplicados: {batchDuplicateOrdersCount}
+                    </span>
+                    {batchDuplicateOrdersCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setBatchFilterOnlyDuplicates(prev => !prev)}
+                        className={`text-[11px] px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                          batchFilterOnlyDuplicates
+                            ? 'bg-red-600 text-white border-red-500 font-bold'
+                            : 'bg-zinc-800 text-red-300 hover:bg-zinc-700 border-red-500/30'
+                        }`}
+                      >
+                        {batchFilterOnlyDuplicates ? 'Exibindo Duplicados' : 'Filtrar Duplicados'}
+                      </button>
+                    )}
                     <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-amber-300/80 bg-amber-500/10 px-2.5 py-0.5 rounded border border-amber-500/20">
                       <Clock className="w-3 h-3 text-amber-400" />
                       <span>Aguardando confirmação</span>
@@ -873,55 +1448,80 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-zinc-800/60">
-                        {batchItems.map((item, idx) => (
-                          <tr key={item.tempId} className="hover:bg-zinc-800/40 transition-colors">
-                            <td className="py-2 px-3 text-zinc-500 font-mono text-[11px]">
-                              {batchItems.length - idx}
-                            </td>
-                            <td className="py-2 px-3 font-mono font-bold text-amber-400">
-                              {item.caixa}
-                            </td>
-                            <td className="py-2 px-3 font-mono text-zinc-300">
-                              {item.pedido}
-                            </td>
-                            <td className="py-2 px-3 text-center font-mono font-bold text-zinc-100">
-                              {item.itens}
-                            </td>
-                            <td className="py-2 px-3 text-zinc-400 truncate max-w-xs">
-                              {item.rota ? (
-                                <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 font-mono text-[11px]">
-                                  {item.rota}
-                                </span>
-                              ) : (
-                                <span className="text-zinc-600">-</span>
-                              )}
-                            </td>
-                            <td className="py-2 px-3 text-center">
-                              {item.jaLancada ? (
-                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                  Já Lançada
-                                </span>
-                              ) : item.origem === 'base' ? (
-                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                                  Na Base
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 text-zinc-400 border border-zinc-700">
-                                  Avulso
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2 px-3 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveBatchItem(item.tempId)}
-                                className="p-1 text-zinc-500 hover:text-red-400 hover:bg-zinc-800 rounded transition-colors"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
+                        {displayedBatchItems.map((item, idx) => {
+                          const isDuplicateInQueue = batchItems.some((other, oIdx) =>
+                            oIdx !== idx && (
+                              areCodesMatching(other.caixa, item.caixa) ||
+                              (other.pedido && item.pedido && areCodesMatching(other.pedido, item.pedido)) ||
+                              (other.caixa && item.pedido && areCodesMatching(other.caixa, item.pedido)) ||
+                              (other.pedido && item.caixa && areCodesMatching(other.pedido, item.caixa))
+                            )
+                          );
+                          const isDuplicado = Boolean(item.jaLancada || isDuplicateInQueue || findDuplicateInDb(item.caixa, item.pedido));
+
+                          return (
+                            <tr
+                              key={item.tempId}
+                              className={
+                                isDuplicado
+                                  ? "bg-red-950/40 border-l-4 border-l-red-500 hover:bg-red-900/40 transition-colors"
+                                  : "hover:bg-zinc-800/40 transition-colors"
+                              }
+                            >
+                              <td className={`py-2 px-3 font-mono text-[11px] ${isDuplicado ? 'text-red-400 font-bold' : 'text-zinc-500'}`}>
+                                {batchItems.length - idx}
+                              </td>
+                              <td className={`py-2 px-3 font-mono font-bold ${isDuplicado ? 'text-red-400 font-extrabold' : 'text-amber-400'}`}>
+                                {item.caixa}
+                              </td>
+                              <td className={`py-2 px-3 font-mono ${isDuplicado ? 'text-red-300 font-bold' : 'text-zinc-300'}`}>
+                                {item.pedido}
+                              </td>
+                              <td className={`py-2 px-3 text-center font-mono font-bold ${isDuplicado ? 'text-red-200 font-extrabold' : 'text-zinc-100'}`}>
+                                {item.itens}
+                              </td>
+                              <td className="py-2 px-3 text-zinc-400 truncate max-w-xs">
+                                {item.rota ? (
+                                  <span className={`px-1.5 py-0.5 rounded font-mono text-[11px] ${isDuplicado ? 'bg-red-900/60 text-red-200 border border-red-700' : 'bg-zinc-800 text-zinc-300'}`}>
+                                    {item.rota}
+                                  </span>
+                                ) : (
+                                  <span className="text-zinc-600">-</span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 text-center">
+                                {isDuplicado ? (
+                                  <span className="px-2.5 py-0.5 rounded text-[10px] font-black bg-red-600 text-white border border-red-400 inline-flex items-center gap-1 shadow-sm">
+                                    <AlertTriangle className="w-3 h-3 text-white" />
+                                    DUPLICADO
+                                  </span>
+                                ) : item.origem === 'base' ? (
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                    Na Base
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 text-zinc-400 border border-zinc-700">
+                                    Avulso
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveBatchItem(item.tempId)}
+                                  className={`p-1 rounded transition-colors cursor-pointer ${
+                                    isDuplicado
+                                      ? 'text-red-400 hover:text-white hover:bg-red-600'
+                                      : 'text-zinc-500 hover:text-red-400 hover:bg-zinc-800'
+                                  }`}
+                                  title="Remover da fila"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   )}
@@ -991,13 +1591,50 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     autoFocus
                     placeholder="ex: CX-100201 ou bipe"
                     value={caixaInput}
-                    onChange={e => setCaixaInput(e.target.value.toUpperCase())}
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#101012] border-2 border-amber-500/50 rounded-lg text-base font-mono font-bold text-amber-300 placeholder-zinc-600 focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-500/30 transition-all uppercase"
+                    onChange={e => {
+                      setCaixaInput(e.target.value.toUpperCase());
+                      if (flashDuplicateAlert) setFlashDuplicateAlert(false);
+                    }}
+                    className={`w-full pl-10 pr-4 py-2.5 bg-[#101012] border-2 rounded-lg text-base font-mono font-bold placeholder-zinc-600 focus:outline-none transition-all uppercase ${
+                      flashDuplicateAlert
+                        ? 'border-red-500 ring-4 ring-red-500/50 text-red-200 bg-red-950/40 animate-pulse'
+                        : 'border-amber-500/50 text-amber-300 focus:border-amber-400 focus:ring-2 focus:ring-amber-500/30'
+                    }`}
                   />
                   {lookupLoading && (
                     <RefreshCw className="w-4 h-4 text-amber-400 animate-spin absolute right-3 top-3.5" />
                   )}
                 </div>
+
+                {/* ALERTA IMEDIATO DE DUPLICIDADE EM MODO INDIVIDUAL */}
+                {duplicateBlockedError && (
+                  <div className="mt-2.5 p-2.5 rounded-xl bg-red-950/95 border-2 border-red-500 text-red-100 shadow-xl shadow-red-950/80 animate-in fade-in duration-150">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5 animate-bounce" />
+                        <div className="space-y-0.5 text-xs">
+                          <p className="font-black text-red-200 uppercase tracking-wide">
+                            Bip Duplicado Bloqueado!
+                          </p>
+                          <p className="font-bold text-red-100">
+                            {duplicateBlockedError.detalhes}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDuplicateBlockedError(null);
+                          setFlashDuplicateAlert(false);
+                          singleCaixaInputRef.current?.focus();
+                        }}
+                        className="text-red-400 hover:text-white p-0.5 rounded hover:bg-red-900/60"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Separador Select */}
@@ -1186,7 +1823,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       </div>
 
       {/* SECTION 2: KPI CARDS FOR CURRENT VIEW */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
         <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 shadow-sm">
           <div className="flex items-center justify-between text-zinc-400 text-xs">
             <span className="font-medium">Total de Caixas</span>
@@ -1241,6 +1878,40 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             <span className="text-xs text-zinc-400">itens/cx</span>
           </div>
           <p className="text-[11px] text-zinc-400 mt-1">Eficiência média</p>
+        </div>
+
+        {/* Card 5: Pedidos Duplicados */}
+        <div
+          onClick={() => setFilterOnlyDuplicates(prev => !prev)}
+          className={`p-4 rounded-xl border shadow-sm transition-all cursor-pointer select-none ${
+            duplicateOrdersCount > 0
+              ? filterOnlyDuplicates
+                ? 'bg-red-950/50 border-red-500 ring-2 ring-red-500/50'
+                : 'bg-[#18181b] border-red-500/40 hover:border-red-500 hover:bg-red-950/20'
+              : 'bg-[#18181b] border-zinc-800 hover:border-zinc-700'
+          }`}
+          title="Clique para filtrar apenas pedidos duplicados"
+        >
+          <div className="flex items-center justify-between text-zinc-400 text-xs">
+            <span className="font-medium">Pedidos Duplicados</span>
+            <AlertTriangle className={`w-4 h-4 ${duplicateOrdersCount > 0 ? 'text-red-400 animate-pulse' : 'text-zinc-600'}`} />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className={`text-2xl sm:text-3xl font-extrabold font-mono ${duplicateOrdersCount > 0 ? 'text-red-400' : 'text-zinc-100'}`}>
+              {duplicateOrdersCount}
+            </span>
+            <span className="text-xs text-zinc-400">
+              {duplicateOrdersCount === 1 ? 'duplicado' : 'duplicados'}
+            </span>
+          </div>
+          <p className={`text-[11px] mt-1 flex items-center justify-between ${duplicateOrdersCount > 0 ? 'text-red-400/90 font-medium' : 'text-zinc-500'}`}>
+            <span>{duplicateOrdersCount > 0 ? `${duplicateOrdersCount} com duplicidade` : 'Pedidos Duplicados: 0'}</span>
+            {duplicateOrdersCount > 0 && (
+              <span className="underline text-[10px] font-bold">
+                {filterOnlyDuplicates ? 'Ver todos' : 'Filtrar'}
+              </span>
+            )}
+          </p>
         </div>
       </div>
 
@@ -1362,7 +2033,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         </div>
 
         {/* Search and Secondary Filter Bar */}
-        <div className="p-3.5 border-b border-zinc-800 bg-[#121214] grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="p-3.5 border-b border-zinc-800 bg-[#121214] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {/* Search Box */}
           <div className="relative">
             <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-2.5" />
@@ -1405,6 +2076,25 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 </option>
               ))}
             </select>
+          </div>
+
+          {/* Filter by Duplicates */}
+          <div>
+            <button
+              type="button"
+              onClick={() => setFilterOnlyDuplicates(prev => !prev)}
+              className={`w-full py-1.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer border ${
+                filterOnlyDuplicates
+                  ? 'bg-red-600 text-white border-red-500 shadow-sm shadow-red-600/30'
+                  : duplicateOrdersCount > 0
+                    ? 'bg-red-500/10 hover:bg-red-500/20 text-red-400 border-red-500/30'
+                    : 'bg-[#101012] hover:bg-zinc-800 text-zinc-400 border-zinc-700'
+              }`}
+              title="Filtrar lançamentos para exibir apenas pedidos duplicados"
+            >
+              <AlertTriangle className={`w-3.5 h-3.5 ${filterOnlyDuplicates ? 'text-white' : duplicateOrdersCount > 0 ? 'text-red-400 animate-pulse' : 'text-zinc-500'}`} />
+              <span>{filterOnlyDuplicates ? 'Exibindo Duplicados' : `Filtrar Duplicados (${duplicateOrdersCount})`}</span>
+            </button>
           </div>
         </div>
 
@@ -1505,15 +2195,20 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 filteredLancamentos.map((item, idx) => {
                   const isSelected = selectedIds.has(item.id);
                   const isVeryRecent = idx === 0 && new Date().getTime() - new Date(item.data).getTime() < 30000;
+                  const normPed = (item.pedido || '').trim().toUpperCase();
+                  const isDuplicateOrder = Boolean(normPed && duplicateOrdersSet.has(normPed));
+
                   return (
                     <tr
                       key={item.id}
-                      className={`hover:bg-zinc-800/40 transition-colors ${
-                        isSelected
-                          ? 'bg-amber-500/15 border-l-2 border-amber-500'
-                          : isVeryRecent
-                            ? 'bg-amber-500/10'
-                            : ''
+                      className={`transition-colors ${
+                        isDuplicateOrder
+                          ? 'bg-red-950/40 border-l-4 border-l-red-500 hover:bg-red-900/40 text-red-50'
+                          : isSelected
+                            ? 'bg-amber-500/15 border-l-2 border-amber-500 hover:bg-zinc-800/40'
+                            : isVeryRecent
+                              ? 'bg-amber-500/10 hover:bg-zinc-800/40'
+                              : 'hover:bg-zinc-800/40'
                       }`}
                     >
                       <td className="py-3 px-3 w-10 text-center">
@@ -1530,18 +2225,34 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                       </td>
 
                       <td className="py-3 px-4 font-mono text-zinc-300 whitespace-nowrap">
-                        <div className="font-medium text-zinc-200">{formatDateTimeSP(item.data)}</div>
+                        <div className={`font-medium ${isDuplicateOrder ? 'text-red-200' : 'text-zinc-200'}`}>
+                          {formatDateTimeSP(item.data)}
+                        </div>
                         <div className="text-[10px] text-zinc-500">{formatRelativeSP(item.data)}</div>
                       </td>
 
                       <td className="py-3 px-4">
-                        <span className="font-mono font-bold px-2 py-0.5 rounded bg-zinc-900 text-amber-400 border border-zinc-750">
+                        <span className={`font-mono font-bold px-2 py-0.5 rounded border ${
+                          isDuplicateOrder
+                            ? 'bg-red-900/60 text-red-200 border-red-700'
+                            : 'bg-zinc-900 text-amber-400 border-zinc-750'
+                        }`}>
                           {item.caixa}
                         </span>
                       </td>
 
-                      <td className="py-3 px-4 font-mono text-zinc-300">
-                        {item.pedido}
+                      <td className="py-3 px-4 font-mono">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={isDuplicateOrder ? 'font-bold text-red-300' : 'text-zinc-300'}>
+                            {item.pedido}
+                          </span>
+                          {isDuplicateOrder && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black bg-red-600 text-white border border-red-400 shadow-sm animate-pulse">
+                              <AlertTriangle className="w-3 h-3 text-white shrink-0" />
+                              DUPLICADO
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3 px-4 text-center">

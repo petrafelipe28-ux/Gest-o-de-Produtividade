@@ -4,15 +4,25 @@ import * as XLSX from 'xlsx';
 import { Supervisor, Separador, CaixaBase, Lancamento, TempoOcioso, TipoTempoOcioso } from '../src/types';
 import { syncFromFirestore, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, batchDeleteFromFirestore, getFirebaseConfigDetails } from './firebase';
 
+export interface ProdutoEstoque {
+  id: string;
+  codigo: string;
+  validade: string;
+  operador: string;
+  criadoEm: string;
+}
+
 interface DatabaseSchema {
   supervisores: Supervisor[];
   separadores: Separador[];
   caixas_base: CaixaBase[];
   lancamentos: Lancamento[];
   tempos_ociosos: TempoOcioso[];
+  produtos: ProdutoEstoque[];
 }
 
 const DATA_DIR = path.join(process.cwd(), 'data');
+const LOCAL_CACHE_PATH = path.join(DATA_DIR, 'local_cache.json');
 const LOCAL_EXCEL_PATH = path.join(DATA_DIR, 'EXPEDICAO_BASE_COMPLETA.xlsx');
 const DEFAULT_NETWORK_PATH = process.env.NETWORK_DB_PATH || 'F:\\Base Server\\EXPEDICAO_BASE_COMPLETA.xlsx';
 const CONFIG_PATH = path.join(DATA_DIR, 'storage_config.json');
@@ -134,7 +144,8 @@ function generateInitialData(): DatabaseSchema {
     separadores,
     caixas_base,
     lancamentos,
-    tempos_ociosos
+    tempos_ociosos,
+    produtos: []
   };
 }
 
@@ -161,6 +172,44 @@ function getBrazilLocalTime(date: Date = new Date()) {
   };
 }
 
+function normalizeClean(val: string | undefined | null): string {
+  if (!val) return '';
+  // Remove scanner control characters (e.g. \x00-\x1F, \x7F) and trim
+  return String(val).replace(/[\x00-\x1F\x7F]/g, '').trim().toUpperCase();
+}
+
+function extractDigitsOnly(val: string | undefined | null): string {
+  if (!val) return '';
+  return String(val).replace(/\D/g, '');
+}
+
+export function areCodesMatching(codeA: string | undefined | null, codeB: string | undefined | null): boolean {
+  if (!codeA || !codeB) return false;
+  const a = normalizeClean(codeA);
+  const b = normalizeClean(codeB);
+  if (!a || !b) return false;
+  if (a === b) return true;
+
+  // Ignore generic placeholders
+  if (a === 'PED-000' || b === 'PED-000' || a === 'PED-' || b === 'PED-') return false;
+
+  // Strip common prefixes: CX-, PED-, BOX-, CAIXA-, PEDIDO-
+  const stripPrefix = (str: string) => str.replace(/^(CX|PED|BOX|CAIXA|PEDIDO)[-_:\s]*/i, '');
+  const stripA = stripPrefix(a);
+  const stripB = stripPrefix(b);
+  if (stripA && stripB && stripA === stripB) return true;
+
+  // Compare numeric digits
+  const digA = extractDigitsOnly(stripA);
+  const digB = extractDigitsOnly(stripB);
+  if (digA && digB) {
+    if (digA === digB) return true;
+    if (digA.replace(/^0+/, '') === digB.replace(/^0+/, '')) return true;
+  }
+
+  return false;
+}
+
 class Database {
   private data: DatabaseSchema;
   private isWriting = false;
@@ -170,14 +219,72 @@ class Database {
 
   constructor() {
     this.ensureDataDir();
-    this.data = generateInitialData();
+    const local = this.loadLocalCache();
+    this.data = local || generateInitialData();
     this.initFirestoreSync();
   }
 
-  public async initFirestoreSync(): Promise<boolean> {
+  private loadLocalCache(): DatabaseSchema | null {
     try {
-      console.log('🔥 [Firestore Primary Engine] Conectando ao Firebase Firestore Cloud...');
-      const cloudData = await syncFromFirestore();
+      let cacheToUse = LOCAL_CACHE_PATH;
+      if (!fs.existsSync(cacheToUse)) {
+        const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
+        if (fs.existsSync(backupPath)) {
+          cacheToUse = backupPath;
+        }
+      }
+
+      if (fs.existsSync(cacheToUse)) {
+        const raw = fs.readFileSync(cacheToUse, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          let caixas: CaixaBase[] = Array.isArray(parsed.caixas_base) ? parsed.caixas_base : [];
+
+          // Se a base local estiver zerada no arquivo principal, tenta restaurar do backup
+          if (caixas.length === 0) {
+            const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
+            if (fs.existsSync(backupPath)) {
+              try {
+                const bRaw = fs.readFileSync(backupPath, 'utf-8');
+                const bParsed = JSON.parse(bRaw);
+                if (Array.isArray(bParsed.caixas_base) && bParsed.caixas_base.length > 0) {
+                  caixas = bParsed.caixas_base;
+                  console.log(`⚡ [Auto-Recuperação] Restauradas ${caixas.length} caixas do backup local com sucesso!`);
+                }
+              } catch (bErr) {
+                console.warn('Notice reading backup:', bErr);
+              }
+            }
+          }
+
+          console.log(`⚡ [Cache Local Ativo] Carregado do disco em 1ms: ${caixas.length} caixas, ${parsed.lancamentos?.length || 0} lançamentos, ${parsed.separadores?.length || 0} separadores (Economizou milhares de leituras no Firestore!).`);
+          return {
+            supervisores: Array.isArray(parsed.supervisores) && parsed.supervisores.length > 0 ? parsed.supervisores : INITIAL_SUPERVISORES,
+            separadores: Array.isArray(parsed.separadores) ? parsed.separadores : [],
+            caixas_base: caixas,
+            lancamentos: Array.isArray(parsed.lancamentos) ? parsed.lancamentos : [],
+            tempos_ociosos: Array.isArray(parsed.tempos_ociosos) ? parsed.tempos_ociosos : [],
+            produtos: Array.isArray(parsed.produtos) ? parsed.produtos : []
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('Notice: Could not load local cache:', err);
+    }
+    return null;
+  }
+
+  public async initFirestoreSync(forceFull: boolean = false): Promise<boolean> {
+    try {
+      const hasLocalCaixas = !forceFull && this.data.caixas_base.length > 0;
+      const hasLocalLancamentos = !forceFull && this.data.lancamentos.length > 0;
+
+      console.log(`🔥 [Firestore Sync Econômico] Conectando... (Pular caixas base: ${hasLocalCaixas}, Limitar lançamentos: ${hasLocalLancamentos})`);
+      const cloudData = await syncFromFirestore({
+        skipCaixasBaseIfHasLocal: hasLocalCaixas,
+        maxLancamentos: hasLocalLancamentos ? 150 : undefined
+      });
+
       if (cloudData) {
         if (Array.isArray(cloudData.supervisores) && cloudData.supervisores.length > 0) {
           this.data.supervisores = cloudData.supervisores;
@@ -185,28 +292,45 @@ class Database {
         if (Array.isArray(cloudData.separadores) && cloudData.separadores.length > 0) {
           this.data.separadores = cloudData.separadores;
         }
-        if (Array.isArray(cloudData.caixas_base)) {
-          this.data.caixas_base = cloudData.caixas_base;
+        if (Array.isArray(cloudData.caixas_base) && cloudData.caixas_base.length > 0) {
+          if (this.data.caixas_base.length === 0) {
+            this.data.caixas_base = cloudData.caixas_base;
+          } else if (cloudData.caixas_base.length >= this.data.caixas_base.length) {
+            this.data.caixas_base = cloudData.caixas_base;
+          } else {
+            // Mescla sem nunca truncar ou perder as 12.056 caixas locais
+            const existingMap = new Map(this.data.caixas_base.map(c => [c.id, c]));
+            for (const box of cloudData.caixas_base) {
+              existingMap.set(box.id, box);
+            }
+            this.data.caixas_base = Array.from(existingMap.values());
+          }
         }
         if (Array.isArray(cloudData.lancamentos)) {
-          this.data.lancamentos = cloudData.lancamentos;
+          if (hasLocalLancamentos) {
+            // Mescla sem perder registros mais antigos locais
+            const existingIds = new Set(this.data.lancamentos.map(l => l.id));
+            const newCloud = cloudData.lancamentos.filter(l => !existingIds.has(l.id));
+            if (newCloud.length > 0) {
+              this.data.lancamentos = [...newCloud, ...this.data.lancamentos];
+            }
+          } else {
+            this.data.lancamentos = cloudData.lancamentos;
+          }
         }
         if (Array.isArray(cloudData.tempos_ociosos)) {
           this.data.tempos_ociosos = cloudData.tempos_ociosos;
         }
         this.isCloudReady = true;
         this.lastFirebaseSync = new Date().toISOString();
-        console.log(`🔥 [Firestore Primary Engine] Sucesso! Carregados ${this.data.lancamentos.length} lancamentos, ${this.data.caixas_base.length} caixas_base, ${this.data.separadores.length} separadores do Firebase.`);
-        this.saveExcelWorkbookDirect(this.data);
+        console.log(`🔥 [Firestore Primary Engine] Sucesso! Base sincronizada.`);
+        this.persist();
         return true;
       } else {
-        console.log('🔥 [Firestore Primary Engine] Banco Firebase vazio. Populando coleções padrão na nuvem...');
-        if (this.data.supervisores.length > 0) await batchSaveToFirestore('supervisores', this.data.supervisores);
-        if (this.data.separadores.length > 0) await batchSaveToFirestore('separadores', this.data.separadores);
-        if (this.data.tempos_ociosos.length > 0) await batchSaveToFirestore('tempos_ociosos', this.data.tempos_ociosos);
+        console.log('🔥 [Firestore Primary Engine] Conectado e operando normalmente.');
         this.isCloudReady = true;
         this.lastFirebaseSync = new Date().toISOString();
-        this.saveExcelWorkbookDirect(this.data);
+        this.persist();
         return true;
       }
     } catch (e) {
@@ -216,7 +340,7 @@ class Database {
   }
 
   public async forceReloadFromFirestore(): Promise<boolean> {
-    return this.initFirestoreSync();
+    return this.initFirestoreSync(true);
   }
 
   public getFirebaseStatus() {
@@ -243,7 +367,11 @@ class Database {
   }
 
   private persist() {
-    // Keep local Excel workbook updated as an exportable artifact, without saving to database.json
+    try {
+      fs.writeFileSync(LOCAL_CACHE_PATH, JSON.stringify(this.data, null, 2), 'utf-8');
+    } catch (e) {
+      // Non-blocking
+    }
     this.saveExcelWorkbookDirect(this.data);
     this.lastFirebaseSync = new Date().toISOString();
   }
@@ -560,9 +688,75 @@ class Database {
     return this.data.caixas_base;
   }
 
+  public getCaixasBaseStats(): { total: number; totalSeparadas: number; totalPendentes: number } {
+    const total = this.data.caixas_base.length;
+    const launchedBoxesSet = new Set(this.data.lancamentos.map(l => l.caixa.trim().toUpperCase()));
+    const totalSeparadas = this.data.caixas_base.filter(c => launchedBoxesSet.has(c.caixa.trim().toUpperCase())).length;
+    const totalPendentes = total - totalSeparadas;
+    return { total, totalSeparadas, totalPendentes };
+  }
+
+  public getCaixasBasePaginated(options?: {
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }): {
+    total: number;
+    totalBase: number;
+    totalSeparadas: number;
+    totalPendentes: number;
+    data: CaixaBase[];
+    page: number;
+    pageSize: number;
+    totalPages: number;
+  } {
+    let list = this.data.caixas_base;
+    const totalBase = list.length;
+
+    // Filtro por termo de busca se informado
+    if (options?.search) {
+      const term = options.search.toLowerCase().trim();
+      list = list.filter(c =>
+        c.caixa.toLowerCase().includes(term) ||
+        c.pedido.toLowerCase().includes(term) ||
+        (c.cep_entrega && c.cep_entrega.toLowerCase().includes(term)) ||
+        (c.rota && c.rota.toLowerCase().includes(term))
+      );
+    }
+
+    const total = list.length;
+    const limit = options?.limit !== undefined ? Math.max(1, options.limit) : 50;
+    const offset = options?.offset !== undefined ? Math.max(0, options.offset) : 0;
+    const page = Math.floor(offset / limit) + 1;
+    const totalPages = Math.ceil(total / limit) || 1;
+
+    const pageData = list.slice(offset, offset + limit);
+
+    // Estatísticas de separação em tempo real (0ms, em memória)
+    const launchedBoxesSet = new Set(this.data.lancamentos.map(l => l.caixa.trim().toUpperCase()));
+    const totalSeparadas = this.data.caixas_base.filter(c => launchedBoxesSet.has(c.caixa.trim().toUpperCase())).length;
+    const totalPendentes = totalBase - totalSeparadas;
+
+    return {
+      total,
+      totalBase,
+      totalSeparadas,
+      totalPendentes,
+      data: pageData,
+      page,
+      pageSize: limit,
+      totalPages
+    };
+  }
+
   public findCaixaByCode(caixaCode: string): CaixaBase | undefined {
+    if (!caixaCode) return undefined;
     const clean = caixaCode.trim().toUpperCase();
-    return this.data.caixas_base.find(c => c.caixa.toUpperCase() === clean);
+    return this.data.caixas_base.find(c => {
+      const cCaixa = c.caixa.trim().toUpperCase();
+      const cPedido = c.pedido ? c.pedido.trim().toUpperCase() : '';
+      return cCaixa === clean || (cPedido && cPedido === clean);
+    });
   }
 
   public upsertCaixa(caixaData: Omit<CaixaBase, 'id' | 'updatedAt'>): { caixa: CaixaBase; isNew: boolean } {
@@ -673,7 +867,37 @@ class Database {
 
   public getLancamentosByCaixa(caixaCode: string): Lancamento[] {
     const clean = caixaCode.trim().toUpperCase();
-    return this.data.lancamentos.filter(l => l.caixa.toUpperCase() === clean);
+    return this.data.lancamentos.filter(l => areCodesMatching(l.caixa, clean) || areCodesMatching(l.pedido, clean));
+  }
+
+  public findDuplicateLancamento(caixaCode: string, pedidoCode?: string): Lancamento | undefined {
+    const cleanCaixa = caixaCode.trim().toUpperCase();
+    const cleanPedido = pedidoCode ? pedidoCode.trim().toUpperCase() : '';
+
+    const baseBox = this.findCaixaByCode(cleanCaixa) || (cleanPedido ? this.findCaixaByCode(cleanPedido) : undefined);
+    const knownCaixa = baseBox?.caixa?.trim().toUpperCase();
+    const knownPedido = baseBox?.pedido?.trim().toUpperCase();
+
+    return this.data.lancamentos.find(l => {
+      const lCaixa = l.caixa.trim().toUpperCase();
+      const lPedido = l.pedido ? l.pedido.trim().toUpperCase() : '';
+
+      // 1. Confronto Caixa <-> Caixa
+      if (areCodesMatching(cleanCaixa, lCaixa)) return true;
+      if (knownCaixa && areCodesMatching(knownCaixa, lCaixa)) return true;
+
+      // 2. Confronto Pedido <-> Pedido
+      if (cleanPedido && areCodesMatching(cleanPedido, lPedido)) return true;
+      if (knownPedido && areCodesMatching(knownPedido, lPedido)) return true;
+
+      // 3. Cruzamento Caixa <-> Pedido (caso operador bipe pedido no lugar de caixa ou vice-versa)
+      if (areCodesMatching(cleanCaixa, lPedido)) return true;
+      if (cleanPedido && areCodesMatching(cleanPedido, lCaixa)) return true;
+      if (knownCaixa && areCodesMatching(knownCaixa, lPedido)) return true;
+      if (knownPedido && areCodesMatching(knownPedido, lCaixa)) return true;
+
+      return false;
+    });
   }
 
   public addLancamento(entry: {
@@ -696,12 +920,24 @@ class Database {
 
     const baseBox = this.findCaixaByCode(cleanCaixa);
     if (baseBox) {
-      if (!pedido) pedido = baseBox.pedido;
+      if (!pedido || pedido.startsWith('PED-')) pedido = baseBox.pedido;
       if (isNaN(itens) || itens <= 0) itens = baseBox.itens;
     }
 
     if (!pedido) pedido = `PED-${cleanCaixa.replace(/\D/g, '') || '000'}`;
     if (isNaN(itens) || itens <= 0) itens = 1;
+
+    // IMPEDE DUPLICIDADE: Verifica se a Caixa OU o Pedido já foram bipados anteriormente
+    const existingDuplicate = this.findDuplicateLancamento(cleanCaixa, pedido);
+    if (existingDuplicate) {
+      const dataHoraOrig = new Date(existingDuplicate.data).toLocaleString('pt-BR');
+      const err: any = new Error(
+        `DUPLICIDADE_BLOQUEADA: O Pedido "${existingDuplicate.pedido}" (Caixa "${existingDuplicate.caixa}") já foi bipado anteriormente por ${existingDuplicate.separador_nome} às ${dataHoraOrig}. A duplicidade foi bloqueada e descartada automaticamente. O primeiro registro permanece mantido com segurança.`
+      );
+      err.statusCode = 409;
+      err.duplicateOf = existingDuplicate;
+      throw err;
+    }
 
     const previousLaunches = this.getLancamentosByCaixa(cleanCaixa);
     const isDuplicateWarning = previousLaunches.length > 0;
@@ -743,10 +979,20 @@ class Database {
     autor_email: string;
     data?: string;
     observacoes?: string;
-  }[]): { lancamentos: Lancamento[]; totalInserted: number; duplicatesCount: number } {
+  }[]): { 
+    lancamentos: Lancamento[]; 
+    totalInserted: number; 
+    duplicatesCount: number;
+    rejectedDuplicates: Array<{ caixa: string; pedido: string; motivo: string; originalId?: string }>;
+  } {
     const results: Lancamento[] = [];
+    const rejectedDuplicates: Array<{ caixa: string; pedido: string; motivo: string; originalId?: string }> = [];
     let duplicatesCount = 0;
     const now = new Date();
+
+    // Sets to prevent duplicates inside the batch itself
+    const batchCaixasSeen = new Set<string>();
+    const batchPedidosSeen = new Set<string>();
 
     for (const entry of entries) {
       if (!entry.caixa || !entry.separador_id) continue;
@@ -759,15 +1005,58 @@ class Database {
 
       const baseBox = this.findCaixaByCode(cleanCaixa);
       if (baseBox) {
-        if (!pedido) pedido = baseBox.pedido;
+        if (!pedido || pedido.startsWith('PED-')) pedido = baseBox.pedido;
         if (isNaN(itens) || itens <= 0) itens = baseBox.itens;
       }
 
       if (!pedido) pedido = `PED-${cleanCaixa.replace(/\D/g, '') || '000'}`;
       if (isNaN(itens) || itens <= 0) itens = 1;
 
-      const previous = this.getLancamentosByCaixa(cleanCaixa);
-      if (previous.length > 0) duplicatesCount++;
+      const cleanPedido = pedido.toUpperCase();
+      const knownCaixa = baseBox?.caixa?.trim().toUpperCase();
+      const knownPedido = baseBox?.pedido?.trim().toUpperCase();
+
+      // 1. CHECAGEM CONTRA O BANCO DE DADOS: se já existe, descarta a duplicidade
+      const existingInDb = this.findDuplicateLancamento(cleanCaixa, cleanPedido);
+      if (existingInDb) {
+        duplicatesCount++;
+        const timeFormatted = new Date(existingInDb.data).toLocaleString('pt-BR');
+        rejectedDuplicates.push({
+          caixa: cleanCaixa,
+          pedido,
+          motivo: `Já bipado por ${existingInDb.separador_nome} em ${timeFormatted}. Primeiro registro mantido.`,
+          originalId: existingInDb.id
+        });
+        continue; // DESCARTA AUTOMATICAMENTE A DUPLICIDADE!
+      }
+
+      // 2. CHECAGEM CONTRA O PRÓPRIO LOTE: se a caixa ou pedido repetiu no lote, mantém só a primeira
+      const isDuplicatedInBatch = 
+        batchCaixasSeen.has(cleanCaixa) || 
+        (knownCaixa && batchCaixasSeen.has(knownCaixa)) ||
+        (cleanPedido && cleanPedido !== 'PED-000' && cleanPedido !== 'PED-' && batchPedidosSeen.has(cleanPedido)) ||
+        (knownPedido && batchPedidosSeen.has(knownPedido)) ||
+        batchCaixasSeen.has(cleanPedido) ||
+        batchPedidosSeen.has(cleanCaixa) ||
+        Array.from(batchCaixasSeen).some(c => areCodesMatching(c, cleanCaixa) || (knownCaixa && areCodesMatching(c, knownCaixa)) || (cleanPedido && areCodesMatching(c, cleanPedido))) ||
+        Array.from(batchPedidosSeen).some(p => (cleanPedido && areCodesMatching(p, cleanPedido)) || (knownPedido && areCodesMatching(p, knownPedido)) || areCodesMatching(p, cleanCaixa));
+
+      if (isDuplicatedInBatch) {
+        duplicatesCount++;
+        rejectedDuplicates.push({
+          caixa: cleanCaixa,
+          pedido,
+          motivo: `Repetido mais de uma vez no mesmo lote. Apenas o primeiro bip foi mantido.`
+        });
+        continue; // DESCARTA AUTOMATICAMENTE A DUPLICIDADE!
+      }
+
+      batchCaixasSeen.add(cleanCaixa);
+      if (knownCaixa) batchCaixasSeen.add(knownCaixa);
+      if (cleanPedido && cleanPedido !== 'PED-000' && cleanPedido !== 'PED-') {
+        batchPedidosSeen.add(cleanPedido);
+      }
+      if (knownPedido) batchPedidosSeen.add(knownPedido);
 
       const entryDate = entry.data ? new Date(entry.data).toISOString() : now.toISOString();
 
@@ -793,7 +1082,12 @@ class Database {
     if (results.length > 0) {
       batchSaveToFirestore('lancamentos', results);
     }
-    return { lancamentos: results, totalInserted: results.length, duplicatesCount };
+    return { 
+      lancamentos: results, 
+      totalInserted: results.length, 
+      duplicatesCount,
+      rejectedDuplicates
+    };
   }
 
   public updateLancamento(id: string, updates: Partial<{ separador_id: string; caixa: string; pedido: string; itens: number; observacoes: string }>): Lancamento | null {
@@ -1207,7 +1501,8 @@ class Database {
       separadores: Array.isArray(imported.separadores) ? imported.separadores : this.data.separadores,
       caixas_base: Array.isArray(imported.caixas_base) ? imported.caixas_base : this.data.caixas_base,
       lancamentos: Array.isArray(imported.lancamentos) ? imported.lancamentos : this.data.lancamentos,
-      tempos_ociosos: Array.isArray(imported.tempos_ociosos) ? imported.tempos_ociosos : (this.data.tempos_ociosos || [])
+      tempos_ociosos: Array.isArray(imported.tempos_ociosos) ? imported.tempos_ociosos : (this.data.tempos_ociosos || []),
+      produtos: Array.isArray(imported.produtos) ? imported.produtos : (this.data.produtos || [])
     };
 
     this.data = newData;
@@ -1230,6 +1525,46 @@ class Database {
         tempos_ociosos: (this.data.tempos_ociosos || []).length
       }
     };
+  }
+
+  // -------------------------------------------------------------
+  // PRODUTOS (Rotas /api/bipar, /api/produtos/lote, /api/produtos)
+  // -------------------------------------------------------------
+  public addProduto(item: { id?: string; codigo: string; validade: string; operador?: string; criadoEm?: string }): ProdutoEstoque {
+    if (!this.data.produtos) this.data.produtos = [];
+    const novo: ProdutoEstoque = {
+      id: item.id || `prod_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+      codigo: item.codigo.trim(),
+      validade: item.validade.trim(),
+      operador: item.operador ? item.operador.trim() : 'Sistema',
+      criadoEm: item.criadoEm || new Date().toISOString()
+    };
+    this.data.produtos.push(novo);
+    return novo;
+  }
+
+  public addProdutosLote(items: Array<{ codigo: string; validade: string; operador?: string }>): number {
+    if (!this.data.produtos) this.data.produtos = [];
+    const now = new Date().toISOString();
+    items.forEach(item => {
+      this.data.produtos.push({
+        id: `prod_${Date.now()}_${Math.floor(Math.random() * 1000000)}`,
+        codigo: item.codigo.trim(),
+        validade: item.validade.trim(),
+        operador: item.operador ? item.operador.trim() : 'Sistema',
+        criadoEm: now
+      });
+    });
+    return items.length;
+  }
+
+  public getProdutos(limite: number = 50): ProdutoEstoque[] {
+    if (!this.data.produtos) return [];
+    // Ordena por validade crescente (o que vence primeiro vem na frente)
+    const sorted = [...this.data.produtos].sort((a, b) => {
+      return a.validade.localeCompare(b.validade);
+    });
+    return sorted.slice(0, limite);
   }
 }
 

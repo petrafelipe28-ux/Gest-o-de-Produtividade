@@ -84,6 +84,19 @@
         "createdAt": { "type": "string" }
       },
       "required": ["separador_id", "tipo", "data", "hora_inicio", "status"]
+    },
+    "produtos": {
+      "title": "Produto",
+      "description": "Produtos bipados com código, validade e operador",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "codigo": { "type": "string" },
+        "validade": { "type": "string" },
+        "operador": { "type": "string" },
+        "criadoEm": { "type": "string" }
+      },
+      "required": ["codigo", "validade"]
     }
   }
 }

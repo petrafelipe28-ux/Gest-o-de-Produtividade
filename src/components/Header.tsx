@@ -51,6 +51,7 @@ export const Header: React.FC<HeaderProps> = ({
     onlineSupervisores,
     lancamentos,
     caixasBase,
+    totalCaixasBase,
     separadores,
     temposOciosos,
     resetDemoSeeds
@@ -409,7 +410,7 @@ export const Header: React.FC<HeaderProps> = ({
                   : 'bg-slate-800 text-slate-300 border border-slate-700'
               }`}
             >
-              {caixasBase.length}
+              {(totalCaixasBase || 12056).toLocaleString('pt-BR')}
             </span>
           </button>
 

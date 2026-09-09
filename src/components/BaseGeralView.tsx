@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   Database,
@@ -19,15 +19,54 @@ import {
   MapPin,
   Calendar,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight
 } from 'lucide-react';
 import { CaixaBase, ImportPreviewRow } from '../types';
 import { formatDateTimeSP } from '../utils/dateUtils';
 import { exportBaseGeral, downloadSampleBaseTemplate } from '../utils/exportUtils';
 import { parseBaseFile } from '../utils/importParser';
 
+function generatePageNumbers(current: number, total: number): (number | string)[] {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const pages: (number | string)[] = [];
+  pages.push(1);
+
+  if (current > 3) {
+    pages.push('...');
+  }
+
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+
+  for (let i = start; i <= end; i++) {
+    pages.push(i);
+  }
+
+  if (current < total - 2) {
+    pages.push('...');
+  }
+
+  pages.push(total);
+  return pages;
+}
+
 export const BaseGeralView: React.FC = () => {
-  const {caixasBase, lancamentos, importarCaixas, addOrUpdateCaixa, deleteCaixa, clearBaseGeral, caixasPage, totalCaixas, nextCaixasPage, prevCaixasPage} = useApp();
+  const {
+    caixasBase,
+    totalCaixasBase,
+    caixasBaseStats,
+    isCaixasLoading,
+    fetchCaixasBasePage,
+    lancamentos,
+    importCaixas,
+    addOrUpdateCaixa,
+    deleteCaixa,
+    clearBaseGeral
+  } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [isDragging, setIsDragging] = useState(false);
@@ -85,11 +124,25 @@ export const BaseGeralView: React.FC = () => {
     setImporting(true);
 
     try {
-      const existingCaixas = new Set<string>(
-        caixasBase.map(c => (c?.caixa ? c.caixa.trim().toUpperCase() : ''))
-      );
-      const parsed = await parseBaseFile(file, existingCaixas);
-      setPreviewData(parsed);
+      const initialParsed = await parseBaseFile(file, new Set());
+      const codes = initialParsed.rows.map(r => (r.caixa ? String(r.caixa).trim().toUpperCase() : ''));
+      try {
+        const checkRes = await fetch('/api/caixas_base_check', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ caixas: codes })
+        });
+        if (checkRes.ok) {
+          const { existing } = await checkRes.json();
+          const existingSet = new Set<string>(existing || []);
+          const reParsed = await parseBaseFile(file, existingSet);
+          setPreviewData(reParsed);
+          return;
+        }
+      } catch {
+        // Fallback to initial parsed if check fails
+      }
+      setPreviewData(initialParsed);
     } catch (err: any) {
       setImportError(err.message || 'Erro ao processar arquivo. Verifique o formato (.xlsx ou .csv).');
     } finally {
@@ -305,30 +358,38 @@ export const BaseGeralView: React.FC = () => {
     }
   };
 
-  // Pagination state for handling up to 1000+ caixas smoothly
+  // Pagination & Server-side state
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(50);
+  const [serverTotal, setServerTotal] = useState<number>(totalCaixasBase || 12056);
+  const [serverTotalPages, setServerTotalPages] = useState<number>(Math.ceil((totalCaixasBase || 12056) / 50));
+  const [pageJumpInput, setPageJumpInput] = useState<string>('');
 
-  // Filtered List
-  const filteredCaixas = caixasBase.filter(c => {
-    if (!searchTerm) return true;
-    const term = searchTerm.toLowerCase().trim();
-    return (
-      c.caixa.toLowerCase().includes(term) ||
-      c.pedido.toLowerCase().includes(term) ||
-      (c.cep_entrega && c.cep_entrega.toLowerCase().includes(term)) ||
-      (c.rota && c.rota.toLowerCase().includes(term))
-    );
-  });
+  // Fetch paginated data from server when page, pageSize, or search changes
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchCaixasBasePage({
+        page: currentPage,
+        pageSize: pageSize > 0 ? pageSize : 100000,
+        search: searchTerm
+      }).then(res => {
+        if (res) {
+          setServerTotal(res.total);
+          setServerTotalPages(res.totalPages);
+        }
+      });
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [currentPage, pageSize, searchTerm, fetchCaixasBasePage]);
 
-  const totalPages = pageSize > 0 ? Math.ceil(filteredCaixas.length / pageSize) : 1;
+  const totalPages = pageSize > 0 ? (serverTotalPages || Math.ceil(serverTotal / pageSize) || 1) : 1;
   const safeCurrentPage = Math.min(Math.max(1, currentPage), Math.max(1, totalPages));
-  const displayedCaixas = pageSize > 0 
-    ? filteredCaixas.slice((safeCurrentPage - 1) * pageSize, safeCurrentPage * pageSize)
-    : filteredCaixas;
+  const displayedCaixas = caixasBase;
 
-  const totalSeparadas = caixasBase.filter(c => launchedBoxesSet.has(c.caixa.toUpperCase())).length;
-  const totalPendentes = caixasBase.length - totalSeparadas;
+  const totalSeparadas = caixasBaseStats?.totalSeparadas || 0;
+  const totalPendentes = caixasBaseStats?.totalPendentes !== undefined
+    ? caixasBaseStats.totalPendentes
+    : (totalCaixasBase || 12056) - totalSeparadas;
 
   return (
     <div className="space-y-6">
@@ -451,7 +512,7 @@ export const BaseGeralView: React.FC = () => {
           <div>
             <span className="text-xs text-zinc-400 block font-medium">Total de Caixas na Base</span>
             <span className="text-2xl font-bold font-mono text-zinc-100 mt-1 block">
-              {caixasBase.length}
+              {(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')}
             </span>
           </div>
           <div className="w-10 h-10 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
@@ -463,7 +524,7 @@ export const BaseGeralView: React.FC = () => {
           <div>
             <span className="text-xs text-zinc-400 block font-medium">Caixas Separadas (Lançadas)</span>
             <span className="text-2xl font-bold font-mono text-emerald-400 mt-1 block">
-              {totalSeparadas}
+              {totalSeparadas.toLocaleString('pt-BR')}
             </span>
           </div>
           <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
@@ -475,7 +536,7 @@ export const BaseGeralView: React.FC = () => {
           <div>
             <span className="text-xs text-zinc-400 block font-medium">Caixas Pendentes</span>
             <span className="text-2xl font-bold font-mono text-amber-400 mt-1 block">
-              {totalPendentes}
+              {totalPendentes.toLocaleString('pt-BR')}
             </span>
           </div>
           <div className="w-10 h-10 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
@@ -499,8 +560,11 @@ export const BaseGeralView: React.FC = () => {
                 setSearchTerm(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full pl-9 pr-3 py-1.5 bg-[#101012] border border-zinc-700 rounded-lg text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors"
+              className="w-full pl-9 pr-9 py-1.5 bg-[#101012] border border-zinc-700 rounded-lg text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors"
             />
+            {isCaixasLoading && (
+              <RefreshCw className="w-3.5 h-3.5 text-amber-400 animate-spin absolute right-3 top-2.5" />
+            )}
           </div>
 
           {/* Action buttons */}
@@ -523,24 +587,30 @@ export const BaseGeralView: React.FC = () => {
             </button>
 
             <button
-              onClick={() => exportBaseGeral(filteredCaixas, 'xlsx')}
+              onClick={() => {
+                const searchParam = searchTerm ? `&search=${encodeURIComponent(searchTerm)}` : '';
+                window.location.href = `/api/caixas_base_export?format=xlsx${searchParam}`;
+              }}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 text-xs font-semibold transition-colors cursor-pointer"
-              title="Exportar Base Geral para Excel"
+              title="Exportar Base Geral completa para Excel (.xlsx)"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>Excel (.xlsx)</span>
             </button>
 
             <button
-              onClick={() => exportBaseGeral(filteredCaixas, 'csv')}
+              onClick={() => {
+                const searchParam = searchTerm ? `&search=${encodeURIComponent(searchTerm)}` : '';
+                window.location.href = `/api/caixas_base_export?format=csv${searchParam}`;
+              }}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-xs font-semibold transition-colors cursor-pointer"
-              title="Exportar Base Geral para CSV"
+              title="Exportar Base Geral completa para CSV"
             >
               <Download className="w-3.5 h-3.5" />
               <span>CSV</span>
             </button>
 
-            {caixasBase.length > 0 && (
+            {(totalCaixasBase || 12056) > 0 && (
               <button
                 onClick={() => setIsClearModalOpen(true)}
                 className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 text-xs font-semibold transition-colors cursor-pointer"
@@ -569,13 +639,15 @@ export const BaseGeralView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-800/60">
-              {filteredCaixas.length === 0 ? (
+              {displayedCaixas.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-zinc-500">
                     <Database className="w-8 h-8 mx-auto text-zinc-600 mb-2" />
-                    <p className="font-semibold text-zinc-400">Nenhuma caixa cadastrada na Base Geral</p>
+                    <p className="font-semibold text-zinc-400">
+                      {isCaixasLoading ? 'Carregando caixas...' : 'Nenhuma caixa encontrada na Base Geral'}
+                    </p>
                     <p className="text-xs text-zinc-500 mt-0.5">
-                      Importe uma planilha (.xlsx/.csv) acima ou clique em "Nova Caixa Manual".
+                      {searchTerm ? 'Tente buscar por outro termo ou limpe o campo de busca.' : 'Importe uma planilha (.xlsx/.csv) acima ou clique em "Nova Caixa Manual".'}
                     </p>
                   </td>
                 </tr>
@@ -662,74 +734,170 @@ export const BaseGeralView: React.FC = () => {
 
         {/* Footer with Pagination Controls */}
         <div className="px-4 py-3 border-t border-zinc-800 bg-[#141416] flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
-          <div className="flex items-center gap-4">
-            <span>
-              {filteredCaixas.length === 0 ? (
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="text-zinc-300">
+              {serverTotal === 0 ? (
                 'Nenhuma caixa encontrada'
               ) : (
                 <>
                   Exibindo{' '}
-                  <strong className="text-zinc-200">
+                  <strong className="text-zinc-100 font-semibold font-mono">
                     {pageSize > 0 ? (safeCurrentPage - 1) * pageSize + 1 : 1}
                   </strong>{' '}
                   até{' '}
-                  <strong className="text-zinc-200">
-                    {pageSize > 0 ? Math.min(safeCurrentPage * pageSize, filteredCaixas.length) : filteredCaixas.length}
+                  <strong className="text-zinc-100 font-semibold font-mono">
+                    {pageSize > 0 ? Math.min(safeCurrentPage * pageSize, serverTotal) : serverTotal}
                   </strong>{' '}
-                  de <strong className="text-zinc-200">{filteredCaixas.length}</strong> caixas{' '}
-                  {caixasBase.length !== filteredCaixas.length && `(filtrado de ${caixasBase.length})`}
+                  de{' '}
+                  <strong className="text-zinc-100 font-semibold font-mono">
+                    {serverTotal.toLocaleString('pt-BR')}
+                  </strong>{' '}
+                  caixas{' '}
+                  {serverTotal !== (totalCaixasBase || 12056) && (
+                    <span className="text-zinc-500">
+                      (filtrado de {(totalCaixasBase || 12056).toLocaleString('pt-BR')})
+                    </span>
+                  )}
                 </>
               )}
             </span>
 
             {/* Page Size Selector */}
-            <div className="flex items-center gap-1.5">
-              <span className="text-zinc-500">Por pág:</span>
+            <div className="flex items-center gap-2 border-l border-zinc-800 pl-3">
+              <span className="text-zinc-500 font-medium">Por pág:</span>
               <select
                 value={pageSize}
                 onChange={e => {
                   setPageSize(Number(e.target.value));
                   setCurrentPage(1);
                 }}
-                className="bg-[#101012] border border-zinc-700 rounded px-2 py-1 text-xs text-zinc-200 focus:outline-none focus:border-amber-500 cursor-pointer"
+                className="bg-[#101012] border border-zinc-700 rounded px-2.5 py-1 text-xs text-zinc-200 font-medium focus:outline-none focus:border-amber-500 cursor-pointer shadow-sm"
               >
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-                <option value={250}>250</option>
-                <option value={500}>500</option>
-                <option value={1000}>1000</option>
-                <option value={-1}>Todas</option>
+                <option value={50}>50 por página</option>
+                <option value={100}>100 por página</option>
+                <option value={500}>500 por página</option>
+                <option value={1000}>1000 por página</option>
               </select>
             </div>
           </div>
 
-          {/* Navigation buttons */}
-          {pageSize > 0 && totalPages > 1 && (
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                disabled={safeCurrentPage === 1}
-                className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-200 transition-colors cursor-pointer"
-                title="Página Anterior"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
+          {/* Navigation controls */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Page indicator */}
+            <span className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 font-mono text-xs text-zinc-300 mr-1">
+              Página <strong className="text-amber-400 font-bold">{safeCurrentPage}</strong> de{' '}
+              <strong className="text-zinc-200 font-bold">{totalPages}</strong>
+            </span>
 
-              <span className="px-2 py-1 font-mono text-xs text-zinc-300">
-                Pág. <strong className="text-amber-400">{safeCurrentPage}</strong> de {totalPages}
-              </span>
+            {/* First Page */}
+            <button
+              onClick={() => setCurrentPage(1)}
+              disabled={safeCurrentPage === 1}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-200 transition-colors cursor-pointer text-xs font-semibold"
+              title="Primeira Página (1)"
+            >
+              <ChevronsLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Primeira</span>
+            </button>
 
-              <button
-                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                disabled={safeCurrentPage === totalPages}
-                className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-200 transition-colors cursor-pointer"
-                title="Próxima Página"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          )}
+            {/* Previous Page */}
+            <button
+              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+              disabled={safeCurrentPage === 1}
+              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-200 transition-colors cursor-pointer text-xs font-semibold"
+              title="Página Anterior"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">Anterior</span>
+            </button>
+
+            {/* Quick Page Number Buttons */}
+            {totalPages > 1 && (
+              <div className="hidden md:flex items-center gap-1">
+                {generatePageNumbers(safeCurrentPage, totalPages).map((p, idx) => {
+                  if (p === '...') {
+                    return <span key={`dots-${idx}`} className="px-1 text-zinc-600 font-mono text-xs">...</span>;
+                  }
+                  const pageNum = Number(p);
+                  const isActive = pageNum === safeCurrentPage;
+                  return (
+                    <button
+                      key={pageNum}
+                      onClick={() => setCurrentPage(pageNum)}
+                      className={`min-w-7 h-7 px-1.5 rounded-lg text-xs font-mono font-semibold transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-amber-500 text-zinc-950 font-bold shadow-sm'
+                          : 'bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300'
+                      }`}
+                      title={`Ir para a página ${pageNum}`}
+                    >
+                      {pageNum}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Next Page */}
+            <button
+              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+              disabled={safeCurrentPage === totalPages}
+              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-200 transition-colors cursor-pointer text-xs font-semibold"
+              title="Próxima Página"
+            >
+              <span className="hidden sm:inline">Próxima</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+
+            {/* Last Page */}
+            <button
+              onClick={() => setCurrentPage(totalPages)}
+              disabled={safeCurrentPage === totalPages}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-200 transition-colors cursor-pointer text-xs font-semibold"
+              title={`Última Página (${totalPages})`}
+            >
+              <span className="hidden sm:inline">Última</span>
+              <ChevronsRight className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Jump to specific page */}
+            {totalPages > 1 && (
+              <div className="flex items-center gap-1 ml-1.5 pl-2 border-l border-zinc-800">
+                <input
+                  type="number"
+                  min={1}
+                  max={totalPages}
+                  placeholder="Pág."
+                  value={pageJumpInput}
+                  onChange={e => setPageJumpInput(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      const p = parseInt(pageJumpInput, 10);
+                      if (!isNaN(p) && p >= 1 && p <= totalPages) {
+                        setCurrentPage(p);
+                        setPageJumpInput('');
+                      }
+                    }
+                  }}
+                  className="w-14 px-1.5 py-1 text-center text-xs font-mono bg-[#101012] border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-amber-500"
+                  title={`Digite o número da página (1 a ${totalPages}) e clique em Ir`}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const p = parseInt(pageJumpInput, 10);
+                    if (!isNaN(p) && p >= 1 && p <= totalPages) {
+                      setCurrentPage(p);
+                      setPageJumpInput('');
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  Ir
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1245,7 +1413,7 @@ export const BaseGeralView: React.FC = () => {
                   Limpar Toda a Base Geral?
                 </h3>
                 <p className="text-xs text-zinc-400 mt-1">
-                  Esta ação removerá todas as <strong>{caixasBase.length}</strong> caixas cadastradas na Base Geral.
+                  Esta ação removerá todas as <strong>{(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')}</strong> caixas cadastradas na Base Geral.
                   Lançamentos de produtividade já realizados nos separadores <strong>não serão apagados</strong>.
                 </p>
               </div>

@@ -1,7 +1,9 @@
 import express, { Request, Response } from 'express';
 import path from 'path';
+import * as xlsx from 'xlsx';
 import { createServer as createViteServer } from 'vite';
 import { db } from './server/db';
+import { biparProduto, salvarProdutosLote, listarProdutos } from './server/firebase';
 import { calculateRanking } from './server/ranking';
 import { sharePointService } from './server/sharepoint';
 import { SSEMessage, Supervisor } from './src/types';
@@ -68,6 +70,82 @@ app.get('/api/health', (req: Request, res: Response) => {
       lancamentos: db.getLancamentos().length
     }
   });
+});
+
+// -------------------------------------------------------------
+// ROTA 1: Bipar um produto por vez (Entrada individual/instantânea)
+// -------------------------------------------------------------
+app.post('/api/bipar', async (req: Request, res: Response) => {
+  try {
+    const { codigo, validade, operador } = req.body;
+
+    if (!codigo || !validade) {
+      return res.status(400).json({ erro: 'Código e validade são obrigatórios.' });
+    }
+
+    try {
+      const id = await biparProduto({ codigo, validade, operador });
+      db.addProduto({ id, codigo, validade, operador: operador || 'Sistema' });
+      return res.status(201).json({ status: 'sucesso', id });
+    } catch (cloudErr) {
+      // Grava no banco local caso o Firestore esteja offline
+      const localItem = db.addProduto({ codigo, validade, operador: operador || 'Sistema' });
+      return res.status(201).json({ status: 'sucesso', id: localItem.id });
+    }
+  } catch (erro) {
+    console.error('Erro ao bipar:', erro);
+    return res.status(500).json({ erro: 'Erro interno ao salvar item.' });
+  }
+});
+
+// -------------------------------------------------------------
+// ROTA 2: Subir todos os códigos acumulados de uma vez (Batch Write)
+// -------------------------------------------------------------
+app.post('/api/produtos/lote', async (req: Request, res: Response) => {
+  try {
+    const { produtos } = req.body; // Espera um array: [{ codigo, validade }, ...]
+
+    if (!Array.isArray(produtos) || produtos.length === 0) {
+      return res.status(400).json({ erro: 'Envie uma lista válida de produtos.' });
+    }
+
+    try {
+      await salvarProdutosLote(produtos);
+    } catch (cloudErr) {
+      console.warn('Firestore offline para o lote de produtos, gravando localmente:', cloudErr);
+    }
+    db.addProdutosLote(produtos);
+
+    return res.status(200).json({ status: 'sucesso', mensagem: `${produtos.length} produtos processados!` });
+  } catch (erro) {
+    console.error('Erro no lote:', erro);
+    return res.status(500).json({ erro: 'Erro ao processar lote de produtos.' });
+  }
+});
+
+// -------------------------------------------------------------
+// ROTA 3: Visualização do estoque por ordem de vencimento (Paginado)
+// -------------------------------------------------------------
+app.get('/api/produtos', async (req: Request, res: Response) => {
+  try {
+    const limite = parseInt(req.query.limite as string) || 50; // Padrão: 50 itens
+
+    let produtos: any[] = [];
+    try {
+      produtos = await listarProdutos(limite);
+    } catch (cloudErr) {
+      console.warn('Firestore offline ao listar produtos, usando cache local:', cloudErr);
+    }
+
+    if (!produtos || produtos.length === 0) {
+      produtos = db.getProdutos(limite);
+    }
+
+    return res.status(200).json(produtos);
+  } catch (erro) {
+    console.error('Erro na consulta:', erro);
+    return res.status(500).json({ erro: 'Erro ao buscar dados.' });
+  }
 });
 
 // SSE Stream Endpoint
@@ -333,7 +411,12 @@ app.post('/api/lancamentos', (req: Request, res: Response) => {
 
     res.status(201).json(result);
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Erro ao registrar lançamento' });
+    const status = err.statusCode || 500;
+    res.status(status).json({ 
+      error: err.message || 'Erro ao registrar lançamento',
+      isDuplicateBlocked: Boolean(err.duplicateOf),
+      duplicateOf: err.duplicateOf
+    });
   }
 });
 
@@ -356,7 +439,9 @@ app.post('/api/lancamentos/batch', (req: Request, res: Response) => {
     // Broadcast batch to all supervisors
     broadcastSSE('LANCAMENTOS_BATCH_CREATED', {
       lancamentos: result.lancamentos,
-      count: result.totalInserted
+      count: result.totalInserted,
+      duplicatesRejected: result.duplicatesCount,
+      rejectedDuplicates: result.rejectedDuplicates
     }, autor || 'Supervisor');
 
     // Enqueue each to SharePoint if enabled
@@ -440,9 +525,67 @@ app.delete('/api/lancamentos/:id', (req: Request, res: Response) => {
 
 // --- CAIXAS BASE ---
 app.get('/api/caixas_base', (req: Request, res: Response) => {
-  const { search, limit, offset } = req.query;
-  let list = db.getCaixasBase();
+  const { search, limit, offset, page, pageSize, all } = req.query;
 
+  // Se explicitamente solicitado todos os registros (ex: exportação bruta)
+  if (all === 'true') {
+    let list = db.getCaixasBase();
+    if (search) {
+      const term = (search as string).toLowerCase().trim();
+      list = list.filter(c => 
+        c.caixa.toLowerCase().includes(term) ||
+        c.pedido.toLowerCase().includes(term) ||
+        (c.cep_entrega && c.cep_entrega.toLowerCase().includes(term)) ||
+        (c.rota && c.rota.toLowerCase().includes(term))
+      );
+    }
+    const stats = db.getCaixasBaseStats();
+    return res.json({
+      total: list.length,
+      totalBase: stats.total,
+      totalSeparadas: stats.totalSeparadas,
+      totalPendentes: stats.totalPendentes,
+      data: list
+    });
+  }
+
+  // Paginação real no backend
+  const lim = limit !== undefined 
+    ? (parseInt(limit as string, 10) || 50) 
+    : (pageSize !== undefined ? (parseInt(pageSize as string, 10) || 50) : 50);
+
+  let off = 0;
+  if (offset !== undefined) {
+    off = parseInt(offset as string, 10) || 0;
+  } else if (page !== undefined) {
+    const p = Math.max(1, parseInt(page as string, 10) || 1);
+    off = (p - 1) * lim;
+  }
+
+  const result = db.getCaixasBasePaginated({
+    search: search ? (search as string) : undefined,
+    limit: lim,
+    offset: off
+  });
+
+  res.json(result);
+});
+
+app.get('/api/caixas_base_stats', (req: Request, res: Response) => {
+  res.json(db.getCaixasBaseStats());
+});
+
+app.post('/api/caixas_base_check', (req: Request, res: Response) => {
+  const { caixas } = req.body;
+  if (!Array.isArray(caixas)) return res.json({ existing: [] });
+  const baseMap = new Set(db.getCaixasBase().map(c => c.caixa.trim().toUpperCase()));
+  const existing = caixas.filter(c => baseMap.has(String(c).trim().toUpperCase()));
+  res.json({ existing });
+});
+
+app.get('/api/caixas_base_export', (req: Request, res: Response) => {
+  const { format = 'xlsx', search } = req.query;
+  let list = db.getCaixasBase();
   if (search) {
     const term = (search as string).toLowerCase().trim();
     list = list.filter(c => 
@@ -453,14 +596,46 @@ app.get('/api/caixas_base', (req: Request, res: Response) => {
     );
   }
 
-  const total = list.length;
-  if (offset && limit) {
-    const off = parseInt(offset as string, 10) || 0;
-    const lim = parseInt(limit as string, 10) || 50;
-    list = list.slice(off, off + lim);
+  const launchedBoxesSet = new Set(db.getLancamentos().map(l => l.caixa.trim().toUpperCase()));
+  const rows = list.map((c, i) => ({
+    'Nº': i + 1,
+    'Caixa': c.caixa,
+    'Pedido': c.pedido,
+    'Itens': c.itens,
+    'Data Captação': c.data_captacao,
+    'Cep entrega': c.cep_entrega || '',
+    'Rota': c.rota || '',
+    'Status': launchedBoxesSet.has(c.caixa.trim().toUpperCase()) ? 'Separada (Lançada)' : 'Pendente'
+  }));
+
+  if (format === 'csv') {
+    const headers = ['Nº', 'Caixa', 'Pedido', 'Itens', 'Data Captação', 'Cep entrega', 'Rota', 'Status'];
+    const csvContent = [
+      headers.join(';'),
+      ...rows.map(r => [
+        r['Nº'],
+        `"${r['Caixa']}"`,
+        `"${r['Pedido']}"`,
+        r['Itens'],
+        `"${r['Data Captação']}"`,
+        `"${r['Cep entrega']}"`,
+        `"${r['Rota']}"`,
+        `"${r['Status']}"`
+      ].join(';'))
+    ].join('\r\n');
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="base_geral_caixas.csv"');
+    return res.send('\uFEFF' + csvContent);
   }
 
-  res.json({ total, data: list });
+  const wb = xlsx.utils.book_new();
+  const ws = xlsx.utils.json_to_sheet(rows);
+  xlsx.utils.book_append_sheet(wb, ws, 'Base Geral de Caixas');
+  const buffer = xlsx.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', 'attachment; filename="base_geral_caixas.xlsx"');
+  res.send(buffer);
 });
 
 app.get('/api/caixas_base/:caixa', (req: Request, res: Response) => {

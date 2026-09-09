@@ -30,13 +30,16 @@ export function playScannerBeep(type: 'success' | 'warning' | 'error' = 'success
       osc.start(ctx.currentTime);
       osc.stop(ctx.currentTime + 0.18);
     } else {
-      // Low beep for error
+      // Distinct industrial barcode scanner error tone: double low buzz (240Hz -> 180Hz)
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(300, ctx.currentTime);
-      gain.gain.setValueAtTime(0.2, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+      osc.frequency.setValueAtTime(240, ctx.currentTime);
+      osc.frequency.setValueAtTime(180, ctx.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.3, ctx.currentTime);
+      gain.gain.setValueAtTime(0.05, ctx.currentTime + 0.1);
+      gain.gain.setValueAtTime(0.3, ctx.currentTime + 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
       osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.25);
+      osc.stop(ctx.currentTime + 0.28);
     }
 
     setTimeout(() => {

@@ -30,6 +30,23 @@ export interface CaixaBase {
   updatedAt: string;
 }
 
+export interface CaixasBaseStats {
+  total: number;
+  totalSeparadas: number;
+  totalPendentes: number;
+}
+
+export interface CaixasBasePageResponse {
+  total: number;
+  totalBase: number;
+  totalSeparadas: number;
+  totalPendentes: number;
+  data: CaixaBase[];
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
 export interface Lancamento {
   id: string;
   data: string; // ISO date string

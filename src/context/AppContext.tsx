@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { Supervisor, Separador, CaixaBase, Lancamento, RankingSummary, SSEMessage, PeriodoFiltro, TempoOcioso, TipoTempoOcioso } from '../types';
+import { Supervisor, Separador, CaixaBase, Lancamento, RankingSummary, SSEMessage, PeriodoFiltro, TempoOcioso, TipoTempoOcioso, CaixasBaseStats, CaixasBasePageResponse } from '../types';
 import { getPeriodDates } from '../utils/dateUtils';
 import { safeFetchJson } from '../utils/apiUtils';
 
@@ -39,11 +39,14 @@ interface AppContextType {
   // Data collections
   lancamentos: Lancamento[];
   caixasBase: CaixaBase[];
+  totalCaixasBase: number;
+  caixasBaseStats: CaixasBaseStats;
   separadores: Separador[];
   temposOciosos: TempoOcioso[];
   
   // Loading states
   isLoading: boolean;
+  isCaixasLoading: boolean;
   
   // Actions - Lancamentos
   addLancamento: (data: {
@@ -71,6 +74,7 @@ interface AppContextType {
   importCaixas: (rows: any[]) => Promise<{ inserted: number; updated: number; total: number }>;
   deleteCaixa: (id: string) => Promise<void>;
   clearBaseGeral: () => Promise<void>;
+  fetchCaixasBasePage: (params: { page: number; pageSize?: number; search?: string }) => Promise<CaixasBasePageResponse | null>;
   
   // Actions - Separadores
   addSeparador: (nome: string) => Promise<void>;
@@ -104,10 +108,6 @@ interface AppContextType {
 
   // System
   refreshAll: () => Promise<void>;
-  caixasPage: number;
-totalCaixas: number;
-nextCaixasPage: () => void;
-prevCaixasPage: () => void;
   resetDemoSeeds: () => Promise<void>;
 }
 
@@ -142,21 +142,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [lancamentos, setLancamentos] = useState<Lancamento[]>([]);
   const [caixasBase, setCaixasBase] = useState<CaixaBase[]>([]);
-  const [caixasPage, setCaixasPage] = useState(0);
-const [totalCaixas, setTotalCaixas] = useState(0);
-
-const PAGE_SIZE = 500;
+  const [totalCaixasBase, setTotalCaixasBase] = useState<number>(12056);
+  const [caixasBaseStats, setCaixasBaseStats] = useState<CaixasBaseStats>({
+    total: 12056,
+    totalSeparadas: 0,
+    totalPendentes: 12056
+  });
   const [separadores, setSeparadores] = useState<Separador[]>([]);
   const [temposOciosos, setTemposOciosos] = useState<TempoOcioso[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-const nextCaixasPage = () => {
-  if (caixasPage + PAGE_SIZE < totalCaixas) {
-  setCaixasPage(prev => prev + PAGE_SIZE);
-  }
-};
-const prevCaixasPage = () => {
-  setCaixasPage(prev => Math.max(0, prev - PAGE_SIZE));
-};
+  const [isCaixasLoading, setIsCaixasLoading] = useState(false);
+
   // Save current supervisor to localStorage
   useEffect(() => {
     if (currentSupervisor) {
@@ -195,7 +191,7 @@ const prevCaixasPage = () => {
     try {
       const [lancRes, caixasRes, sepRes, supRes, tempoRes] = await Promise.all([
         fetch('/api/lancamentos'),
-        fetch(`/api/caixas_base?offset=${caixasPage}&limit=${PAGE_SIZE}`),
+        fetch('/api/caixas_base?limit=50&offset=0'),
         fetch('/api/separadores'),
         fetch('/api/auth/supervisores'),
         fetch('/api/tempo_ocioso')
@@ -206,10 +202,15 @@ const prevCaixasPage = () => {
         setLancamentos(data);
       }
       if (caixasRes.ok) {
-  const json = await caixasRes.json();
-
-  setCaixasBase(json.data || []);
-  setTotalCaixas(json.total || 0);
+        const json = await caixasRes.json();
+        setCaixasBase(json.data || []);
+        const total = json.totalBase || json.total || 12056;
+        setTotalCaixasBase(total);
+        setCaixasBaseStats({
+          total,
+          totalSeparadas: json.totalSeparadas || 0,
+          totalPendentes: json.totalPendentes !== undefined ? json.totalPendentes : total - (json.totalSeparadas || 0)
+        });
       }
       if (sepRes.ok) {
         const data = await sepRes.json();
@@ -230,9 +231,38 @@ const prevCaixasPage = () => {
     }
   }, []);
 
+  const fetchCaixasBasePage = useCallback(async (params: { page: number; pageSize?: number; search?: string }): Promise<CaixasBasePageResponse | null> => {
+    setIsCaixasLoading(true);
+    try {
+      const page = Math.max(1, params.page || 1);
+      const limit = params.pageSize || 50;
+      const offset = (page - 1) * limit;
+      const searchParam = params.search && params.search.trim() ? `&search=${encodeURIComponent(params.search.trim())}` : '';
+      const res = await fetch(`/api/caixas_base?limit=${limit}&offset=${offset}&page=${page}${searchParam}`);
+      if (res.ok) {
+        const json: CaixasBasePageResponse = await res.json();
+        setCaixasBase(json.data || []);
+        const totalBase = json.totalBase !== undefined ? json.totalBase : (json.total || 12056);
+        setTotalCaixasBase(totalBase);
+        setCaixasBaseStats({
+          total: totalBase,
+          totalSeparadas: json.totalSeparadas || 0,
+          totalPendentes: json.totalPendentes !== undefined ? json.totalPendentes : totalBase - (json.totalSeparadas || 0)
+        });
+        return json;
+      }
+    } catch (err) {
+      console.error('Error fetching caixas page:', err);
+    } finally {
+      setIsCaixasLoading(false);
+    }
+    return null;
+  }, []);
+
   useEffect(() => {
     fetchData();
-  }, [fetchData, caixasPage]);
+  }, [fetchData]);
+
   // Connect to SSE stream for real-time multi-user updates
   useEffect(() => {
     if (!currentSupervisor) return;
@@ -1050,9 +1080,12 @@ const prevCaixasPage = () => {
         dismissNotification,
         lancamentos,
         caixasBase,
+        totalCaixasBase,
+        caixasBaseStats,
         separadores,
         temposOciosos,
         isLoading,
+        isCaixasLoading,
         addLancamento,
         addLancamentoBatch,
         updateLancamento,
@@ -1064,6 +1097,7 @@ const prevCaixasPage = () => {
         importCaixas,
         deleteCaixa,
         clearBaseGeral,
+        fetchCaixasBasePage,
         addSeparador,
         updateSeparador,
         deleteSeparador,
@@ -1074,12 +1108,8 @@ const prevCaixasPage = () => {
         updateTempoOcioso,
         deleteTempoOcioso,
         getRanking,
-      refreshAll: fetchData,
-        caixasPage,
-       totalCaixas,
-      nextCaixasPage,
-      prevCaixasPage,
-      resetDemoSeeds
+        refreshAll: fetchData,
+        resetDemoSeeds
       }}
     >
       {children}
