@@ -303,6 +303,13 @@ export const BaseGeralView: React.FC = () => {
         cep_entrega: formCepEntrega.trim() || undefined,
         rota: formRota.trim() || undefined
       });
+      setCurrentPage(1);
+      fetchCaixasBasePage({ page: 1, pageSize, search: searchTerm }).then(res => {
+        if (res) {
+          setServerTotal(res.total);
+          setServerTotalPages(res.totalPages);
+        }
+      });
       setFeedback({
         message: `Caixa ${formCaixa.trim().toUpperCase()} salva na Base Geral com sucesso!`,
         type: 'success'

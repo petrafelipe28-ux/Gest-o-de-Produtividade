@@ -28,7 +28,9 @@ import {
   AlertCircle,
   Cloud,
   ShieldAlert,
-  Ban
+  Ban,
+  Database,
+  ArrowRight
 } from 'lucide-react';
 import { Lancamento, CaixaBase, Separador, PeriodoFiltro } from '../types';
 import { formatDateTimeSP, formatRelativeSP, getPeriodDates } from '../utils/dateUtils';
@@ -49,15 +51,19 @@ interface BatchItem {
 interface LancamentosViewProps {
   onOpenFiscalTiming?: () => void;
   onOpenFirebase?: () => void;
+  onNavigateTab?: (tab: 'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso') => void;
 }
 
 export const LancamentosView: React.FC<LancamentosViewProps> = ({
   onOpenFiscalTiming,
-  onOpenFirebase
+  onOpenFirebase,
+  onNavigateTab
 }) => {
   const {
     lancamentos,
     caixasBase,
+    totalCaixasBase,
+    caixasBaseStats,
     separadores,
     supervisores,
     currentSupervisor,
@@ -251,6 +257,9 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     });
     return set;
   }, [lancamentos]);
+
+  // Cache dinâmico para caixas consultadas via API/Firestore que não estavam na página inicial da paginação
+  const dynamicCaixasRef = React.useRef<Map<string, CaixaBase>>(new Map());
 
   // Helper para verificar duplicidade contra lançamentos já salvos (combina SEMPRE estado e ref síncrono)
   const findDuplicateInDb = (caixaCode: string, pedidoCode?: string): Lancamento | undefined => {
@@ -528,11 +537,69 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   };
 
   // -------------------------------------------------------------
-  // BATCH SCANNING FUNCTIONS
+  // BATCH SCANNING FUNCTIONS COM RESOLUÇÃO COMPLETA DA BASE GERAL
   // -------------------------------------------------------------
+  const findCaixaLocally = (rawCode: string): CaixaBase | undefined => {
+    const clean = rawCode.trim().toUpperCase();
+    let matched = caixasMap.get(clean) || dynamicCaixasRef.current.get(clean);
+    if (!matched) {
+      const stripped = clean.replace(/^(CX|PED|BOX|CAIXA|PEDIDO)[-_:\s]*/i, '');
+      if (stripped) {
+        matched = caixasMap.get(stripped) || dynamicCaixasRef.current.get(stripped);
+      }
+    }
+    return matched;
+  };
+
+  const resolveAndProcessCaixaCode = async (rawCode: string): Promise<BatchItem> => {
+    const clean = rawCode.trim().toUpperCase();
+    const jaLancada = lancamentosSet.has(clean);
+
+    // 1. Procura na memória local da página ou no cache dinâmico
+    let matched = findCaixaLocally(clean);
+
+    // 2. Se não encontrar na página atual (devido à paginação), consulta a API / Firestore que possui toda a base (12.056+ caixas)
+    if (!matched) {
+      try {
+        const lookupRes = await lookupCaixa(clean);
+        if (lookupRes?.caixa) {
+          matched = lookupRes.caixa;
+          dynamicCaixasRef.current.set(clean, matched);
+          dynamicCaixasRef.current.set(matched.caixa.toUpperCase(), matched);
+          if (matched.pedido) dynamicCaixasRef.current.set(matched.pedido.toUpperCase(), matched);
+        }
+      } catch (err) {
+        console.warn('Consulta remota da caixa na base geral:', err);
+      }
+    }
+
+    if (matched) {
+      return {
+        tempId: `${clean}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        caixa: matched.caixa,
+        pedido: matched.pedido,
+        itens: matched.itens || 1,
+        cep_entrega: matched.cep_entrega,
+        rota: matched.rota || '',
+        origem: 'base',
+        jaLancada
+      };
+    } else {
+      // 3. Somente cria avulso quando realmente NÃO existir em nenhum lugar da Base Geral / Firestore
+      return {
+        tempId: `${clean}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+        caixa: clean,
+        pedido: `PED-${clean.replace(/\D/g, '') || clean}`,
+        itens: 1,
+        origem: 'manual',
+        jaLancada
+      };
+    }
+  };
+
   const processCaixaCode = (rawCode: string): BatchItem => {
     const clean = rawCode.trim().toUpperCase();
-    const matched = caixasMap.get(clean);
+    const matched = findCaixaLocally(clean);
     const jaLancada = lancamentosSet.has(clean);
 
     if (matched) {
@@ -559,7 +626,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   };
 
   // Função centralizada para adicionar picklist/caixa na fila em lote com verificação rigorosa de duplicidade
-  const handleAddBatchCode = (rawCode: string) => {
+  const handleAddBatchCode = async (rawCode: string) => {
     const now = Date.now();
     const code = String(rawCode || '').replace(/[\x00-\x1F\x7F]/g, '').trim();
     if (!code) return;
@@ -575,9 +642,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       return;
     }
 
-    const matched = caixasMap.get(clean);
-    const targetCaixa = matched ? matched.caixa : clean;
-    const targetPedido = matched ? matched.pedido : `PED-${clean.replace(/\D/g, '') || clean}`;
+    // Resolve o código consultando localmente e via API/Firestore em toda a Base Geral
+    const newItem = await resolveAndProcessCaixaCode(code);
+    const targetCaixa = newItem.caixa;
+    const targetPedido = newItem.pedido;
 
     // 1. CHECAGEM ANTI-REPETIÇÃO RÁPIDA (se bipar o mesmo código duas vezes em menos de 1.5s)
     if (scanLockRef.current.code === clean && (now - scanLockRef.current.time) < 1500) {
@@ -628,8 +696,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       const originalCx = duplicateInDb ? duplicateInDb.caixa : (duplicateInBatch ? duplicateInBatch.caixa : targetCaixa);
 
       // Adiciona na fila com jaLancada=true para aparecer em VERMELHO destacado na fila de bipados
-      const dupItem = processCaixaCode(code);
-      dupItem.jaLancada = true;
+      const dupItem = { ...newItem, jaLancada: true };
       batchItemsRef.current = [dupItem, ...batchItemsRef.current];
       setBatchItems(batchItemsRef.current);
 
@@ -662,7 +729,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     scanLockRef.current = { code: clean, time: now };
 
     // Se é um código único e válido:
-    const newItem = processCaixaCode(code);
     playScannerBeep('success');
 
     // ATUALIZA O REF SÍNCRONO IMEDIATAMENTE antes do próximo bip
@@ -695,7 +761,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   };
 
   // Process pasted list of picklists with automatic duplicate exclusion
-  const handleProcessPastedCodes = () => {
+  const handleProcessPastedCodes = async () => {
     if (!batchPasteInput.trim()) return;
 
     // Split by newlines, tabs, commas, or spaces
@@ -718,15 +784,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
     for (const rawCode of codes) {
       const clean = rawCode.trim().toUpperCase();
-      const matched = caixasMap.get(clean);
-      const targetCaixa = matched ? matched.caixa : clean;
-      const targetPedido = matched ? matched.pedido : `PED-${clean.replace(/\D/g, '') || clean}`;
+      const newItem = await resolveAndProcessCaixaCode(rawCode);
+      const targetCaixa = newItem.caixa;
+      const targetPedido = newItem.pedido;
 
       const dupDb = findDuplicateInDb(targetCaixa, targetPedido) || findDuplicateInDb(clean, targetPedido);
       const dupBatch = findDuplicateInBatch(targetCaixa, targetPedido) || findDuplicateInBatch(clean, targetPedido) ||
         acceptedItems.some(it => areCodesMatching(it.caixa, targetCaixa) || areCodesMatching(it.pedido, targetPedido) || areCodesMatching(it.caixa, clean));
 
-      const newItem = processCaixaCode(rawCode);
       if (dupDb || dupBatch) {
         newItem.jaLancada = true;
         rejectedDuplicatesList.push({
@@ -1082,6 +1147,41 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* PROMINENT BASE GERAL STATUS BANNER & QUICK ACCESS */}
+      <div className="bg-[#141820] border border-amber-500/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+            <Database className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-zinc-100">Base Geral de Caixas do CD:</span>
+              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono font-bold text-xs border border-amber-500/40">
+                {(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')} caixas cadastradas
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/30 font-medium">
+                <CheckCircle2 className="w-3 h-3" /> Paginação 50, 100, 500 e 1000 ativa
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-400 mt-0.5">
+              Consulte todas as páginas, gere lotes, importe planilhas ou exporte para Excel e CSV.
+            </p>
+          </div>
+        </div>
+
+        {onNavigateTab && (
+          <button
+            onClick={() => onNavigateTab('base')}
+            className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition-all shadow-md shadow-amber-500/20 flex items-center gap-1.5 cursor-pointer"
+            title="Abrir a aba Base Geral de Caixas"
+          >
+            <Boxes className="w-4 h-4" />
+            <span>Abrir Base Geral de Caixas</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+
       {/* SECTION 1: SCAN & LAUNCH INTERFACE WITH BATCH & SINGLE MODES */}
       <div className="bg-[#18181b] border border-zinc-800 rounded-xl shadow-xl overflow-hidden">
         {/* Mode Switcher Tab Header */}

@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
 import { Supervisor, Separador, CaixaBase, Lancamento, TempoOcioso, TipoTempoOcioso } from '../src/types';
-import { syncFromFirestore, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, batchDeleteFromFirestore, getFirebaseConfigDetails } from './firebase';
+import { syncFromFirestore, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, batchDeleteFromFirestore, getFirebaseConfigDetails, getFirestoreDb } from './firebase';
 
 export interface ProdutoEstoque {
   id: string;
@@ -295,15 +295,24 @@ class Database {
         if (Array.isArray(cloudData.caixas_base) && cloudData.caixas_base.length > 0) {
           if (this.data.caixas_base.length === 0) {
             this.data.caixas_base = cloudData.caixas_base;
-          } else if (cloudData.caixas_base.length >= this.data.caixas_base.length) {
-            this.data.caixas_base = cloudData.caixas_base;
           } else {
-            // Mescla sem nunca truncar ou perder as 12.056 caixas locais
-            const existingMap = new Map(this.data.caixas_base.map(c => [c.id, c]));
+            // Mescla sem nunca perder registros: atualiza caixas existentes e adiciona novas no início
+            const codeMap = new Map(this.data.caixas_base.map(c => [c.caixa.toUpperCase(), c]));
+            const newFromCloud: CaixaBase[] = [];
             for (const box of cloudData.caixas_base) {
-              existingMap.set(box.id, box);
+              const code = (box.caixa || '').toUpperCase();
+              if (codeMap.has(code)) {
+                const existing = codeMap.get(code)!;
+                Object.assign(existing, box);
+              } else {
+                newFromCloud.push(box);
+                codeMap.set(code, box);
+              }
             }
-            this.data.caixas_base = Array.from(existingMap.values());
+            if (newFromCloud.length > 0) {
+              this.data.caixas_base = [...newFromCloud, ...this.data.caixas_base];
+              console.log(`🔥 [Sincronização Firestore] ${newFromCloud.length} caixas adicionais integradas ao topo da Base Geral.`);
+            }
           }
         }
         if (Array.isArray(cloudData.lancamentos)) {
@@ -749,13 +758,77 @@ class Database {
     };
   }
 
-  public findCaixaByCode(caixaCode: string): CaixaBase | undefined {
+  public async findCaixaByCode(caixaCode: string): Promise<CaixaBase | undefined> {
+    if (!caixaCode) return undefined;
+    const clean = caixaCode.trim().toUpperCase();
+
+    // 1. Busca síncrona na memória local (12.056+ caixas)
+    const inMem = this.findCaixaByCodeSync(clean);
+    if (inMem) return inMem;
+
+    // 2. Se não estiver em memória, consulta diretamente o Firebase Firestore
+    try {
+      const dbFs = getFirestoreDb();
+      if (dbFs) {
+        const { collection, query, where, getDocs, limit } = await import('firebase/firestore');
+        // Busca por caixa
+        const qCx = query(collection(dbFs, 'caixas_base'), where('caixa', '==', clean), limit(1));
+        const snapCx = await getDocs(qCx);
+        if (!snapCx.empty) {
+          const doc = snapCx.docs[0];
+          const data = doc.data();
+          const cloudBox: CaixaBase = {
+            id: doc.id,
+            caixa: data.caixa || clean,
+            pedido: data.pedido || '',
+            itens: Number(data.itens) || 1,
+            data_captacao: data.data_captacao || new Date().toISOString(),
+            cep_entrega: data.cep_entrega,
+            rota: data.rota,
+            updatedAt: data.updatedAt || new Date().toISOString()
+          };
+          this.data.caixas_base.unshift(cloudBox);
+          this.persist();
+          console.log(`🔥 [Firestore Direct] Caixa ${clean} localizada na nuvem com ${cloudBox.itens} itens e integrada à base!`);
+          return cloudBox;
+        }
+
+        // Busca por pedido
+        const qPed = query(collection(dbFs, 'caixas_base'), where('pedido', '==', clean), limit(1));
+        const snapPed = await getDocs(qPed);
+        if (!snapPed.empty) {
+          const doc = snapPed.docs[0];
+          const data = doc.data();
+          const cloudBox: CaixaBase = {
+            id: doc.id,
+            caixa: data.caixa || clean,
+            pedido: data.pedido || '',
+            itens: Number(data.itens) || 1,
+            data_captacao: data.data_captacao || new Date().toISOString(),
+            cep_entrega: data.cep_entrega,
+            rota: data.rota,
+            updatedAt: data.updatedAt || new Date().toISOString()
+          };
+          this.data.caixas_base.unshift(cloudBox);
+          this.persist();
+          console.log(`🔥 [Firestore Direct] Pedido ${clean} localizado na nuvem com ${cloudBox.itens} itens e integrado à base!`);
+          return cloudBox;
+        }
+      }
+    } catch (err) {
+      console.warn('Notice in Firestore direct query for caixa:', err);
+    }
+
+    return undefined;
+  }
+
+  public findCaixaByCodeSync(caixaCode: string): CaixaBase | undefined {
     if (!caixaCode) return undefined;
     const clean = caixaCode.trim().toUpperCase();
     return this.data.caixas_base.find(c => {
-      const cCaixa = c.caixa.trim().toUpperCase();
+      const cCaixa = c.caixa ? c.caixa.trim().toUpperCase() : '';
       const cPedido = c.pedido ? c.pedido.trim().toUpperCase() : '';
-      return cCaixa === clean || (cPedido && cPedido === clean);
+      return cCaixa === clean || cPedido === clean || areCodesMatching(cCaixa, clean) || areCodesMatching(cPedido, clean);
     });
   }
 
@@ -772,6 +845,9 @@ class Database {
       if (caixaData.cep_entrega !== undefined) existing.cep_entrega = caixaData.cep_entrega ? caixaData.cep_entrega.trim() : undefined;
       if (caixaData.rota !== undefined) existing.rota = caixaData.rota.trim();
       existing.updatedAt = now;
+      // Coloca no início da lista para aparecer imediatamente na Página 1
+      this.data.caixas_base.splice(existingIndex, 1);
+      this.data.caixas_base.unshift(existing);
       this.persist();
       saveDocumentToFirestore('caixas_base', existing.id, existing);
       return { caixa: existing, isNew: false };
@@ -786,7 +862,8 @@ class Database {
         rota: caixaData.rota ? caixaData.rota.trim() : undefined,
         updatedAt: now
       };
-      this.data.caixas_base.push(newCaixa);
+      // Insere no topo da base para garantir visibilidade imediata na Página 1
+      this.data.caixas_base.unshift(newCaixa);
       this.persist();
       saveDocumentToFirestore('caixas_base', newCaixa.id, newCaixa);
       return { caixa: newCaixa, isNew: true };
@@ -874,7 +951,7 @@ class Database {
     const cleanCaixa = caixaCode.trim().toUpperCase();
     const cleanPedido = pedidoCode ? pedidoCode.trim().toUpperCase() : '';
 
-    const baseBox = this.findCaixaByCode(cleanCaixa) || (cleanPedido ? this.findCaixaByCode(cleanPedido) : undefined);
+    const baseBox = this.findCaixaByCodeSync(cleanCaixa) || (cleanPedido ? this.findCaixaByCodeSync(cleanPedido) : undefined);
     const knownCaixa = baseBox?.caixa?.trim().toUpperCase();
     const knownPedido = baseBox?.pedido?.trim().toUpperCase();
 
@@ -918,10 +995,10 @@ class Database {
     let pedido = entry.pedido?.trim();
     let itens = Number(entry.itens);
 
-    const baseBox = this.findCaixaByCode(cleanCaixa);
+    const baseBox = this.findCaixaByCodeSync(cleanCaixa) || (pedido ? this.findCaixaByCodeSync(pedido) : undefined);
     if (baseBox) {
       if (!pedido || pedido.startsWith('PED-')) pedido = baseBox.pedido;
-      if (isNaN(itens) || itens <= 0) itens = baseBox.itens;
+      if (isNaN(itens) || itens <= 0 || (itens === 1 && baseBox.itens > 1)) itens = baseBox.itens;
     }
 
     if (!pedido) pedido = `PED-${cleanCaixa.replace(/\D/g, '') || '000'}`;
@@ -1003,10 +1080,10 @@ class Database {
       let pedido = entry.pedido?.trim();
       let itens = Number(entry.itens);
 
-      const baseBox = this.findCaixaByCode(cleanCaixa);
+      const baseBox = this.findCaixaByCodeSync(cleanCaixa) || (pedido ? this.findCaixaByCodeSync(pedido) : undefined);
       if (baseBox) {
         if (!pedido || pedido.startsWith('PED-')) pedido = baseBox.pedido;
-        if (isNaN(itens) || itens <= 0) itens = baseBox.itens;
+        if (isNaN(itens) || itens <= 0 || (itens === 1 && baseBox.itens > 1)) itens = baseBox.itens;
       }
 
       if (!pedido) pedido = `PED-${cleanCaixa.replace(/\D/g, '') || '000'}`;

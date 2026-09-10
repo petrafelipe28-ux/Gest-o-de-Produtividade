@@ -835,6 +835,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return [result.caixa, ...prev];
     });
+    if (result.isNew) {
+      setTotalCaixasBase(prev => prev + 1);
+    }
   };
 
   const importCaixas = async (rows: any[]) => {

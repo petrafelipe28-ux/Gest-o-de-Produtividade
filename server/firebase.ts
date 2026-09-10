@@ -67,18 +67,14 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
       .map(doc => ({ id: doc.id, ...doc.data() }));
     totalDocs += toSnap.docs.length;
 
-    // 4. Caixas Base (MUITOS DOCUMENTOS - Economia de milhares de leituras!)
-    // Se a máquina já tem as caixas no cache do disco, pula a leitura no Firestore
-    if (options?.skipCaixasBaseIfHasLocal) {
-      console.log('⚡ [Economia Firestore] Leitura de caixas_base ignorada: base já carregada no cache local (Economizou milhares de leituras).');
-    } else {
-      const cxRef = collection(db, 'caixas_base');
-      const cxSnap = await getDocs(cxRef);
-      result['caixas_base'] = cxSnap.docs
-        .filter(doc => !doc.id.startsWith('_'))
-        .map(doc => ({ id: doc.id, ...doc.data() }));
-      totalDocs += cxSnap.docs.length;
-    }
+    // 4. Caixas Base
+    // Sincroniza todas as caixas salvas no Firestore para não perder novos registros
+    const cxRef = collection(db, 'caixas_base');
+    const cxSnap = await getDocs(cxRef);
+    result['caixas_base'] = cxSnap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+    totalDocs += cxSnap.docs.length;
 
     // 5. Lançamentos (Usa limite se já temos histórico local)
     if (options?.maxLancamentos && options.maxLancamentos > 0) {

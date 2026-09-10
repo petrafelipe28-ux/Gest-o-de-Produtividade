@@ -638,9 +638,9 @@ app.get('/api/caixas_base_export', (req: Request, res: Response) => {
   res.send(buffer);
 });
 
-app.get('/api/caixas_base/:caixa', (req: Request, res: Response) => {
+app.get('/api/caixas_base/:caixa', async (req: Request, res: Response) => {
   const { caixa } = req.params;
-  const found = db.findCaixaByCode(caixa);
+  const found = await db.findCaixaByCode(caixa);
   if (!found) {
     return res.status(404).json({ error: 'Caixa não encontrada na Base Geral' });
   }
