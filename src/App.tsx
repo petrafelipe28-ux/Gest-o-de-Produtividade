@@ -80,24 +80,6 @@ const MainApp: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-        {/* Unauthenticated Alert Banner if logged out */}
-        {!currentSupervisor && (
-          <div className="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3 text-xs text-amber-300">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0" />
-              <span>
-                Você está em modo de visualização. Conecte-se com seu perfil e cargo de supervisor para realizar lançamentos e operações.
-              </span>
-            </div>
-            <button
-              onClick={() => handleOpenAuth('quick')}
-              className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold whitespace-nowrap transition-colors"
-            >
-              Identificar Supervisor
-            </button>
-          </div>
-        )}
-
         {/* View Routing with Error Boundary */}
         <ErrorBoundary>
           {activeTab === 'lancamentos' && (

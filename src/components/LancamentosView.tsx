@@ -30,7 +30,12 @@ import {
   ShieldAlert,
   Ban,
   Database,
-  ArrowRight
+  ArrowRight,
+  SlidersHorizontal,
+  ChevronDown,
+  Target,
+  Users,
+  Settings
 } from 'lucide-react';
 import { Lancamento, CaixaBase, Separador, PeriodoFiltro } from '../types';
 import { formatDateTimeSP, formatRelativeSP, getPeriodDates } from '../utils/dateUtils';
@@ -132,6 +137,20 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const [filterSeparador, setFilterSeparador] = useState<string>('todos');
   const [filterOnlyDuplicates, setFilterOnlyDuplicates] = useState<boolean>(false);
   const [batchFilterOnlyDuplicates, setBatchFilterOnlyDuplicates] = useState<boolean>(false);
+
+  // Operational Indicators State (WMS Clean Operation)
+  const [showTechnicalPanel, setShowTechnicalPanel] = useState<boolean>(false);
+  const [pedidosPendentes, setPedidosPendentes] = useState<number>(() => {
+    const saved = localStorage.getItem('wms_pedidos_pendentes');
+    return saved ? Number(saved) : 1250;
+  });
+  const [metaPorColaborador, setMetaPorColaborador] = useState<number>(() => {
+    const saved = localStorage.getItem('wms_meta_colaborador');
+    return saved ? Number(saved) : 150;
+  });
+  const [isEditingOperationalConfig, setIsEditingOperationalConfig] = useState<boolean>(false);
+  const [tempPendentes, setTempPendentes] = useState<number>(1250);
+  const [tempMeta, setTempMeta] = useState<number>(150);
 
   // Edit Modal State
   const [editingLancamento, setEditingLancamento] = useState<Lancamento | null>(null);
@@ -365,16 +384,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             pedido: dupInDb.pedido,
             separadorOriginal: dupInDb.separador_nome,
             dataOriginal: new Date(dupInDb.data).toLocaleString('pt-BR'),
-            detalhes: `🚫 DUPLICIDADE BLOQUEADA! O Pedido "${dupInDb.pedido}" (Caixa "${clean}") já foi registrado por ${dupInDb.separador_nome} às ${new Date(dupInDb.data).toLocaleTimeString('pt-BR')}. O segundo bip foi descartado automaticamente e o primeiro registro permanece mantido com segurança.`
+            detalhes: `DUPLICIDADE BLOQUEADA: O Pedido "${dupInDb.pedido}" (Caixa "${clean}") já foi registrado por ${dupInDb.separador_nome} às ${new Date(dupInDb.data).toLocaleTimeString('pt-BR')}. O segundo bip foi descartado automaticamente e o primeiro registro permanece mantido com segurança.`
           });
           addToast({
             title: 'DUPLICIDADE BLOQUEADA',
-            message: `Caixa ${clean} (Pedido ${dupInDb.pedido}) já bipada por ${dupInDb.separador_nome}! Duplicidade bloqueada.`,
+            message: `Caixa ${clean} (Pedido ${dupInDb.pedido}) já bipada por ${dupInDb.separador_nome}. Duplicidade bloqueada.`,
             type: 'error'
           });
           setIsDuplicateWarning(true);
           setDuplicateHistory([dupInDb]);
-          setLookupFeedback(`❌ ERRO: Caixa/Pedido já lançado anteriormente por ${dupInDb.separador_nome}. Duplicidade bloqueada!`);
+          setLookupFeedback(`ERRO: Caixa/Pedido já lançado anteriormente por ${dupInDb.separador_nome}. Duplicidade bloqueada.`);
           setCaixaInput('');
           setPedidoInput('');
           setItensInput('');
@@ -398,7 +417,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
           setDuplicateBlockedError(null);
           setIsDuplicateWarning(false);
           setDuplicateHistory([]);
-          setLookupFeedback('ℹ️ Caixa não encontrada na Base Geral. Preencha o pedido e itens manualmente.');
+          setLookupFeedback('Caixa não encontrada na Base Geral. Preencha o pedido e itens manualmente.');
         }
       } catch (err) {
         console.error('Lookup error:', err);
@@ -443,11 +462,11 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         pedido: existing.pedido,
         separadorOriginal: existing.separador_nome,
         dataOriginal: new Date(existing.data).toLocaleString('pt-BR'),
-        detalhes: `🚫 DUPLICIDADE BLOQUEADA! O Pedido "${existing.pedido}" (Caixa "${cleanCaixa}") já foi registrado por ${existing.separador_nome} às ${new Date(existing.data).toLocaleTimeString('pt-BR')}. A duplicidade foi bloqueada e descartada automaticamente. O primeiro registro permanece mantido com segurança.`
+        detalhes: `DUPLICIDADE BLOQUEADA: O Pedido "${existing.pedido}" (Caixa "${cleanCaixa}") já foi registrado por ${existing.separador_nome} às ${new Date(existing.data).toLocaleTimeString('pt-BR')}. A duplicidade foi bloqueada e descartada automaticamente. O primeiro registro permanece mantido com segurança.`
       });
       addToast({
         title: 'DUPLICIDADE BLOQUEADA',
-        message: `Caixa ${cleanCaixa} (Pedido ${existing.pedido}) já bipada por ${existing.separador_nome}! Bip duplicado bloqueado.`,
+        message: `Caixa ${cleanCaixa} (Pedido ${existing.pedido}) já bipada por ${existing.separador_nome}. Bip duplicado bloqueado.`,
         type: 'error'
       });
 
@@ -486,7 +505,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       const sepName = sep ? sep.nome : 'Separador';
 
       setSaveSuccess(
-        `✅ Caixa ${result.lancamento.caixa} (${finalItens} itens) salva no Firebase Firestore para ${sepName}!`
+        `Caixa ${result.lancamento.caixa} (${finalItens} itens) registrada com sucesso para ${sepName}.`
       );
 
       setRecentSaved(prev => [
@@ -636,7 +655,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
     if (!sepId) {
       playScannerBeep('error');
-      setSaveError('⚠️ Selecione o Separador de Pedidos Responsável antes de bipar.');
+      setSaveError('Selecione o separador de pedidos responsável antes de bipar.');
       if (batchScanInputRef.current) batchScanInputRef.current.value = '';
       setBatchScanInput('');
       return;
@@ -657,12 +676,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         pedido: targetPedido,
         separadorOriginal: sep ? sep.nome : 'Separador Atual',
         dataOriginal: 'Acabou de ser bipado nesta conferência',
-        detalhes: `🚫 BIP DUPLICADO BLOQUEADO! A caixa "${clean}" acabou de ser bipada e já está na fila de conferência. O segundo bip foi descartado automaticamente.`
+        detalhes: `BIP DUPLICADO BLOQUEADO: A caixa "${clean}" acabou de ser bipada e já está na fila de conferência. O segundo bip foi descartado automaticamente.`
       });
 
       addToast({
         title: 'DUPLICIDADE BLOQUEADA',
-        message: `A caixa ${clean} já foi bipada! O segundo bip foi descartado automaticamente.`,
+        message: `A caixa ${clean} já foi bipada. O segundo bip foi descartado automaticamente.`,
         type: 'error'
       });
 
@@ -680,7 +699,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     const duplicateInBatch = findDuplicateInBatch(clean, targetPedido) || findDuplicateInBatch(targetCaixa, targetPedido);
 
     if (duplicateInDb || duplicateInBatch) {
-      // 🔊 SOM DE ERRO INDUSTRIAL NO LEITOR
+      // SOM DE ERRO INDUSTRIAL NO LEITOR
       playScannerBeep('error');
       setFlashDuplicateAlert(true);
 
@@ -705,12 +724,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         pedido: originalPed,
         separadorOriginal: originalSep,
         dataOriginal: originalData,
-        detalhes: `⚠️ ITEM DUPLICADO (EM VERMELHO): O Pedido "${originalPed}" (Caixa "${originalCx}") já foi registrado e está destacado em vermelho na fila.`
+        detalhes: `ITEM DUPLICADO: O Pedido "${originalPed}" (Caixa "${originalCx}") já foi registrado anteriormente e está destacado na fila.`
       });
 
       addToast({
-        title: 'DUPLICADO (EM VERMELHO)',
-        message: `Caixa ${originalCx} (Pedido ${originalPed}) inserida com destaque em vermelho na fila.`,
+        title: 'DUPLICADO',
+        message: `Caixa ${originalCx} (Pedido ${originalPed}) identificada como duplicada na fila.`,
         type: 'error'
       });
 
@@ -775,7 +794,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
     if (!sepId) {
       playScannerBeep('error');
-      setSaveError('⚠️ Selecione o Separador de Pedidos Responsável antes de processar as caixas.');
+      setSaveError('Selecione o Separador de Pedidos Responsável antes de processar as caixas.');
       return;
     }
 
@@ -807,7 +826,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       batchItemsRef.current = [...acceptedItems, ...batchItemsRef.current];
       setBatchItems(batchItemsRef.current);
       playScannerBeep(rejectedDuplicatesList.length > 0 ? 'error' : 'success');
-      setSaveSuccess(`✅ ${acceptedItems.length} picklist(s) processados. Itens duplicados aparecem destacados em vermelho na fila.`);
+      setSaveSuccess(`${acceptedItems.length} picklist(s) processados. Itens duplicados aparecem destacados na fila.`);
       setTimeout(() => setSaveSuccess(null), 4000);
     }
 
@@ -815,7 +834,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       setDuplicateBlockedError({
         caixa: rejectedDuplicatesList[0].caixa,
         pedido: rejectedDuplicatesList[0].pedido,
-        detalhes: `${rejectedDuplicatesList.length} duplicidade(s) detectadas e destacadas em VERMELHO na fila (${rejectedDuplicatesList.map(d => d.pedido).slice(0, 4).join(', ')}...).`
+        detalhes: `${rejectedDuplicatesList.length} duplicidade(s) detectadas e destacadas na fila (${rejectedDuplicatesList.map(d => d.pedido).slice(0, 4).join(', ')}...).`
       });
     }
 
@@ -844,7 +863,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
     if (!sepId) {
       playScannerBeep('error');
-      setSaveError('⚠️ Por favor, selecione o Separador de Pedidos Responsável no campo "1. Separador" antes de confirmar o lote.');
+      setSaveError('Por favor, selecione o Separador de Pedidos Responsável no campo "1. Separador" antes de confirmar o lote.');
       return;
     }
 
@@ -882,7 +901,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       }
 
       setSaveSuccess(
-        `🚀 Lote de ${res.totalInserted || payload.length} caixas gravado com sucesso e 100% sincronizado no Firebase Cloud para ${sepName}!`
+        `Lote de ${res.totalInserted || payload.length} caixas gravado com sucesso para ${sepName}.`
       );
 
       batchItemsRef.current = [];
@@ -982,7 +1001,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     try {
       const idsArray = Array.from(selectedIds);
       const res = await deleteLancamentosBatch(idsArray);
-      setSaveSuccess(`🗑️ ${res.deletedCount || idsArray.length} lançamentos excluídos com sucesso.`);
+      setSaveSuccess(`${res.deletedCount || idsArray.length} lançamentos excluídos com sucesso.`);
       setSelectedIds(new Set());
       setIsBulkDeleteModalOpen(false);
       setTimeout(() => setSaveSuccess(null), 4000);
@@ -1013,7 +1032,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       }
 
       const res = await updateLancamentosBatch(idsArray, updates);
-      setSaveSuccess(`✏️ ${res.updatedCount || idsArray.length} lançamentos atualizados com sucesso.`);
+      setSaveSuccess(`${res.updatedCount || idsArray.length} lançamentos atualizados com sucesso.`);
       setSelectedIds(new Set());
       setIsBulkEditModalOpen(false);
       setTimeout(() => setSaveSuccess(null), 4000);
@@ -1145,123 +1164,249 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     });
   }, [batchItems, batchFilterOnlyDuplicates, batchDuplicateOrdersSet, findDuplicateInDb]);
 
+  // Cálculos Operacionais WMS
+  const colaboradoresAtivos = activeSeparadores.length; // Ex: 21 ativos
+  const capacidadeAtual = colaboradoresAtivos * metaPorColaborador; // Ex: 21 * 80 = 1680
+  const colaboradoresNecessarios = metaPorColaborador > 0
+    ? (pedidosPendentes > 0 ? Math.max(1, Math.round(pedidosPendentes / metaPorColaborador)) : 0)
+    : 0; // Ex: 740 / 80 = 9.25 -> 9 colaboradores (>= 9.50 arredonda para 10)
+  const saldoPedidos = capacidadeAtual - pedidosPendentes;
+  const isFolga = saldoPedidos >= 0;
+
   return (
-    <div className="space-y-6">
-      {/* PROMINENT BASE GERAL STATUS BANNER & QUICK ACCESS */}
-      <div className="bg-[#141820] border border-amber-500/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-lg">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
-            <Database className="w-5 h-5" />
+    <div className="space-y-3">
+      {/* BARRA DE INDICADORES OPERACIONAIS SIMPLIFICADA */}
+      <div className="flex flex-wrap items-center justify-between gap-y-1.5 gap-x-4 py-2 px-3 bg-[#141416] border border-zinc-800/80 rounded-lg text-xs text-zinc-400">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div
+            onClick={() => {
+              setTempPendentes(pedidosPendentes);
+              setTempMeta(metaPorColaborador);
+              setIsEditingOperationalConfig(true);
+            }}
+            className="flex items-center gap-1 cursor-pointer hover:text-zinc-200 transition-colors"
+            title="Clique para alterar Pedidos Pendentes"
+          >
+            <span className="text-zinc-500">Pedidos:</span>
+            <span className="font-mono font-bold text-zinc-200">{pedidosPendentes.toLocaleString('pt-BR')}</span>
           </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-zinc-100">Base Geral de Caixas do CD:</span>
-              <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono font-bold text-xs border border-amber-500/40">
-                {(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')} caixas cadastradas
-              </span>
-              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/30 font-medium">
-                <CheckCircle2 className="w-3 h-3" /> Paginação 50, 100, 500 e 1000 ativa
-              </span>
-            </div>
-            <p className="text-[11px] text-zinc-400 mt-0.5">
-              Consulte todas as páginas, gere lotes, importe planilhas ou exporte para Excel e CSV.
-            </p>
+          <span className="text-zinc-700 select-none">|</span>
+          <div className="flex items-center gap-1" title={`${colaboradoresAtivos} colaboradores ativos no turno`}>
+            <span className="text-zinc-500">Ativos:</span>
+            <span className="font-mono font-bold text-zinc-200">{colaboradoresAtivos}</span>
+          </div>
+          <span className="text-zinc-700 select-none">|</span>
+          <div
+            onClick={() => {
+              setTempPendentes(pedidosPendentes);
+              setTempMeta(metaPorColaborador);
+              setIsEditingOperationalConfig(true);
+            }}
+            className="flex items-center gap-1 cursor-pointer hover:text-zinc-200 transition-colors"
+            title="Clique para alterar Meta de Pedidos por Colaborador"
+          >
+            <span className="text-zinc-500">Ped/Colab:</span>
+            <span className="font-mono font-bold text-zinc-200">{metaPorColaborador}</span>
+          </div>
+          <span className="text-zinc-700 select-none">|</span>
+          <div
+            onClick={() => {
+              setTempPendentes(pedidosPendentes);
+              setTempMeta(metaPorColaborador);
+              setIsEditingOperationalConfig(true);
+            }}
+            className="flex items-center gap-1 cursor-pointer hover:text-zinc-200 transition-colors"
+            title={`Colaboradores Necessários: ${colaboradoresNecessarios} (${pedidosPendentes} pedidos / ${metaPorColaborador} ped/colab)`}
+          >
+            <span className="text-zinc-500">Necessários:</span>
+            <span className="font-mono font-bold text-amber-400">{colaboradoresNecessarios}</span>
           </div>
         </div>
 
-        {onNavigateTab && (
-          <button
-            onClick={() => onNavigateTab('base')}
-            className="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition-all shadow-md shadow-amber-500/20 flex items-center gap-1.5 cursor-pointer"
-            title="Abrir a aba Base Geral de Caixas"
+        <div className="flex items-center gap-2">
+          <div
+            className="text-zinc-500 hover:text-zinc-300 cursor-help transition-colors"
+            title={`Cálculo WMS: Com ${pedidosPendentes.toLocaleString('pt-BR')} pedidos e meta de ${metaPorColaborador} ped/colab, são necessários ${colaboradoresNecessarios} colaboradores. Atualmente há ${colaboradoresAtivos} ativos, gerando capacidade de ${capacidadeAtual.toLocaleString('pt-BR')} pedidos e saldo de ${saldoPedidos > 0 ? `+${saldoPedidos}` : saldoPedidos} pedidos (${isFolga ? 'Folga' : 'Déficit'}).`}
           >
-            <Boxes className="w-4 h-4" />
-            <span>Abrir Base Geral de Caixas</span>
-            <ArrowRight className="w-3.5 h-3.5" />
+            <Info className="w-3.5 h-3.5" />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowTechnicalPanel(!showTechnicalPanel)}
+            className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer border ${
+              showTechnicalPanel
+                ? 'bg-zinc-800 border-zinc-700 text-zinc-200'
+                : 'bg-transparent border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
+            }`}
+            title="Exibir ou ocultar métricas secundárias e estatísticas detalhadas"
+          >
+            <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
+            <span>{showTechnicalPanel ? 'Ocultar' : 'Indicadores'}</span>
+            <ChevronDown className={`w-2.5 h-2.5 transition-transform duration-200 ${showTechnicalPanel ? 'rotate-180' : ''}`} />
           </button>
-        )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setTempPendentes(pedidosPendentes);
+              setTempMeta(metaPorColaborador);
+              setIsEditingOperationalConfig(true);
+            }}
+            className="text-[11px] text-zinc-400 hover:text-zinc-200 px-2 py-0.5 rounded bg-zinc-800/60 hover:bg-zinc-800 border border-zinc-700/60 flex items-center gap-1 transition-colors cursor-pointer"
+            title="Ajustar Parâmetros da Operação"
+          >
+            <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
+            <span>Ajustar</span>
+          </button>
+        </div>
       </div>
 
-      {/* SECTION 1: SCAN & LAUNCH INTERFACE WITH BATCH & SINGLE MODES */}
-      <div className="bg-[#18181b] border border-zinc-800 rounded-xl shadow-xl overflow-hidden">
-        {/* Mode Switcher Tab Header */}
-        <div className="px-5 py-3.5 border-b border-zinc-800 bg-[#141416] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20">
-              <Barcode className="w-5 h-5" />
+      {/* PAINEL RECOLHIDO DE INDICADORES TÉCNICOS (MÉTRICAS SECUNDÁRIAS) */}
+      {showTechnicalPanel && (
+        <div className="p-3 bg-[#121214] border border-zinc-800 rounded-lg space-y-2 animate-in fade-in duration-150">
+          <div className="flex items-center justify-between text-xs text-zinc-400 pb-1.5 border-b border-zinc-800">
+            <span className="font-semibold text-zinc-300 flex items-center gap-1.5">
+              <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400" />
+              Métricas Detalhadas do Período ({periodoLabel})
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowTechnicalPanel(false)}
+              className="text-[11px] text-zinc-500 hover:text-zinc-300 cursor-pointer"
+            >
+              Fechar
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            <div className="p-2.5 rounded bg-[#18181b] border border-zinc-800/80">
+              <div className="text-zinc-400 text-[11px] font-medium">Total de Caixas</div>
+              <div className="mt-0.5 text-lg font-bold font-mono text-zinc-100">{totalCaixas}</div>
+              <p className="text-[10px] text-zinc-500">{periodoLabel}</p>
             </div>
-            <div>
-              <h2 className="text-sm font-bold text-zinc-100">
-                Registro de Produtividade dos Separadores
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Bipe múltiplos picklists de uma só vez ou faça lançamentos individuais em tempo real
+
+            <div className="p-2.5 rounded bg-[#18181b] border border-zinc-800/80">
+              <div className="text-zinc-400 text-[11px] font-medium">Total de Itens</div>
+              <div className="mt-0.5 text-lg font-bold font-mono text-zinc-100">{totalItens}</div>
+              <p className="text-[10px] text-zinc-500">{periodoLabel}</p>
+            </div>
+
+            <div className="p-2.5 rounded bg-[#18181b] border border-zinc-800/80">
+              <div className="text-zinc-400 text-[11px] font-medium">Pedidos Únicos</div>
+              <div className="mt-0.5 text-lg font-bold font-mono text-zinc-100">{totalPedidos}</div>
+              <p className="text-[10px] text-zinc-500">{periodoLabel}</p>
+            </div>
+
+            <div className="p-2.5 rounded bg-[#18181b] border border-zinc-800/80">
+              <div className="text-zinc-400 text-[11px] font-medium">Média Itens / Caixa</div>
+              <div className="mt-0.5 text-lg font-bold font-mono text-zinc-100">{mediaItensPorCaixa}</div>
+              <p className="text-[10px] text-zinc-500">Média ponderada</p>
+            </div>
+
+            <div
+              onClick={() => setFilterOnlyDuplicates(prev => !prev)}
+              className={`p-2.5 rounded border transition-colors cursor-pointer select-none ${
+                duplicateOrdersCount > 0
+                  ? filterOnlyDuplicates
+                    ? 'bg-red-950/40 border-red-500 text-red-300'
+                    : 'bg-[#18181b] border-red-500/30 text-red-300 hover:border-red-500/60'
+                  : 'bg-[#18181b] border-zinc-800/80 text-zinc-400'
+              }`}
+            >
+              <div className="flex items-center justify-between text-[11px] font-medium">
+                <span>Pedidos Duplicados</span>
+                {duplicateOrdersCount > 0 && <AlertTriangle className="w-3.5 h-3.5 text-red-400" />}
+              </div>
+              <div className="mt-0.5 text-lg font-bold font-mono">
+                <span className={duplicateOrdersCount > 0 ? 'text-red-400' : 'text-zinc-100'}>
+                  {duplicateOrdersCount}
+                </span>
+              </div>
+              <p className="text-[10px] text-zinc-500">
+                {duplicateOrdersCount > 0 ? (filterOnlyDuplicates ? 'Exibindo duplicados' : 'Clique para filtrar') : 'Nenhuma duplicidade'}
               </p>
             </div>
           </div>
+        </div>
+      )}
 
-          {/* Mode Switch Tabs */}
-          <div className="flex items-center p-1 bg-[#101012] border border-zinc-700/80 rounded-lg">
-            <button
-              onClick={() => setScanMode('batch')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
-                scanMode === 'batch'
-                  ? 'bg-amber-500 text-zinc-950 shadow-md shadow-amber-500/20'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Bipagem em Lote (Múltiplos Picklists)</span>
-            </button>
+      {/* SECTION 1: ÁREA PRINCIPAL DA OPERAÇÃO - FOCO TOTAL NA LEITURA E BIPAGEM */}
+      <div className="bg-[#18181b] border border-zinc-800 rounded-xl shadow-xl overflow-hidden">
+        {/* Mode Switcher Bar - Compacto e sem poluição visual (Requisito 5) */}
+        <div className="px-4 py-2 border-b border-zinc-800 bg-[#141416] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+              Modo de Bipagem:
+            </span>
+            <div className="inline-flex items-center p-0.5 bg-[#0f0f11] border border-zinc-800 rounded-lg">
+              <button
+                type="button"
+                onClick={() => setScanMode('batch')}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                  scanMode === 'batch'
+                    ? 'bg-amber-500 text-zinc-950 shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Layers className="w-3 h-3" />
+                <span>Lote (Múltiplos Picklists)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setScanMode('single')}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                  scanMode === 'single'
+                    ? 'bg-amber-500 text-zinc-950 shadow-sm'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Zap className="w-3 h-3" />
+                <span>Individual (1 Caixa)</span>
+              </button>
+            </div>
+          </div>
 
-            <button
-              onClick={() => setScanMode('single')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
-                scanMode === 'single'
-                  ? 'bg-amber-500 text-zinc-950 shadow-md shadow-amber-500/20'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Zap className="w-3.5 h-3.5" />
-              <span>Bipagem Individual</span>
-            </button>
+          <div className="hidden sm:flex items-center gap-3 text-xs text-zinc-400">
+            <span className="flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-emerald-400 font-semibold text-[11px]">Leitor Pronto</span>
+            </span>
+            <span className="text-zinc-600">•</span>
+            <span className="text-zinc-400 font-mono text-[11px]">Enter = Inserir</span>
           </div>
         </div>
 
         {/* ============================================================== */}
-        {/* ALERTA DE DUPLICIDADE EM VERMELHO VIBRANTE (DESTAQUE MÁXIMO) */}
-        {/* ============================================================== */}
+        {/* ALERTA DE DUPLICIDADE EM VERMELHO (DESTAQUE MÁXIMO PARA EXCEÇÃO) */}
         {duplicateBlockedError && (
-          <div className="mx-5 mt-4 p-4 rounded-xl bg-red-950/95 border-4 border-red-500 text-red-100 shadow-2xl shadow-red-950/90 ring-4 ring-red-500/30 animate-in fade-in zoom-in-95 duration-200">
+          <div className="mx-4 mt-3 p-3.5 rounded-lg bg-red-950/90 border-2 border-red-500 text-red-100 shadow-xl animate-in fade-in duration-150">
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="p-2.5 rounded-lg bg-red-600 text-white font-bold shrink-0 mt-0.5 shadow-lg shadow-red-600/50">
-                  <ShieldAlert className="w-8 h-8 animate-pulse" />
-                </div>
-                <div className="space-y-1.5">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-black uppercase tracking-wider px-3 py-1 rounded bg-red-600 text-white shadow-md">
-                      🚫 BIP DUPLICADO BLOQUEADO E DESCARTADO
+                    <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-red-600 text-white">
+                      Bip Duplicado Bloqueado
                     </span>
-                    <span className="text-xs font-mono font-black text-red-100 bg-red-900/90 px-2.5 py-0.5 rounded border border-red-400">
+                    <span className="text-xs font-mono font-semibold text-red-200 bg-red-900/80 px-2 py-0.5 rounded border border-red-500/60">
                       Caixa: {duplicateBlockedError.caixa}
                     </span>
                     {duplicateBlockedError.pedido && (
-                      <span className="text-xs font-mono font-black text-red-100 bg-red-900/90 px-2.5 py-0.5 rounded border border-red-400">
+                      <span className="text-xs font-mono font-semibold text-red-200 bg-red-900/80 px-2 py-0.5 rounded border border-red-500/60">
                         Pedido: {duplicateBlockedError.pedido}
                       </span>
                     )}
                   </div>
-                  <p className="text-base font-black text-white leading-snug">
+                  <p className="text-sm font-semibold text-white leading-snug">
                     {duplicateBlockedError.detalhes}
                   </p>
                   {duplicateBlockedError.separadorOriginal && (
-                    <div className="text-xs text-red-200 flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 font-semibold">
-                      <span>👤 1º Bip registrado para: <strong className="text-amber-300 text-sm font-black">{duplicateBlockedError.separadorOriginal}</strong></span>
+                    <div className="text-xs text-red-200 flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-medium">
+                      <span>1º registro para: <strong className="text-amber-300 font-bold">{duplicateBlockedError.separadorOriginal}</strong></span>
                       {duplicateBlockedError.dataOriginal && (
-                        <span>🕒 Horário: <strong className="text-white">{duplicateBlockedError.dataOriginal}</strong></span>
+                        <span>Horário: <strong className="text-white">{duplicateBlockedError.dataOriginal}</strong></span>
                       )}
-                      <span className="text-emerald-300 font-bold bg-emerald-950/90 px-2.5 py-0.5 rounded border border-emerald-500/50">✓ 1º registro original permanece seguro</span>
+                      <span className="text-emerald-300">Registro original mantido</span>
                     </div>
                   )}
                 </div>
@@ -1272,10 +1417,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   setDuplicateBlockedError(null);
                   setFlashDuplicateAlert(false);
                 }}
-                className="p-1.5 rounded-lg bg-red-900 text-red-200 hover:text-white hover:bg-red-700 transition-colors shrink-0 cursor-pointer border border-red-500/60"
+                className="p-1 rounded bg-red-900/80 text-red-200 hover:text-white hover:bg-red-800 transition-colors shrink-0 cursor-pointer border border-red-500/40"
                 title="Fechar alerta"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
           </div>
@@ -1285,23 +1430,24 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         {/* MODE A: BATCH SCANNING (MÚLTIPLOS PICKLISTS POR VEZ) */}
         {/* ============================================================== */}
         {scanMode === 'batch' && (
-          <div className="p-5 space-y-4">
+          <div className="p-3.5 space-y-3">
             {/* Top controls: Separator & Barcode Input */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
               {/* Separador Select */}
-              <div className="lg:col-span-6">
-                <label className="block text-xs font-bold uppercase tracking-wider text-amber-400 mb-1.5">
-                  1. Separador de Pedidos Responsável *
+              <div className="lg:col-span-4">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1 flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>1. Separador Responsável *</span>
                 </label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-zinc-400 absolute left-3 top-3.5" />
+                  <User className="w-4 h-4 text-zinc-400 absolute left-3 top-3" />
                   <select
                     required
                     value={batchSeparadorId}
                     onChange={e => setBatchSeparadorId(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2.5 bg-[#121214] border border-zinc-700 rounded-lg text-sm font-bold text-zinc-100 focus:outline-none focus:border-amber-500 transition-colors"
+                    className="w-full pl-9 pr-4 py-2.5 bg-[#121214] border border-zinc-700 rounded-lg text-sm font-semibold text-zinc-100 focus:outline-none focus:border-amber-500 transition-colors"
                   >
-                    <option value="">-- Selecione o Separador ({activeSeparadores.length} Ativos) --</option>
+                    <option value="">-- Selecione ({activeSeparadores.length} Ativos) --</option>
                     {activeSeparadores.map(sep => (
                       <option key={sep.id} value={sep.id}>
                         {sep.nome}
@@ -1311,19 +1457,26 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 </div>
               </div>
 
-              {/* Fast Barcode Continuous Scan Input */}
-              <div className="lg:col-span-6">
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-amber-400">
-                    2. Bipar Picklist / Caixa (Pressione Enter ou bipe)
+              {/* Fast Barcode Continuous Scan Input - HERO PRINCIPAL DA TELA (NÍVEL 1) */}
+              <div className="lg:col-span-8">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
+                    <span className="flex items-center gap-1.5">
+                      <Barcode className="w-4 h-4 text-amber-400" />
+                      2. Bipar Picklist / Caixa *
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[10px] text-zinc-400 bg-zinc-800/80 px-2 py-0.5 rounded border border-zinc-700/60 font-medium tracking-normal">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      Pronto para leitura
+                    </span>
                   </label>
                   <button
                     type="button"
                     onClick={() => setShowPasteArea(!showPasteArea)}
-                    className="text-[11px] text-zinc-400 hover:text-amber-400 font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                    className="text-[11px] text-zinc-400 hover:text-zinc-200 font-medium flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <ClipboardList className="w-3.5 h-3.5" />
-                    <span>{showPasteArea ? 'Ocultar Colar em Massa' : 'Colar Lista de Caixas'}</span>
+                    <span>{showPasteArea ? 'Ocultar Colar' : 'Colar Lista'}</span>
                   </button>
                 </div>
 
@@ -1344,54 +1497,58 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     ref={batchScanInputRef}
                     type="text"
                     autoFocus
-                    placeholder="Bipe o código do picklist/caixa aqui..."
+                    placeholder="Bipe o código do picklist ou caixa aqui..."
                     value={batchScanInput}
                     onChange={e => {
                       setBatchScanInput(e.target.value.toUpperCase());
                       if (flashDuplicateAlert) setFlashDuplicateAlert(false);
                     }}
                     onKeyDown={handleBatchScanKeyDown}
-                    className={`w-full pl-10 pr-28 py-2.5 bg-[#101012] border-2 rounded-lg text-base font-mono font-bold placeholder-zinc-600 focus:outline-none transition-all uppercase ${
+                    className={`w-full pl-10 pr-32 py-2.5 bg-[#0c0c0e] border-2 rounded-lg text-base sm:text-lg font-mono font-bold placeholder-zinc-600 focus:outline-none transition-all uppercase ${
                       flashDuplicateAlert
-                        ? 'border-red-500 ring-4 ring-red-500/50 text-red-200 bg-red-950/40 animate-pulse'
-                        : 'border-amber-500/60 text-amber-300 focus:border-amber-400 focus:ring-2 focus:ring-amber-500/30'
+                        ? 'border-red-500 ring-2 ring-red-500/50 text-red-200 bg-red-950/40'
+                        : 'border-zinc-700 text-zinc-100 focus:border-amber-400 focus:ring-2 focus:ring-amber-500/20'
                     }`}
                   />
                   <button
                     type="submit"
-                    className="absolute right-1.5 top-1.5 bottom-1.5 px-3 rounded-md bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs flex items-center gap-1 transition-colors cursor-pointer"
+                    className="absolute right-1.5 top-1.5 bottom-1.5 px-3.5 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs uppercase tracking-wide flex items-center gap-1 transition-all cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Adicionar</span>
                   </button>
                 </form>
+                <p className="text-[11px] text-zinc-500 mt-1 flex items-center justify-between">
+                  <span>Leitura contínua ativa. Pressione Enter para adicionar à fila.</span>
+                  <span className="text-zinc-600 hidden sm:inline">Cursor mantido no campo</span>
+                </p>
 
                 {/* ALERTA IMEDIATO DE DUPLICIDADE EM LINHA (LOGO ABAIXO DO CAMPO DE BIPAGEM) */}
                 {duplicateBlockedError && (
-                  <div className="mt-2.5 p-3 rounded-xl bg-red-950/95 border-2 border-red-500 text-red-100 shadow-xl shadow-red-950/80 animate-in fade-in duration-150">
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-start gap-2.5">
-                        <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5 animate-bounce" />
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="px-2 py-0.5 rounded text-[11px] font-black uppercase tracking-wider bg-red-600 text-white">
-                              Bip Duplicado Bloqueado
+                  <div className="mt-2 p-2.5 rounded-lg bg-red-950/90 border border-red-500 text-red-100 animate-in fade-in duration-150">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                        <div className="space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-red-600 text-white">
+                              Duplicado Bloqueado
                             </span>
-                            <span className="font-mono text-xs font-bold text-red-200">
-                              Caixa: <strong className="text-white underline">{duplicateBlockedError.caixa}</strong>
+                            <span className="font-mono text-xs font-semibold text-red-200">
+                              Caixa: <strong className="text-white">{duplicateBlockedError.caixa}</strong>
                             </span>
                             {duplicateBlockedError.pedido && (
-                              <span className="font-mono text-xs font-bold text-red-200">
+                              <span className="font-mono text-xs text-red-200">
                                 • Pedido: <strong className="text-white">{duplicateBlockedError.pedido}</strong>
                               </span>
                             )}
                           </div>
-                          <p className="text-xs font-bold text-red-100">
+                          <p className="text-xs font-medium text-red-100">
                             {duplicateBlockedError.detalhes}
                           </p>
                           {duplicateBlockedError.separadorOriginal && (
-                            <p className="text-[11px] text-amber-300 font-semibold">
-                              👤 1º Bip por: <strong>{duplicateBlockedError.separadorOriginal}</strong> ({duplicateBlockedError.dataOriginal})
+                            <p className="text-[11px] text-amber-200">
+                              1º registro: <strong>{duplicateBlockedError.separadorOriginal}</strong> ({duplicateBlockedError.dataOriginal})
                             </p>
                           )}
                         </div>
@@ -1403,10 +1560,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                           setFlashDuplicateAlert(false);
                           batchScanInputRef.current?.focus();
                         }}
-                        className="text-red-400 hover:text-white p-1 rounded hover:bg-red-900/60 cursor-pointer"
+                        className="text-red-400 hover:text-white p-0.5 rounded hover:bg-red-900/60 cursor-pointer"
                         title="Fechar alerta"
                       >
-                        <X className="w-4 h-4" />
+                        <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
@@ -1416,11 +1573,11 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             {/* Optional Paste Area */}
             {showPasteArea && (
-              <div className="p-4 rounded-xl bg-[#121214] border border-zinc-700/80 space-y-2 animate-in fade-in duration-150">
+              <div className="p-3 rounded-lg bg-[#121214] border border-zinc-700/80 space-y-2 animate-in fade-in duration-150">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-zinc-200 flex items-center gap-1.5">
-                    <ClipboardList className="w-4 h-4 text-amber-400" />
-                    Cole vários códigos de caixas/picklists (separados por linha ou vírgula):
+                  <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
+                    <ClipboardList className="w-3.5 h-3.5 text-zinc-400" />
+                    Cole códigos de caixas ou picklists (linha por linha):
                   </span>
                   <button
                     type="button"
@@ -1435,89 +1592,74 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   value={batchPasteInput}
                   onChange={e => setBatchPasteInput(e.target.value.toUpperCase())}
                   placeholder="CX-1001&#10;CX-1002&#10;CX-1003"
-                  className="w-full p-2.5 bg-[#0e0e10] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
+                  className="w-full p-2 bg-[#0e0e10] border border-zinc-700 rounded text-xs font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
                 />
                 <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={handleProcessPastedCodes}
                     disabled={!batchPasteInput.trim()}
-                    className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer"
+                    className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer border border-zinc-700"
                   >
                     <ListPlus className="w-3.5 h-3.5" />
-                    <span>Processar Lista de Caixas</span>
+                    <span>Processar Lista</span>
                   </button>
                 </div>
               </div>
             )}
 
-            {/* Quick scanned visual flash notification */}
+            {/* Scanned flash feedback */}
             {lastScannedFeedback && (
-              <div
-                className={`p-2.5 rounded-lg text-xs flex items-center justify-between border animate-in fade-in ${
-                  lastScannedFeedback.found
-                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                    : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                }`}
-              >
+              <div className="p-2 rounded border border-zinc-800 bg-[#121214] text-xs flex items-center justify-between text-zinc-300 animate-in fade-in">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   <span>
-                    Bipado: <strong className="font-mono">{lastScannedFeedback.caixa}</strong> ({lastScannedFeedback.itens} itens) —{' '}
-                    {lastScannedFeedback.found ? 'Localizado na Base Geral' : 'Adicionado como avulso'}
+                    Bipado: <strong className="font-mono text-zinc-100">{lastScannedFeedback.caixa}</strong> ({lastScannedFeedback.itens} itens) —{' '}
+                    {lastScannedFeedback.found ? 'Localizado na Base' : 'Adicionado como avulso'}
                   </span>
                 </div>
-                <span className="text-[11px] font-mono text-zinc-400">Pronto para o próximo bip</span>
+                <span className="text-[11px] text-zinc-500">Pronto para o próximo bip</span>
               </div>
             )}
 
-            {/* BATCH QUEUE TABLE */}
-            <div className="space-y-3">
-              <div className="rounded-xl border border-zinc-700/80 bg-[#121214] overflow-hidden">
-                <div className="p-3.5 bg-[#151518] border-b border-zinc-800 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs font-bold text-zinc-200 uppercase tracking-wider flex items-center gap-1.5">
-                      <ListPlus className="w-4 h-4 text-amber-400" />
-                      Fila de Picklists Bipados:
+            {/* BATCH QUEUE TABLE (NÍVEL 2 DA HIERARQUIA) */}
+            <div className="space-y-2">
+              <div className="rounded-lg border border-zinc-800 bg-[#121214] overflow-hidden">
+                <div className="px-3 py-2 bg-[#141416] border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-zinc-400">
+                    <span className="font-semibold text-zinc-200 uppercase tracking-wider">
+                      Fila de Picklists:
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                      {batchItems.length} caixas
-                    </span>
-                    <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                      {batchTotalItems} itens no total
-                    </span>
-                    <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold border inline-flex items-center gap-1 ${
-                      batchDuplicateOrdersCount > 0
-                        ? 'bg-red-500/20 text-red-400 border-red-500/30'
-                        : 'bg-zinc-800 text-zinc-400 border-zinc-700'
-                    }`}>
-                      <AlertTriangle className="w-3 h-3" />
-                      Pedidos Duplicados: {batchDuplicateOrdersCount}
+                    <span className="font-mono text-zinc-300">
+                      {batchItems.length} {batchItems.length === 1 ? 'caixa' : 'caixas'} ({batchTotalItems} itens)
                     </span>
                     {batchDuplicateOrdersCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setBatchFilterOnlyDuplicates(prev => !prev)}
-                        className={`text-[11px] px-2 py-0.5 rounded border transition-colors cursor-pointer ${
-                          batchFilterOnlyDuplicates
-                            ? 'bg-red-600 text-white border-red-500 font-bold'
-                            : 'bg-zinc-800 text-red-300 hover:bg-zinc-700 border-red-500/30'
-                        }`}
-                      >
-                        {batchFilterOnlyDuplicates ? 'Exibindo Duplicados' : 'Filtrar Duplicados'}
-                      </button>
+                      <>
+                        <span className="text-zinc-700 select-none">|</span>
+                        <span className="text-red-400 font-semibold flex items-center gap-1">
+                          <AlertTriangle className="w-3 h-3" />
+                          {batchDuplicateOrdersCount} {batchDuplicateOrdersCount === 1 ? 'duplicado' : 'duplicados'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setBatchFilterOnlyDuplicates(prev => !prev)}
+                          className={`text-[11px] px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                            batchFilterOnlyDuplicates
+                              ? 'bg-red-600 text-white border-red-500 font-bold'
+                              : 'bg-red-950/40 text-red-300 hover:bg-red-900/60 border-red-500/40'
+                          }`}
+                        >
+                          {batchFilterOnlyDuplicates ? 'Exibindo Duplicados' : 'Filtrar Duplicados'}
+                        </button>
+                      </>
                     )}
-                    <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-amber-300/80 bg-amber-500/10 px-2.5 py-0.5 rounded border border-amber-500/20">
-                      <Clock className="w-3 h-3 text-amber-400" />
-                      <span>Aguardando confirmação</span>
-                    </span>
                   </div>
 
                   {batchItems.length > 0 && (
                     <button
                       type="button"
                       onClick={handleClearBatch}
-                      className="text-xs text-zinc-400 hover:text-red-400 flex items-center gap-1 transition-colors cursor-pointer"
+                      className="text-xs text-zinc-500 hover:text-red-400 flex items-center gap-1 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Limpar Fila</span>
@@ -1527,24 +1669,24 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
                 <div className="max-h-60 overflow-y-auto">
                   {batchItems.length === 0 ? (
-                    <div className="py-8 text-center text-zinc-500 text-xs">
-                      <Barcode className="w-7 h-7 mx-auto text-zinc-600 mb-1.5" />
-                      <p className="font-semibold text-zinc-400">Nenhum picklist na fila ainda</p>
-                      <p className="text-zinc-500 text-[11px] mt-0.5 max-w-md mx-auto">
-                        Bipe as caixas em sequência com o leitor de código de barras. Elas são acumuladas nesta fila para conferência e, ao clicar em "Confirmar", todo o lote é gravado.
+                    <div className="py-6 text-center text-zinc-500 text-xs">
+                      <Barcode className="w-6 h-6 mx-auto text-zinc-600 mb-1" />
+                      <p className="font-medium text-zinc-400">Nenhum picklist na fila</p>
+                      <p className="text-zinc-500 text-[11px] mt-0.5">
+                        Bipe as caixas em sequência com o leitor para montar o lote.
                       </p>
                     </div>
                   ) : (
                     <table className="w-full text-left text-xs">
                       <thead className="sticky top-0 bg-[#101012] border-b border-zinc-800 text-zinc-400 font-semibold text-[11px] uppercase">
                         <tr>
-                          <th className="py-2 px-3">#</th>
-                          <th className="py-2 px-3">Caixa</th>
-                          <th className="py-2 px-3">Pedido</th>
-                          <th className="py-2 px-3 text-center">Itens</th>
-                          <th className="py-2 px-3">Rota</th>
-                          <th className="py-2 px-3 text-center">Status</th>
-                          <th className="py-2 px-3 text-right">Remover</th>
+                          <th className="py-1.5 px-3">#</th>
+                          <th className="py-1.5 px-3">Caixa</th>
+                          <th className="py-1.5 px-3">Pedido</th>
+                          <th className="py-1.5 px-3 text-center">Itens</th>
+                          <th className="py-1.5 px-3">Rota</th>
+                          <th className="py-1.5 px-3 text-center">Status</th>
+                          <th className="py-1.5 px-3 text-right">Remover</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-zinc-800/60">
@@ -1568,19 +1710,19 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                                   : "hover:bg-zinc-800/40 transition-colors"
                               }
                             >
-                              <td className={`py-2 px-3 font-mono text-[11px] ${isDuplicado ? 'text-red-400 font-bold' : 'text-zinc-500'}`}>
+                              <td className={`py-1.5 px-3 font-mono text-[11px] ${isDuplicado ? 'text-red-400 font-bold' : 'text-zinc-500'}`}>
                                 {batchItems.length - idx}
                               </td>
-                              <td className={`py-2 px-3 font-mono font-bold ${isDuplicado ? 'text-red-400 font-extrabold' : 'text-amber-400'}`}>
+                              <td className={`py-1.5 px-3 font-mono font-semibold ${isDuplicado ? 'text-red-400 font-bold' : 'text-amber-400'}`}>
                                 {item.caixa}
                               </td>
-                              <td className={`py-2 px-3 font-mono ${isDuplicado ? 'text-red-300 font-bold' : 'text-zinc-300'}`}>
+                              <td className={`py-1.5 px-3 font-mono ${isDuplicado ? 'text-red-300 font-bold' : 'text-zinc-300'}`}>
                                 {item.pedido}
                               </td>
-                              <td className={`py-2 px-3 text-center font-mono font-bold ${isDuplicado ? 'text-red-200 font-extrabold' : 'text-zinc-100'}`}>
+                              <td className={`py-1.5 px-3 text-center font-mono font-semibold ${isDuplicado ? 'text-red-200 font-bold' : 'text-zinc-200'}`}>
                                 {item.itens}
                               </td>
-                              <td className="py-2 px-3 text-zinc-400 truncate max-w-xs">
+                              <td className="py-1.5 px-3 text-zinc-400 truncate max-w-xs">
                                 {item.rota ? (
                                   <span className={`px-1.5 py-0.5 rounded font-mono text-[11px] ${isDuplicado ? 'bg-red-900/60 text-red-200 border border-red-700' : 'bg-zinc-800 text-zinc-300'}`}>
                                     {item.rota}
@@ -1589,23 +1731,23 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                                   <span className="text-zinc-600">-</span>
                                 )}
                               </td>
-                              <td className="py-2 px-3 text-center">
+                              <td className="py-1.5 px-3 text-center">
                                 {isDuplicado ? (
-                                  <span className="px-2.5 py-0.5 rounded text-[10px] font-black bg-red-600 text-white border border-red-400 inline-flex items-center gap-1 shadow-sm">
-                                    <AlertTriangle className="w-3 h-3 text-white" />
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-600 text-white inline-flex items-center gap-1">
+                                    <AlertTriangle className="w-3 h-3" />
                                     DUPLICADO
                                   </span>
                                 ) : item.origem === 'base' ? (
-                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                  <span className="text-[11px] text-zinc-400">
                                     Na Base
                                   </span>
                                 ) : (
-                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-zinc-800 text-zinc-400 border border-zinc-700">
+                                  <span className="text-[11px] text-zinc-500">
                                     Avulso
                                   </span>
                                 )}
                               </td>
-                              <td className="py-2 px-3 text-right">
+                              <td className="py-1.5 px-3 text-right">
                                 <button
                                   type="button"
                                   onClick={() => handleRemoveBatchItem(item.tempId)}
@@ -1629,14 +1771,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               </div>
 
               {/* Batch Action Confirmation Bar */}
-              <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-zinc-800">
+              <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2.5 border-t border-zinc-800">
                 <div className="flex-1 w-full sm:w-auto">
                   <input
                     type="text"
                     placeholder="Observação opcional para todo o lote..."
                     value={batchObs}
                     onChange={e => setBatchObs(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-1.5 bg-[#121214] border border-zinc-700 rounded text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
                   />
                 </div>
 
@@ -1644,24 +1786,24 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   {batchItems.length > 0 && !batchSeparadorId && (
                     <span className="text-[11px] text-amber-400 font-medium flex items-center gap-1">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-                      Selecione o separador acima
+                      Selecione o separador
                     </span>
                   )}
                   <button
                     type="button"
                     onClick={handleConfirmBatchLaunch}
                     disabled={saving || batchItems.length === 0}
-                    className="w-full sm:w-auto px-6 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-sm uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
+                    className="w-full sm:w-auto px-5 py-2 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
                   >
                     {saving ? (
                       <>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                         <span>Confirmando...</span>
                       </>
                     ) : (
                       <>
-                        <Check className="w-4 h-4" />
-                        <span>Confirmar</span>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Confirmar Lote ({batchItems.length})</span>
                       </>
                     )}
                   </button>
@@ -1675,13 +1817,20 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         {/* MODE B: SINGLE BOX SCAN FORM */}
         {/* ============================================================== */}
         {scanMode === 'single' && (
-          <form onSubmit={handleSingleSubmit} className="p-5 space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-              {/* Caixa Barcode Input */}
-              <div className="md:col-span-4">
-                <label className="block text-xs font-bold uppercase tracking-wider text-amber-400 mb-1.5">
-                  1. Código da Caixa (Chave Única) *
-                </label>
+          <form onSubmit={handleSingleSubmit} className="p-3.5 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+              {/* Caixa Barcode Input - HERO PRINCIPAL */}
+              <div className="md:col-span-6">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-zinc-200 flex items-center gap-1.5">
+                    <Barcode className="w-4 h-4 text-amber-400" />
+                    <span>1. Código da Caixa *</span>
+                  </label>
+                  <span className="inline-flex items-center gap-1 text-[10px] text-zinc-400 bg-zinc-800/80 px-2 py-0.5 rounded border border-zinc-700/60 font-medium">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    Pronto
+                  </span>
+                </div>
                 <div className="relative">
                   <Barcode className="w-5 h-5 text-amber-400 absolute left-3 top-3" />
                   <input
@@ -1689,34 +1838,34 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     type="text"
                     required
                     autoFocus
-                    placeholder="ex: CX-100201 ou bipe"
+                    placeholder="Bipe ou digite o código da caixa..."
                     value={caixaInput}
                     onChange={e => {
                       setCaixaInput(e.target.value.toUpperCase());
                       if (flashDuplicateAlert) setFlashDuplicateAlert(false);
                     }}
-                    className={`w-full pl-10 pr-4 py-2.5 bg-[#101012] border-2 rounded-lg text-base font-mono font-bold placeholder-zinc-600 focus:outline-none transition-all uppercase ${
+                    className={`w-full pl-10 pr-10 py-2.5 bg-[#0c0c0e] border-2 rounded-lg text-base sm:text-lg font-mono font-bold placeholder-zinc-600 focus:outline-none transition-all uppercase ${
                       flashDuplicateAlert
-                        ? 'border-red-500 ring-4 ring-red-500/50 text-red-200 bg-red-950/40 animate-pulse'
-                        : 'border-amber-500/50 text-amber-300 focus:border-amber-400 focus:ring-2 focus:ring-amber-500/30'
+                        ? 'border-red-500 ring-2 ring-red-500/50 text-red-200 bg-red-950/40'
+                        : 'border-zinc-700 text-zinc-100 focus:border-amber-400 focus:ring-2 focus:ring-amber-500/20'
                     }`}
                   />
                   {lookupLoading && (
-                    <RefreshCw className="w-4 h-4 text-amber-400 animate-spin absolute right-3 top-3.5" />
+                    <RefreshCw className="w-4 h-4 text-amber-400 animate-spin absolute right-3 top-3" />
                   )}
                 </div>
 
                 {/* ALERTA IMEDIATO DE DUPLICIDADE EM MODO INDIVIDUAL */}
                 {duplicateBlockedError && (
-                  <div className="mt-2.5 p-2.5 rounded-xl bg-red-950/95 border-2 border-red-500 text-red-100 shadow-xl shadow-red-950/80 animate-in fade-in duration-150">
+                  <div className="mt-2 p-2.5 rounded-lg bg-red-950/90 border border-red-500 text-red-100 animate-in fade-in duration-150">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5 animate-bounce" />
+                        <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                         <div className="space-y-0.5 text-xs">
-                          <p className="font-black text-red-200 uppercase tracking-wide">
-                            Bip Duplicado Bloqueado!
+                          <p className="font-bold text-red-200 uppercase tracking-wide">
+                            Bip Duplicado Bloqueado
                           </p>
-                          <p className="font-bold text-red-100">
+                          <p className="font-medium text-red-100">
                             {duplicateBlockedError.detalhes}
                           </p>
                         </div>
@@ -1738,19 +1887,20 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               </div>
 
               {/* Separador Select */}
-              <div className="md:col-span-5">
-                <label className="block text-xs font-bold uppercase tracking-wider text-zinc-300 mb-1.5">
-                  2. Separador de Pedidos *
+              <div className="md:col-span-4">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1 flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-zinc-400" />
+                  <span>2. Separador Responsável *</span>
                 </label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-zinc-400 absolute left-3 top-3.5" />
+                  <User className="w-4 h-4 text-zinc-400 absolute left-3 top-3" />
                   <select
                     required
                     value={selectedSeparadorId}
                     onChange={e => setSelectedSeparadorId(e.target.value)}
                     className="w-full pl-9 pr-4 py-2.5 bg-[#121214] border border-zinc-700 rounded-lg text-sm font-semibold text-zinc-100 focus:outline-none focus:border-amber-500 transition-colors"
                   >
-                    <option value="">-- Selecione o Colaborador ({activeSeparadores.length} Ativos) --</option>
+                    <option value="">-- Selecione ({activeSeparadores.length} Ativos) --</option>
                     {activeSeparadores.map(sep => (
                       <option key={sep.id} value={sep.id}>
                         {sep.nome}
@@ -1761,14 +1911,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               </div>
 
               {/* Submit Button */}
-              <div className="md:col-span-3 pt-0 md:pt-6">
+              <div className="md:col-span-2 pt-0 md:pt-6">
                 <button
                   type="submit"
                   disabled={saving || !caixaInput.trim()}
-                  className="w-full py-2.5 px-4 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-black text-sm uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  className="w-full py-2.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  {saving ? 'Salvando...' : 'Salvar (Enter)'}
+                  <span>{saving ? '...' : 'Salvar'}</span>
                 </button>
               </div>
             </div>
@@ -1920,99 +2070,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             </button>
           </div>
         )}
-      </div>
-
-      {/* SECTION 2: KPI CARDS FOR CURRENT VIEW */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 shadow-sm">
-          <div className="flex items-center justify-between text-zinc-400 text-xs">
-            <span className="font-medium">Total de Caixas</span>
-            <Boxes className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-extrabold font-mono text-zinc-100">
-              {totalCaixas}
-            </span>
-            <span className="text-xs text-zinc-400">lançadas</span>
-          </div>
-          <p className="text-[11px] text-amber-400/80 mt-1">{periodoLabel}</p>
-        </div>
-
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 shadow-sm">
-          <div className="flex items-center justify-between text-zinc-400 text-xs">
-            <span className="font-medium">Total de Itens</span>
-            <Package className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-extrabold font-mono text-zinc-100">
-              {totalItens}
-            </span>
-            <span className="text-xs text-zinc-400">unidades</span>
-          </div>
-          <p className="text-[11px] text-emerald-400/80 mt-1">{periodoLabel}</p>
-        </div>
-
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 shadow-sm">
-          <div className="flex items-center justify-between text-zinc-400 text-xs">
-            <span className="font-medium">Pedidos Únicos</span>
-            <Layers className="w-4 h-4 text-sky-400" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-extrabold font-mono text-zinc-100">
-              {totalPedidos}
-            </span>
-            <span className="text-xs text-zinc-400">pedidos distintos</span>
-          </div>
-          <p className="text-[11px] text-sky-400/80 mt-1">{periodoLabel}</p>
-        </div>
-
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 shadow-sm">
-          <div className="flex items-center justify-between text-zinc-400 text-xs">
-            <span className="font-medium">Média Itens / Caixa</span>
-            <Sparkles className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl sm:text-3xl font-extrabold font-mono text-zinc-100">
-              {mediaItensPorCaixa}
-            </span>
-            <span className="text-xs text-zinc-400">itens/cx</span>
-          </div>
-          <p className="text-[11px] text-zinc-400 mt-1">Eficiência média</p>
-        </div>
-
-        {/* Card 5: Pedidos Duplicados */}
-        <div
-          onClick={() => setFilterOnlyDuplicates(prev => !prev)}
-          className={`p-4 rounded-xl border shadow-sm transition-all cursor-pointer select-none ${
-            duplicateOrdersCount > 0
-              ? filterOnlyDuplicates
-                ? 'bg-red-950/50 border-red-500 ring-2 ring-red-500/50'
-                : 'bg-[#18181b] border-red-500/40 hover:border-red-500 hover:bg-red-950/20'
-              : 'bg-[#18181b] border-zinc-800 hover:border-zinc-700'
-          }`}
-          title="Clique para filtrar apenas pedidos duplicados"
-        >
-          <div className="flex items-center justify-between text-zinc-400 text-xs">
-            <span className="font-medium">Pedidos Duplicados</span>
-            <AlertTriangle className={`w-4 h-4 ${duplicateOrdersCount > 0 ? 'text-red-400 animate-pulse' : 'text-zinc-600'}`} />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className={`text-2xl sm:text-3xl font-extrabold font-mono ${duplicateOrdersCount > 0 ? 'text-red-400' : 'text-zinc-100'}`}>
-              {duplicateOrdersCount}
-            </span>
-            <span className="text-xs text-zinc-400">
-              {duplicateOrdersCount === 1 ? 'duplicado' : 'duplicados'}
-            </span>
-          </div>
-          <p className={`text-[11px] mt-1 flex items-center justify-between ${duplicateOrdersCount > 0 ? 'text-red-400/90 font-medium' : 'text-zinc-500'}`}>
-            <span>{duplicateOrdersCount > 0 ? `${duplicateOrdersCount} com duplicidade` : 'Pedidos Duplicados: 0'}</span>
-            {duplicateOrdersCount > 0 && (
-              <span className="underline text-[10px] font-bold">
-                {filterOnlyDuplicates ? 'Ver todos' : 'Filtrar'}
-              </span>
-            )}
-          </p>
-        </div>
       </div>
 
       {/* SECTION 3: REAL-TIME FEED & DATA TABLE */}
@@ -2786,6 +2843,160 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 )}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PARA AJUSTAR PARÂMETROS OPERACIONAIS */}
+      {isEditingOperationalConfig && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-[#18181b] border border-zinc-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-zinc-400" />
+                <h3 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">
+                  Ajustar Parâmetros da Operação
+                </h3>
+              </div>
+              <button
+                onClick={() => setIsEditingOperationalConfig(false)}
+                className="text-zinc-400 hover:text-white p-1 rounded hover:bg-zinc-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const p = Math.max(0, Number(tempPendentes) || 0);
+                const m = Math.max(1, Number(tempMeta) || 150);
+                setPedidosPendentes(p);
+                setMetaPorColaborador(m);
+                localStorage.setItem('wms_pedidos_pendentes', String(p));
+                localStorage.setItem('wms_meta_colaborador', String(m));
+                setIsEditingOperationalConfig(false);
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1 flex items-center justify-between">
+                  <span>Pedidos Pendentes (Onda / Turno)</span>
+                  <button
+                    type="button"
+                    onClick={() => setTempPendentes(caixasBaseStats?.total || totalCaixasBase || 1250)}
+                    className="text-[10px] text-amber-400 hover:underline font-normal cursor-pointer"
+                  >
+                    Usar Base CD ({(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')})
+                  </button>
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  required
+                  value={tempPendentes}
+                  onChange={(e) => setTempPendentes(Number(e.target.value))}
+                  className="w-full px-3 py-2 bg-[#101012] border border-zinc-700 rounded-lg text-sm font-mono font-bold text-zinc-100 focus:outline-none focus:border-amber-500"
+                />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[500, 1000, 1250, 2000, 5000].map(val => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setTempPendentes(val)}
+                      className="px-2 py-0.5 rounded text-[10px] bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-mono border border-zinc-700 cursor-pointer"
+                    >
+                      {val.toLocaleString('pt-BR')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1">
+                  Meta por Colaborador (Peças/Caixas por Turno)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={tempMeta}
+                  onChange={(e) => setTempMeta(Number(e.target.value))}
+                  className="w-full px-3.5 py-2.5 bg-[#101012] border border-zinc-700 rounded-lg text-base font-mono font-bold text-zinc-100 focus:outline-none focus:border-amber-500"
+                />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[24, 50, 100, 120, 150, 200].map(val => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setTempMeta(val)}
+                      className="px-2 py-0.5 rounded text-[10px] bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-mono border border-zinc-700 cursor-pointer"
+                    >
+                      {val}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Simulação em tempo real dos cálculos operacionais */}
+              {(() => {
+                const simCapacidade = colaboradoresAtivos * tempMeta;
+                const simNecessarios = tempMeta > 0
+                  ? (tempPendentes > 0 ? Math.max(1, Math.round(tempPendentes / tempMeta)) : 0)
+                  : 0;
+                const simSaldoPedidos = simCapacidade - tempPendentes;
+                const simIsFolga = simSaldoPedidos >= 0;
+
+                return (
+                  <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs space-y-2">
+                    <div className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
+                      <span>Cálculo WMS em Tempo Real</span>
+                      <span className={simIsFolga ? 'text-emerald-400' : 'text-red-400'}>
+                        {simIsFolga ? 'Folga Operacional' : 'Déficit Operacional'}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-zinc-300 pt-1">
+                      <div className="p-2 rounded-lg bg-[#141416] border border-zinc-800">
+                        <span className="text-[10px] text-zinc-500 block uppercase">Capacidade Atual</span>
+                        <strong className="font-mono text-sm text-zinc-100">{simCapacidade.toLocaleString('pt-BR')}</strong> pedidos
+                      </div>
+                      <div className="p-2 rounded-lg bg-[#141416] border border-zinc-800">
+                        <span className="text-[10px] text-amber-500/80 block uppercase">Necessários</span>
+                        <strong className="font-mono text-sm text-amber-300">{simNecessarios}</strong> colaboradores
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between font-bold pt-1.5 border-t border-zinc-800">
+                      <span className="text-zinc-400">Saldo de Capacidade:</span>
+                      <span className={`font-mono text-sm ${simIsFolga ? 'text-emerald-400' : 'text-red-400'}`}>
+                        {simSaldoPedidos > 0 ? `+${simSaldoPedidos}` : simSaldoPedidos} pedidos
+                      </span>
+                    </div>
+
+                    <p className="text-[10px] text-zinc-500 pt-1 leading-normal italic">
+                      "Com {tempPendentes} pedidos e produtividade de {tempMeta}/colab, são necessários {simNecessarios} colaboradores. Atualmente há {colaboradoresAtivos} ativos."
+                    </p>
+                  </div>
+                );
+              })()}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingOperationalConfig(false)}
+                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold shadow-md shadow-amber-500/20 cursor-pointer"
+                >
+                  Aplicar Parâmetros
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
