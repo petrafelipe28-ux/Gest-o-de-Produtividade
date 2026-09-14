@@ -193,23 +193,23 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-[#141822] border border-slate-700/80 rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden text-slate-100 flex flex-col max-h-[92vh]">
+      <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[12px] w-full max-w-2xl shadow-2xl overflow-hidden text-[#F7EFE5] flex flex-col max-h-[92vh]">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#0e121a]">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(230,215,195,0.1)] bg-[#1A0E1A]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 flex items-center justify-center font-bold shadow-inner">
+            <div className="w-10 h-10 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 text-[#E08B2B] flex items-center justify-center font-bold shadow-inner">
               <Clock className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-slate-100">
+                <h2 className="text-base font-bold text-[#F7EFE5]">
                   Timing & Exportação de Dados Fiscais
                 </h2>
-                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold">
+                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-[4px] bg-[#E08B2B]/20 text-[#E08B2B] border border-[#E08B2B]/30 font-semibold">
                   Código Fiscal & CFOP
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[#D4C3B3]">
                 Agendamento de lote, protocolo fiscal SEFAZ/ERP e exportação periódica
               </p>
             </div>
@@ -217,7 +217,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-[6px] text-[#D4C3B3] hover:text-[#F7EFE5] hover:bg-[#2E1C2E] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -225,7 +225,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
 
         {/* Feedback Bar */}
         {statusFeedback && (
-          <div className="mx-6 mt-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center gap-2 animate-in fade-in">
+          <div className="mx-6 mt-4 p-3 rounded-[6px] bg-[#2D8A66]/20 border border-[#2D8A66]/40 text-[#2D8A66] text-xs flex items-center gap-2 animate-in fade-in">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{statusFeedback}</span>
           </div>
@@ -233,19 +233,19 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
 
         <div className="p-6 overflow-y-auto flex-1 space-y-6">
           {/* TIMING CARD DISPLAY */}
-          <div className="bg-[#0e121a] border border-slate-800 rounded-2xl p-5 shadow-lg relative overflow-hidden">
+          <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-5 shadow-lg relative overflow-hidden">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
               {/* Counter Display */}
               <div className="text-center sm:text-left">
-                <span className="text-xs uppercase font-bold tracking-wider text-slate-400 flex items-center gap-1.5 justify-center sm:justify-start">
-                  <Clock className="w-3.5 h-3.5 text-amber-400" />
+                <span className="text-xs uppercase font-bold tracking-wider text-[#D4C3B3] flex items-center gap-1.5 justify-center sm:justify-start">
+                  <Clock className="w-3.5 h-3.5 text-[#E08B2B]" />
                   Próximo Disparo do Lote Fiscal
                 </span>
-                <div className="text-4xl sm:text-5xl font-mono font-black text-amber-400 tracking-tight mt-1">
+                <div className="text-4xl sm:text-5xl font-mono font-black text-[#E08B2B] tracking-tight mt-1">
                   {formattedTime}
                 </div>
-                <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-2 justify-center sm:justify-start">
-                  <span className={`inline-block w-2 h-2 rounded-full ${isRunning ? 'bg-emerald-400 animate-pulse' : 'bg-amber-500'}`} />
+                <div className="text-[11px] text-[#D4C3B3] mt-1 flex items-center gap-2 justify-center sm:justify-start">
+                  <span className={`inline-block w-2 h-2 rounded-full ${isRunning ? 'bg-[#2D8A66] animate-pulse' : 'bg-[#E08B2B]'}`} />
                   <span>{isRunning ? 'Timing ativo em contagem regressiva' : 'Timing pausado'}</span>
                   <span>•</span>
                   <span>Ciclo: a cada {intervalMinutes} min</span>
@@ -256,10 +256,10 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
               <div className="flex items-center gap-2 flex-wrap justify-center">
                 <button
                   onClick={() => setIsRunning(!isRunning)}
-                  className={`flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs transition-all shadow-md ${
+                  className={`flex items-center gap-1.5 px-4 py-2.5 rounded-[6px] font-bold text-xs transition-all shadow-md cursor-pointer ${
                     isRunning
-                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700'
-                      : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-emerald-500/20'
+                      ? 'bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)]'
+                      : 'bg-[#2D8A66] hover:bg-[#257254] text-white shadow-[#2D8A66]/20'
                   }`}
                 >
                   {isRunning ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
@@ -268,7 +268,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
 
                 <button
                   onClick={handleResetTimer}
-                  className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs font-semibold transition-colors"
+                  className="flex items-center gap-1.5 px-3 py-2.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)] text-xs font-semibold transition-colors cursor-pointer"
                   title="Reiniciar contador para o início do ciclo"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
@@ -277,7 +277,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
 
                 <button
                   onClick={() => performExport(exportFormat, false)}
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-md shadow-amber-500/20 transition-colors"
+                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] text-[#140C14] font-bold text-xs shadow-md shadow-[#E08B2B]/20 transition-colors cursor-pointer"
                   title="Disparar exportação fiscal imediata agora"
                 >
                   <Zap className="w-4 h-4" />
@@ -287,9 +287,9 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
             </div>
 
             {/* Visual Progress Bar */}
-            <div className="mt-4 w-full bg-slate-900 rounded-full h-2 overflow-hidden border border-slate-800">
+            <div className="mt-4 w-full bg-[#231523] rounded-full h-2 overflow-hidden border border-[rgba(230,215,195,0.1)]">
               <div
-                className="bg-gradient-to-r from-amber-500 to-emerald-400 h-full transition-all duration-1000 ease-linear rounded-full"
+                className="bg-gradient-to-r from-[#E08B2B] to-[#2D8A66] h-full transition-all duration-1000 ease-linear rounded-full"
                 style={{ width: `${progressPercent}%` }}
               />
             </div>
@@ -298,37 +298,37 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
           {/* FISCAL SETTINGS CONFIGURATION */}
           <div className="grid sm:grid-cols-2 gap-4">
             {/* Interval & Auto-download */}
-            <div className="bg-[#0e121a] border border-slate-800 rounded-xl p-4 space-y-3">
-              <h4 className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <Settings2 className="w-3.5 h-3.5 text-amber-400" />
+            <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-4 space-y-3">
+              <h4 className="text-xs font-bold text-[#F7EFE5] flex items-center gap-1.5">
+                <Settings2 className="w-3.5 h-3.5 text-[#E08B2B]" />
                 Configurações do Intervalo de Timing
               </h4>
 
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">
+                <label className="block text-[11px] text-[#D4C3B3] mb-1">
                   Intervalo de Tempo entre Lotes:
                 </label>
                 <select
                   value={intervalMinutes}
                   onChange={e => handleChangeInterval(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-[#141822] border border-slate-750 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-amber-500 font-medium"
+                  className="w-full px-3 py-2 bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] font-medium cursor-pointer"
                 >
                   {INTERVAL_OPTIONS.map(opt => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    <option key={opt.value} value={opt.value} className="bg-[#231523] text-[#F7EFE5]">{opt.label}</option>
                   ))}
                 </select>
               </div>
 
-              <label className="flex items-start gap-2 text-xs text-slate-300 cursor-pointer select-none pt-1">
+              <label className="flex items-start gap-2 text-xs text-[#D4C3B3] cursor-pointer select-none pt-1">
                 <input
                   type="checkbox"
                   checked={autoDownload}
                   onChange={e => setAutoDownload(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-700 text-amber-500 focus:ring-amber-500"
+                  className="mt-0.5 rounded border-[rgba(230,215,195,0.3)] bg-[#231523] text-[#E08B2B] focus:ring-[#E08B2B] accent-[#E08B2B] cursor-pointer"
                 />
                 <div>
-                  <span className="font-semibold text-slate-200">Auto-Download ao Zerar Timer</span>
-                  <p className="text-[11px] text-slate-400">
+                  <span className="font-semibold text-[#F7EFE5]">Auto-Download ao Zerar Timer</span>
+                  <p className="text-[11px] text-[#B8A898]">
                     Gera e baixa automaticamente a planilha fiscal quando a contagem regressiva chega a 00:00.
                   </p>
                 </div>
@@ -336,39 +336,39 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
             </div>
 
             {/* CFOP & Fiscal Code Configuration */}
-            <div className="bg-[#0e121a] border border-slate-800 rounded-xl p-4 space-y-3">
-              <h4 className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <FileCode2 className="w-3.5 h-3.5 text-amber-400" />
+            <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-4 space-y-3">
+              <h4 className="text-xs font-bold text-[#F7EFE5] flex items-center gap-1.5">
+                <FileCode2 className="w-3.5 h-3.5 text-[#E08B2B]" />
                 Código Fiscal & Formato do Arquivo
               </h4>
 
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">
+                <label className="block text-[11px] text-[#D4C3B3] mb-1">
                   Código Fiscal Padrão (CFOP):
                 </label>
                 <select
                   value={cfop}
                   onChange={e => setCfop(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#141822] border border-slate-750 rounded-lg text-xs text-slate-100 focus:outline-none focus:border-amber-500 font-medium"
+                  className="w-full px-3 py-2 bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] font-medium cursor-pointer"
                 >
                   {CFOP_OPTIONS.map(opt => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    <option key={opt.value} value={opt.value} className="bg-[#231523] text-[#F7EFE5]">{opt.label}</option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1">
+                <label className="block text-[11px] text-[#D4C3B3] mb-1">
                   Formato de Saída:
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setExportFormat('xlsx')}
-                    className={`py-1.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 border transition-all ${
+                    className={`py-1.5 px-3 rounded-[6px] text-xs font-bold flex items-center justify-center gap-1.5 border transition-all cursor-pointer ${
                       exportFormat === 'xlsx'
-                        ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500/50'
-                        : 'bg-[#141822] text-slate-400 border-slate-750 hover:text-slate-200'
+                        ? 'bg-[#2D8A66]/20 text-[#2D8A66] border-[#2D8A66]/50'
+                        : 'bg-[#231523] text-[#D4C3B3] border-[rgba(230,215,195,0.15)] hover:text-[#F7EFE5]'
                     }`}
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -378,10 +378,10 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
                   <button
                     type="button"
                     onClick={() => setExportFormat('csv')}
-                    className={`py-1.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 border transition-all ${
+                    className={`py-1.5 px-3 rounded-[6px] text-xs font-bold flex items-center justify-center gap-1.5 border transition-all cursor-pointer ${
                       exportFormat === 'csv'
-                        ? 'bg-amber-600/20 text-amber-300 border-amber-500/50'
-                        : 'bg-[#141822] text-slate-400 border-slate-750 hover:text-slate-200'
+                        ? 'bg-[#E08B2B]/20 text-[#E08B2B] border-[#E08B2B]/50'
+                        : 'bg-[#231523] text-[#D4C3B3] border-[rgba(230,215,195,0.15)] hover:text-[#F7EFE5]'
                     }`}
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -393,36 +393,36 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
           </div>
 
           {/* PREVIEW OF FISCAL FIELDS */}
-          <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs text-slate-300 space-y-2">
-            <div className="flex items-center gap-2 text-slate-200 font-bold">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+          <div className="p-4 rounded-[8px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-xs text-[#D4C3B3] space-y-2">
+            <div className="flex items-center gap-2 text-[#F7EFE5] font-bold">
+              <ShieldCheck className="w-4 h-4 text-[#2D8A66]" />
               <span>Colunas e Metadados Incluídos no Arquivo Fiscal:</span>
             </div>
             <div className="flex flex-wrap gap-1.5 text-[11px] pt-1">
-              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Protocolo Lote Fiscal</span>
-              <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/30 font-mono">CFOP {cfop}</span>
-              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Chave NFe / Rastreio</span>
-              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Código Caixa</span>
-              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Número Pedido</span>
-              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Qtd Itens</span>
-              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Separador Responsável</span>
-              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Supervisor & Cargo</span>
-              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">CEP & Rota</span>
-              <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Timestamp SP</span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#231523] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">Protocolo Lote Fiscal</span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#E08B2B]/15 text-[#E08B2B] border border-[#E08B2B]/30 font-mono">CFOP {cfop}</span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#231523] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">Chave NFe / Rastreio</span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#231523] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">Código Caixa</span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#231523] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">Número Pedido</span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#231523] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">Qtd Itens</span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#231523] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">Separador Responsável</span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#231523] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">Supervisor & Cargo</span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#231523] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">CEP & Rota</span>
+              <span className="px-2 py-0.5 rounded-[4px] bg-[#231523] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">Timestamp SP</span>
             </div>
           </div>
 
           {/* EXPORT HISTORY TABLE */}
           {exportHistory.length > 0 && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-bold text-slate-300">
+              <div className="flex items-center justify-between text-xs font-bold text-[#F7EFE5]">
                 <span className="flex items-center gap-1.5">
-                  <History className="w-3.5 h-3.5 text-amber-400" />
+                  <History className="w-3.5 h-3.5 text-[#E08B2B]" />
                   Histórico de Lotes Fiscais Exportados ({exportHistory.length})
                 </span>
                 <button
                   onClick={() => setExportHistory([])}
-                  className="text-[11px] text-slate-500 hover:text-red-400 transition-colors"
+                  className="text-[11px] text-[#B8A898] hover:text-rose-400 transition-colors cursor-pointer"
                 >
                   Limpar Histórico
                 </button>
@@ -432,20 +432,20 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
                 {exportHistory.map(batch => (
                   <div
                     key={batch.id}
-                    className="flex items-center justify-between p-2.5 rounded-lg bg-[#0e121a] border border-slate-800 text-xs"
+                    className="flex items-center justify-between p-2.5 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-xs"
                   >
                     <div className="flex items-center gap-2.5">
-                      <div className="w-7 h-7 rounded bg-amber-500/10 text-amber-400 flex items-center justify-center font-mono font-bold text-[10px]">
+                      <div className="w-7 h-7 rounded-[4px] bg-[#E08B2B]/15 text-[#E08B2B] flex items-center justify-center font-mono font-bold text-[10px] border border-[#E08B2B]/30">
                         {batch.formato.toUpperCase()}
                       </div>
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-mono text-slate-200 font-bold">{batch.protocoloLote}</span>
-                          <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-amber-300">
+                          <span className="font-mono text-[#F7EFE5] font-bold">{batch.protocoloLote}</span>
+                          <span className="text-[10px] px-1.5 py-0.2 rounded-[4px] bg-[#231523] text-[#E08B2B] border border-[rgba(230,215,195,0.1)]">
                             CFOP {batch.cfop}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-400">
+                        <p className="text-[11px] text-[#D4C3B3]">
                           {formatDateTimeSP(batch.timestamp)} • {batch.totalRegistros} caixas • {batch.totalItens} itens
                         </p>
                       </div>
@@ -453,7 +453,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
 
                     <button
                       onClick={() => performExport(batch.formato, false)}
-                      className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                      className="px-2.5 py-1 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#F7EFE5] text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
                     >
                       <Download className="w-3 h-3" />
                       <span>Reexportar</span>

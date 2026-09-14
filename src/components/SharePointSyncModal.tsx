@@ -194,42 +194,42 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
 }`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-[#121622] border border-slate-700/80 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[12px] w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-[#F7EFE5]">
         {/* Modal Header */}
-        <div className="px-6 py-4 border-b border-slate-800 bg-[#0e121a] flex items-center justify-between">
+        <div className="px-6 py-4 border-b border-[rgba(230,215,195,0.1)] bg-[#1A0E1A] flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-400 border border-sky-500/30 flex items-center justify-center shadow-lg">
+            <div className="w-10 h-10 rounded-[6px] bg-[#E08B2B]/15 text-[#E08B2B] border border-[#E08B2B]/30 flex items-center justify-center shadow-lg">
               <Cloud className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
+              <h2 className="text-base font-bold text-[#F7EFE5] flex items-center gap-2">
                 <span>Sincronização com SharePoint / OneDrive</span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono">
+                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-[4px] bg-[#2D8A66]/20 text-[#2D8A66] border border-[#2D8A66]/30 font-mono">
                   100% Blindado
                 </span>
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-[#D4C3B3] mt-0.5">
                 Envio automático em segundo plano sem travar a operação nem a tela
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+            className="p-1.5 text-[#D4C3B3] hover:text-[#F7EFE5] rounded-[6px] hover:bg-[#2E1C2E] transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-5 text-xs text-slate-300">
+        <div className="p-6 overflow-y-auto space-y-5 text-xs text-[#D4C3B3]">
           {/* Status Banner */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {/* Box 1: Status */}
-            <div className="bg-[#161c28] border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
+            <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-3.5 flex items-center justify-between">
               <div>
-                <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">
+                <span className="text-[10px] uppercase tracking-wider text-[#B8A898] font-bold block">
                   Status do Envio
                 </span>
                 <div className="flex items-center gap-1.5 mt-1 font-bold">
@@ -243,66 +243,66 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
                         <AlertCircle className="w-4 h-4" /> Instabilidade (Fila Ativa)
                       </span>
                     ) : (
-                      <span className="text-sky-400 flex items-center gap-1">
+                      <span className="text-[#E08B2B] flex items-center gap-1">
                         <Zap className="w-4 h-4" /> Pronto para Sincronizar
                       </span>
                     )
                   ) : (
-                    <span className="text-slate-400">Pausado / Desativado</span>
+                    <span className="text-[#B8A898]">Pausado / Desativado</span>
                   )}
                 </div>
               </div>
-              <div className="w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center text-slate-400">
+              <div className="w-8 h-8 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)] flex items-center justify-center text-[#D4C3B3]">
                 <Cloud className="w-4 h-4" />
               </div>
             </div>
 
             {/* Box 2: Total Sincronizados */}
-            <div className="bg-[#161c28] border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
+            <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-3.5 flex items-center justify-between">
               <div>
-                <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">
+                <span className="text-[10px] uppercase tracking-wider text-[#B8A898] font-bold block">
                   Total Enviado com Sucesso
                 </span>
                 <div className="text-xl font-extrabold font-mono text-emerald-400 mt-0.5">
                   {config.totalSyncedCount || 0}
                 </div>
               </div>
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
+              <div className="w-8 h-8 rounded-[6px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center">
                 <CheckCircle2 className="w-4 h-4" />
               </div>
             </div>
 
             {/* Box 3: Fila de Contingência */}
-            <div className="bg-[#161c28] border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
+            <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-3.5 flex items-center justify-between">
               <div>
-                <span className="text-[10px] uppercase tracking-wider text-slate-500 font-bold block">
+                <span className="text-[10px] uppercase tracking-wider text-[#B8A898] font-bold block">
                   Fila de Retentativa
                 </span>
                 <div className="flex items-baseline gap-1 mt-0.5">
-                  <span className="text-xl font-extrabold font-mono text-amber-400">
+                  <span className="text-xl font-extrabold font-mono text-[#E08B2B]">
                     {config.queueSize || 0}
                   </span>
-                  <span className="text-[10px] text-slate-500">pendentes</span>
+                  <span className="text-[10px] text-[#B8A898]">pendentes</span>
                 </div>
               </div>
-              <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 border border-amber-500/20 flex items-center justify-center">
+              <div className="w-8 h-8 rounded-[6px] bg-[#E08B2B]/15 text-[#E08B2B] border border-[#E08B2B]/30 flex items-center justify-center">
                 <Layers className="w-4 h-4" />
               </div>
             </div>
           </div>
 
           {/* Blindagem Explanation */}
-          <div className="bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 flex items-start gap-2.5 text-emerald-300">
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+          <div className="bg-[#2D8A66]/15 border border-[#2D8A66]/30 rounded-[8px] p-3 flex items-start gap-2.5 text-[#F7EFE5]">
+            <ShieldCheck className="w-4 h-4 text-[#2D8A66] shrink-0 mt-0.5" />
             <div className="text-[11px] leading-relaxed">
               <strong>Garantia de Não-Travamento:</strong> Todo envio para o Power Automate roda em <em>background (segundo plano não-bloqueante)</em> com timeout de 8 segundos. Se a Microsoft demorar para responder ou o Excel Online estiver aberto por outra pessoa, o sistema <strong>continua 100% rápido</strong> e guarda os registros na fila para reenvio automático.
             </div>
           </div>
 
           {/* Form Configuration */}
-          <div className="bg-[#151a24] border border-slate-800 rounded-xl p-4 space-y-4">
+          <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-4 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="font-bold text-slate-200 text-xs uppercase tracking-wider">
+              <h3 className="font-bold text-[#F7EFE5] text-xs uppercase tracking-wider">
                 Configuração do Webhook
               </h3>
               <label className="flex items-center gap-2 cursor-pointer select-none">
@@ -310,16 +310,16 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
                   type="checkbox"
                   checked={config.enabled}
                   onChange={(e) => setConfig({ ...config, enabled: e.target.checked })}
-                  className="rounded border-slate-700 bg-slate-900 text-sky-500 focus:ring-0 w-4 h-4"
+                  className="rounded border-[rgba(230,215,195,0.3)] bg-[#231523] text-[#E08B2B] focus:ring-[#E08B2B] accent-[#E08B2B] w-4 h-4"
                 />
-                <span className="text-xs font-semibold text-slate-200">
+                <span className="text-xs font-semibold text-[#F7EFE5]">
                   {config.enabled ? 'Sincronização Ativa' : 'Sincronização Desativada'}
                 </span>
               </label>
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+              <label className="block text-[11px] font-semibold text-[#D4C3B3] uppercase tracking-wider mb-1">
                 URL HTTP POST do Power Automate
               </label>
               <div className="flex gap-2">
@@ -328,68 +328,68 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
                   placeholder="https://prod-xx.brazilsouth.logic.azure.com:443/workflows/..."
                   value={config.webhookUrl}
                   onChange={(e) => setConfig({ ...config, webhookUrl: e.target.value })}
-                  className="flex-1 bg-[#0d111a] border border-slate-700 focus:border-sky-500 rounded-xl px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-slate-600"
+                  className="flex-1 bg-[#231523] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-3 py-2 text-xs font-mono text-[#F7EFE5] placeholder:text-[#B8A898]"
                 />
                 <button
                   type="button"
                   onClick={handleTest}
                   disabled={testing || !config.webhookUrl.trim()}
-                  className="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 active:bg-sky-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-3 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] active:bg-[#C87A2A] disabled:opacity-40 disabled:cursor-not-allowed text-[#140C14] font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Play className="w-3.5 h-3.5" />
                   <span>{testing ? 'Testando...' : 'Testar Conexão'}</span>
                 </button>
               </div>
-              <p className="text-[10px] text-slate-500 mt-1">
+              <p className="text-[10px] text-[#B8A898] mt-1">
                 Copie esta URL gerada na etapa <em>"Quando uma solicitação HTTP é recebida"</em> do Power Automate.
               </p>
             </div>
 
             {/* Event Filter Options */}
-            <div className="pt-2 border-t border-slate-800/80">
-              <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">
+            <div className="pt-2 border-t border-[rgba(230,215,195,0.1)]">
+              <label className="block text-[11px] font-semibold text-[#D4C3B3] uppercase tracking-wider mb-2">
                 Quais dados enviar automaticamente:
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[#0d111a] border border-slate-800 cursor-pointer">
+                <label className="flex items-center gap-2 p-2.5 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={config.syncLancamentos}
                     onChange={(e) => setConfig({ ...config, syncLancamentos: e.target.checked })}
-                    className="rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-0 w-3.5 h-3.5"
+                    className="rounded border-[rgba(230,215,195,0.3)] bg-[#1A0E1A] text-[#2D8A66] focus:ring-0 accent-[#2D8A66] w-3.5 h-3.5"
                   />
                   <div>
-                    <span className="font-semibold text-slate-200 block text-xs">Lançamentos de Expedição</span>
-                    <span className="text-[10px] text-slate-400">Caixas bipadas, pedidos, itens e horários</span>
+                    <span className="font-semibold text-[#F7EFE5] block text-xs">Lançamentos de Expedição</span>
+                    <span className="text-[10px] text-[#D4C3B3]">Caixas bipadas, pedidos, itens e horários</span>
                   </div>
                 </label>
 
-                <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[#0d111a] border border-slate-800 cursor-pointer">
+                <label className="flex items-center gap-2 p-2.5 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={config.syncTemposOciosos}
                     onChange={(e) => setConfig({ ...config, syncTemposOciosos: e.target.checked })}
-                    className="rounded border-slate-700 bg-slate-900 text-amber-500 focus:ring-0 w-3.5 h-3.5"
+                    className="rounded border-[rgba(230,215,195,0.3)] bg-[#1A0E1A] text-[#E08B2B] focus:ring-0 accent-[#E08B2B] w-3.5 h-3.5"
                   />
                   <div>
-                    <span className="font-semibold text-slate-200 block text-xs">Pausas e Tempo Ocioso</span>
-                    <span className="text-[10px] text-slate-400">Almoço, café, banheiro, duração e excedentes</span>
+                    <span className="font-semibold text-[#F7EFE5] block text-xs">Pausas e Tempo Ocioso</span>
+                    <span className="text-[10px] text-[#D4C3B3]">Almoço, café, banheiro, duração e excedentes</span>
                   </div>
                 </label>
               </div>
             </div>
 
             {/* Sync History & Diagnostics */}
-            <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-3">
+            <div className="pt-2 border-t border-[rgba(230,215,195,0.1)] flex items-center justify-between gap-3">
               <div>
-                <span className="font-semibold text-slate-200 block text-xs">Sincronizar Histórico Já Lançado</span>
-                <span className="text-[10px] text-slate-400">Envia todos os bipes registrados no sistema para a lista do SharePoint</span>
+                <span className="font-semibold text-[#F7EFE5] block text-xs">Sincronizar Histórico Já Lançado</span>
+                <span className="text-[10px] text-[#D4C3B3]">Envia todos os bipes registrados no sistema para a lista do SharePoint</span>
               </div>
               <button
                 type="button"
                 onClick={handleSyncHistory}
                 disabled={syncingHistory || !config.webhookUrl.trim()}
-                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-900 border border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-sky-400 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
+                className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] disabled:opacity-40 disabled:cursor-not-allowed font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
               >
                 <RotateCw className={`w-3.5 h-3.5 ${syncingHistory ? 'animate-spin' : ''}`} />
                 <span>{syncingHistory ? 'Enviando...' : 'Sincronizar Bipes Anteriores'}</span>
@@ -397,23 +397,22 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             </div>
 
             {historyResult && (
-              <div className="p-2.5 rounded-lg bg-sky-950/40 border border-sky-500/40 text-sky-300 text-xs flex items-center gap-2">
-                <Info className="w-4 h-4 text-sky-400 shrink-0" />
+              <div className="p-2.5 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 text-[#F7EFE5] text-xs flex items-center gap-2">
+                <Info className="w-4 h-4 text-[#E08B2B] shrink-0" />
                 <span>{historyResult}</span>
               </div>
             )}
 
-            {/* Test Result Message */}
             {testResult && (
               <div
-                className={`p-3 rounded-xl border flex items-start gap-2 text-xs animate-in fade-in ${
+                className={`p-3 rounded-[6px] border flex items-start gap-2 text-xs animate-in fade-in ${
                   testResult.success
-                    ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                    ? 'bg-[#2D8A66]/20 border-[#2D8A66]/40 text-[#F7EFE5]'
                     : 'bg-rose-950/40 border-rose-500/40 text-rose-300'
                 }`}
               >
                 {testResult.success ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                  <CheckCircle2 className="w-4 h-4 text-[#2D8A66] shrink-0 mt-0.5" />
                 ) : (
                   <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                 )}
@@ -428,11 +427,11 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
           </div>
 
           {/* Quick Guide / JSON Schema for Power Automate */}
-          <div className="bg-[#151a24] border border-slate-800 rounded-xl p-4 space-y-3">
+          <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
-                <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-                <h3 className="font-bold text-slate-200 text-xs">
+                <FileSpreadsheet className="w-4 h-4 text-[#2D8A66]" />
+                <h3 className="font-bold text-[#F7EFE5] text-xs">
                   Esquema JSON do Power Automate (Copiar e Colar)
                 </h3>
               </div>
@@ -443,39 +442,39 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
                   setCopiedJson(true);
                   setTimeout(() => setCopiedJson(false), 2000);
                 }}
-                className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
+                className="px-2 py-1 rounded-[4px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <Copy className="w-3 h-3" />
                 <span>{copiedJson ? 'Copiado!' : 'Copiar JSON'}</span>
               </button>
             </div>
 
-            <p className="text-[11px] text-slate-400">
+            <p className="text-[11px] text-[#D4C3B3]">
               No seu fluxo do Power Automate, clique em <strong>"Usar amostra de carga para gerar o esquema"</strong> e cole este código:
             </p>
 
-            <pre className="bg-[#0b0e15] border border-slate-800 rounded-lg p-3 text-[10px] font-mono text-slate-300 overflow-x-auto max-h-36">
+            <pre className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[6px] p-3 text-[10px] font-mono text-[#F7EFE5] overflow-x-auto max-h-36">
               {jsonSchemaExample}
             </pre>
           </div>
         </div>
 
         {/* Modal Footer */}
-        <div className="px-6 py-3.5 border-t border-slate-800 bg-[#0e121a] flex items-center justify-between">
-          <span className="text-[10px] text-slate-500 font-mono">
+        <div className="px-6 py-3.5 border-t border-[rgba(230,215,195,0.1)] bg-[#1A0E1A] flex items-center justify-between">
+          <span className="text-[10px] text-[#B8A898] font-mono">
             {config.lastSync ? `Última sincronização: ${new Date(config.lastSync).toLocaleTimeString('pt-BR')}` : 'Nenhuma sincronização realizada'}
           </span>
           <div className="flex items-center gap-2">
             <button
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold text-xs transition-colors cursor-pointer"
+              className="px-4 py-2 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)] font-semibold text-xs transition-colors cursor-pointer"
             >
               Fechar
             </button>
             <button
               onClick={handleSave}
               disabled={saving}
-              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-slate-950 font-bold text-xs shadow-md transition-colors cursor-pointer flex items-center gap-1.5"
+              className="px-4 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] text-[#140C14] font-bold text-xs shadow-md shadow-[#E08B2B]/20 transition-colors cursor-pointer flex items-center gap-1.5"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>{saving ? 'Salvando...' : 'Salvar Configurações'}</span>

@@ -758,6 +758,37 @@ class Database {
     };
   }
 
+  public getCaixasPaginadasCursor(ultimoId?: string, limite: number = 50): {
+    caixas: any[];
+    ultimoId: string | null;
+    temMais: boolean;
+  } {
+    // Ordena de forma ascendente por validade ou data_captacao
+    const sorted = [...this.data.caixas_base].sort((a, b) => {
+      const valA = (a as any).validade || a.data_captacao || '';
+      const valB = (b as any).validade || b.data_captacao || '';
+      return String(valA).localeCompare(String(valB));
+    });
+
+    let startIndex = 0;
+    if (ultimoId) {
+      const idx = sorted.findIndex(c => c.id === ultimoId);
+      if (idx !== -1) {
+        startIndex = idx + 1;
+      }
+    }
+
+    const items = sorted.slice(startIndex, startIndex + limite);
+    const novoUltimoId = items.length > 0 ? items[items.length - 1].id : null;
+    const temMais = startIndex + limite < sorted.length;
+
+    return {
+      caixas: items,
+      ultimoId: novoUltimoId,
+      temMais
+    };
+  }
+
   public async findCaixaByCode(caixaCode: string): Promise<CaixaBase | undefined> {
     if (!caixaCode) return undefined;
     const clean = caixaCode.trim().toUpperCase();

@@ -1,0 +1,9 @@
+<svg viewBox="0 0 160 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="160" height="180" rx="20" fill="#582449" />
+  <ellipse cx="80" cy="34" rx="16" ry="6.5" fill="#FFFFFF" />
+  <ellipse cx="80" cy="33.5" rx="14" ry="5.5" fill="#F7EFE5" />
+  <ellipse cx="80" cy="56" rx="26" ry="10" fill="#E08B2B" />
+  <ellipse cx="80" cy="82" rx="36" ry="13" fill="#C6B29C" />
+  <text x="122" y="114" text-anchor="end" fill="#F7EFE5" font-size="17" font-weight="400" letter-spacing="0.5" font-family="system-ui, -apple-system, sans-serif">grupo</text>
+  <text x="80" y="152" text-anchor="middle" fill="#F7EFE5" font-size="38" font-weight="500" letter-spacing="-0.5" font-family="system-ui, -apple-system, sans-serif">Petra</text>
+</svg>

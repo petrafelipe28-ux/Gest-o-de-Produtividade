@@ -1168,184 +1168,91 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const colaboradoresAtivos = activeSeparadores.length; // Ex: 21 ativos
   const capacidadeAtual = colaboradoresAtivos * metaPorColaborador; // Ex: 21 * 80 = 1680
   const colaboradoresNecessarios = metaPorColaborador > 0
-    ? (pedidosPendentes > 0 ? Math.max(1, Math.round(pedidosPendentes / metaPorColaborador)) : 0)
+    ? (pedidosPendentes > 0 ? Math.round(pedidosPendentes / metaPorColaborador) : 0)
     : 0; // Ex: 740 / 80 = 9.25 -> 9 colaboradores (>= 9.50 arredonda para 10)
   const saldoPedidos = capacidadeAtual - pedidosPendentes;
   const isFolga = saldoPedidos >= 0;
 
   return (
     <div className="space-y-3">
-      {/* BARRA DE INDICADORES OPERACIONAIS SIMPLIFICADA */}
-      <div className="flex flex-wrap items-center justify-between gap-y-1.5 gap-x-4 py-2 px-3 bg-[#141416] border border-zinc-800/80 rounded-lg text-xs text-zinc-400">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {/* BARRA DE INDICADORES OPERACIONAIS COMPACTA (GRUPO PETRA) */}
+      <div className="flex flex-wrap items-center justify-between gap-y-1.5 gap-x-4 py-2 px-4 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl text-xs text-[#D4C3B3] shadow-md">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <div
             onClick={() => {
               setTempPendentes(pedidosPendentes);
               setTempMeta(metaPorColaborador);
               setIsEditingOperationalConfig(true);
             }}
-            className="flex items-center gap-1 cursor-pointer hover:text-zinc-200 transition-colors"
+            className="flex items-center gap-1.5 cursor-pointer hover:text-[#F7EFE5] transition-colors"
             title="Clique para alterar Pedidos Pendentes"
           >
-            <span className="text-zinc-500">Pedidos:</span>
-            <span className="font-mono font-bold text-zinc-200">{pedidosPendentes.toLocaleString('pt-BR')}</span>
+            <span className="text-[#D4C3B3]">Pedidos:</span>
+            <span className="font-mono font-bold text-[#F7EFE5]">{pedidosPendentes.toLocaleString('pt-BR')}</span>
           </div>
-          <span className="text-zinc-700 select-none">|</span>
-          <div className="flex items-center gap-1" title={`${colaboradoresAtivos} colaboradores ativos no turno`}>
-            <span className="text-zinc-500">Ativos:</span>
-            <span className="font-mono font-bold text-zinc-200">{colaboradoresAtivos}</span>
-          </div>
-          <span className="text-zinc-700 select-none">|</span>
+
+          <span className="text-[#D4C3B3]/30 select-none">|</span>
+
           <div
             onClick={() => {
               setTempPendentes(pedidosPendentes);
               setTempMeta(metaPorColaborador);
               setIsEditingOperationalConfig(true);
             }}
-            className="flex items-center gap-1 cursor-pointer hover:text-zinc-200 transition-colors"
+            className="flex items-center gap-1.5 cursor-pointer hover:text-[#F7EFE5] transition-colors"
             title="Clique para alterar Meta de Pedidos por Colaborador"
           >
-            <span className="text-zinc-500">Ped/Colab:</span>
-            <span className="font-mono font-bold text-zinc-200">{metaPorColaborador}</span>
+            <span className="text-[#D4C3B3]">Ped/Colab:</span>
+            <span className="font-mono font-bold text-[#F7EFE5]">{metaPorColaborador}</span>
           </div>
-          <span className="text-zinc-700 select-none">|</span>
+
+          <span className="text-[#D4C3B3]/30 select-none">|</span>
+
           <div
             onClick={() => {
               setTempPendentes(pedidosPendentes);
               setTempMeta(metaPorColaborador);
               setIsEditingOperationalConfig(true);
             }}
-            className="flex items-center gap-1 cursor-pointer hover:text-zinc-200 transition-colors"
+            className="flex items-center gap-1.5 cursor-pointer hover:text-[#F7EFE5] transition-colors"
             title={`Colaboradores Necessários: ${colaboradoresNecessarios} (${pedidosPendentes} pedidos / ${metaPorColaborador} ped/colab)`}
           >
-            <span className="text-zinc-500">Necessários:</span>
-            <span className="font-mono font-bold text-amber-400">{colaboradoresNecessarios}</span>
+            <span className="text-[#D4C3B3]">Colaboradores Necessários:</span>
+            <span className="font-mono font-bold text-[#E08B2B]">{colaboradoresNecessarios}</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div
-            className="text-zinc-500 hover:text-zinc-300 cursor-help transition-colors"
-            title={`Cálculo WMS: Com ${pedidosPendentes.toLocaleString('pt-BR')} pedidos e meta de ${metaPorColaborador} ped/colab, são necessários ${colaboradoresNecessarios} colaboradores. Atualmente há ${colaboradoresAtivos} ativos, gerando capacidade de ${capacidadeAtual.toLocaleString('pt-BR')} pedidos e saldo de ${saldoPedidos > 0 ? `+${saldoPedidos}` : saldoPedidos} pedidos (${isFolga ? 'Folga' : 'Déficit'}).`}
-          >
-            <Info className="w-3.5 h-3.5" />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowTechnicalPanel(!showTechnicalPanel)}
-            className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer border ${
-              showTechnicalPanel
-                ? 'bg-zinc-800 border-zinc-700 text-zinc-200'
-                : 'bg-transparent border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:border-zinc-700'
-            }`}
-            title="Exibir ou ocultar métricas secundárias e estatísticas detalhadas"
-          >
-            <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
-            <span>{showTechnicalPanel ? 'Ocultar' : 'Indicadores'}</span>
-            <ChevronDown className={`w-2.5 h-2.5 transition-transform duration-200 ${showTechnicalPanel ? 'rotate-180' : ''}`} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setTempPendentes(pedidosPendentes);
-              setTempMeta(metaPorColaborador);
-              setIsEditingOperationalConfig(true);
-            }}
-            className="text-[11px] text-zinc-400 hover:text-zinc-200 px-2 py-0.5 rounded bg-zinc-800/60 hover:bg-zinc-800 border border-zinc-700/60 flex items-center gap-1 transition-colors cursor-pointer"
-            title="Ajustar Parâmetros da Operação"
-          >
-            <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
-            <span>Ajustar</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setTempPendentes(pedidosPendentes);
+            setTempMeta(metaPorColaborador);
+            setIsEditingOperationalConfig(true);
+          }}
+          className="text-xs text-[#F7EFE5] hover:text-white px-2.5 py-1 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)] flex items-center gap-1.5 transition-colors cursor-pointer font-medium shadow-sm"
+          title="Ajustar Parâmetros da Operação"
+        >
+          <SlidersHorizontal className="w-3 h-3 text-[#E08B2B]" />
+          <span>Ajustar</span>
+        </button>
       </div>
 
-      {/* PAINEL RECOLHIDO DE INDICADORES TÉCNICOS (MÉTRICAS SECUNDÁRIAS) */}
-      {showTechnicalPanel && (
-        <div className="p-3 bg-[#121214] border border-zinc-800 rounded-lg space-y-2 animate-in fade-in duration-150">
-          <div className="flex items-center justify-between text-xs text-zinc-400 pb-1.5 border-b border-zinc-800">
-            <span className="font-semibold text-zinc-300 flex items-center gap-1.5">
-              <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-400" />
-              Métricas Detalhadas do Período ({periodoLabel})
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowTechnicalPanel(false)}
-              className="text-[11px] text-zinc-500 hover:text-zinc-300 cursor-pointer"
-            >
-              Fechar
-            </button>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-            <div className="p-2.5 rounded bg-[#18181b] border border-zinc-800/80">
-              <div className="text-zinc-400 text-[11px] font-medium">Total de Caixas</div>
-              <div className="mt-0.5 text-lg font-bold font-mono text-zinc-100">{totalCaixas}</div>
-              <p className="text-[10px] text-zinc-500">{periodoLabel}</p>
-            </div>
-
-            <div className="p-2.5 rounded bg-[#18181b] border border-zinc-800/80">
-              <div className="text-zinc-400 text-[11px] font-medium">Total de Itens</div>
-              <div className="mt-0.5 text-lg font-bold font-mono text-zinc-100">{totalItens}</div>
-              <p className="text-[10px] text-zinc-500">{periodoLabel}</p>
-            </div>
-
-            <div className="p-2.5 rounded bg-[#18181b] border border-zinc-800/80">
-              <div className="text-zinc-400 text-[11px] font-medium">Pedidos Únicos</div>
-              <div className="mt-0.5 text-lg font-bold font-mono text-zinc-100">{totalPedidos}</div>
-              <p className="text-[10px] text-zinc-500">{periodoLabel}</p>
-            </div>
-
-            <div className="p-2.5 rounded bg-[#18181b] border border-zinc-800/80">
-              <div className="text-zinc-400 text-[11px] font-medium">Média Itens / Caixa</div>
-              <div className="mt-0.5 text-lg font-bold font-mono text-zinc-100">{mediaItensPorCaixa}</div>
-              <p className="text-[10px] text-zinc-500">Média ponderada</p>
-            </div>
-
-            <div
-              onClick={() => setFilterOnlyDuplicates(prev => !prev)}
-              className={`p-2.5 rounded border transition-colors cursor-pointer select-none ${
-                duplicateOrdersCount > 0
-                  ? filterOnlyDuplicates
-                    ? 'bg-red-950/40 border-red-500 text-red-300'
-                    : 'bg-[#18181b] border-red-500/30 text-red-300 hover:border-red-500/60'
-                  : 'bg-[#18181b] border-zinc-800/80 text-zinc-400'
-              }`}
-            >
-              <div className="flex items-center justify-between text-[11px] font-medium">
-                <span>Pedidos Duplicados</span>
-                {duplicateOrdersCount > 0 && <AlertTriangle className="w-3.5 h-3.5 text-red-400" />}
-              </div>
-              <div className="mt-0.5 text-lg font-bold font-mono">
-                <span className={duplicateOrdersCount > 0 ? 'text-red-400' : 'text-zinc-100'}>
-                  {duplicateOrdersCount}
-                </span>
-              </div>
-              <p className="text-[10px] text-zinc-500">
-                {duplicateOrdersCount > 0 ? (filterOnlyDuplicates ? 'Exibindo duplicados' : 'Clique para filtrar') : 'Nenhuma duplicidade'}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* SECTION 1: ÁREA PRINCIPAL DA OPERAÇÃO - FOCO TOTAL NA LEITURA E BIPAGEM */}
-      <div className="bg-[#18181b] border border-zinc-800 rounded-xl shadow-xl overflow-hidden">
-        {/* Mode Switcher Bar - Compacto e sem poluição visual (Requisito 5) */}
-        <div className="px-4 py-2 border-b border-zinc-800 bg-[#141416] flex flex-wrap items-center justify-between gap-2">
+      <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl shadow-xl overflow-hidden">
+        {/* Mode Switcher Bar - Compacto e com alto contraste */}
+        <div className="px-4 py-2.5 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
+            <span className="text-xs font-bold uppercase tracking-wider text-[#D4C3B3]">
               Modo de Bipagem:
             </span>
-            <div className="inline-flex items-center p-0.5 bg-[#0f0f11] border border-zinc-800 rounded-lg">
+            <div className="inline-flex items-center p-0.5 bg-[#140C14] border border-[rgba(230,215,195,0.15)] rounded-[6px]">
               <button
                 type="button"
                 onClick={() => setScanMode('batch')}
-                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-[4px] text-xs font-bold transition-colors cursor-pointer ${
                   scanMode === 'batch'
-                    ? 'bg-amber-500 text-zinc-950 shadow-sm'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-[#E08B2B] text-[#140C14] shadow-sm font-bold'
+                    : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
                 }`}
               >
                 <Layers className="w-3 h-3" />
@@ -1354,10 +1261,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               <button
                 type="button"
                 onClick={() => setScanMode('single')}
-                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-bold transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-[4px] text-xs font-bold transition-colors cursor-pointer ${
                   scanMode === 'single'
-                    ? 'bg-amber-500 text-zinc-950 shadow-sm'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-[#E08B2B] text-[#140C14] shadow-sm font-bold'
+                    : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
                 }`}
               >
                 <Zap className="w-3 h-3" />
@@ -1366,47 +1273,47 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             </div>
           </div>
 
-          <div className="hidden sm:flex items-center gap-3 text-xs text-zinc-400">
+          <div className="hidden sm:flex items-center gap-3 text-xs text-[#D4C3B3]">
             <span className="flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-emerald-400 font-semibold text-[11px]">Leitor Pronto</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-[#2D8A66] animate-pulse" />
+              <span className="text-[#2D8A66] font-semibold text-[11px]">Leitor Pronto</span>
             </span>
-            <span className="text-zinc-600">•</span>
-            <span className="text-zinc-400 font-mono text-[11px]">Enter = Inserir</span>
+            <span className="text-[#D4C3B3]/40">•</span>
+            <span className="text-[#D4C3B3] font-mono text-[11px]">Enter = Inserir</span>
           </div>
         </div>
 
         {/* ============================================================== */}
         {/* ALERTA DE DUPLICIDADE EM VERMELHO (DESTAQUE MÁXIMO PARA EXCEÇÃO) */}
         {duplicateBlockedError && (
-          <div className="mx-4 mt-3 p-3.5 rounded-lg bg-red-950/90 border-2 border-red-500 text-red-100 shadow-xl animate-in fade-in duration-150">
+          <div className="mx-4 mt-3 p-3.5 rounded-[6px] bg-[#9E3B4D]/20 border-2 border-[#9E3B4D] text-[#F7EFE5] shadow-xl animate-in fade-in duration-150">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-2.5">
-                <ShieldAlert className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                <ShieldAlert className="w-5 h-5 text-[#9E3B4D] shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-red-600 text-white">
+                    <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-[#9E3B4D] text-white">
                       Bip Duplicado Bloqueado
                     </span>
-                    <span className="text-xs font-mono font-semibold text-red-200 bg-red-900/80 px-2 py-0.5 rounded border border-red-500/60">
+                    <span className="text-xs font-mono font-semibold text-[#F7EFE5] bg-[#9E3B4D]/40 px-2 py-0.5 rounded border border-[#9E3B4D]/50">
                       Caixa: {duplicateBlockedError.caixa}
                     </span>
                     {duplicateBlockedError.pedido && (
-                      <span className="text-xs font-mono font-semibold text-red-200 bg-red-900/80 px-2 py-0.5 rounded border border-red-500/60">
+                      <span className="text-xs font-mono font-semibold text-[#F7EFE5] bg-[#9E3B4D]/40 px-2 py-0.5 rounded border border-[#9E3B4D]/50">
                         Pedido: {duplicateBlockedError.pedido}
                       </span>
                     )}
                   </div>
-                  <p className="text-sm font-semibold text-white leading-snug">
+                  <p className="text-sm font-semibold text-[#F7EFE5] leading-snug">
                     {duplicateBlockedError.detalhes}
                   </p>
                   {duplicateBlockedError.separadorOriginal && (
-                    <div className="text-xs text-red-200 flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-medium">
-                      <span>1º registro para: <strong className="text-amber-300 font-bold">{duplicateBlockedError.separadorOriginal}</strong></span>
+                    <div className="text-xs text-[#D4C3B3] flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 font-medium">
+                      <span>1º registro para: <strong className="text-[#E08B2B] font-bold">{duplicateBlockedError.separadorOriginal}</strong></span>
                       {duplicateBlockedError.dataOriginal && (
                         <span>Horário: <strong className="text-white">{duplicateBlockedError.dataOriginal}</strong></span>
                       )}
-                      <span className="text-emerald-300">Registro original mantido</span>
+                      <span className="text-[#2D8A66]">Registro original mantido</span>
                     </div>
                   )}
                 </div>
@@ -1417,7 +1324,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   setDuplicateBlockedError(null);
                   setFlashDuplicateAlert(false);
                 }}
-                className="p-1 rounded bg-red-900/80 text-red-200 hover:text-white hover:bg-red-800 transition-colors shrink-0 cursor-pointer border border-red-500/40"
+                className="p-1 rounded bg-[#9E3B4D]/40 text-[#D4C3B3] hover:text-white hover:bg-[#9E3B4D] transition-colors shrink-0 cursor-pointer border border-[#9E3B4D]/50"
                 title="Fechar alerta"
               >
                 <X className="w-4 h-4" />
@@ -1435,17 +1342,17 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
               {/* Separador Select */}
               <div className="lg:col-span-4">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1 flex items-center gap-1.5">
-                  <User className="w-3.5 h-3.5 text-zinc-400" />
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#D4C3B3] mb-1 flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-[#E08B2B]" />
                   <span>1. Separador Responsável *</span>
                 </label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-zinc-400 absolute left-3 top-3" />
+                  <User className="w-4 h-4 text-[#D4C3B3]/40 absolute left-3 top-3" />
                   <select
                     required
                     value={batchSeparadorId}
                     onChange={e => setBatchSeparadorId(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2.5 bg-[#121214] border border-zinc-700 rounded-lg text-sm font-semibold text-zinc-100 focus:outline-none focus:border-amber-500 transition-colors"
+                    className="w-full pl-9 pr-4 py-2.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-sm font-semibold text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] transition-colors cursor-pointer"
                   >
                     <option value="">-- Selecione ({activeSeparadores.length} Ativos) --</option>
                     {activeSeparadores.map(sep => (
@@ -1460,20 +1367,20 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               {/* Fast Barcode Continuous Scan Input - HERO PRINCIPAL DA TELA (NÍVEL 1) */}
               <div className="lg:col-span-8">
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold uppercase tracking-wider text-zinc-200 flex items-center gap-2">
+                  <label className="text-xs font-bold uppercase tracking-wider text-[#F7EFE5] flex items-center gap-2">
                     <span className="flex items-center gap-1.5">
-                      <Barcode className="w-4 h-4 text-amber-400" />
+                      <Barcode className="w-4 h-4 text-[#E08B2B]" />
                       2. Bipar Picklist / Caixa *
                     </span>
-                    <span className="inline-flex items-center gap-1 text-[10px] text-zinc-400 bg-zinc-800/80 px-2 py-0.5 rounded border border-zinc-700/60 font-medium tracking-normal">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    <span className="inline-flex items-center gap-1 text-[10px] text-[#D4C3B3] bg-[#2C1A2C] px-2 py-0.5 rounded-[6px] border border-[rgba(230,215,195,0.15)] font-medium tracking-normal">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#2D8A66]" />
                       Pronto para leitura
                     </span>
                   </label>
                   <button
                     type="button"
                     onClick={() => setShowPasteArea(!showPasteArea)}
-                    className="text-[11px] text-zinc-400 hover:text-zinc-200 font-medium flex items-center gap-1 transition-colors cursor-pointer"
+                    className="text-[11px] text-[#D4C3B3] hover:text-[#F7EFE5] font-medium flex items-center gap-1 transition-colors cursor-pointer"
                   >
                     <ClipboardList className="w-3.5 h-3.5" />
                     <span>{showPasteArea ? 'Ocultar Colar' : 'Colar Lista'}</span>
@@ -1492,7 +1399,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   }}
                   className="relative"
                 >
-                  <Barcode className="w-5 h-5 text-amber-400 absolute left-3 top-3" />
+                  <Barcode className="w-5 h-5 text-[#E08B2B] absolute left-3 top-3" />
                   <input
                     ref={batchScanInputRef}
                     type="text"
@@ -1504,23 +1411,23 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                       if (flashDuplicateAlert) setFlashDuplicateAlert(false);
                     }}
                     onKeyDown={handleBatchScanKeyDown}
-                    className={`w-full pl-10 pr-32 py-2.5 bg-[#0c0c0e] border-2 rounded-lg text-base sm:text-lg font-mono font-bold placeholder-zinc-600 focus:outline-none transition-all uppercase ${
+                    className={`w-full pl-10 pr-36 py-2.5 bg-[#1A0E1A] border-2 rounded-[6px] text-base sm:text-lg font-mono font-bold placeholder-[#D4C3B3]/40 focus:outline-none transition-all uppercase ${
                       flashDuplicateAlert
-                        ? 'border-red-500 ring-2 ring-red-500/50 text-red-200 bg-red-950/40'
-                        : 'border-zinc-700 text-zinc-100 focus:border-amber-400 focus:ring-2 focus:ring-amber-500/20'
+                        ? 'border-[#9E3B4D] ring-2 ring-[#9E3B4D]/50 text-[#F7EFE5] bg-[#9E3B4D]/20'
+                        : 'border-[#E08B2B] text-[#F7EFE5] shadow-[0_0_12px_rgba(224,139,43,0.22)] focus:border-[#E08B2B] focus:ring-2 focus:ring-[#E08B2B]/40'
                     }`}
                   />
                   <button
                     type="submit"
-                    className="absolute right-1.5 top-1.5 bottom-1.5 px-3.5 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs uppercase tracking-wide flex items-center gap-1 transition-all cursor-pointer"
+                    className="absolute right-1.5 top-1.5 bottom-1.5 px-3.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A24] text-[#140C14] font-extrabold text-xs uppercase tracking-wide flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
                   >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Adicionar</span>
+                    <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <span>+ ADICIONAR</span>
                   </button>
                 </form>
-                <p className="text-[11px] text-zinc-500 mt-1 flex items-center justify-between">
+                <p className="text-[11px] text-[#D4C3B3] mt-1 flex items-center justify-between font-medium">
                   <span>Leitura contínua ativa. Pressione Enter para adicionar à fila.</span>
-                  <span className="text-zinc-600 hidden sm:inline">Cursor mantido no campo</span>
+                  <span className="text-[#D4C3B3]/70 hidden sm:inline">Cursor mantido no campo</span>
                 </p>
 
                 {/* ALERTA IMEDIATO DE DUPLICIDADE EM LINHA (LOGO ABAIXO DO CAMPO DE BIPAGEM) */}
@@ -1573,16 +1480,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             {/* Optional Paste Area */}
             {showPasteArea && (
-              <div className="p-3 rounded-lg bg-[#121214] border border-zinc-700/80 space-y-2 animate-in fade-in duration-150">
+              <div className="p-3 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] space-y-2 animate-in fade-in duration-150">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-zinc-200 flex items-center gap-1.5">
-                    <ClipboardList className="w-3.5 h-3.5 text-zinc-400" />
+                  <span className="text-xs font-semibold text-[#F7EFE5] flex items-center gap-1.5">
+                    <ClipboardList className="w-3.5 h-3.5 text-[#E08B2B]" />
                     Cole códigos de caixas ou picklists (linha por linha):
                   </span>
                   <button
                     type="button"
                     onClick={() => setShowPasteArea(false)}
-                    className="text-zinc-500 hover:text-zinc-300"
+                    className="text-[#D4C3B3] hover:text-[#F7EFE5] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1592,16 +1499,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   value={batchPasteInput}
                   onChange={e => setBatchPasteInput(e.target.value.toUpperCase())}
                   placeholder="CX-1001&#10;CX-1002&#10;CX-1003"
-                  className="w-full p-2 bg-[#0e0e10] border border-zinc-700 rounded text-xs font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
+                  className="w-full p-2 bg-[#140C14] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] placeholder-[#D4C3B3]/40 focus:outline-none focus:border-[#E08B2B]"
                 />
                 <div className="flex justify-end">
                   <button
                     type="button"
                     onClick={handleProcessPastedCodes}
                     disabled={!batchPasteInput.trim()}
-                    className="px-3 py-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer border border-zinc-700"
+                    className="px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
                   >
-                    <ListPlus className="w-3.5 h-3.5" />
+                    <ListPlus className="w-3.5 h-3.5 text-[#E08B2B]" />
                     <span>Processar Lista</span>
                   </button>
                 </div>
@@ -1610,43 +1517,43 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             {/* Scanned flash feedback */}
             {lastScannedFeedback && (
-              <div className="p-2 rounded border border-zinc-800 bg-[#121214] text-xs flex items-center justify-between text-zinc-300 animate-in fade-in">
+              <div className="p-2 rounded-[6px] border border-[rgba(230,215,195,0.15)] bg-[#1A0E1A] text-xs flex items-center justify-between text-[#D4C3B3] animate-in fade-in">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#2D8A66] shrink-0" />
                   <span>
-                    Bipado: <strong className="font-mono text-zinc-100">{lastScannedFeedback.caixa}</strong> ({lastScannedFeedback.itens} itens) —{' '}
+                    Bipado: <strong className="font-mono text-[#F7EFE5]">{lastScannedFeedback.caixa}</strong> ({lastScannedFeedback.itens} itens) —{' '}
                     {lastScannedFeedback.found ? 'Localizado na Base' : 'Adicionado como avulso'}
                   </span>
                 </div>
-                <span className="text-[11px] text-zinc-500">Pronto para o próximo bip</span>
+                <span className="text-[11px] text-[#D4C3B3]/70">Pronto para o próximo bip</span>
               </div>
             )}
 
             {/* BATCH QUEUE TABLE (NÍVEL 2 DA HIERARQUIA) */}
             <div className="space-y-2">
-              <div className="rounded-lg border border-zinc-800 bg-[#121214] overflow-hidden">
-                <div className="px-3 py-2 bg-[#141416] border-b border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-2 text-zinc-400">
-                    <span className="font-semibold text-zinc-200 uppercase tracking-wider">
+              <div className="rounded-[6px] border border-[rgba(230,215,195,0.15)] bg-[#1A0E1A] overflow-hidden">
+                <div className="px-3 py-2 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-[#D4C3B3]">
+                    <span className="font-semibold text-[#F7EFE5] uppercase tracking-wider">
                       Fila de Picklists:
                     </span>
-                    <span className="font-mono text-zinc-300">
+                    <span className="font-mono text-[#E08B2B] font-bold">
                       {batchItems.length} {batchItems.length === 1 ? 'caixa' : 'caixas'} ({batchTotalItems} itens)
                     </span>
                     {batchDuplicateOrdersCount > 0 && (
                       <>
-                        <span className="text-zinc-700 select-none">|</span>
-                        <span className="text-red-400 font-semibold flex items-center gap-1">
+                        <span className="text-[#D4C3B3]/30 select-none">|</span>
+                        <span className="text-[#9E3B4D] font-semibold flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" />
                           {batchDuplicateOrdersCount} {batchDuplicateOrdersCount === 1 ? 'duplicado' : 'duplicados'}
                         </span>
                         <button
                           type="button"
                           onClick={() => setBatchFilterOnlyDuplicates(prev => !prev)}
-                          className={`text-[11px] px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                          className={`text-[11px] px-2 py-0.5 rounded-[4px] border transition-colors cursor-pointer ${
                             batchFilterOnlyDuplicates
-                              ? 'bg-red-600 text-white border-red-500 font-bold'
-                              : 'bg-red-950/40 text-red-300 hover:bg-red-900/60 border-red-500/40'
+                              ? 'bg-[#9E3B4D] text-white border-[#9E3B4D] font-bold'
+                              : 'bg-[#9E3B4D]/20 text-[#9E3B4D] hover:bg-[#9E3B4D]/30 border-[#9E3B4D]/40'
                           }`}
                         >
                           {batchFilterOnlyDuplicates ? 'Exibindo Duplicados' : 'Filtrar Duplicados'}
@@ -1659,7 +1566,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     <button
                       type="button"
                       onClick={handleClearBatch}
-                      className="text-xs text-zinc-500 hover:text-red-400 flex items-center gap-1 transition-colors cursor-pointer"
+                      className="text-xs text-[#D4C3B3] hover:text-[#9E3B4D] flex items-center gap-1 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Limpar Fila</span>
@@ -1669,16 +1576,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
                 <div className="max-h-60 overflow-y-auto">
                   {batchItems.length === 0 ? (
-                    <div className="py-6 text-center text-zinc-500 text-xs">
-                      <Barcode className="w-6 h-6 mx-auto text-zinc-600 mb-1" />
-                      <p className="font-medium text-zinc-400">Nenhum picklist na fila</p>
-                      <p className="text-zinc-500 text-[11px] mt-0.5">
+                    <div className="py-6 text-center text-[#D4C3B3] text-xs">
+                      <Barcode className="w-6 h-6 mx-auto text-[#D4C3B3]/50 mb-1" />
+                      <p className="font-medium text-[#F7EFE5]">Nenhum picklist na fila</p>
+                      <p className="text-[#D4C3B3] text-[11px] mt-0.5">
                         Bipe as caixas em sequência com o leitor para montar o lote.
                       </p>
                     </div>
                   ) : (
                     <table className="w-full text-left text-xs">
-                      <thead className="sticky top-0 bg-[#101012] border-b border-zinc-800 text-zinc-400 font-semibold text-[11px] uppercase">
+                      <thead className="sticky top-0 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] text-[#D4C3B3] font-semibold text-[11px] uppercase">
                         <tr>
                           <th className="py-1.5 px-3">#</th>
                           <th className="py-1.5 px-3">Caixa</th>
@@ -1689,7 +1596,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                           <th className="py-1.5 px-3 text-right">Remover</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-zinc-800/60">
+                      <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
                         {displayedBatchItems.map((item, idx) => {
                           const isDuplicateInQueue = batchItems.some((other, oIdx) =>
                             oIdx !== idx && (
@@ -1706,43 +1613,43 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                               key={item.tempId}
                               className={
                                 isDuplicado
-                                  ? "bg-red-950/40 border-l-4 border-l-red-500 hover:bg-red-900/40 transition-colors"
-                                  : "hover:bg-zinc-800/40 transition-colors"
+                                  ? "bg-[#9E3B4D]/25 border-l-4 border-l-[#9E3B4D] hover:bg-[#9E3B4D]/35 transition-colors"
+                                  : "hover:bg-[#2C1A2C] transition-colors"
                               }
                             >
-                              <td className={`py-1.5 px-3 font-mono text-[11px] ${isDuplicado ? 'text-red-400 font-bold' : 'text-zinc-500'}`}>
+                              <td className={`py-1.5 px-3 font-mono text-[11px] ${isDuplicado ? 'text-[#9E3B4D] font-bold' : 'text-[#D4C3B3]'}`}>
                                 {batchItems.length - idx}
                               </td>
-                              <td className={`py-1.5 px-3 font-mono font-semibold ${isDuplicado ? 'text-red-400 font-bold' : 'text-amber-400'}`}>
+                              <td className={`py-1.5 px-3 font-mono font-semibold ${isDuplicado ? 'text-[#9E3B4D] font-bold' : 'text-[#E08B2B]'}`}>
                                 {item.caixa}
                               </td>
-                              <td className={`py-1.5 px-3 font-mono ${isDuplicado ? 'text-red-300 font-bold' : 'text-zinc-300'}`}>
+                              <td className={`py-1.5 px-3 font-mono ${isDuplicado ? 'text-[#9E3B4D] font-bold' : 'text-[#F7EFE5]'}`}>
                                 {item.pedido}
                               </td>
-                              <td className={`py-1.5 px-3 text-center font-mono font-semibold ${isDuplicado ? 'text-red-200 font-bold' : 'text-zinc-200'}`}>
+                              <td className={`py-1.5 px-3 text-center font-mono font-semibold ${isDuplicado ? 'text-[#9E3B4D] font-bold' : 'text-[#2D8A66]'}`}>
                                 {item.itens}
                               </td>
-                              <td className="py-1.5 px-3 text-zinc-400 truncate max-w-xs">
+                              <td className="py-1.5 px-3 text-[#D4C3B3] truncate max-w-xs">
                                 {item.rota ? (
-                                  <span className={`px-1.5 py-0.5 rounded font-mono text-[11px] ${isDuplicado ? 'bg-red-900/60 text-red-200 border border-red-700' : 'bg-zinc-800 text-zinc-300'}`}>
+                                  <span className={`px-1.5 py-0.5 rounded font-mono text-[11px] ${isDuplicado ? 'bg-[#9E3B4D]/40 text-[#F7EFE5] border border-[#9E3B4D]/50' : 'bg-[#2C1A2C] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)]'}`}>
                                     {item.rota}
                                   </span>
                                 ) : (
-                                  <span className="text-zinc-600">-</span>
+                                  <span className="text-[#D4C3B3]/40">-</span>
                                 )}
                               </td>
                               <td className="py-1.5 px-3 text-center">
                                 {isDuplicado ? (
-                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-600 text-white inline-flex items-center gap-1">
+                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#9E3B4D] text-white inline-flex items-center gap-1">
                                     <AlertTriangle className="w-3 h-3" />
                                     DUPLICADO
                                   </span>
                                 ) : item.origem === 'base' ? (
-                                  <span className="text-[11px] text-zinc-400">
+                                  <span className="text-[11px] text-[#D4C3B3]">
                                     Na Base
                                   </span>
                                 ) : (
-                                  <span className="text-[11px] text-zinc-500">
+                                  <span className="text-[11px] text-[#D4C3B3]/70">
                                     Avulso
                                   </span>
                                 )}
@@ -1753,8 +1660,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                                   onClick={() => handleRemoveBatchItem(item.tempId)}
                                   className={`p-1 rounded transition-colors cursor-pointer ${
                                     isDuplicado
-                                      ? 'text-red-400 hover:text-white hover:bg-red-600'
-                                      : 'text-zinc-500 hover:text-red-400 hover:bg-zinc-800'
+                                      ? 'text-[#9E3B4D] hover:text-white hover:bg-[#9E3B4D]'
+                                      : 'text-[#D4C3B3] hover:text-[#9E3B4D] hover:bg-[#2C1A2C]'
                                   }`}
                                   title="Remover da fila"
                                 >
@@ -1771,21 +1678,21 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               </div>
 
               {/* Batch Action Confirmation Bar */}
-              <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2.5 border-t border-zinc-800">
+              <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2.5 border-t border-[rgba(230,215,195,0.15)]">
                 <div className="flex-1 w-full sm:w-auto">
                   <input
                     type="text"
                     placeholder="Observação opcional para todo o lote..."
                     value={batchObs}
                     onChange={e => setBatchObs(e.target.value)}
-                    className="w-full px-3 py-1.5 bg-[#121214] border border-zinc-700 rounded text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] placeholder-[#D4C3B3]/40 focus:outline-none focus:border-[#E08B2B]"
                   />
                 </div>
 
                 <div className="flex flex-col sm:flex-row items-center gap-2">
                   {batchItems.length > 0 && !batchSeparadorId && (
-                    <span className="text-[11px] text-amber-400 font-medium flex items-center gap-1">
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                    <span className="text-[11px] text-[#E08B2B] font-medium flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 text-[#E08B2B]" />
                       Selecione o separador
                     </span>
                   )}
@@ -1793,7 +1700,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     type="button"
                     onClick={handleConfirmBatchLaunch}
                     disabled={saving || batchItems.length === 0}
-                    className="w-full sm:w-auto px-5 py-2 rounded bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
+                    className="w-full sm:w-auto px-5 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A24] text-[#140C14] font-extrabold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-md"
                   >
                     {saving ? (
                       <>
@@ -1802,7 +1709,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                       </>
                     ) : (
                       <>
-                        <Check className="w-3.5 h-3.5" />
+                        <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                         <span>Confirmar Lote ({batchItems.length})</span>
                       </>
                     )}
@@ -1822,17 +1729,17 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               {/* Caixa Barcode Input - HERO PRINCIPAL */}
               <div className="md:col-span-6">
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-zinc-200 flex items-center gap-1.5">
-                    <Barcode className="w-4 h-4 text-amber-400" />
+                  <label className="text-xs font-semibold uppercase tracking-wider text-[#F7EFE5] flex items-center gap-1.5">
+                    <Barcode className="w-4 h-4 text-[#E08B2B]" />
                     <span>1. Código da Caixa *</span>
                   </label>
-                  <span className="inline-flex items-center gap-1 text-[10px] text-zinc-400 bg-zinc-800/80 px-2 py-0.5 rounded border border-zinc-700/60 font-medium">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                  <span className="inline-flex items-center gap-1 text-[10px] text-[#D4C3B3] bg-[#2C1A2C] px-2 py-0.5 rounded-[6px] border border-[rgba(230,215,195,0.15)] font-medium">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#2D8A66]" />
                     Pronto
                   </span>
                 </div>
                 <div className="relative">
-                  <Barcode className="w-5 h-5 text-amber-400 absolute left-3 top-3" />
+                  <Barcode className="w-5 h-5 text-[#E08B2B] absolute left-3 top-3" />
                   <input
                     ref={singleCaixaInputRef}
                     type="text"
@@ -1844,28 +1751,28 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                       setCaixaInput(e.target.value.toUpperCase());
                       if (flashDuplicateAlert) setFlashDuplicateAlert(false);
                     }}
-                    className={`w-full pl-10 pr-10 py-2.5 bg-[#0c0c0e] border-2 rounded-lg text-base sm:text-lg font-mono font-bold placeholder-zinc-600 focus:outline-none transition-all uppercase ${
+                    className={`w-full pl-10 pr-10 py-2.5 bg-[#1A0E1A] border-2 rounded-[6px] text-base sm:text-lg font-mono font-bold placeholder-[#D4C3B3]/40 focus:outline-none transition-all uppercase ${
                       flashDuplicateAlert
-                        ? 'border-red-500 ring-2 ring-red-500/50 text-red-200 bg-red-950/40'
-                        : 'border-zinc-700 text-zinc-100 focus:border-amber-400 focus:ring-2 focus:ring-amber-500/20'
+                        ? 'border-[#9E3B4D] ring-2 ring-[#9E3B4D]/50 text-[#F7EFE5] bg-[#9E3B4D]/20'
+                        : 'border-[#E08B2B] text-[#F7EFE5] shadow-[0_0_12px_rgba(224,139,43,0.22)] focus:border-[#E08B2B] focus:ring-2 focus:ring-[#E08B2B]/40'
                     }`}
                   />
                   {lookupLoading && (
-                    <RefreshCw className="w-4 h-4 text-amber-400 animate-spin absolute right-3 top-3" />
+                    <RefreshCw className="w-4 h-4 text-[#E08B2B] animate-spin absolute right-3 top-3" />
                   )}
                 </div>
 
                 {/* ALERTA IMEDIATO DE DUPLICIDADE EM MODO INDIVIDUAL */}
                 {duplicateBlockedError && (
-                  <div className="mt-2 p-2.5 rounded-lg bg-red-950/90 border border-red-500 text-red-100 animate-in fade-in duration-150">
+                  <div className="mt-2 p-2.5 rounded-[6px] bg-[#9E3B4D]/20 border border-[#9E3B4D] text-[#F7EFE5] animate-in fade-in duration-150">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                        <AlertTriangle className="w-4 h-4 text-[#9E3B4D] shrink-0 mt-0.5" />
                         <div className="space-y-0.5 text-xs">
-                          <p className="font-bold text-red-200 uppercase tracking-wide">
+                          <p className="font-bold text-[#F7EFE5] uppercase tracking-wide">
                             Bip Duplicado Bloqueado
                           </p>
-                          <p className="font-medium text-red-100">
+                          <p className="font-medium text-[#D4C3B3]">
                             {duplicateBlockedError.detalhes}
                           </p>
                         </div>
@@ -1877,7 +1784,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                           setFlashDuplicateAlert(false);
                           singleCaixaInputRef.current?.focus();
                         }}
-                        className="text-red-400 hover:text-white p-0.5 rounded hover:bg-red-900/60"
+                        className="text-[#D4C3B3] hover:text-white p-0.5 rounded hover:bg-[#9E3B4D]/40 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -1888,17 +1795,17 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
               {/* Separador Select */}
               <div className="md:col-span-4">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1 flex items-center gap-1.5">
-                  <User className="w-3.5 h-3.5 text-zinc-400" />
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#D4C3B3] mb-1 flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-[#E08B2B]" />
                   <span>2. Separador Responsável *</span>
                 </label>
                 <div className="relative">
-                  <User className="w-4 h-4 text-zinc-400 absolute left-3 top-3" />
+                  <User className="w-4 h-4 text-[#D4C3B3]/40 absolute left-3 top-3" />
                   <select
                     required
                     value={selectedSeparadorId}
                     onChange={e => setSelectedSeparadorId(e.target.value)}
-                    className="w-full pl-9 pr-4 py-2.5 bg-[#121214] border border-zinc-700 rounded-lg text-sm font-semibold text-zinc-100 focus:outline-none focus:border-amber-500 transition-colors"
+                    className="w-full pl-9 pr-4 py-2.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-sm font-semibold text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] transition-colors cursor-pointer"
                   >
                     <option value="">-- Selecione ({activeSeparadores.length} Ativos) --</option>
                     {activeSeparadores.map(sep => (
@@ -1915,18 +1822,18 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 <button
                   type="submit"
                   disabled={saving || !caixaInput.trim()}
-                  className="w-full py-2.5 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 font-bold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  className="w-full py-2.5 px-3 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A24] text-[#140C14] font-extrabold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shadow-md"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4 stroke-[2.5]" />
                   <span>{saving ? '...' : 'Salvar'}</span>
                 </button>
               </div>
             </div>
 
             {/* Secondary Details Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-2 border-t border-zinc-800/80">
+            <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-2 border-t border-[rgba(230,215,195,0.15)]">
               <div>
-                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                <label className="block text-[11px] font-semibold text-[#D4C3B3] mb-1">
                   Número do Pedido
                 </label>
                 <input
@@ -1934,12 +1841,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   placeholder="ex: PED-500120"
                   value={pedidoInput}
                   onChange={e => setPedidoInput(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-[#121214] border border-zinc-700 rounded-md text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] placeholder-[#D4C3B3]/40 focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                <label className="block text-[11px] font-semibold text-[#D4C3B3] mb-1">
                   Quantidade de Itens
                 </label>
                 <input
@@ -1948,12 +1855,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   placeholder="1"
                   value={itensInput}
                   onChange={e => setItensInput(e.target.value === '' ? '' : parseInt(e.target.value, 10))}
-                  className="w-full px-3 py-1.5 bg-[#121214] border border-zinc-700 rounded-md text-xs font-mono text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] placeholder-[#D4C3B3]/40 focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-[11px] font-semibold text-zinc-400 mb-1">
+                <label className="block text-[11px] font-semibold text-[#D4C3B3] mb-1">
                   Observações do Supervisor (Opcional)
                 </label>
                 <input
@@ -1961,7 +1868,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   placeholder="ex: Conferência avulsa, recontagem, etc."
                   value={observacoesInput}
                   onChange={e => setObservacoesInput(e.target.value)}
-                  className="w-full px-3 py-1.5 bg-[#121214] border border-zinc-700 rounded-md text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] placeholder-[#D4C3B3]/40 focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
             </div>
@@ -1969,22 +1876,22 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             {/* Feedback & Warning messages */}
             {lookupFeedback && (
               <div
-                className={`p-3 rounded-lg text-xs flex items-center justify-between gap-2 border ${
+                className={`p-3 rounded-[6px] text-xs flex items-center justify-between gap-2 border ${
                   foundCaixa
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
-                    : 'bg-zinc-800/80 border-zinc-700 text-zinc-300'
+                    ? 'bg-[#2D8A66]/20 border-[#2D8A66]/40 text-[#2D8A66]'
+                    : 'bg-[#1A0E1A] border-[rgba(230,215,195,0.2)] text-[#F7EFE5]'
                 }`}
               >
                 <div className="flex items-center gap-2">
                   {foundCaixa ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <CheckCircle2 className="w-4 h-4 text-[#2D8A66] shrink-0" />
                   ) : (
-                    <Info className="w-4 h-4 text-zinc-400 shrink-0" />
+                    <Info className="w-4 h-4 text-[#D4C3B3] shrink-0" />
                   )}
                   <span>{lookupFeedback}</span>
                 </div>
                 {foundCaixa && (
-                  <span className="text-[10px] text-emerald-400/80 font-mono">
+                  <span className="text-[10px] text-[#2D8A66] font-mono">
                     Captação: {formatDateTimeSP(foundCaixa.data_captacao)}
                   </span>
                 )}
@@ -1992,16 +1899,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             )}
 
             {isDuplicateWarning && (
-              <div className="p-3 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs flex items-start gap-2.5">
-                <AlertTriangle className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
+              <div className="p-3 rounded-[6px] bg-[#9E3B4D]/20 border border-[#9E3B4D]/40 text-[#F7EFE5] text-xs flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-[#9E3B4D] mt-0.5 shrink-0" />
                 <div>
-                  <span className="font-bold">Aviso de Duplicidade:</span> Esta caixa já possui{' '}
+                  <span className="font-bold text-[#9E3B4D]">Aviso de Duplicidade:</span> Esta caixa já possui{' '}
                   <span className="font-bold underline">{duplicateHistory.length} lançamento(s)</span> registrado(s):
-                  <ul className="mt-1 space-y-0.5 list-disc list-inside text-amber-200/90 text-[11px]">
+                  <ul className="mt-1 space-y-0.5 list-disc list-inside text-[#D4C3B3] text-[11px]">
                     {duplicateHistory.slice(0, 3).map(h => (
                       <li key={h.id}>
-                        {formatDateTimeSP(h.data)} por <span className="font-semibold">{h.autor}</span> para{' '}
-                        <span className="font-semibold">{h.separador_nome}</span> ({h.itens} itens)
+                        {formatDateTimeSP(h.data)} por <span className="font-semibold text-[#F7EFE5]">{h.autor}</span> para{' '}
+                        <span className="font-semibold text-[#E08B2B]">{h.separador_nome}</span> ({h.itens} itens)
                       </li>
                     ))}
                   </ul>
@@ -2011,13 +1918,13 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             {/* Recent Saved in Current Session (Single Mode) */}
             {recentSaved.length > 0 && (
-              <div className="pt-3 border-t border-zinc-800/80 space-y-2">
+              <div className="pt-3 border-t border-[rgba(230,215,195,0.15)] space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-zinc-300 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="font-bold text-[#F7EFE5] flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#2D8A66]" />
                     <span>Últimas Bipagens Salvas:</span>
                   </span>
-                  <span className="text-[11px] font-mono text-zinc-500">
+                  <span className="text-[11px] font-mono text-[#D4C3B3]">
                     {recentSaved.length} registros neste turno
                   </span>
                 </div>
@@ -2025,18 +1932,18 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   {recentSaved.slice(0, 4).map(item => (
                     <div
                       key={item.id}
-                      className="p-2 rounded-lg bg-[#141416] border border-zinc-800 flex items-center justify-between text-xs"
+                      className="p-2 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] flex items-center justify-between text-xs"
                     >
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                        <span className="w-2 h-2 rounded-full bg-[#2D8A66] shrink-0" />
                         <div className="min-w-0">
-                          <span className="font-mono font-bold text-amber-400 block truncate">{item.caixa}</span>
-                          <span className="text-[10px] text-zinc-400 block truncate">{item.separador}</span>
+                          <span className="font-mono font-bold text-[#E08B2B] block truncate">{item.caixa}</span>
+                          <span className="text-[10px] text-[#D4C3B3] block truncate">{item.separador}</span>
                         </div>
                       </div>
                       <div className="text-right shrink-0 pl-2">
-                        <span className="font-bold text-zinc-200 block">{item.itens} it</span>
-                        <span className="text-[10px] text-zinc-500 font-mono block">{item.time}</span>
+                        <span className="font-bold text-[#F7EFE5] block">{item.itens} it</span>
+                        <span className="text-[10px] text-[#D4C3B3] font-mono block">{item.time}</span>
                       </div>
                     </div>
                   ))}
@@ -2048,24 +1955,24 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
         {/* Global Notifications inside Header */}
         {saveSuccess && (
-          <div className="mx-5 mb-4 p-3 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center justify-between gap-2 animate-in fade-in">
+          <div className="mx-5 mb-4 p-3 rounded-[6px] bg-[#2D8A66]/20 border border-[#2D8A66]/40 text-[#2D8A66] text-xs font-semibold flex items-center justify-between gap-2 animate-in fade-in">
             <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-4 h-4 text-[#2D8A66] shrink-0" />
               <span>{saveSuccess}</span>
             </div>
-            <button onClick={() => setSaveSuccess(null)} className="text-emerald-400 hover:text-emerald-200">
+            <button onClick={() => setSaveSuccess(null)} className="text-[#2D8A66] hover:text-white cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
         {saveError && (
-          <div className="mx-5 mb-4 p-3 rounded-lg bg-red-500/20 border border-red-500/40 text-red-300 text-xs font-semibold flex items-center justify-between gap-2 animate-in fade-in">
+          <div className="mx-5 mb-4 p-3 rounded-[6px] bg-[#9E3B4D]/20 border border-[#9E3B4D]/40 text-[#9E3B4D] text-xs font-semibold flex items-center justify-between gap-2 animate-in fade-in">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-[#9E3B4D] shrink-0" />
               <span>{saveError}</span>
             </div>
-            <button onClick={() => setSaveError(null)} className="text-red-400 hover:text-red-200">
+            <button onClick={() => setSaveError(null)} className="text-[#9E3B4D] hover:text-white cursor-pointer">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -2073,21 +1980,21 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       </div>
 
       {/* SECTION 3: REAL-TIME FEED & DATA TABLE */}
-      <div className="bg-[#18181b] border border-zinc-800 rounded-xl shadow-xl overflow-hidden">
+      <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl shadow-xl overflow-hidden text-[#F7EFE5]">
         {/* Table Controls Header */}
-        <div className="p-4 border-b border-zinc-800 bg-[#141416] flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-zinc-400 mr-1 flex items-center gap-1.5">
-              <Filter className="w-3.5 h-3.5 text-amber-400" />
+            <span className="text-xs font-bold uppercase tracking-wider text-[#D4C3B3] mr-1 flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5 text-[#E08B2B]" />
               Período:
             </span>
 
             <button
               onClick={() => setPeriodo('hoje')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors cursor-pointer ${
                 periodo === 'hoje'
-                  ? 'bg-amber-500 text-zinc-950 font-bold'
-                  : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                  ? 'bg-[#E08B2B] text-[#140C14] font-extrabold shadow-sm'
+                  : 'bg-[#2C1A2C] text-[#F7EFE5] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)]'
               }`}
             >
               Hoje
@@ -2095,10 +2002,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             <button
               onClick={() => setPeriodo('ontem')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors cursor-pointer ${
                 periodo === 'ontem'
-                  ? 'bg-amber-500 text-zinc-950 font-bold'
-                  : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                  ? 'bg-[#E08B2B] text-[#140C14] font-extrabold shadow-sm'
+                  : 'bg-[#2C1A2C] text-[#F7EFE5] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)]'
               }`}
             >
               Ontem
@@ -2106,10 +2013,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             <button
               onClick={() => setPeriodo('esta_semana')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors cursor-pointer ${
                 periodo === 'esta_semana'
-                  ? 'bg-amber-500 text-zinc-950 font-bold'
-                  : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                  ? 'bg-[#E08B2B] text-[#140C14] font-extrabold shadow-sm'
+                  : 'bg-[#2C1A2C] text-[#F7EFE5] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)]'
               }`}
             >
               Esta Semana
@@ -2117,10 +2024,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             <button
               onClick={() => setPeriodo('este_mes')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors cursor-pointer ${
                 periodo === 'este_mes'
-                  ? 'bg-amber-500 text-zinc-950 font-bold'
-                  : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                  ? 'bg-[#E08B2B] text-[#140C14] font-extrabold shadow-sm'
+                  : 'bg-[#2C1A2C] text-[#F7EFE5] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)]'
               }`}
             >
               Este Mês
@@ -2128,10 +2035,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             <button
               onClick={() => setPeriodo('personalizado')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors cursor-pointer ${
                 periodo === 'personalizado'
-                  ? 'bg-amber-500 text-zinc-950 font-bold'
-                  : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+                  ? 'bg-[#E08B2B] text-[#140C14] font-extrabold shadow-sm'
+                  : 'bg-[#2C1A2C] text-[#F7EFE5] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)]'
               }`}
             >
               Personalizado
@@ -2143,14 +2050,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   type="date"
                   value={customStart}
                   onChange={e => setCustomStart(e.target.value)}
-                  className="px-2 py-1 bg-[#101012] border border-zinc-700 rounded text-zinc-200"
+                  className="px-2 py-1 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-[#F7EFE5]"
                 />
-                <span className="text-zinc-500">até</span>
+                <span className="text-[#D4C3B3]">até</span>
                 <input
                   type="date"
                   value={customEnd}
                   onChange={e => setCustomEnd(e.target.value)}
-                  className="px-2 py-1 bg-[#101012] border border-zinc-700 rounded text-zinc-200"
+                  className="px-2 py-1 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-[#F7EFE5]"
                 />
               </div>
             )}
@@ -2161,17 +2068,17 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             {onOpenFiscalTiming && (
               <button
                 onClick={onOpenFiscalTiming}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 text-xs font-semibold transition-colors cursor-pointer shadow-sm"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#E08B2B]/20 hover:bg-[#E08B2B]/30 text-[#E08B2B] border border-[#E08B2B]/40 text-xs font-bold transition-colors cursor-pointer shadow-sm"
                 title="Configurar timing de exportação dos dados com Código Fiscal (CFOP)"
               >
-                <Clock className="w-3.5 h-3.5 text-sky-400" />
+                <Clock className="w-3.5 h-3.5 text-[#E08B2B]" />
                 <span>Timing Fiscal (CFOP)</span>
               </button>
             )}
 
             <button
               onClick={() => exportLancamentos(filteredLancamentos, 'xlsx')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 text-xs font-semibold transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2D8A66]/20 hover:bg-[#2D8A66]/30 text-[#2D8A66] border border-[#2D8A66]/40 text-xs font-semibold transition-colors cursor-pointer"
               title="Exportar registros filtrados para planilha Excel (.xlsx)"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -2180,7 +2087,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             <button
               onClick={() => exportLancamentos(filteredLancamentos, 'csv')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-xs font-semibold transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-xs font-semibold transition-colors cursor-pointer"
               title="Exportar registros em formato CSV"
             >
               <Download className="w-3.5 h-3.5" />
@@ -2190,16 +2097,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         </div>
 
         {/* Search and Secondary Filter Bar */}
-        <div className="p-3.5 border-b border-zinc-800 bg-[#121214] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="p-3.5 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {/* Search Box */}
           <div className="relative">
-            <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-[#D4C3B3]/50 absolute left-3 top-2.5" />
             <input
               type="text"
               placeholder="Buscar por caixa, pedido, separador..."
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 bg-[#101012] border border-zinc-700 rounded-lg text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors"
+              className="w-full pl-9 pr-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] placeholder-[#D4C3B3]/40 focus:outline-none focus:border-[#E08B2B] transition-colors"
             />
           </div>
 
@@ -2208,7 +2115,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             <select
               value={filterSupervisor}
               onChange={e => setFilterSupervisor(e.target.value)}
-              className="w-full px-3 py-1.5 bg-[#101012] border border-zinc-700 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-amber-500"
+              className="w-full px-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] cursor-pointer"
             >
               <option value="todos">Todos os Supervisores</option>
               {uniqueSupervisors.map(sup => (
@@ -2224,7 +2131,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             <select
               value={filterSeparador}
               onChange={e => setFilterSeparador(e.target.value)}
-              className="w-full px-3 py-1.5 bg-[#101012] border border-zinc-700 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-amber-500"
+              className="w-full px-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] cursor-pointer"
             >
               <option value="todos">Todos os Separadores</option>
               {separadores.map(s => (
@@ -2240,16 +2147,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             <button
               type="button"
               onClick={() => setFilterOnlyDuplicates(prev => !prev)}
-              className={`w-full py-1.5 px-3 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer border ${
+              className={`w-full py-1.5 px-3 rounded-[6px] text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer border ${
                 filterOnlyDuplicates
-                  ? 'bg-red-600 text-white border-red-500 shadow-sm shadow-red-600/30'
+                  ? 'bg-[#9E3B4D] text-white border-[#9E3B4D] shadow-sm shadow-[#9E3B4D]/30'
                   : duplicateOrdersCount > 0
-                    ? 'bg-red-500/10 hover:bg-red-500/20 text-red-400 border-red-500/30'
-                    : 'bg-[#101012] hover:bg-zinc-800 text-zinc-400 border-zinc-700'
+                    ? 'bg-[#9E3B4D]/15 hover:bg-[#9E3B4D]/25 text-[#9E3B4D] border-[#9E3B4D]/30'
+                    : 'bg-[#1A0E1A] hover:bg-[#2C1A2C] text-[#D4C3B3] border-[rgba(230,215,195,0.15)]'
               }`}
               title="Filtrar lançamentos para exibir apenas pedidos duplicados"
             >
-              <AlertTriangle className={`w-3.5 h-3.5 ${filterOnlyDuplicates ? 'text-white' : duplicateOrdersCount > 0 ? 'text-red-400 animate-pulse' : 'text-zinc-500'}`} />
+              <AlertTriangle className={`w-3.5 h-3.5 ${filterOnlyDuplicates ? 'text-white' : duplicateOrdersCount > 0 ? 'text-[#9E3B4D] animate-pulse' : 'text-[#D4C3B3]/40'}`} />
               <span>{filterOnlyDuplicates ? 'Exibindo Duplicados' : `Filtrar Duplicados (${duplicateOrdersCount})`}</span>
             </button>
           </div>
@@ -2257,16 +2164,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
         {/* Bulk Selection Action Floating/Pinned Banner */}
         {selectedIds.size > 0 && (
-          <div className="px-4 py-3 bg-amber-500/10 border-b border-amber-500/30 flex flex-wrap items-center justify-between gap-3 animate-in fade-in">
+          <div className="px-4 py-3 bg-[#E08B2B]/15 border-b border-[#E08B2B]/30 flex flex-wrap items-center justify-between gap-3 animate-in fade-in">
             <div className="flex items-center gap-2.5">
-              <span className="flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded bg-amber-500 text-zinc-950 font-black text-xs">
+              <span className="flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-[4px] bg-[#E08B2B] text-[#140C14] font-black text-xs">
                 {selectedIds.size}
               </span>
-              <span className="text-xs font-bold text-amber-300">
+              <span className="text-xs font-bold text-[#E08B2B]">
                 {selectedIds.size === 1 ? '1 lançamento selecionado' : `${selectedIds.size} lançamentos selecionados`}
               </span>
               {selectedInFilterCount < selectedIds.size && (
-                <span className="text-[11px] text-zinc-400">
+                <span className="text-[11px] text-[#D4C3B3]/80">
                   ({selectedInFilterCount} visíveis nesta listagem)
                 </span>
               )}
@@ -2276,7 +2183,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               <button
                 type="button"
                 onClick={handleOpenBulkEdit}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition-all shadow-sm cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A24] text-[#140C14] text-xs font-extrabold transition-all shadow-sm cursor-pointer"
                 title="Editar separador ou observações dos lançamentos selecionados"
               >
                 <Edit2 className="w-3.5 h-3.5" />
@@ -2286,7 +2193,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               <button
                 type="button"
                 onClick={() => setIsBulkDeleteModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition-all shadow-sm cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#9E3B4D] hover:bg-[#882F40] text-white text-xs font-bold transition-all shadow-sm cursor-pointer"
                 title="Excluir lançamentos selecionados"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -2296,7 +2203,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               <button
                 type="button"
                 onClick={handleClearSelection}
-                className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-400 hover:text-zinc-200 text-xs font-semibold transition-colors cursor-pointer"
+                className="px-2.5 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#D4C3B3] hover:text-[#F7EFE5] text-xs font-semibold transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
                 title="Desmarcar todos"
               >
                 <X className="w-3.5 h-3.5" />
@@ -2309,7 +2216,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-zinc-800 bg-[#101012] text-zinc-400 font-semibold uppercase tracking-wider text-[11px]">
+              <tr className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] text-[#D4C3B3] font-semibold uppercase tracking-wider text-[11px]">
                 <th className="py-3 px-3 w-10 text-center">
                   <div className="flex items-center justify-center">
                     <input
@@ -2322,7 +2229,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                         }
                       }}
                       onChange={handleToggleSelectAll}
-                      className="w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-amber-500 focus:ring-amber-500 focus:ring-offset-zinc-900 accent-amber-500 cursor-pointer"
+                      className="w-4 h-4 rounded-[4px] border-[rgba(230,215,195,0.3)] bg-[#1A0E1A] text-[#E08B2B] focus:ring-[#E08B2B] accent-[#E08B2B] cursor-pointer"
                       title={allFilteredSelected ? 'Desmarcar todos os lançamentos' : 'Selecionar todos os lançamentos listados'}
                     />
                   </div>
@@ -2337,13 +2244,13 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 <th className="py-3 px-4 text-right">Ações</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-800/60">
+            <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
               {filteredLancamentos.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-zinc-500">
-                    <Boxes className="w-8 h-8 mx-auto text-zinc-600 mb-2" />
-                    <p className="font-semibold text-zinc-400">Nenhum lançamento encontrado</p>
-                    <p className="text-xs text-zinc-500 mt-0.5">
+                  <td colSpan={9} className="py-12 text-center text-[#D4C3B3]">
+                    <Boxes className="w-8 h-8 mx-auto text-[#D4C3B3]/40 mb-2" />
+                    <p className="font-semibold text-[#F7EFE5]">Nenhum lançamento encontrado</p>
+                    <p className="text-xs text-[#D4C3B3] mt-0.5">
                       Bipe os picklists acima para registrar a primeira separação do período.
                     </p>
                   </td>
@@ -2360,12 +2267,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                       key={item.id}
                       className={`transition-colors ${
                         isDuplicateOrder
-                          ? 'bg-red-950/40 border-l-4 border-l-red-500 hover:bg-red-900/40 text-red-50'
+                          ? 'bg-[#9E3B4D]/25 border-l-4 border-l-[#9E3B4D] hover:bg-[#9E3B4D]/35 text-[#F7EFE5]'
                           : isSelected
-                            ? 'bg-amber-500/15 border-l-2 border-amber-500 hover:bg-zinc-800/40'
+                            ? 'bg-[#E08B2B]/15 border-l-2 border-[#E08B2B] hover:bg-[#2C1A2C]'
                             : isVeryRecent
-                              ? 'bg-amber-500/10 hover:bg-zinc-800/40'
-                              : 'hover:bg-zinc-800/40'
+                              ? 'bg-[#E08B2B]/10 hover:bg-[#2C1A2C]'
+                              : 'hover:bg-[#2C1A2C]'
                       }`}
                     >
                       <td className="py-3 px-3 w-10 text-center">
@@ -2375,24 +2282,24 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                             id={`select-lancamento-${item.id}`}
                             checked={isSelected}
                             onChange={() => handleToggleRow(item.id)}
-                            className="w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-amber-500 focus:ring-amber-500 focus:ring-offset-zinc-900 accent-amber-500 cursor-pointer"
+                            className="w-4 h-4 rounded-[4px] border-[rgba(230,215,195,0.3)] bg-[#1A0E1A] text-[#E08B2B] focus:ring-[#E08B2B] accent-[#E08B2B] cursor-pointer"
                             title="Selecionar este lançamento"
                           />
                         </div>
                       </td>
 
-                      <td className="py-3 px-4 font-mono text-zinc-300 whitespace-nowrap">
-                        <div className={`font-medium ${isDuplicateOrder ? 'text-red-200' : 'text-zinc-200'}`}>
+                      <td className="py-3 px-4 font-mono whitespace-nowrap">
+                        <div className={`font-medium text-[#F7EFE5]`}>
                           {formatDateTimeSP(item.data)}
                         </div>
-                        <div className="text-[10px] text-zinc-500">{formatRelativeSP(item.data)}</div>
+                        <div className="text-[10px] text-[#D4C3B3]">{formatRelativeSP(item.data)}</div>
                       </td>
 
                       <td className="py-3 px-4">
-                        <span className={`font-mono font-bold px-2 py-0.5 rounded border ${
+                        <span className={`font-mono font-bold px-2 py-0.5 rounded-[4px] border ${
                           isDuplicateOrder
-                            ? 'bg-red-900/60 text-red-200 border-red-700'
-                            : 'bg-zinc-900 text-amber-400 border-zinc-750'
+                            ? 'bg-[#9E3B4D]/40 text-[#F7EFE5] border-[#9E3B4D]/50'
+                            : 'bg-[#1A0E1A] text-[#E08B2B] border-[rgba(230,215,195,0.15)]'
                         }`}>
                           {item.caixa}
                         </span>
@@ -2400,11 +2307,11 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
                       <td className="py-3 px-4 font-mono">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className={isDuplicateOrder ? 'font-bold text-red-300' : 'text-zinc-300'}>
+                          <span className={isDuplicateOrder ? 'font-bold text-[#F7EFE5]' : 'text-[#F7EFE5]'}>
                             {item.pedido}
                           </span>
                           {isDuplicateOrder && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black bg-red-600 text-white border border-red-400 shadow-sm animate-pulse">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black bg-[#9E3B4D] text-white border border-[#9E3B4D]/60 shadow-sm animate-pulse">
                               <AlertTriangle className="w-3 h-3 text-white shrink-0" />
                               DUPLICADO
                             </span>
@@ -2413,12 +2320,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                       </td>
 
                       <td className="py-3 px-4 text-center">
-                        <span className="font-mono font-extrabold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                        <span className="font-mono font-extrabold px-2 py-0.5 rounded-[4px] bg-[#2D8A66]/15 text-[#2D8A66] border border-[#2D8A66]/30">
                           {item.itens}
                         </span>
                       </td>
 
-                      <td className="py-3 px-4 font-semibold text-zinc-100">
+                      <td className="py-3 px-4 font-semibold text-[#F7EFE5]">
                         {item.separador_nome}
                       </td>
 
@@ -2426,15 +2333,15 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                         {(() => {
                           const supObj = supervisores.find(s => s.name === item.autor || (item.autor_email && s.email === item.autor_email));
                           return (
-                            <div className="flex items-center gap-1.5 text-zinc-300">
+                            <div className="flex items-center gap-1.5 text-[#D4C3B3]">
                               <div
                                 className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: supObj?.avatarColor || '#f59e0b' }}
+                                style={{ backgroundColor: supObj?.avatarColor || '#E08B2B' }}
                               />
                               <div>
-                                <span className="text-xs text-zinc-200 font-medium">{item.autor}</span>
+                                <span className="text-xs text-[#F7EFE5] font-medium">{item.autor}</span>
                                 {supObj?.cargo && (
-                                  <span className="text-[10px] text-zinc-500 block leading-tight">
+                                  <span className="text-[10px] text-[#D4C3B3] block leading-tight">
                                     {supObj.cargo}
                                   </span>
                                 )}
@@ -2444,21 +2351,21 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                         })()}
                       </td>
 
-                      <td className="py-3 px-4 text-zinc-400 max-w-xs truncate">
+                      <td className="py-3 px-4 text-[#D4C3B3] max-w-xs truncate">
                         {item.observacoes || '-'}
                       </td>
 
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <button
                           onClick={() => handleOpenEdit(item)}
-                          className="p-1.5 rounded text-zinc-400 hover:text-amber-400 hover:bg-zinc-800 transition-colors mr-1 cursor-pointer"
+                          className="p-1.5 rounded text-[#D4C3B3] hover:text-[#E08B2B] hover:bg-[#2C1A2C] transition-colors mr-1 cursor-pointer"
                           title="Editar Lançamento"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => setLancamentoToDelete(item)}
-                          className="p-1.5 rounded text-zinc-400 hover:text-red-400 hover:bg-zinc-800 transition-colors cursor-pointer"
+                          className="p-1.5 rounded text-[#D4C3B3] hover:text-[#9E3B4D] hover:bg-[#2C1A2C] transition-colors cursor-pointer"
                           title="Excluir Lançamento"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -2473,11 +2380,11 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         </div>
 
         {/* Table Footer */}
-        <div className="px-4 py-3 border-t border-zinc-800 bg-[#121214] flex items-center justify-between text-xs text-zinc-400">
+        <div className="px-4 py-3 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between text-xs text-[#D4C3B3]">
           <span>
-            Exibindo <strong className="text-zinc-200">{filteredLancamentos.length}</strong> lançamentos
+            Exibindo <strong className="text-[#F7EFE5]">{filteredLancamentos.length}</strong> lançamentos
             {selectedIds.size > 0 && (
-              <span className="ml-2 text-amber-400">
+              <span className="ml-2 text-[#E08B2B] font-bold">
                 ({selectedIds.size} selecionados)
               </span>
             )}
@@ -2488,15 +2395,15 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       {/* EDIT MODAL */}
       {editingLancamento && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#18181b] border border-zinc-700 rounded-xl w-full max-w-md shadow-2xl p-6 text-zinc-100">
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-800 mb-4">
-              <h3 className="text-base font-bold text-zinc-100 flex items-center gap-2">
-                <Edit2 className="w-4 h-4 text-amber-400" />
+          <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">
+            <div className="flex items-center justify-between pb-3 border-b border-[rgba(230,215,195,0.15)] mb-4">
+              <h3 className="text-base font-bold text-[#F7EFE5] flex items-center gap-2">
+                <Edit2 className="w-4 h-4 text-[#E08B2B]" />
                 Editar Lançamento: {editingLancamento.caixa}
               </h3>
               <button
                 onClick={() => setEditingLancamento(null)}
-                className="p-1 text-zinc-400 hover:text-zinc-200"
+                className="p-1 text-[#D4C3B3] hover:text-[#F7EFE5] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2504,13 +2411,13 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             <form onSubmit={handleSaveEdit} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                   Separador
                 </label>
                 <select
                   value={editSepId}
                   onChange={e => setEditSepId(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] cursor-pointer"
                 >
                   {separadores.map(s => (
                     <option key={s.id} value={s.id}>
@@ -2522,31 +2429,31 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                     Código Caixa
                   </label>
                   <input
                     type="text"
                     value={editCaixa}
                     onChange={e => setEditCaixa(e.target.value.toUpperCase())}
-                    className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 uppercase focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] uppercase focus:outline-none focus:border-[#E08B2B]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                     Pedido
                   </label>
                   <input
                     type="text"
                     value={editPedido}
                     onChange={e => setEditPedido(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                   Quantidade de Itens
                 </label>
                 <input
@@ -2554,33 +2461,33 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   min="1"
                   value={editItens}
                   onChange={e => setEditItens(parseInt(e.target.value, 10) || 1)}
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                   Observações
                 </label>
                 <input
                   type="text"
                   value={editObs}
                   onChange={e => setEditObs(e.target.value)}
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[rgba(230,215,195,0.15)]">
                 <button
                   type="button"
                   onClick={() => setEditingLancamento(null)}
-                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A24] text-[#140C14] text-xs font-extrabold transition-colors cursor-pointer shadow-md"
                 >
                   Salvar Alterações
                 </button>
@@ -2593,24 +2500,24 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       {/* BULK EDIT MODAL */}
       {isBulkEditModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#18181b] border border-amber-500/30 rounded-xl w-full max-w-lg shadow-2xl p-6 text-zinc-100">
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-800 mb-4">
-              <h3 className="text-base font-bold text-zinc-100 flex items-center gap-2">
-                <Edit2 className="w-4 h-4 text-amber-400" />
+          <div className="bg-[#231523] border border-[#E08B2B]/40 rounded-xl w-full max-w-lg shadow-2xl p-6 text-[#F7EFE5]">
+            <div className="flex items-center justify-between pb-3 border-b border-[rgba(230,215,195,0.15)] mb-4">
+              <h3 className="text-base font-bold text-[#F7EFE5] flex items-center gap-2">
+                <Edit2 className="w-4 h-4 text-[#E08B2B]" />
                 Editar {selectedIds.size} Lançamento(s) em Lote
               </h3>
               <button
                 onClick={() => setIsBulkEditModalOpen(false)}
                 disabled={isBulkProcessing}
-                className="p-1 text-zinc-400 hover:text-zinc-200"
+                className="p-1 text-[#D4C3B3] hover:text-[#F7EFE5] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {/* Selected summary */}
-            <div className="p-3 bg-[#121214] border border-zinc-800 rounded-lg mb-4 text-xs">
-              <div className="text-zinc-400 mb-1.5 font-semibold">
+            <div className="p-3 bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[6px] mb-4 text-xs">
+              <div className="text-[#D4C3B3] mb-1.5 font-semibold">
                 Caixas / Picklists selecionados ({selectedIds.size}):
               </div>
               <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
@@ -2620,13 +2527,13 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   .map(l => (
                     <span
                       key={l.id}
-                      className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-700 font-mono text-[11px] text-amber-400"
+                      className="px-2 py-0.5 rounded-[4px] bg-[#2C1A2C] border border-[rgba(230,215,195,0.15)] font-mono text-[11px] text-[#E08B2B]"
                     >
                       {l.caixa}
                     </span>
                   ))}
                 {selectedIds.size > 15 && (
-                  <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 text-[11px]">
+                  <span className="px-2 py-0.5 rounded-[4px] bg-[#2C1A2C] text-[#D4C3B3] text-[11px]">
                     +{selectedIds.size - 15} mais
                   </span>
                 )}
@@ -2635,16 +2542,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
             <form onSubmit={handleConfirmBulkEdit} className="space-y-4">
               {/* Option 1: Alter Separador */}
-              <div className="p-3 rounded-lg border border-zinc-800 bg-[#121214] space-y-2">
+              <div className="p-3 rounded-[6px] border border-[rgba(230,215,195,0.15)] bg-[#1A0E1A] space-y-2">
                 <div className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     id="apply-bulk-sep"
                     checked={applyBulkSep}
                     onChange={e => setApplyBulkSep(e.target.checked)}
-                    className="w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-amber-500 focus:ring-amber-500 accent-amber-500 cursor-pointer"
+                    className="w-4 h-4 rounded-[4px] border-[rgba(230,215,195,0.3)] bg-[#231523] text-[#E08B2B] focus:ring-[#E08B2B] accent-[#E08B2B] cursor-pointer"
                   />
-                  <label htmlFor="apply-bulk-sep" className="text-xs font-bold text-zinc-200 cursor-pointer">
+                  <label htmlFor="apply-bulk-sep" className="text-xs font-bold text-[#F7EFE5] cursor-pointer">
                     Alterar Separador Responsável
                   </label>
                 </div>
@@ -2653,7 +2560,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   <select
                     value={bulkEditSepId}
                     onChange={e => setBulkEditSepId(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#18181b] border border-zinc-700 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] cursor-pointer"
                   >
                     {activeSeparadores.map(s => (
                       <option key={s.id} value={s.id}>
@@ -2665,16 +2572,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               </div>
 
               {/* Option 2: Alter Observações */}
-              <div className="p-3 rounded-lg border border-zinc-800 bg-[#121214] space-y-2">
+              <div className="p-3 rounded-[6px] border border-[rgba(230,215,195,0.15)] bg-[#1A0E1A] space-y-2">
                 <div className="flex items-center gap-2">
                   <input
                     type="checkbox"
                     id="apply-bulk-obs"
                     checked={applyBulkObs}
                     onChange={e => setApplyBulkObs(e.target.checked)}
-                    className="w-4 h-4 rounded border-zinc-700 bg-zinc-900 text-amber-500 focus:ring-amber-500 accent-amber-500 cursor-pointer"
+                    className="w-4 h-4 rounded-[4px] border-[rgba(230,215,195,0.3)] bg-[#231523] text-[#E08B2B] focus:ring-[#E08B2B] accent-[#E08B2B] cursor-pointer"
                   />
-                  <label htmlFor="apply-bulk-obs" className="text-xs font-bold text-zinc-200 cursor-pointer">
+                  <label htmlFor="apply-bulk-obs" className="text-xs font-bold text-[#F7EFE5] cursor-pointer">
                     Definir / Substituir Observações
                   </label>
                 </div>
@@ -2685,24 +2592,24 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     placeholder="Digite a observação para aplicar a todos os itens selecionados..."
                     value={bulkEditObs}
                     onChange={e => setBulkEditObs(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#18181b] border border-zinc-700 rounded-lg text-xs text-zinc-100 focus:outline-none focus:border-amber-500"
+                    className="w-full px-3 py-2 bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                   />
                 )}
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[rgba(230,215,195,0.15)]">
                 <button
                   type="button"
                   onClick={() => setIsBulkEditModalOpen(false)}
                   disabled={isBulkProcessing}
-                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isBulkProcessing || (!applyBulkSep && !applyBulkObs)}
-                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer shadow-md shadow-amber-500/20"
+                  className="px-4 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A24] text-[#140C14] text-xs font-extrabold disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer shadow-md shadow-[#E08B2B]/20"
                 >
                   {isBulkProcessing ? (
                     <>
@@ -2725,24 +2632,24 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       {/* BULK DELETE CONFIRMATION MODAL */}
       {isBulkDeleteModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#18181b] border border-red-500/30 rounded-xl w-full max-w-md shadow-2xl p-6 text-zinc-100">
+          <div className="bg-[#231523] border border-[#9E3B4D]/40 rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">
             <div className="flex items-start gap-3.5 mb-4">
-              <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 text-red-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-full bg-[#9E3B4D]/20 border border-[#9E3B4D]/40 text-[#9E3B4D] flex items-center justify-center shrink-0">
                 <Trash2 className="w-5 h-5" />
               </div>
               <div className="flex-1">
-                <h3 className="text-base font-bold text-zinc-100">
+                <h3 className="text-base font-bold text-[#F7EFE5]">
                   Excluir {selectedIds.size} Lançamentos?
                 </h3>
-                <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                  Tem certeza de que deseja excluir os <strong className="text-red-400 font-bold">{selectedIds.size}</strong> lançamentos selecionados? Esta ação não pode ser desfeita e removerá os dados de produtividade e ranking.
+                <p className="text-xs text-[#D4C3B3] mt-1 leading-relaxed">
+                  Tem certeza de que deseja excluir os <strong className="text-[#9E3B4D] font-bold">{selectedIds.size}</strong> lançamentos selecionados? Esta ação não pode ser desfeita e removerá os dados de produtividade e ranking.
                 </p>
               </div>
             </div>
 
             {/* Preview of boxes */}
-            <div className="p-3 bg-[#121214] border border-zinc-800 rounded-lg mb-4 text-xs">
-              <div className="text-zinc-400 mb-1 font-semibold">
+            <div className="p-3 bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[6px] mb-4 text-xs">
+              <div className="text-[#D4C3B3] mb-1 font-semibold">
                 Caixas a serem removidas:
               </div>
               <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
@@ -2752,25 +2659,25 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   .map(l => (
                     <span
                       key={l.id}
-                      className="px-2 py-0.5 rounded bg-zinc-900 border border-red-900/40 font-mono text-[10px] text-red-300"
+                      className="px-2 py-0.5 rounded-[4px] bg-[#2C1A2C] border border-[#9E3B4D]/40 font-mono text-[10px] text-[#F7EFE5]"
                     >
                       {l.caixa}
                     </span>
                   ))}
                 {selectedIds.size > 20 && (
-                  <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 text-[10px]">
+                  <span className="px-2 py-0.5 rounded-[4px] bg-[#2C1A2C] text-[#D4C3B3] text-[10px]">
                     +{selectedIds.size - 20} mais
                   </span>
                 )}
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[rgba(230,215,195,0.15)]">
               <button
                 type="button"
                 onClick={() => setIsBulkDeleteModalOpen(false)}
                 disabled={isBulkProcessing}
-                className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors cursor-pointer"
+                className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
               >
                 Cancelar
               </button>
@@ -2778,7 +2685,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 type="button"
                 onClick={handleConfirmBulkDelete}
                 disabled={isBulkProcessing}
-                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-md shadow-red-600/20 disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2 rounded-[6px] bg-[#9E3B4D] hover:bg-[#882F40] text-white text-xs font-bold shadow-md shadow-[#9E3B4D]/20 disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 {isBulkProcessing ? (
                   <>
@@ -2800,27 +2707,27 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       {/* SINGLE DELETE CONFIRMATION MODAL */}
       {lancamentoToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#18181b] border border-red-500/30 rounded-xl w-full max-w-md shadow-2xl p-6 text-zinc-100">
+          <div className="bg-[#231523] border border-[#9E3B4D]/40 rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">
             <div className="flex items-start gap-3.5 mb-4">
-              <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 text-red-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-full bg-[#9E3B4D]/20 border border-[#9E3B4D]/40 text-[#9E3B4D] flex items-center justify-center shrink-0">
                 <Trash2 className="w-5 h-5" />
               </div>
               <div className="flex-1">
-                <h3 className="text-base font-bold text-zinc-100">
+                <h3 className="text-base font-bold text-[#F7EFE5]">
                   Excluir Lançamento?
                 </h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Deseja remover o lançamento da caixa <strong className="text-amber-400 font-mono">{lancamentoToDelete.caixa}</strong> ({lancamentoToDelete.itens} itens para {lancamentoToDelete.separador_nome})?
+                <p className="text-xs text-[#D4C3B3] mt-0.5">
+                  Deseja remover o lançamento da caixa <strong className="text-[#E08B2B] font-mono">{lancamentoToDelete.caixa}</strong> ({lancamentoToDelete.itens} itens para {lancamentoToDelete.separador_nome})?
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[rgba(230,215,195,0.15)]">
               <button
                 type="button"
                 onClick={() => setLancamentoToDelete(null)}
                 disabled={isDeleting}
-                className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors cursor-pointer"
+                className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
               >
                 Cancelar
               </button>
@@ -2828,7 +2735,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 type="button"
                 onClick={handleConfirmDelete}
                 disabled={isDeleting}
-                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-md shadow-red-600/20 disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2 rounded-[6px] bg-[#9E3B4D] hover:bg-[#882F40] text-white text-xs font-bold shadow-md shadow-[#9E3B4D]/20 disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 {isDeleting ? (
                   <>
@@ -2850,17 +2757,17 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       {/* MODAL PARA AJUSTAR PARÂMETROS OPERACIONAIS */}
       {isEditingOperationalConfig && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-[#18181b] border border-zinc-700 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-800">
+          <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150 text-[#F7EFE5]">
+            <div className="flex items-center justify-between pb-3 border-b border-[rgba(230,215,195,0.15)]">
               <div className="flex items-center gap-2">
-                <SlidersHorizontal className="w-4 h-4 text-zinc-400" />
-                <h3 className="text-sm font-bold text-zinc-100 uppercase tracking-wider">
+                <SlidersHorizontal className="w-4 h-4 text-[#E08B2B]" />
+                <h3 className="text-sm font-bold text-[#F7EFE5] uppercase tracking-wider">
                   Ajustar Parâmetros da Operação
                 </h3>
               </div>
               <button
                 onClick={() => setIsEditingOperationalConfig(false)}
-                className="text-zinc-400 hover:text-white p-1 rounded hover:bg-zinc-800 cursor-pointer"
+                className="text-[#D4C3B3] hover:text-[#F7EFE5] p-1 rounded hover:bg-[#2C1A2C] cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2880,12 +2787,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               className="space-y-4"
             >
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1 flex items-center justify-between">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#D4C3B3] mb-1 flex items-center justify-between">
                   <span>Pedidos Pendentes (Onda / Turno)</span>
                   <button
                     type="button"
                     onClick={() => setTempPendentes(caixasBaseStats?.total || totalCaixasBase || 1250)}
-                    className="text-[10px] text-amber-400 hover:underline font-normal cursor-pointer"
+                    className="text-[10px] text-[#E08B2B] hover:underline font-normal cursor-pointer"
                   >
                     Usar Base CD ({(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')})
                   </button>
@@ -2896,15 +2803,15 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   required
                   value={tempPendentes}
                   onChange={(e) => setTempPendentes(Number(e.target.value))}
-                  className="w-full px-3 py-2 bg-[#101012] border border-zinc-700 rounded-lg text-sm font-mono font-bold text-zinc-100 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-sm font-mono font-bold text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] transition-colors"
                 />
                 <div className="flex flex-wrap gap-1.5 mt-2">
-                  {[500, 1000, 1250, 2000, 5000].map(val => (
+                  {[500, 740, 1000, 1250, 2000, 5000].map(val => (
                     <button
                       key={val}
                       type="button"
                       onClick={() => setTempPendentes(val)}
-                      className="px-2 py-0.5 rounded text-[10px] bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-mono border border-zinc-700 cursor-pointer"
+                      className="px-2 py-0.5 rounded-[4px] text-[10px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] font-mono border border-[rgba(230,215,195,0.15)] cursor-pointer transition-colors"
                     >
                       {val.toLocaleString('pt-BR')}
                     </button>
@@ -2913,7 +2820,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-zinc-300 mb-1">
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#D4C3B3] mb-1">
                   Meta por Colaborador (Peças/Caixas por Turno)
                 </label>
                 <input
@@ -2922,15 +2829,15 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   required
                   value={tempMeta}
                   onChange={(e) => setTempMeta(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 bg-[#101012] border border-zinc-700 rounded-lg text-base font-mono font-bold text-zinc-100 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3.5 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-base font-mono font-bold text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] transition-colors"
                 />
                 <div className="flex flex-wrap gap-1.5 mt-2">
-                  {[24, 50, 100, 120, 150, 200].map(val => (
+                  {[24, 50, 80, 100, 120, 150, 200].map(val => (
                     <button
                       key={val}
                       type="button"
                       onClick={() => setTempMeta(val)}
-                      className="px-2 py-0.5 rounded text-[10px] bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-mono border border-zinc-700 cursor-pointer"
+                      className="px-2 py-0.5 rounded-[4px] text-[10px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] font-mono border border-[rgba(230,215,195,0.15)] cursor-pointer transition-colors"
                     >
                       {val}
                     </button>
@@ -2942,56 +2849,56 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               {(() => {
                 const simCapacidade = colaboradoresAtivos * tempMeta;
                 const simNecessarios = tempMeta > 0
-                  ? (tempPendentes > 0 ? Math.max(1, Math.round(tempPendentes / tempMeta)) : 0)
+                  ? (tempPendentes > 0 ? Math.round(tempPendentes / tempMeta) : 0)
                   : 0;
                 const simSaldoPedidos = simCapacidade - tempPendentes;
                 const simIsFolga = simSaldoPedidos >= 0;
 
                 return (
-                  <div className="p-3 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs space-y-2">
-                    <div className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
+                  <div className="p-3.5 rounded-xl bg-[#1D101D] border border-[rgba(230,215,195,0.15)] text-xs space-y-2.5">
+                    <div className="text-[11px] font-bold text-[#D4C3B3] uppercase tracking-wider flex items-center justify-between">
                       <span>Cálculo WMS em Tempo Real</span>
-                      <span className={simIsFolga ? 'text-emerald-400' : 'text-red-400'}>
+                      <span className={simIsFolga ? 'text-[#2D8A66]' : 'text-[#9E3B4D]'}>
                         {simIsFolga ? 'Folga Operacional' : 'Déficit Operacional'}
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 text-zinc-300 pt-1">
-                      <div className="p-2 rounded-lg bg-[#141416] border border-zinc-800">
-                        <span className="text-[10px] text-zinc-500 block uppercase">Capacidade Atual</span>
-                        <strong className="font-mono text-sm text-zinc-100">{simCapacidade.toLocaleString('pt-BR')}</strong> pedidos
+                    <div className="grid grid-cols-2 gap-2 text-[#D4C3B3] pt-1">
+                      <div className="p-2 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)]">
+                        <span className="text-[10px] text-[#D4C3B3] block uppercase font-medium">Capacidade Atual</span>
+                        <strong className="font-mono text-sm text-[#F7EFE5]">{simCapacidade.toLocaleString('pt-BR')}</strong> pedidos
                       </div>
-                      <div className="p-2 rounded-lg bg-[#141416] border border-zinc-800">
-                        <span className="text-[10px] text-amber-500/80 block uppercase">Necessários</span>
-                        <strong className="font-mono text-sm text-amber-300">{simNecessarios}</strong> colaboradores
+                      <div className="p-2 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)]">
+                        <span className="text-[10px] text-[#E08B2B] block uppercase font-medium">Necessários</span>
+                        <strong className="font-mono text-sm text-[#E08B2B]">{simNecessarios}</strong> colaboradores
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between font-bold pt-1.5 border-t border-zinc-800">
-                      <span className="text-zinc-400">Saldo de Capacidade:</span>
-                      <span className={`font-mono text-sm ${simIsFolga ? 'text-emerald-400' : 'text-red-400'}`}>
+                    <div className="flex items-center justify-between font-bold pt-1.5 border-t border-[rgba(230,215,195,0.15)]">
+                      <span className="text-[#D4C3B3]">Saldo de Capacidade:</span>
+                      <span className={`font-mono text-sm ${simIsFolga ? 'text-[#2D8A66]' : 'text-[#9E3B4D]'}`}>
                         {simSaldoPedidos > 0 ? `+${simSaldoPedidos}` : simSaldoPedidos} pedidos
                       </span>
                     </div>
 
-                    <p className="text-[10px] text-zinc-500 pt-1 leading-normal italic">
-                      "Com {tempPendentes} pedidos e produtividade de {tempMeta}/colab, são necessários {simNecessarios} colaboradores. Atualmente há {colaboradoresAtivos} ativos."
+                    <p className="text-[10px] text-[#D4C3B3] pt-1 leading-normal italic">
+                      "Com {tempPendentes} pedidos e meta de {tempMeta} ped/colab: {tempPendentes}/{tempMeta} = {(tempPendentes/tempMeta).toFixed(2)} → {simNecessarios} colaboradores necessários."
                     </p>
                   </div>
                 );
               })()}
 
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[rgba(230,215,195,0.15)]">
                 <button
                   type="button"
                   onClick={() => setIsEditingOperationalConfig(false)}
-                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold cursor-pointer"
+                  className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold cursor-pointer border border-[rgba(230,215,195,0.15)] transition-colors"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold shadow-md shadow-amber-500/20 cursor-pointer"
+                  className="px-4 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A24] text-[#140C14] text-xs font-extrabold shadow-md cursor-pointer transition-colors"
                 >
                   Aplicar Parâmetros
                 </button>

@@ -3,7 +3,7 @@ import path from 'path';
 import * as xlsx from 'xlsx';
 import { createServer as createViteServer } from 'vite';
 import { db } from './server/db';
-import { biparProduto, salvarProdutosLote, listarProdutos } from './server/firebase';
+import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor } from './server/firebase';
 import { calculateRanking } from './server/ranking';
 import { sharePointService } from './server/sharepoint';
 import { SSEMessage, Supervisor } from './src/types';
@@ -145,6 +145,32 @@ app.get('/api/produtos', async (req: Request, res: Response) => {
   } catch (erro) {
     console.error('Erro na consulta:', erro);
     return res.status(500).json({ erro: 'Erro ao buscar dados.' });
+  }
+});
+
+// -------------------------------------------------------------
+// ROTA 4: Paginação por Cursor de Caixas no Firestore (startAfter)
+// -------------------------------------------------------------
+app.get('/api/caixas', async (req: Request, res: Response) => {
+  try {
+    const ultimoId = req.query.ultimoId ? String(req.query.ultimoId) : undefined;
+    const limite = 50; // Limite fixo estrito de 50 itens por página
+
+    try {
+      const resultado = await listarCaixasCursor(ultimoId, limite);
+      if (resultado && (resultado.caixas.length > 0 || ultimoId)) {
+        return res.status(200).json(resultado);
+      }
+    } catch (cloudErr) {
+      console.warn('Firestore offline ou coleção vazia para /api/caixas, usando cache local:', cloudErr);
+    }
+
+    // Fallback gracioso local com ordenação por validade e cursor
+    const fallback = db.getCaixasPaginadasCursor(ultimoId, limite);
+    return res.status(200).json(fallback);
+  } catch (erro) {
+    console.error('Erro na rota GET /api/caixas:', erro);
+    return res.status(500).json({ erro: 'Erro interno ao consultar caixas.' });
   }
 });
 

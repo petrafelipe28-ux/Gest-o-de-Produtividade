@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, collection, getDocs, doc, setDoc, deleteDoc, writeBatch, query, orderBy, limit } from 'firebase/firestore';
+import { getFirestore, collection, getDocs, doc, getDoc, setDoc, deleteDoc, writeBatch, query, orderBy, limit, startAfter } from 'firebase/firestore';
 import fs from 'fs';
 import path from 'path';
 
@@ -283,6 +283,57 @@ export async function listarProdutos(limite: number = 50): Promise<any[]> {
   } catch (err) {
     console.error('Erro ao consultar produtos no Firestore:', err);
     return [];
+  }
+}
+
+// -------------------------------------------------------------
+// FIRESTORE: Rota /api/caixas - Paginação por Cursor (startAfter)
+// -------------------------------------------------------------
+export async function listarCaixasCursor(ultimoId?: string, limite: number = 50): Promise<{
+  caixas: any[];
+  ultimoId: string | null;
+  temMais: boolean;
+}> {
+  const db = getFirestoreDb();
+  if (!db) {
+    return { caixas: [], ultimoId: null, temMais: false };
+  }
+
+  try {
+    // 1. Tenta buscar da coleção 'caixas' (ou 'caixas_base' se 'caixas' não existir)
+    let collectionName = 'caixas';
+    const colRef = collection(db, collectionName);
+    
+    // Consulta base ordenada por validade e limitada estritamente a 50 itens
+    let q = query(colRef, orderBy('validade', 'asc'), limit(limite));
+
+    // Se ultimoId for informado, busca o snapshot do documento para startAfter
+    if (ultimoId) {
+      const docRef = doc(db, collectionName, ultimoId);
+      const ultimoDocSnap = await getDoc(docRef);
+      if (ultimoDocSnap.exists()) {
+        q = query(colRef, orderBy('validade', 'asc'), startAfter(ultimoDocSnap), limit(limite));
+      }
+    }
+
+    const snapshot = await getDocs(q);
+    const caixas = snapshot.docs.map(docSnap => ({
+      id: docSnap.id,
+      ...docSnap.data()
+    }));
+
+    const ultimoDocRetornado = snapshot.docs[snapshot.docs.length - 1];
+    const novoUltimoId = ultimoDocRetornado ? ultimoDocRetornado.id : null;
+    const temMais = caixas.length === limite;
+
+    return {
+      caixas,
+      ultimoId: novoUltimoId,
+      temMais
+    };
+  } catch (err) {
+    console.error('Erro ao consultar caixas com cursor no Firestore:', err);
+    throw err;
   }
 }
 

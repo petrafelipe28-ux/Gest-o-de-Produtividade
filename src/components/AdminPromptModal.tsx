@@ -39,15 +39,15 @@ export const AdminPromptModal: React.FC<AdminPromptModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-[#161c28] border border-amber-500/40 rounded-2xl max-w-sm w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+      <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[12px] max-w-sm w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
+        <div className="flex items-center justify-between pb-3 border-b border-[rgba(230,215,195,0.1)] mb-4">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-[6px] bg-[#E08B2B]/15 text-[#E08B2B] flex items-center justify-center border border-[#E08B2B]/30">
               <Lock className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="font-bold text-slate-100 text-sm">Permissão de Administrador</h3>
-              <p className="text-[11px] text-slate-400">Ação protegida por permissão</p>
+              <h3 className="font-bold text-[#F7EFE5] text-sm">Permissão de Administrador</h3>
+              <p className="text-[11px] text-[#D4C3B3]">Ação protegida por permissão</p>
             </div>
           </div>
           <button
@@ -56,22 +56,22 @@ export const AdminPromptModal: React.FC<AdminPromptModalProps> = ({
               setError(null);
               onClose();
             }}
-            className="text-slate-400 hover:text-slate-100 p-1 rounded-lg hover:bg-slate-800"
+            className="text-[#D4C3B3] hover:text-[#F7EFE5] p-1 rounded-[6px] hover:bg-[#2E1C2E] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         <div className="mb-4">
-          <p className="text-xs text-slate-300 mb-2">{description}</p>
-          <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 text-[11px] text-amber-300 flex items-start gap-2">
-            <KeyRound className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+          <p className="text-xs text-[#D4C3B3] mb-2">{description}</p>
+          <div className="bg-[#E08B2B]/10 border border-[#E08B2B]/20 rounded-[6px] p-2.5 text-[11px] text-[#F7EFE5] flex items-start gap-2">
+            <KeyRound className="w-4 h-4 shrink-0 mt-0.5 text-[#E08B2B]" />
             <span>Digite a senha de administrador ou conecte-se com um usuário com cargo de Administrador.</span>
           </div>
         </div>
 
         {error && (
-          <div className="mb-4 p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-xl text-rose-300 text-xs flex items-center gap-2">
+          <div className="mb-4 p-2.5 bg-rose-500/15 border border-rose-500/30 rounded-[6px] text-rose-300 text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -79,7 +79,7 @@ export const AdminPromptModal: React.FC<AdminPromptModalProps> = ({
 
         <form onSubmit={handleVerify} className="space-y-4 text-xs">
           <div>
-            <label className="block font-bold text-slate-300 mb-1">Senha de Administrador / Autorizado</label>
+            <label className="block font-bold text-[#D4C3B3] mb-1">Senha de Administrador / Autorizado</label>
             <input
               type="password"
               placeholder="Digite a senha..."
@@ -87,11 +87,11 @@ export const AdminPromptModal: React.FC<AdminPromptModalProps> = ({
               onChange={(e) => setPassword(e.target.value)}
               autoFocus
               required
-              className="w-full bg-[#0d111a] border border-slate-700 focus:border-amber-500 rounded-xl px-3 py-2 text-slate-100 font-mono text-sm"
+              className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-3 py-2 text-[#F7EFE5] font-mono text-sm placeholder:text-[#B8A898]"
             />
           </div>
 
-          <div className="pt-2 border-t border-slate-800 flex justify-end gap-2">
+          <div className="pt-2 border-t border-[rgba(230,215,195,0.1)] flex justify-end gap-2">
             <button
               type="button"
               onClick={() => {
@@ -99,13 +99,13 @@ export const AdminPromptModal: React.FC<AdminPromptModalProps> = ({
                 setError(null);
                 onClose();
               }}
-              className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold hover:bg-slate-700"
+              className="px-4 py-2 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)] font-semibold transition-colors cursor-pointer"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold flex items-center gap-1.5 shadow-lg shadow-amber-500/20 cursor-pointer"
+              className="px-4 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] text-[#140C14] font-bold flex items-center gap-1.5 shadow-lg shadow-[#E08B2B]/20 transition-colors cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
               <span>Autorizar</span>

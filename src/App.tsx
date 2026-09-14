@@ -13,7 +13,8 @@ import { NetworkStorageModal } from './components/NetworkStorageModal';
 import { SharePointSyncModal } from './components/SharePointSyncModal';
 import { FirebaseModal } from './components/FirebaseModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { Boxes, Loader2, ShieldAlert } from 'lucide-react';
+import { PetraLogo } from './components/PetraLogo';
+import { Loader2 } from 'lucide-react';
 
 const MainApp: React.FC = () => {
   const { currentSupervisor, isLoading } = useApp();
@@ -48,17 +49,15 @@ const MainApp: React.FC = () => {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-[#0f131a] flex flex-col items-center justify-center text-slate-100 p-4">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-amber-500 text-slate-950 flex items-center justify-center font-black shadow-xl shadow-amber-500/20 animate-pulse">
-            <Boxes className="w-7 h-7" />
-          </div>
-          <h1 className="text-lg font-bold uppercase tracking-wider text-slate-200">
-            CD Logística • Controle de Produtividade
+      <div className="min-h-screen bg-[#140C14] flex flex-col items-center justify-center text-[#F7EFE5] p-4">
+        <div className="flex flex-col items-center gap-4">
+          <PetraLogo size={56} className="shadow-2xl animate-pulse" />
+          <h1 className="text-lg font-bold uppercase tracking-wider text-[#F7EFE5]">
+            CD LOGÍSTICA | Grupo Petra
           </h1>
-          <div className="flex items-center gap-2 text-xs text-slate-400">
-            <Loader2 className="w-4 h-4 text-amber-400 animate-spin" />
-            <span>Carregando dados sincronizados e verificando base...</span>
+          <div className="flex items-center gap-2 text-xs text-[#D4C3B3]">
+            <Loader2 className="w-4 h-4 text-[#E08B2B] animate-spin" />
+            <span>Sincronizando ambiente operacional e verificando base...</span>
           </div>
         </div>
       </div>
@@ -66,7 +65,7 @@ const MainApp: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#0f131a] text-slate-100 flex flex-col antialiased">
+    <div className="min-h-screen bg-[#140C14] text-[#F7EFE5] flex flex-col antialiased selection:bg-[#E08B2B]/30 selection:text-[#F7EFE5]">
       {/* Top Header */}
       <Header
         activeTab={activeTab}
@@ -96,13 +95,13 @@ const MainApp: React.FC = () => {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-slate-800/80 bg-[#0d1118] py-4 px-4 sm:px-8 text-center text-xs text-slate-500">
+      <footer className="border-t border-[rgba(230,215,195,0.15)] bg-[#140C14] py-4 px-4 sm:px-8 text-center text-xs text-[#D4C3B3]">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>
-            Centro de Distribuição • Sistema Multiusuário de Produtividade em Tempo Real
+          <span className="font-medium">
+            CD LOGÍSTICA • Grupo Petra — Sistema de Produtividade em Tempo Real
           </span>
-          <span className="font-mono text-[11px] text-slate-600">
-            Versão 3.0
+          <span className="font-mono text-[11px] text-[#D4C3B3]/60">
+            Identidade Grupo Petra • Alto Contraste
           </span>
         </div>
       </footer>

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   Database,
@@ -372,26 +372,65 @@ export const BaseGeralView: React.FC = () => {
   const [serverTotalPages, setServerTotalPages] = useState<number>(Math.ceil((totalCaixasBase || 12056) / 50));
   const [pageJumpInput, setPageJumpInput] = useState<string>('');
 
-  // Fetch paginated data from server when page, pageSize, or search changes
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchCaixasBasePage({
-        page: currentPage,
-        pageSize: pageSize > 0 ? pageSize : 100000,
-        search: searchTerm
-      }).then(res => {
-        if (res) {
-          setServerTotal(res.total);
-          setServerTotalPages(res.totalPages);
-        }
-      });
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [currentPage, pageSize, searchTerm, fetchCaixasBasePage]);
+  // Cursor Pagination Mode (startAfter - Firestore) - Permanente e Definitivo (50 itens por página)
+  const [cursorHistory, setCursorHistory] = useState<(string | null)[]>([null]);
+  const [cursorPageIndex, setCursorPageIndex] = useState<number>(0);
+  const [cursorCaixas, setCursorCaixas] = useState<CaixaBase[]>([]);
+  const [cursorUltimoId, setCursorUltimoId] = useState<string | null>(null);
+  const [cursorTemMais, setCursorTemMais] = useState<boolean>(true);
+  const [isCursorLoading, setIsCursorLoading] = useState<boolean>(false);
 
-  const totalPages = pageSize > 0 ? (serverTotalPages || Math.ceil(serverTotal / pageSize) || 1) : 1;
-  const safeCurrentPage = Math.min(Math.max(1, currentPage), Math.max(1, totalPages));
-  const displayedCaixas = caixasBase;
+  const fetchCursorPage = useCallback(async (targetIndex: number, currentHistory?: (string | null)[], searchVal?: string) => {
+    setIsCursorLoading(true);
+    try {
+      const history = currentHistory || cursorHistory;
+      const cursor = history[targetIndex] || null;
+      const activeSearch = searchVal !== undefined ? searchVal : searchTerm;
+      const params = new URLSearchParams();
+      if (cursor) params.append('ultimoId', cursor);
+      if (activeSearch) params.append('search', activeSearch);
+      
+      const queryString = params.toString();
+      const url = queryString ? `/api/caixas?${queryString}` : '/api/caixas';
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Falha ao carregar caixas da API /api/caixas');
+      const data: { caixas: CaixaBase[]; ultimoId: string | null; temMais: boolean } = await res.json();
+
+      setCursorCaixas(data.caixas || []);
+      setCursorUltimoId(data.ultimoId);
+      setCursorTemMais(data.temMais);
+      setCursorPageIndex(targetIndex);
+
+      // Armazena o novo cursor retornado no histórico para a próxima página
+      if (data.ultimoId && targetIndex + 1 >= history.length) {
+        setCursorHistory(prev => [...prev.slice(0, targetIndex + 1), data.ultimoId]);
+      }
+    } catch (err: any) {
+      setFeedback({
+        message: err.message || 'Erro ao carregar caixas por cursor',
+        type: 'error'
+      });
+    } finally {
+      setIsCursorLoading(false);
+    }
+  }, [cursorHistory, searchTerm]);
+
+  // Carrega a primeira página via cursor na montagem
+  useEffect(() => {
+    fetchCursorPage(0, [null]);
+  }, []);
+
+  const handleProximaPagina = () => {
+    if (!cursorTemMais || isCursorLoading) return;
+    fetchCursorPage(cursorPageIndex + 1);
+  };
+
+  const handlePaginaAnterior = () => {
+    if (cursorPageIndex <= 0 || isCursorLoading) return;
+    fetchCursorPage(cursorPageIndex - 1);
+  };
+
+  const displayedCaixas = cursorCaixas.length > 0 ? cursorCaixas : caixasBase.slice(0, 50);
 
   const totalSeparadas = caixasBaseStats?.totalSeparadas || 0;
   const totalPendentes = caixasBaseStats?.totalPendentes !== undefined
@@ -427,33 +466,33 @@ export const BaseGeralView: React.FC = () => {
       )}
 
       {/* SECTION 1: IMPORT UPLOAD ZONE */}
-      <div className="bg-[#18181b] border border-zinc-800 rounded-xl p-5 shadow-xl">
+      <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl p-5 shadow-lg">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
-            <h2 className="text-sm font-bold text-zinc-100 flex items-center gap-2">
-              <Upload className="w-4 h-4 text-amber-400" />
+            <h2 className="text-sm font-bold text-[#F7EFE5] flex items-center gap-2">
+              <Upload className="w-4 h-4 text-[#E08B2B]" />
               Importação da Base Geral Diária (.xlsx / .csv)
             </h2>
-            <p className="text-xs text-zinc-400">
-              O sistema detecta automaticamente os cabeçalhos: <strong>Caixa</strong>, <strong>Pedido</strong>, <strong>Itens</strong>, <strong>Data Captação</strong>, <strong>Cep entrega</strong> e <strong>Rota</strong> (Conforme LGPD, sem dados pessoais).
+            <p className="text-xs text-[#D4C3B3] mt-1">
+              O sistema detecta automaticamente os cabeçalhos: <strong className="text-[#F7EFE5]">Caixa</strong>, <strong className="text-[#F7EFE5]">Pedido</strong>, <strong className="text-[#F7EFE5]">Itens</strong>, <strong className="text-[#F7EFE5]">Data Captação</strong>, <strong className="text-[#F7EFE5]">Cep entrega</strong> e <strong className="text-[#F7EFE5]">Rota</strong> (Conforme LGPD, sem dados pessoais).
             </p>
           </div>
 
           {/* Template download buttons */}
           <div className="flex items-center gap-2">
-            <span className="text-xs text-zinc-400 font-medium">Baixar Modelo:</span>
+            <span className="text-xs text-[#D4C3B3] font-medium">Baixar Modelo:</span>
             <button
               onClick={() => downloadSampleBaseTemplate('xlsx')}
-              className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-xs flex items-center gap-1 transition-colors cursor-pointer"
+              className="px-2.5 py-1 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-xs flex items-center gap-1 transition-colors cursor-pointer"
             >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[#2D8A66]" />
               <span>Modelo .xlsx</span>
             </button>
             <button
               onClick={() => downloadSampleBaseTemplate('csv')}
-              className="px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-xs flex items-center gap-1 transition-colors cursor-pointer"
+              className="px-2.5 py-1 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-xs flex items-center gap-1 transition-colors cursor-pointer"
             >
-              <FileText className="w-3.5 h-3.5 text-sky-400" />
+              <FileText className="w-3.5 h-3.5 text-[#E08B2B]" />
               <span>Modelo .csv</span>
             </button>
           </div>
@@ -467,8 +506,8 @@ export const BaseGeralView: React.FC = () => {
           onClick={() => fileInputRef.current?.click()}
           className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all ${
             isDragging
-              ? 'border-amber-400 bg-amber-500/10'
-              : 'border-zinc-700 hover:border-amber-500/60 bg-[#121214] hover:bg-[#151518]'
+              ? 'border-[#E08B2B] bg-[#E08B2B]/10'
+              : 'border-[rgba(230,215,195,0.25)] hover:border-[#E08B2B] bg-[#1D101D] hover:bg-[#281828]'
           }`}
         >
           <input
@@ -483,31 +522,31 @@ export const BaseGeralView: React.FC = () => {
             }}
           />
 
-          <div className="flex flex-col items-center justify-center gap-2 text-zinc-300">
-            <div className="p-3 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20">
+          <div className="flex flex-col items-center justify-center gap-2 text-[#D4C3B3]">
+            <div className="p-3 rounded-full bg-[#E08B2B]/15 text-[#E08B2B] border border-[#E08B2B]/30">
               <Upload className="w-6 h-6" />
             </div>
             <div>
-              <p className="text-sm font-bold text-zinc-200">
+              <p className="text-sm font-bold text-[#F7EFE5]">
                 Arraste o arquivo Excel (.xlsx) ou CSV aqui, ou clique para selecionar
               </p>
-              <p className="text-xs text-zinc-500 mt-1">
-                Estrutura recomendada: <strong>Caixa</strong>, <strong>Pedido</strong>, <strong>Itens</strong>, <strong>Data Captação</strong>, <strong>Cep entrega</strong> e <strong>Rota</strong>
+              <p className="text-xs text-[#D4C3B3] mt-1">
+                Estrutura recomendada: <strong className="text-[#F7EFE5]">Caixa</strong>, <strong className="text-[#F7EFE5]">Pedido</strong>, <strong className="text-[#F7EFE5]">Itens</strong>, <strong className="text-[#F7EFE5]">Data Captação</strong>, <strong className="text-[#F7EFE5]">Cep entrega</strong> e <strong className="text-[#F7EFE5]">Rota</strong>
               </p>
             </div>
           </div>
         </div>
 
         {importSuccess && (
-          <div className="mt-3 p-3 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <div className="mt-3 p-3 rounded-[6px] bg-[#2D8A66]/20 border border-[#2D8A66]/40 text-[#2D8A66] text-xs font-semibold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-[#2D8A66] shrink-0" />
             <span>{importSuccess}</span>
           </div>
         )}
 
         {importError && (
-          <div className="mt-3 p-3 rounded-lg bg-red-500/20 border border-red-500/40 text-red-300 text-xs font-semibold flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+          <div className="mt-3 p-3 rounded-[6px] bg-[#9E3B4D]/20 border border-[#9E3B4D]/40 text-[#9E3B4D] text-xs font-semibold flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-[#9E3B4D] shrink-0" />
             <span>{importError}</span>
           </div>
         )}
@@ -515,62 +554,65 @@ export const BaseGeralView: React.FC = () => {
 
       {/* SECTION 2: STATS & ACTION CONTROLS */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between shadow-sm">
+        <div className="p-4 rounded-xl bg-[#231523] border border-[rgba(230,215,195,0.15)] flex items-center justify-between shadow-sm">
           <div>
-            <span className="text-xs text-zinc-400 block font-medium">Total de Caixas na Base</span>
-            <span className="text-2xl font-bold font-mono text-zinc-100 mt-1 block">
+            <span className="text-xs text-[#D4C3B3] block font-medium">Total de Caixas na Base</span>
+            <span className="text-2xl font-bold font-mono text-[#F7EFE5] mt-1 block">
               {(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
-            <Database className="w-5 h-5 text-amber-400" />
+          <div className="w-10 h-10 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 flex items-center justify-center">
+            <Database className="w-5 h-5 text-[#E08B2B]" />
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between shadow-sm">
+        <div className="p-4 rounded-xl bg-[#231523] border border-[rgba(230,215,195,0.15)] flex items-center justify-between shadow-sm">
           <div>
-            <span className="text-xs text-zinc-400 block font-medium">Caixas Separadas (Lançadas)</span>
-            <span className="text-2xl font-bold font-mono text-emerald-400 mt-1 block">
+            <span className="text-xs text-[#D4C3B3] block font-medium">Caixas Separadas (Lançadas)</span>
+            <span className="text-2xl font-bold font-mono text-[#2D8A66] mt-1 block">
               {totalSeparadas.toLocaleString('pt-BR')}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
-            <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+          <div className="w-10 h-10 rounded-[6px] bg-[#2D8A66]/20 border border-[#2D8A66]/40 flex items-center justify-center">
+            <CheckCircle2 className="w-5 h-5 text-[#2D8A66]" />
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between shadow-sm">
+        <div className="p-4 rounded-xl bg-[#231523] border border-[rgba(230,215,195,0.15)] flex items-center justify-between shadow-sm">
           <div>
-            <span className="text-xs text-zinc-400 block font-medium">Caixas Pendentes</span>
-            <span className="text-2xl font-bold font-mono text-amber-400 mt-1 block">
+            <span className="text-xs text-[#D4C3B3] block font-medium">Caixas Pendentes</span>
+            <span className="text-2xl font-bold font-mono text-[#E08B2B] mt-1 block">
               {totalPendentes.toLocaleString('pt-BR')}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
-            <Boxes className="w-5 h-5 text-amber-400" />
+          <div className="w-10 h-10 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 flex items-center justify-center">
+            <Boxes className="w-5 h-5 text-[#E08B2B]" />
           </div>
         </div>
       </div>
 
       {/* SECTION 3: BASE TABLE */}
-      <div className="bg-[#18181b] border border-zinc-800 rounded-xl shadow-xl overflow-hidden">
+      <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl shadow-xl overflow-hidden">
         {/* Header toolbar */}
-        <div className="p-4 border-b border-zinc-800 bg-[#141416] flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-between gap-3">
           {/* Search */}
           <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-[#D4C3B3] absolute left-3 top-2.5" />
             <input
               type="text"
               placeholder="Buscar por caixa, pedido, rota ou destino..."
               value={searchTerm}
               onChange={e => {
-                setSearchTerm(e.target.value);
-                setCurrentPage(1);
+                const val = e.target.value;
+                setSearchTerm(val);
+                setCursorHistory([null]);
+                setCursorPageIndex(0);
+                fetchCursorPage(0, [null], val);
               }}
-              className="w-full pl-9 pr-9 py-1.5 bg-[#101012] border border-zinc-700 rounded-lg text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors"
+              className="w-full pl-9 pr-9 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] placeholder-[#D4C3B3]/60 focus:outline-none focus:border-[#E08B2B] transition-colors"
             />
-            {isCaixasLoading && (
-              <RefreshCw className="w-3.5 h-3.5 text-amber-400 animate-spin absolute right-3 top-2.5" />
+            {isCursorLoading && (
+              <RefreshCw className="w-3.5 h-3.5 text-[#E08B2B] animate-spin absolute right-3 top-2.5" />
             )}
           </div>
 
@@ -578,16 +620,16 @@ export const BaseGeralView: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               onClick={handleOpenBatchGen}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-400 border border-sky-500/40 text-xs font-bold transition-colors cursor-pointer shadow-sm"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold transition-colors cursor-pointer shadow-sm"
               title="Gerar centenas ou milhares de caixas em lote sem limite"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 text-[#E08B2B]" />
               <span>Gerar Lote de Caixas</span>
             </button>
 
             <button
               onClick={handleOpenAdd}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition-colors cursor-pointer shadow-md shadow-amber-500/20"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A2A] text-[#140C14] text-xs font-bold transition-colors cursor-pointer shadow-md shadow-[#E08B2B]/20"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Nova Caixa Manual</span>
@@ -598,7 +640,7 @@ export const BaseGeralView: React.FC = () => {
                 const searchParam = searchTerm ? `&search=${encodeURIComponent(searchTerm)}` : '';
                 window.location.href = `/api/caixas_base_export?format=xlsx${searchParam}`;
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 text-xs font-semibold transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#2D8A66] border border-[#2D8A66]/40 text-xs font-semibold transition-colors cursor-pointer"
               title="Exportar Base Geral completa para Excel (.xlsx)"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -610,17 +652,17 @@ export const BaseGeralView: React.FC = () => {
                 const searchParam = searchTerm ? `&search=${encodeURIComponent(searchTerm)}` : '';
                 window.location.href = `/api/caixas_base_export?format=csv${searchParam}`;
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-xs font-semibold transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-xs font-semibold transition-colors cursor-pointer"
               title="Exportar Base Geral completa para CSV"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 text-[#D4C3B3]" />
               <span>CSV</span>
             </button>
 
             {(totalCaixasBase || 12056) > 0 && (
               <button
                 onClick={() => setIsClearModalOpen(true)}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 text-xs font-semibold transition-colors cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] bg-[#9E3B4D]/20 hover:bg-[#9E3B4D]/30 text-[#9E3B4D] border border-[#9E3B4D]/40 text-xs font-semibold transition-colors cursor-pointer"
                 title="Limpar todas as caixas da base"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -634,7 +676,7 @@ export const BaseGeralView: React.FC = () => {
         <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10">
-              <tr className="border-b border-zinc-800 bg-[#121214] text-zinc-400 font-semibold uppercase tracking-wider text-[11px]">
+              <tr className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] text-[#D4C3B3] font-semibold uppercase tracking-wider text-[11px]">
                 <th className="py-3 px-4">Caixa</th>
                 <th className="py-3 px-4">Pedido</th>
                 <th className="py-3 px-4 text-center">Itens</th>
@@ -645,15 +687,15 @@ export const BaseGeralView: React.FC = () => {
                 <th className="py-3 px-4 text-right">Ações</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-800/60">
+            <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
               {displayedCaixas.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-zinc-500">
-                    <Database className="w-8 h-8 mx-auto text-zinc-600 mb-2" />
-                    <p className="font-semibold text-zinc-400">
-                      {isCaixasLoading ? 'Carregando caixas...' : 'Nenhuma caixa encontrada na Base Geral'}
+                  <td colSpan={8} className="py-12 text-center text-[#D4C3B3]">
+                    <Database className="w-8 h-8 mx-auto text-[#D4C3B3]/40 mb-2" />
+                    <p className="font-semibold text-[#F7EFE5]">
+                      {isCursorLoading ? 'Carregando caixas...' : 'Nenhuma caixa encontrada na Base Geral'}
                     </p>
-                    <p className="text-xs text-zinc-500 mt-0.5">
+                    <p className="text-xs text-[#D4C3B3] mt-0.5">
                       {searchTerm ? 'Tente buscar por outro termo ou limpe o campo de busca.' : 'Importe uma planilha (.xlsx/.csv) acima ou clique em "Nova Caixa Manual".'}
                     </p>
                   </td>
@@ -662,53 +704,53 @@ export const BaseGeralView: React.FC = () => {
                 displayedCaixas.map(c => {
                   const isSeparada = launchedBoxesSet.has((c?.caixa || '').trim().toUpperCase());
                   return (
-                    <tr key={c.id} className="hover:bg-zinc-800/40 transition-colors">
-                      <td className="py-2.5 px-4 font-mono font-bold text-amber-400">
+                    <tr key={c.id} className="hover:bg-[#2C1A2C] transition-colors">
+                      <td className="py-2.5 px-4 font-mono font-bold text-[#F7EFE5]">
                         {c.caixa}
                       </td>
 
-                      <td className="py-2.5 px-4 font-mono text-zinc-200">
+                      <td className="py-2.5 px-4 font-mono text-[#F7EFE5]">
                         {c.pedido}
                       </td>
 
-                      <td className="py-2.5 px-4 text-center font-mono font-extrabold text-zinc-100">
-                        <span className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-750">
+                      <td className="py-2.5 px-4 text-center font-mono font-extrabold text-[#F7EFE5]">
+                        <span className="px-2 py-0.5 rounded-[4px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)]">
                           {c.itens}
                         </span>
                       </td>
 
-                      <td className="py-2.5 px-4 text-zinc-400 font-mono text-[11px]">
+                      <td className="py-2.5 px-4 text-[#D4C3B3] font-mono text-[11px]">
                         {formatDateTimeSP(c.data_captacao)}
                       </td>
 
-                      <td className="py-2.5 px-4 font-mono text-xs text-zinc-300">
+                      <td className="py-2.5 px-4 font-mono text-xs text-[#E08B2B]">
                         {c.cep_entrega ? (
-                          <span className="px-2 py-0.5 rounded bg-zinc-900 text-amber-300/90 border border-zinc-700">
+                          <span className="px-2 py-0.5 rounded-[4px] bg-[#1A0E1A] text-[#E08B2B] border border-[rgba(230,215,195,0.15)]">
                             {c.cep_entrega}
                           </span>
                         ) : (
-                          <span className="text-zinc-600">-</span>
+                          <span className="text-[#D4C3B3]/40">-</span>
                         )}
                       </td>
 
-                      <td className="py-2.5 px-4 font-mono text-xs text-zinc-300">
+                      <td className="py-2.5 px-4 font-mono text-xs text-[#F7EFE5]">
                         {c.rota ? (
-                          <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-zinc-700">
+                          <span className="px-2 py-0.5 rounded-[4px] bg-[#1A0E1A] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)]">
                             {c.rota}
                           </span>
                         ) : (
-                          <span className="text-zinc-600">-</span>
+                          <span className="text-[#D4C3B3]/40">-</span>
                         )}
                       </td>
 
                       <td className="py-2.5 px-4 text-center">
                         {isSeparada ? (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 inline-flex items-center gap-1">
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#2D8A66]/20 text-[#2D8A66] border border-[#2D8A66]/40 inline-flex items-center gap-1">
                             <CheckCircle2 className="w-3 h-3" />
                             Separada
                           </span>
                         ) : (
-                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30 inline-flex items-center gap-1">
+                          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#E08B2B]/20 text-[#E08B2B] border border-[#E08B2B]/40 inline-flex items-center gap-1">
                             <Boxes className="w-3 h-3" />
                             Pendente
                           </span>
@@ -718,14 +760,14 @@ export const BaseGeralView: React.FC = () => {
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
                         <button
                           onClick={() => handleOpenEdit(c)}
-                          className="p-1.5 text-zinc-400 hover:text-amber-400 hover:bg-zinc-800 rounded mr-1 transition-colors cursor-pointer"
+                          className="p-1.5 text-[#D4C3B3] hover:text-[#E08B2B] hover:bg-[#2C1A2C] rounded-[4px] mr-1 transition-colors cursor-pointer"
                           title="Editar Caixa"
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => setCaixaToDelete(c)}
-                          className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-zinc-800 rounded transition-colors cursor-pointer"
+                          className="p-1.5 text-[#D4C3B3] hover:text-[#9E3B4D] hover:bg-[#2C1A2C] rounded-[4px] transition-colors cursor-pointer"
                           title="Remover da Base"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -739,171 +781,44 @@ export const BaseGeralView: React.FC = () => {
           </table>
         </div>
 
-        {/* Footer with Pagination Controls */}
-        <div className="px-4 py-3 border-t border-zinc-800 bg-[#141416] flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-400">
-          <div className="flex flex-wrap items-center gap-4">
-            <span className="text-zinc-300">
-              {serverTotal === 0 ? (
-                'Nenhuma caixa encontrada'
-              ) : (
-                <>
-                  Exibindo{' '}
-                  <strong className="text-zinc-100 font-semibold font-mono">
-                    {pageSize > 0 ? (safeCurrentPage - 1) * pageSize + 1 : 1}
-                  </strong>{' '}
-                  até{' '}
-                  <strong className="text-zinc-100 font-semibold font-mono">
-                    {pageSize > 0 ? Math.min(safeCurrentPage * pageSize, serverTotal) : serverTotal}
-                  </strong>{' '}
-                  de{' '}
-                  <strong className="text-zinc-100 font-semibold font-mono">
-                    {serverTotal.toLocaleString('pt-BR')}
-                  </strong>{' '}
-                  caixas{' '}
-                  {serverTotal !== (totalCaixasBase || 12056) && (
-                    <span className="text-zinc-500">
-                      (filtrado de {(totalCaixasBase || 12056).toLocaleString('pt-BR')})
-                    </span>
-                  )}
-                </>
-              )}
+        {/* Footer with Clean Cursor Pagination Controls */}
+        <div className="px-4 py-3 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-between gap-3 text-xs text-[#D4C3B3]">
+          <div className="flex items-center gap-3">
+            <span className="text-[#D4C3B3]">
+              Página <strong className="text-[#E08B2B] font-bold font-mono">{cursorPageIndex + 1}</strong> • Exibindo{' '}
+              <strong className="text-[#F7EFE5] font-mono">{displayedCaixas.length}</strong> caixas por página
             </span>
-
-            {/* Page Size Selector */}
-            <div className="flex items-center gap-2 border-l border-zinc-800 pl-3">
-              <span className="text-zinc-500 font-medium">Por pág:</span>
-              <select
-                value={pageSize}
-                onChange={e => {
-                  setPageSize(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-                className="bg-[#101012] border border-zinc-700 rounded px-2.5 py-1 text-xs text-zinc-200 font-medium focus:outline-none focus:border-amber-500 cursor-pointer shadow-sm"
-              >
-                <option value={50}>50 por página</option>
-                <option value={100}>100 por página</option>
-                <option value={500}>500 por página</option>
-                <option value={1000}>1000 por página</option>
-              </select>
-            </div>
+            {isCursorLoading && (
+              <span className="flex items-center gap-1.5 text-[#E08B2B] text-[11px]">
+                <RefreshCw className="w-3 h-3 animate-spin" />
+                <span>Carregando...</span>
+              </span>
+            )}
           </div>
 
-          {/* Navigation controls */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Page indicator */}
-            <span className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 font-mono text-xs text-zinc-300 mr-1">
-              Página <strong className="text-amber-400 font-bold">{safeCurrentPage}</strong> de{' '}
-              <strong className="text-zinc-200 font-bold">{totalPages}</strong>
-            </span>
-
-            {/* First Page */}
+          {/* Navigation controls: btnAnterior & btnProxima */}
+          <div className="flex items-center gap-2">
             <button
-              onClick={() => setCurrentPage(1)}
-              disabled={safeCurrentPage === 1}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-200 transition-colors cursor-pointer text-xs font-semibold"
-              title="Primeira Página (1)"
-            >
-              <ChevronsLeft className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Primeira</span>
-            </button>
-
-            {/* Previous Page */}
-            <button
-              onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-              disabled={safeCurrentPage === 1}
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-200 transition-colors cursor-pointer text-xs font-semibold"
+              id="btnAnterior"
+              onClick={handlePaginaAnterior}
+              disabled={cursorPageIndex === 0 || isCursorLoading}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#E08B2B] hover:text-[#140C14] disabled:opacity-30 disabled:hover:bg-[#2C1A2C] disabled:hover:text-[#D4C3B3] disabled:cursor-not-allowed text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] transition-all cursor-pointer text-xs font-semibold shadow-sm"
               title="Página Anterior"
             >
               <ChevronLeft className="w-4 h-4" />
-              <span className="hidden sm:inline">Anterior</span>
+              <span>Página Anterior</span>
             </button>
 
-            {/* Quick Page Number Buttons */}
-            {totalPages > 1 && (
-              <div className="hidden md:flex items-center gap-1">
-                {generatePageNumbers(safeCurrentPage, totalPages).map((p, idx) => {
-                  if (p === '...') {
-                    return <span key={`dots-${idx}`} className="px-1 text-zinc-600 font-mono text-xs">...</span>;
-                  }
-                  const pageNum = Number(p);
-                  const isActive = pageNum === safeCurrentPage;
-                  return (
-                    <button
-                      key={pageNum}
-                      onClick={() => setCurrentPage(pageNum)}
-                      className={`min-w-7 h-7 px-1.5 rounded-lg text-xs font-mono font-semibold transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-amber-500 text-zinc-950 font-bold shadow-sm'
-                          : 'bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300'
-                      }`}
-                      title={`Ir para a página ${pageNum}`}
-                    >
-                      {pageNum}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Next Page */}
             <button
-              onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-              disabled={safeCurrentPage === totalPages}
-              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-200 transition-colors cursor-pointer text-xs font-semibold"
+              id="btnProxima"
+              onClick={handleProximaPagina}
+              disabled={!cursorTemMais || isCursorLoading}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#E08B2B] hover:text-[#140C14] disabled:opacity-30 disabled:hover:bg-[#2C1A2C] disabled:hover:text-[#D4C3B3] disabled:cursor-not-allowed text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] transition-all cursor-pointer text-xs font-semibold shadow-sm"
               title="Próxima Página"
             >
-              <span className="hidden sm:inline">Próxima</span>
+              <span>Próxima Página</span>
               <ChevronRight className="w-4 h-4" />
             </button>
-
-            {/* Last Page */}
-            <button
-              onClick={() => setCurrentPage(totalPages)}
-              disabled={safeCurrentPage === totalPages}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 disabled:opacity-30 disabled:cursor-not-allowed text-zinc-200 transition-colors cursor-pointer text-xs font-semibold"
-              title={`Última Página (${totalPages})`}
-            >
-              <span className="hidden sm:inline">Última</span>
-              <ChevronsRight className="w-3.5 h-3.5" />
-            </button>
-
-            {/* Jump to specific page */}
-            {totalPages > 1 && (
-              <div className="flex items-center gap-1 ml-1.5 pl-2 border-l border-zinc-800">
-                <input
-                  type="number"
-                  min={1}
-                  max={totalPages}
-                  placeholder="Pág."
-                  value={pageJumpInput}
-                  onChange={e => setPageJumpInput(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') {
-                      const p = parseInt(pageJumpInput, 10);
-                      if (!isNaN(p) && p >= 1 && p <= totalPages) {
-                        setCurrentPage(p);
-                        setPageJumpInput('');
-                      }
-                    }
-                  }}
-                  className="w-14 px-1.5 py-1 text-center text-xs font-mono bg-[#101012] border border-zinc-700 rounded text-zinc-200 focus:outline-none focus:border-amber-500"
-                  title={`Digite o número da página (1 a ${totalPages}) e clique em Ir`}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const p = parseInt(pageJumpInput, 10);
-                    if (!isNaN(p) && p >= 1 && p <= totalPages) {
-                      setCurrentPage(p);
-                      setPageJumpInput('');
-                    }
-                  }}
-                  className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold cursor-pointer transition-colors"
-                >
-                  Ir
-                </button>
-              </div>
-            )}
           </div>
         </div>
       </div>
@@ -911,20 +826,20 @@ export const BaseGeralView: React.FC = () => {
       {/* IMPORT PREVIEW MODAL */}
       {previewData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-[#18181b] border border-zinc-700 rounded-xl w-full max-w-5xl shadow-2xl p-6 text-zinc-100 max-h-[90vh] flex flex-col">
-            <div className="flex items-start justify-between pb-3 border-b border-zinc-800">
+          <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-5xl shadow-2xl p-6 text-[#F7EFE5] max-h-[90vh] flex flex-col">
+            <div className="flex items-start justify-between pb-3 border-b border-[rgba(230,215,195,0.15)]">
               <div>
-                <h3 className="text-base font-bold text-zinc-100 flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-amber-400" />
+                <h3 className="text-base font-bold text-[#F7EFE5] flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#E08B2B]" />
                   Pré-visualização e Mapeamento da Base Geral
                 </h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Verifique as colunas detectadas automaticamente (Caixa, Pedido, Itens, Nome, Data Captação, Cep entrega, Rota).
+                <p className="text-xs text-[#D4C3B3] mt-0.5">
+                  Verifique as colunas detectadas automaticamente (Caixa, Pedido, Itens, Data Captação, Cep entrega, Rota).
                 </p>
               </div>
               <button
                 onClick={() => setPreviewData(null)}
-                className="p-1 text-zinc-400 hover:text-zinc-200 rounded cursor-pointer"
+                className="p-1 text-[#D4C3B3] hover:text-[#F7EFE5] rounded cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -932,26 +847,26 @@ export const BaseGeralView: React.FC = () => {
 
             {/* Mapped summary badges */}
             <div className="grid grid-cols-3 gap-3 my-4">
-              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">
-                <span className="block text-[10px] uppercase font-bold text-emerald-400">Novas Caixas</span>
-                <strong className="text-xl font-mono">{previewData.summary.novas}</strong> caixas
+              <div className="p-3 rounded-[6px] bg-[#2D8A66]/15 border border-[#2D8A66]/30 text-[#2D8A66] text-xs">
+                <span className="block text-[10px] uppercase font-bold text-[#2D8A66]">Novas Caixas</span>
+                <strong className="text-xl font-mono text-[#F7EFE5]">{previewData.summary.novas}</strong> caixas
               </div>
 
-              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
-                <span className="block text-[10px] uppercase font-bold text-amber-400">Caixas a Atualizar</span>
-                <strong className="text-xl font-mono">{previewData.summary.atualizar}</strong> caixas
+              <div className="p-3 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 text-[#E08B2B] text-xs">
+                <span className="block text-[10px] uppercase font-bold text-[#E08B2B]">Caixas a Atualizar</span>
+                <strong className="text-xl font-mono text-[#F7EFE5]">{previewData.summary.atualizar}</strong> caixas
               </div>
 
-              <div className="p-3 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-300 text-xs">
-                <span className="block text-[10px] uppercase font-bold text-zinc-400">Total Detectado</span>
-                <strong className="text-xl font-mono">{previewData.summary.total}</strong> linhas
+              <div className="p-3 rounded-[6px] bg-[#1D101D] border border-[rgba(230,215,195,0.15)] text-[#D4C3B3] text-xs">
+                <span className="block text-[10px] uppercase font-bold text-[#D4C3B3]">Total Detectado</span>
+                <strong className="text-xl font-mono text-[#F7EFE5]">{previewData.summary.total}</strong> linhas
               </div>
             </div>
 
             {/* Preview table (first 50 rows) */}
-            <div className="flex-1 overflow-y-auto border border-zinc-800 rounded-lg">
+            <div className="flex-1 overflow-y-auto border border-[rgba(230,215,195,0.15)] rounded-[6px]">
               <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-[#121214] border-b border-zinc-800 text-zinc-400 font-semibold">
+                <thead className="sticky top-0 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] text-[#D4C3B3] font-semibold">
                   <tr>
                     <th className="p-2.5">Ação</th>
                     <th className="p-2.5">Caixa</th>
@@ -962,30 +877,30 @@ export const BaseGeralView: React.FC = () => {
                     <th className="p-2.5">Rota</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-800/60">
+                <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
                   {previewData.rows.slice(0, 50).map((row, idx) => (
-                    <tr key={idx} className="hover:bg-zinc-800/30">
+                    <tr key={idx} className="hover:bg-[#2C1A2C]">
                       <td className="p-2.5">
                         {row.status === 'novo' ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                          <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#2D8A66]/20 text-[#2D8A66] border border-[#2D8A66]/40">
                             Inserir
                           </span>
                         ) : row.status === 'atualizar' ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                          <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#E08B2B]/20 text-[#E08B2B] border border-[#E08B2B]/40">
                             Atualizar
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-500/20 text-red-300 border border-red-500/30">
+                          <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#9E3B4D]/20 text-[#9E3B4D] border border-[#9E3B4D]/40">
                             Inválido
                           </span>
                         )}
                       </td>
-                      <td className="p-2.5 font-mono font-bold text-amber-400">{row.caixa}</td>
-                      <td className="p-2.5 font-mono text-zinc-200">{row.pedido}</td>
-                      <td className="p-2.5 text-center font-mono font-bold text-zinc-100">{row.itens}</td>
-                      <td className="p-2.5 font-mono text-zinc-400">{row.data_captacao ? formatDateTimeSP(row.data_captacao) : '-'}</td>
-                      <td className="p-2.5 font-mono text-amber-300/90">{row.cep_entrega || '-'}</td>
-                      <td className="p-2.5 font-mono text-zinc-300">{row.rota || '-'}</td>
+                      <td className="p-2.5 font-mono font-bold text-[#E08B2B]">{row.caixa}</td>
+                      <td className="p-2.5 font-mono text-[#F7EFE5]">{row.pedido}</td>
+                      <td className="p-2.5 text-center font-mono font-bold text-[#F7EFE5]">{row.itens}</td>
+                      <td className="p-2.5 font-mono text-[#D4C3B3]">{row.data_captacao ? formatDateTimeSP(row.data_captacao) : '-'}</td>
+                      <td className="p-2.5 font-mono text-[#E08B2B]">{row.cep_entrega || '-'}</td>
+                      <td className="p-2.5 font-mono text-[#F7EFE5]">{row.rota || '-'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -993,23 +908,23 @@ export const BaseGeralView: React.FC = () => {
             </div>
 
             {previewData.rows.length > 50 && (
-              <p className="text-[11px] text-zinc-500 mt-2 text-center">
+              <p className="text-[11px] text-[#D4C3B3]/80 mt-2 text-center">
                 Exibindo as primeiras 50 linhas de {previewData.rows.length} no total.
               </p>
             )}
 
             {/* Modal Actions */}
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-zinc-800 mt-3">
+            <div className="flex items-center justify-end gap-3 pt-4 border-t border-[rgba(230,215,195,0.15)] mt-3">
               <button
                 onClick={() => setPreviewData(null)}
-                className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                className="px-4 py-2 bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold rounded-[6px] transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
               >
                 Cancelar
               </button>
               <button
                 onClick={handleConfirmImport}
                 disabled={importing}
-                className="px-5 py-2 bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold rounded-lg flex items-center gap-1.5 shadow-lg shadow-amber-500/20 disabled:opacity-50 transition-colors cursor-pointer"
+                className="px-5 py-2 bg-[#E08B2B] hover:bg-[#C87A2A] text-[#140C14] text-xs font-bold rounded-[6px] flex items-center gap-1.5 shadow-lg shadow-[#E08B2B]/20 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 {importing ? 'Salvando na Base...' : 'Confirmar e Importar para Base'}
@@ -1022,15 +937,15 @@ export const BaseGeralView: React.FC = () => {
       {/* ADD / EDIT BOX MODAL */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#18181b] border border-zinc-700 rounded-xl w-full max-w-md shadow-2xl p-6 text-zinc-100">
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-800 mb-4">
-              <h3 className="text-base font-bold text-zinc-100 flex items-center gap-2">
-                <Boxes className="w-4 h-4 text-amber-400" />
+          <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">
+            <div className="flex items-center justify-between pb-3 border-b border-[rgba(230,215,195,0.15)] mb-4">
+              <h3 className="text-base font-bold text-[#F7EFE5] flex items-center gap-2">
+                <Boxes className="w-4 h-4 text-[#E08B2B]" />
                 {editingCaixa ? `Editar Caixa ${editingCaixa.caixa}` : 'Cadastrar Nova Caixa na Base'}
               </h3>
               <button
                 onClick={() => setIsAddModalOpen(false)}
-                className="p-1 text-zinc-400 hover:text-zinc-200 rounded cursor-pointer"
+                className="p-1 text-[#D4C3B3] hover:text-[#F7EFE5] rounded cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1038,7 +953,7 @@ export const BaseGeralView: React.FC = () => {
 
             <form onSubmit={handleSaveBox} className="space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                   Código da Caixa (Chave Única) *
                 </label>
                 <input
@@ -1047,12 +962,12 @@ export const BaseGeralView: React.FC = () => {
                   value={formCaixa}
                   onChange={e => setFormCaixa(e.target.value.toUpperCase())}
                   placeholder="ex: CX-200100"
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 uppercase focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] uppercase focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                   Número do Pedido *
                 </label>
                 <input
@@ -1061,12 +976,12 @@ export const BaseGeralView: React.FC = () => {
                   value={formPedido}
                   onChange={e => setFormPedido(e.target.value)}
                   placeholder="ex: PED-700300"
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                   Quantidade de Itens *
                 </label>
                 <input
@@ -1075,12 +990,12 @@ export const BaseGeralView: React.FC = () => {
                   required
                   value={formItens}
                   onChange={e => setFormItens(parseInt(e.target.value, 10) || 1)}
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                   Cep entrega
                 </label>
                 <input
@@ -1088,12 +1003,12 @@ export const BaseGeralView: React.FC = () => {
                   value={formCepEntrega}
                   onChange={e => setFormCepEntrega(e.target.value)}
                   placeholder="ex: 04571-010"
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                   Rota
                 </label>
                 <input
@@ -1101,21 +1016,21 @@ export const BaseGeralView: React.FC = () => {
                   value={formRota}
                   onChange={e => setFormRota(e.target.value)}
                   placeholder="ex: ROTA 01 - SP SUL"
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-amber-500"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[rgba(230,215,195,0.15)]">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A2A] text-[#140C14] text-xs font-bold transition-colors cursor-pointer"
                 >
                   Salvar Caixa
                 </button>
@@ -1128,25 +1043,25 @@ export const BaseGeralView: React.FC = () => {
       {/* MODAL: GERADOR DE CAIXAS EM LOTE (SEM LIMITES) */}
       {isBatchGenModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#18181b] border border-sky-500/40 rounded-xl w-full max-w-lg shadow-2xl p-6 text-zinc-100 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-800 mb-4">
+          <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-lg shadow-2xl p-6 text-[#F7EFE5] max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-[rgba(230,215,195,0.15)] mb-4">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-lg bg-sky-500/20 text-sky-400 border border-sky-500/30">
+                <div className="p-2 rounded-[6px] bg-[#E08B2B]/15 text-[#E08B2B] border border-[#E08B2B]/30">
                   <Sparkles className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-zinc-100 flex items-center gap-2">
+                  <h3 className="text-base font-bold text-[#F7EFE5] flex items-center gap-2">
                     Gerador de Caixas em Lote
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-bold uppercase">Sem Limites</span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#2D8A66]/20 text-[#2D8A66] text-[10px] font-bold uppercase">Sem Limites</span>
                   </h3>
-                  <p className="text-xs text-zinc-400">
+                  <p className="text-xs text-[#D4C3B3]">
                     Gere centenas ou milhares de caixas sequenciais automaticamente
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setIsBatchGenModalOpen(false)}
-                className="p-1 text-zinc-400 hover:text-zinc-200 rounded cursor-pointer"
+                className="p-1 text-[#D4C3B3] hover:text-[#F7EFE5] rounded cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1155,7 +1070,7 @@ export const BaseGeralView: React.FC = () => {
             <form onSubmit={handleGenerateBatchBoxes} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                     Prefixo da Caixa
                   </label>
                   <input
@@ -1164,11 +1079,11 @@ export const BaseGeralView: React.FC = () => {
                     value={batchGenPrefix}
                     onChange={e => setBatchGenPrefix(e.target.value.toUpperCase())}
                     placeholder="CX-"
-                    className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono font-bold text-amber-400 uppercase focus:outline-none focus:border-sky-500"
+                    className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono font-bold text-[#E08B2B] uppercase focus:outline-none focus:border-[#E08B2B]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                     Número Inicial
                   </label>
                   <input
@@ -1177,15 +1092,15 @@ export const BaseGeralView: React.FC = () => {
                     required
                     value={batchGenStartNum}
                     onChange={e => setBatchGenStartNum(parseInt(e.target.value, 10) || 1)}
-                    className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-sky-500"
+                    className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1 flex items-center justify-between">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1 flex items-center justify-between">
                   <span>Quantidade de Caixas a Gerar *</span>
-                  <span className="text-[11px] text-sky-400 font-bold">Livre (1 a 10.000+)</span>
+                  <span className="text-[11px] text-[#E08B2B] font-bold">Livre (1 a 10.000+)</span>
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -1195,7 +1110,7 @@ export const BaseGeralView: React.FC = () => {
                     required
                     value={batchGenQuantity}
                     onChange={e => setBatchGenQuantity(parseInt(e.target.value, 10) || 1)}
-                    className="flex-1 px-3 py-2 bg-[#121214] border-2 border-sky-500/50 rounded-lg text-sm font-mono font-bold text-sky-300 focus:outline-none focus:border-sky-400"
+                    className="flex-1 px-3 py-2 bg-[#1A0E1A] border-2 border-[#E08B2B]/60 rounded-[6px] text-sm font-mono font-bold text-[#E08B2B] focus:outline-none focus:border-[#E08B2B]"
                   />
                   <div className="flex gap-1">
                     {[50, 100, 250, 500, 1000].map(n => (
@@ -1203,10 +1118,10 @@ export const BaseGeralView: React.FC = () => {
                         key={n}
                         type="button"
                         onClick={() => setBatchGenQuantity(n)}
-                        className={`px-2.5 py-1.5 rounded-md text-[11px] font-bold border transition-colors cursor-pointer ${
+                        className={`px-2.5 py-1.5 rounded-[6px] text-[11px] font-bold border transition-colors cursor-pointer ${
                           batchGenQuantity === n
-                            ? 'bg-sky-600 text-white border-sky-500'
-                            : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border-zinc-700'
+                            ? 'bg-[#E08B2B] text-[#140C14] border-[#E08B2B]'
+                            : 'bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border-[rgba(230,215,195,0.15)]'
                         }`}
                       >
                         +{n}
@@ -1214,14 +1129,14 @@ export const BaseGeralView: React.FC = () => {
                     ))}
                   </div>
                 </div>
-                <p className="text-[11px] text-zinc-400 mt-1">
-                  Exemplo de códigos que serão gerados: <strong className="text-amber-400 font-mono">{batchGenPrefix}{batchGenStartNum}</strong> até <strong className="text-amber-400 font-mono">{batchGenPrefix}{(batchGenStartNum || 1) + (batchGenQuantity || 1) - 1}</strong>
+                <p className="text-[11px] text-[#D4C3B3] mt-1">
+                  Exemplo de códigos que serão gerados: <strong className="text-[#E08B2B] font-mono">{batchGenPrefix}{batchGenStartNum}</strong> até <strong className="text-[#E08B2B] font-mono">{batchGenPrefix}{(batchGenStartNum || 1) + (batchGenQuantity || 1) - 1}</strong>
                 </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                     Prefixo do Pedido
                   </label>
                   <input
@@ -1230,11 +1145,11 @@ export const BaseGeralView: React.FC = () => {
                     value={batchGenPedidoPrefix}
                     onChange={e => setBatchGenPedidoPrefix(e.target.value.toUpperCase())}
                     placeholder="PED-"
-                    className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 uppercase focus:outline-none focus:border-sky-500"
+                    className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] uppercase focus:outline-none focus:border-[#E08B2B]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                  <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                     Pedido Inicial
                   </label>
                   <input
@@ -1243,33 +1158,33 @@ export const BaseGeralView: React.FC = () => {
                     required
                     value={batchGenPedidoStartNum}
                     onChange={e => setBatchGenPedidoStartNum(parseInt(e.target.value, 10) || 500001)}
-                    className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-sky-500"
+                    className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1.5">
                   Quantidade de Itens por Caixa
                 </label>
                 <div className="grid grid-cols-2 gap-2 mb-2">
-                  <label className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs cursor-pointer ${batchGenItensMode === 'random' ? 'bg-sky-500/10 border-sky-500/50 text-sky-300' : 'bg-[#121214] border-zinc-800 text-zinc-400'}`}>
+                  <label className={`flex items-center gap-2 p-2.5 rounded-[6px] border text-xs cursor-pointer ${batchGenItensMode === 'random' ? 'bg-[#E08B2B]/15 border-[#E08B2B]/50 text-[#F7EFE5]' : 'bg-[#1D101D] border-[rgba(230,215,195,0.15)] text-[#D4C3B3]'}`}>
                     <input
                       type="radio"
                       name="itensMode"
                       checked={batchGenItensMode === 'random'}
                       onChange={() => setBatchGenItensMode('random')}
-                      className="accent-sky-500"
+                      className="accent-[#E08B2B]"
                     />
                     <span>Aleatório entre faixa</span>
                   </label>
-                  <label className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs cursor-pointer ${batchGenItensMode === 'fixed' ? 'bg-sky-500/10 border-sky-500/50 text-sky-300' : 'bg-[#121214] border-zinc-800 text-zinc-400'}`}>
+                  <label className={`flex items-center gap-2 p-2.5 rounded-[6px] border text-xs cursor-pointer ${batchGenItensMode === 'fixed' ? 'bg-[#E08B2B]/15 border-[#E08B2B]/50 text-[#F7EFE5]' : 'bg-[#1D101D] border-[rgba(230,215,195,0.15)] text-[#D4C3B3]'}`}>
                     <input
                       type="radio"
                       name="itensMode"
                       checked={batchGenItensMode === 'fixed'}
                       onChange={() => setBatchGenItensMode('fixed')}
-                      className="accent-sky-500"
+                      className="accent-[#E08B2B]"
                     />
                     <span>Quantidade Fixa</span>
                   </label>
@@ -1278,42 +1193,42 @@ export const BaseGeralView: React.FC = () => {
                 {batchGenItensMode === 'random' ? (
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] text-zinc-400 mb-0.5">Mínimo de Itens</label>
+                      <label className="block text-[11px] text-[#D4C3B3] mb-0.5">Mínimo de Itens</label>
                       <input
                         type="number"
                         min="1"
                         value={batchGenItensMin}
                         onChange={e => setBatchGenItensMin(parseInt(e.target.value, 10) || 1)}
-                        className="w-full px-3 py-1.5 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-sky-500"
+                        className="w-full px-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-zinc-400 mb-0.5">Máximo de Itens</label>
+                      <label className="block text-[11px] text-[#D4C3B3] mb-0.5">Máximo de Itens</label>
                       <input
                         type="number"
                         min="1"
                         value={batchGenItensMax}
                         onChange={e => setBatchGenItensMax(parseInt(e.target.value, 10) || 50)}
-                        className="w-full px-3 py-1.5 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-sky-500"
+                        className="w-full px-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                       />
                     </div>
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-[11px] text-zinc-400 mb-0.5">Itens por Caixa</label>
+                    <label className="block text-[11px] text-[#D4C3B3] mb-0.5">Itens por Caixa</label>
                     <input
                       type="number"
                       min="1"
                       value={batchGenItensFixed}
                       onChange={e => setBatchGenItensFixed(parseInt(e.target.value, 10) || 1)}
-                      className="w-full px-3 py-1.5 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-sky-500"
+                      className="w-full px-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                     />
                   </div>
                 )}
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
                   Rota / Região Padrão
                 </label>
                 <input
@@ -1321,23 +1236,23 @@ export const BaseGeralView: React.FC = () => {
                   value={batchGenRota}
                   onChange={e => setBatchGenRota(e.target.value)}
                   placeholder="ex: SP-CAPITAL-ZONA-SUL"
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-700 rounded-lg text-xs font-mono text-zinc-100 focus:outline-none focus:border-sky-500"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[rgba(230,215,195,0.15)]">
                 <button
                   type="button"
                   onClick={() => setIsBatchGenModalOpen(false)}
                   disabled={isGeneratingBatch}
-                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={isGeneratingBatch}
-                  className="px-5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 active:bg-sky-600 text-slate-950 text-xs font-bold transition-colors cursor-pointer shadow-lg shadow-sky-500/20 flex items-center gap-1.5"
+                  className="px-5 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A2A] text-[#140C14] text-xs font-bold transition-colors cursor-pointer shadow-lg shadow-[#E08B2B]/20 flex items-center gap-1.5"
                 >
                   {isGeneratingBatch ? (
                     <>
@@ -1360,17 +1275,17 @@ export const BaseGeralView: React.FC = () => {
       {/* MODAL: DELETE SINGLE BOX CONFIRMATION */}
       {caixaToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#18181b] border border-red-500/30 rounded-xl w-full max-w-md shadow-2xl p-6 text-zinc-100">
+          <div className="bg-[#231523] border border-[#9E3B4D]/40 rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">
             <div className="flex items-start gap-3.5 mb-4">
-              <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 text-red-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-full bg-[#9E3B4D]/20 border border-[#9E3B4D]/30 text-[#9E3B4D] flex items-center justify-center shrink-0">
                 <Trash2 className="w-5 h-5" />
               </div>
               <div className="flex-1">
-                <h3 className="text-base font-bold text-zinc-100">
+                <h3 className="text-base font-bold text-[#F7EFE5]">
                   Excluir Caixa da Base Geral?
                 </h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Deseja remover a caixa <strong className="text-amber-400 font-mono">{caixaToDelete.caixa}</strong> (Pedido: {caixaToDelete.pedido})?
+                <p className="text-xs text-[#D4C3B3] mt-0.5">
+                  Deseja remover a caixa <strong className="text-[#E08B2B] font-mono">{caixaToDelete.caixa}</strong> (Pedido: {caixaToDelete.pedido})?
                 </p>
               </div>
             </div>
@@ -1380,7 +1295,7 @@ export const BaseGeralView: React.FC = () => {
                 type="button"
                 onClick={() => setCaixaToDelete(null)}
                 disabled={isDeleting}
-                className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors"
+                className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold transition-colors border border-[rgba(230,215,195,0.15)]"
               >
                 Cancelar
               </button>
@@ -1388,7 +1303,7 @@ export const BaseGeralView: React.FC = () => {
                 type="button"
                 onClick={handleConfirmDeleteBox}
                 disabled={isDeleting}
-                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-md shadow-red-600/20 disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-2 rounded-[6px] bg-[#9E3B4D] hover:bg-[#853241] text-white text-xs font-bold shadow-md shadow-[#9E3B4D]/20 disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 {isDeleting ? (
                   <>
@@ -1410,28 +1325,28 @@ export const BaseGeralView: React.FC = () => {
       {/* MODAL: CLEAR ENTIRE BASE CONFIRMATION */}
       {isClearModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#18181b] border border-red-500/40 rounded-xl w-full max-w-md shadow-2xl p-6 text-zinc-100">
+          <div className="bg-[#231523] border border-[#9E3B4D]/50 rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">
             <div className="flex items-start gap-3.5 mb-4">
-              <div className="w-10 h-10 rounded-full bg-red-500/15 border border-red-500/30 text-red-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-full bg-[#9E3B4D]/20 border border-[#9E3B4D]/30 text-[#9E3B4D] flex items-center justify-center shrink-0">
                 <AlertCircle className="w-5 h-5" />
               </div>
               <div className="flex-1">
-                <h3 className="text-base font-bold text-red-400">
+                <h3 className="text-base font-bold text-[#9E3B4D]">
                   Limpar Toda a Base Geral?
                 </h3>
-                <p className="text-xs text-zinc-400 mt-1">
-                  Esta ação removerá todas as <strong>{(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')}</strong> caixas cadastradas na Base Geral.
-                  Lançamentos de produtividade já realizados nos separadores <strong>não serão apagados</strong>.
+                <p className="text-xs text-[#D4C3B3] mt-1">
+                  Esta ação removerá todas as <strong className="text-[#F7EFE5]">{(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')}</strong> caixas cadastradas na Base Geral.
+                  Lançamentos de produtividade já realizados nos separadores <strong className="text-[#F7EFE5]">não serão apagados</strong>.
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800">
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-[rgba(230,215,195,0.15)]">
               <button
                 type="button"
                 onClick={() => setIsClearModalOpen(false)}
                 disabled={isDeleting}
-                className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors"
+                className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold transition-colors border border-[rgba(230,215,195,0.15)]"
               >
                 Cancelar
               </button>
@@ -1439,7 +1354,7 @@ export const BaseGeralView: React.FC = () => {
                 type="button"
                 onClick={handleConfirmClearBase}
                 disabled={isDeleting}
-                className="px-5 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-md shadow-red-600/20 disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="px-5 py-2 rounded-[6px] bg-[#9E3B4D] hover:bg-[#853241] text-white text-xs font-bold shadow-md shadow-[#9E3B4D]/20 disabled:opacity-50 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 {isDeleting ? (
                   <>

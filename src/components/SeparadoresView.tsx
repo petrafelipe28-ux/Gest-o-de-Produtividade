@@ -278,21 +278,21 @@ export const SeparadoresView: React.FC = () => {
         <div
           className={`p-4 rounded-xl border flex items-center justify-between shadow-lg animate-in fade-in slide-in-from-top-2 duration-200 ${
             feedback.type === 'success'
-              ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-              : 'bg-red-950/40 border-red-500/40 text-red-200'
+              ? 'bg-[#2D8A66]/20 border-[#2D8A66]/40 text-[#2D8A66]'
+              : 'bg-[#9E3B4D]/20 border-[#9E3B4D]/40 text-[#9E3B4D]'
           }`}
         >
           <div className="flex items-center gap-3">
             {feedback.type === 'success' ? (
-              <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-5 h-5 text-[#2D8A66] shrink-0" />
             ) : (
-              <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />
+              <AlertCircle className="w-5 h-5 text-[#9E3B4D] shrink-0" />
             )}
             <span className="text-sm font-medium">{feedback.message}</span>
           </div>
           <button
             onClick={() => setFeedback(null)}
-            className="p-1 hover:bg-black/20 rounded text-xs opacity-75 hover:opacity-100 transition-opacity"
+            className="p-1 hover:bg-black/20 rounded-[4px] text-xs opacity-75 hover:opacity-100 transition-opacity"
           >
             <X className="w-4 h-4" />
           </button>
@@ -301,81 +301,81 @@ export const SeparadoresView: React.FC = () => {
 
       {/* SECTION 1: HEADER & STATS */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between shadow-sm">
+        <div className="p-4 rounded-xl bg-[#231523] border border-[rgba(230,215,195,0.15)] flex items-center justify-between shadow-sm">
           <div>
-            <span className="text-xs text-zinc-400 block font-medium">Total de Colaboradores</span>
-            <span className="text-2xl font-bold font-mono text-zinc-100 mt-1 block">
+            <span className="text-xs text-[#D4C3B3] block font-medium">Total de Colaboradores</span>
+            <span className="text-2xl font-bold font-mono text-[#F7EFE5] mt-1 block">
               {separadores.length}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
-            <Users className="w-5 h-5 text-amber-400" />
+          <div className="w-10 h-10 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 flex items-center justify-center">
+            <Users className="w-5 h-5 text-[#E08B2B]" />
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between shadow-sm">
+        <div className="p-4 rounded-xl bg-[#231523] border border-[rgba(230,215,195,0.15)] flex items-center justify-between shadow-sm">
           <div>
-            <span className="text-xs text-zinc-400 block font-medium">Colaboradores Ativos</span>
-            <span className="text-2xl font-bold font-mono text-emerald-400 mt-1 block">
+            <span className="text-xs text-[#D4C3B3] block font-medium">Colaboradores Ativos</span>
+            <span className="text-2xl font-bold font-mono text-[#2D8A66] mt-1 block">
               {totalAtivos}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center">
-            <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+          <div className="w-10 h-10 rounded-[6px] bg-[#2D8A66]/20 border border-[#2D8A66]/40 flex items-center justify-center">
+            <CheckCircle2 className="w-5 h-5 text-[#2D8A66]" />
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#18181b] border border-zinc-800 flex items-center justify-between shadow-sm">
+        <div className="p-4 rounded-xl bg-[#231523] border border-[rgba(230,215,195,0.15)] flex items-center justify-between shadow-sm">
           <div>
-            <span className="text-xs text-zinc-400 block font-medium">Inativos / Afastados</span>
-            <span className="text-2xl font-bold font-mono text-zinc-400 mt-1 block">
+            <span className="text-xs text-[#D4C3B3] block font-medium">Inativos / Afastados</span>
+            <span className="text-2xl font-bold font-mono text-[#D4C3B3]/60 mt-1 block">
               {totalInativos}
             </span>
           </div>
-          <div className="w-10 h-10 rounded-lg bg-zinc-800 border border-zinc-700 flex items-center justify-center">
-            <XCircle className="w-5 h-5 text-zinc-500" />
+          <div className="w-10 h-10 rounded-[6px] bg-[#2C1A2C] border border-[rgba(230,215,195,0.15)] flex items-center justify-center">
+            <XCircle className="w-5 h-5 text-[#D4C3B3]/60" />
           </div>
         </div>
       </div>
 
       {/* SECTION 2: MANAGEMENT TABLE */}
-      <div className="bg-[#18181b] border border-zinc-800 rounded-xl shadow-xl overflow-hidden">
+      <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl shadow-xl overflow-hidden">
         {/* Controls Toolbar */}
-        <div className="p-4 border-b border-zinc-800 bg-[#141416] flex flex-wrap items-center justify-between gap-3">
+        <div className="p-4 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-between gap-3">
           {/* Left search and status filters */}
           <div className="flex flex-wrap items-center gap-3 flex-1 max-w-xl">
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-2.5" />
+              <Search className="w-4 h-4 text-[#D4C3B3] absolute left-3 top-2.5" />
               <input
                 type="text"
                 placeholder="Buscar colaborador por nome..."
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
-                className="w-full pl-9 pr-3 py-1.5 bg-[#121214] border border-zinc-750 rounded-lg text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors"
+                className="w-full pl-9 pr-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] placeholder-[#D4C3B3]/60 focus:outline-none focus:border-[#E08B2B] transition-colors"
               />
             </div>
 
-            <div className="flex items-center gap-1 bg-[#121214] p-1 rounded-lg border border-zinc-800 text-xs">
+            <div className="flex items-center gap-1 bg-[#1A0E1A] p-1 rounded-[6px] border border-[rgba(230,215,195,0.15)] text-xs">
               <button
                 onClick={() => setStatusFilter('todos')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  statusFilter === 'todos' ? 'bg-amber-500 text-zinc-950 font-bold shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
+                className={`px-2.5 py-1 rounded-[4px] font-semibold transition-colors cursor-pointer ${
+                  statusFilter === 'todos' ? 'bg-[#E08B2B] text-[#140C14] font-bold shadow-sm' : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
                 }`}
               >
                 Todos ({separadores.length})
               </button>
               <button
                 onClick={() => setStatusFilter('ativos')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  statusFilter === 'ativos' ? 'bg-amber-500 text-zinc-950 font-bold shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
+                className={`px-2.5 py-1 rounded-[4px] font-semibold transition-colors cursor-pointer ${
+                  statusFilter === 'ativos' ? 'bg-[#E08B2B] text-[#140C14] font-bold shadow-sm' : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
                 }`}
               >
                 Ativos ({totalAtivos})
               </button>
               <button
                 onClick={() => setStatusFilter('inativos')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  statusFilter === 'inativos' ? 'bg-amber-500 text-zinc-950 font-bold shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
+                className={`px-2.5 py-1 rounded-[4px] font-semibold transition-colors cursor-pointer ${
+                  statusFilter === 'inativos' ? 'bg-[#E08B2B] text-[#140C14] font-bold shadow-sm' : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
                 }`}
               >
                 Inativos ({totalInativos})
@@ -387,7 +387,7 @@ export const SeparadoresView: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handleOpenAdd}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold transition-colors shadow-md shadow-amber-500/20 cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A2A] text-[#140C14] text-xs font-bold transition-colors shadow-md shadow-[#E08B2B]/20 cursor-pointer"
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>Novo Colaborador</span>
@@ -396,7 +396,7 @@ export const SeparadoresView: React.FC = () => {
             {/* Import Button */}
             <button
               onClick={handleOpenImport}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 text-sky-400 border border-sky-500/30 text-xs font-semibold transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#E08B2B] border border-[#E08B2B]/40 text-xs font-semibold transition-colors cursor-pointer"
               title="Importar planilha modificada com lista de colaboradores (Excel ou CSV)"
             >
               <Upload className="w-3.5 h-3.5" />
@@ -406,7 +406,7 @@ export const SeparadoresView: React.FC = () => {
             {/* Export Buttons */}
             <button
               onClick={() => exportSeparadores(filtered, 'xlsx')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-semibold transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#2D8A66] border border-[#2D8A66]/40 text-xs font-semibold transition-colors cursor-pointer"
               title="Exportar Separadores para Excel"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -415,26 +415,26 @@ export const SeparadoresView: React.FC = () => {
 
             <button
               onClick={() => exportSeparadores(filtered, 'csv')}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 text-xs font-semibold transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-xs font-semibold transition-colors cursor-pointer"
               title="Exportar Separadores para CSV"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 text-[#D4C3B3]" />
               <span>CSV</span>
             </button>
           </div>
         </div>
 
         {/* Informative helper banner for modified re-import flow */}
-        <div className="px-4 py-2 bg-amber-500/5 border-b border-amber-500/10 flex items-center justify-between text-[11px] text-zinc-400">
+        <div className="px-4 py-2.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] flex items-center justify-between text-[11px] text-[#D4C3B3]">
           <div className="flex items-center gap-2">
-            <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <Info className="w-3.5 h-3.5 text-[#E08B2B] shrink-0" />
             <span>
-              <strong>Fluxo de Edição em Lote:</strong> Exporte a lista atual em Excel (.xlsx), altere os nomes ou status das linhas no seu editor e importe de volta pelo botão <strong>"Importar Planilha"</strong>.
+              <strong className="text-[#F7EFE5]">Fluxo de Edição em Lote:</strong> Exporte a lista atual em Excel (.xlsx), altere os nomes ou status das linhas no seu editor e importe de volta pelo botão <strong>"Importar Planilha"</strong>.
             </span>
           </div>
           <button
             onClick={() => downloadSampleSeparadoresTemplate('xlsx')}
-            className="text-amber-400 hover:underline flex items-center gap-1 shrink-0 ml-3"
+            className="text-[#E08B2B] hover:underline flex items-center gap-1 shrink-0 ml-3 font-semibold cursor-pointer"
           >
             <Download className="w-3 h-3" />
             <span>Baixar Modelo Vazio</span>
@@ -445,7 +445,7 @@ export const SeparadoresView: React.FC = () => {
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-zinc-800 bg-[#121214] text-zinc-400 font-semibold uppercase tracking-wider text-[11px]">
+              <tr className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] text-[#D4C3B3] font-semibold uppercase tracking-wider text-[11px]">
                 <th className="py-3 px-4">#</th>
                 <th className="py-3 px-4">ID</th>
                 <th className="py-3 px-4">Nome do Colaborador</th>
@@ -457,31 +457,31 @@ export const SeparadoresView: React.FC = () => {
                 <th className="py-3 px-4 text-right">Ações</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-800/60">
+            <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-zinc-500">
-                    <Users className="w-8 h-8 mx-auto text-zinc-600 mb-2" />
-                    <p className="font-semibold text-zinc-400">Nenhum separador encontrado</p>
+                  <td colSpan={9} className="py-12 text-center text-[#D4C3B3]">
+                    <Users className="w-8 h-8 mx-auto text-[#D4C3B3]/40 mb-2" />
+                    <p className="font-semibold text-[#F7EFE5]">Nenhum separador encontrado</p>
                   </td>
                 </tr>
               ) : (
                 filtered.map((sep: any, index) => (
-                  <tr key={sep.id} className="hover:bg-zinc-800/40 transition-colors">
-                    <td className="py-3 px-4 font-mono text-zinc-500 text-[11px]">
+                  <tr key={sep.id} className="hover:bg-[#2C1A2C] transition-colors">
+                    <td className="py-3 px-4 font-mono text-[#D4C3B3]/60 text-[11px]">
                       {index + 1}
                     </td>
 
-                    <td className="py-3 px-4 font-mono text-zinc-500 text-[11px]">
+                    <td className="py-3 px-4 font-mono text-[#D4C3B3]/60 text-[11px]">
                       {sep.id}
                     </td>
 
                     <td className="py-3 px-4">
                       <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center font-bold text-xs">
+                        <div className="w-7 h-7 rounded-full bg-[#2C1A2C] border border-[rgba(230,215,195,0.2)] text-[#E08B2B] flex items-center justify-center font-bold text-xs">
                           {sep.nome.charAt(0)}
                         </div>
-                        <span className="font-semibold text-zinc-100">{sep.nome}</span>
+                        <span className="font-semibold text-[#F7EFE5]">{sep.nome}</span>
                       </div>
                     </td>
 
@@ -490,8 +490,8 @@ export const SeparadoresView: React.FC = () => {
                         onClick={() => handleToggleStatus(sep)}
                         className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border transition-colors cursor-pointer ${
                           sep.ativo
-                            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/25'
-                            : 'bg-zinc-800 text-zinc-500 border-zinc-700 hover:bg-zinc-700'
+                            ? 'bg-[#2D8A66]/20 text-[#2D8A66] border-[#2D8A66]/40 hover:bg-[#2D8A66]/30'
+                            : 'bg-[#2C1A2C] text-[#D4C3B3]/60 border-[rgba(230,215,195,0.15)] hover:bg-[#382238]'
                         }`}
                         title="Clique para ativar/desativar"
                       >
@@ -499,33 +499,33 @@ export const SeparadoresView: React.FC = () => {
                       </button>
                     </td>
 
-                    <td className="py-3 px-4 text-right font-mono font-bold text-zinc-200">
+                    <td className="py-3 px-4 text-right font-mono font-bold text-[#F7EFE5]">
                       {sep.total_caixas ?? '-'}
                     </td>
 
-                    <td className="py-3 px-4 text-right font-mono font-bold text-emerald-400">
+                    <td className="py-3 px-4 text-right font-mono font-bold text-[#2D8A66]">
                       {sep.total_itens ?? '-'}
                     </td>
 
-                    <td className="py-3 px-4 text-right font-mono text-zinc-300">
+                    <td className="py-3 px-4 text-right font-mono text-[#F7EFE5]">
                       {sep.total_pedidos ?? '-'}
                     </td>
 
-                    <td className="py-3 px-4 text-zinc-400 font-mono text-[11px]">
+                    <td className="py-3 px-4 text-[#D4C3B3] font-mono text-[11px]">
                       {sep.ultimo_lancamento ? formatRelativeSP(sep.ultimo_lancamento) : 'Sem registros'}
                     </td>
 
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <button
                         onClick={() => handleOpenEdit(sep)}
-                        className="p-1.5 text-zinc-400 hover:text-amber-400 hover:bg-zinc-800 rounded mr-1 transition-colors"
+                        className="p-1.5 text-[#D4C3B3] hover:text-[#E08B2B] hover:bg-[#2C1A2C] rounded-[4px] mr-1 transition-colors cursor-pointer"
                         title="Renomear ou Editar"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
                       </button>
                       <button
                         onClick={() => handleRequestDelete(sep)}
-                        className="p-1.5 text-zinc-400 hover:text-red-400 hover:bg-zinc-800 rounded transition-colors"
+                        className="p-1.5 text-[#D4C3B3] hover:text-[#9E3B4D] hover:bg-[#2C1A2C] rounded-[4px] transition-colors cursor-pointer"
                         title="Remover Colaborador"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -539,12 +539,12 @@ export const SeparadoresView: React.FC = () => {
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-3 border-t border-zinc-800 bg-[#141416] flex items-center justify-between text-xs text-zinc-400">
+        <div className="px-4 py-3 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between text-xs text-[#D4C3B3]">
           <span>
-            Exibindo <strong className="text-zinc-200">{filtered.length}</strong> de{' '}
-            <strong className="text-zinc-200">{separadores.length}</strong> colaboradores cadastrados
+            Exibindo <strong className="text-[#F7EFE5]">{filtered.length}</strong> de{' '}
+            <strong className="text-[#F7EFE5]">{separadores.length}</strong> colaboradores cadastrados
           </span>
-          <span className="text-[11px] text-zinc-500">
+          <span className="text-[11px] text-[#D4C3B3]/60">
             Apenas colaboradores ativos são listados na tela de lançamentos
           </span>
         </div>
@@ -553,15 +553,15 @@ export const SeparadoresView: React.FC = () => {
       {/* MODAL 1: ADD / EDIT SINGLE */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#18181b] border border-zinc-700 rounded-xl w-full max-w-md shadow-2xl p-6 text-zinc-100">
-            <div className="flex items-center justify-between pb-3 border-b border-zinc-800 mb-4">
-              <h3 className="text-base font-bold text-zinc-100 flex items-center gap-2">
-                <Users className="w-4 h-4 text-amber-400" />
+          <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">
+            <div className="flex items-center justify-between pb-3 border-b border-[rgba(230,215,195,0.15)] mb-4">
+              <h3 className="text-base font-bold text-[#F7EFE5] flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#E08B2B]" />
                 {editingSep ? 'Renomear / Editar Colaborador' : 'Novo Separador de Pedidos'}
               </h3>
               <button
                 onClick={() => setIsModalOpen(false)}
-                className="p-1 text-zinc-400 hover:text-zinc-200 rounded"
+                className="p-1 text-[#D4C3B3] hover:text-[#F7EFE5] rounded cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -569,7 +569,7 @@ export const SeparadoresView: React.FC = () => {
 
             <form onSubmit={handleSave} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1.5">
                   Nome Completo do Colaborador *
                 </label>
                 <input
@@ -579,7 +579,7 @@ export const SeparadoresView: React.FC = () => {
                   value={nameInput}
                   onChange={e => setNameInput(e.target.value)}
                   placeholder="ex: Carlos Eduardo Silva"
-                  className="w-full px-3 py-2 bg-[#121214] border border-zinc-750 rounded-lg text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-amber-500 transition-colors"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-sm text-[#F7EFE5] placeholder-[#D4C3B3]/60 focus:outline-none focus:border-[#E08B2B] transition-colors"
                 />
               </div>
 
@@ -590,26 +590,26 @@ export const SeparadoresView: React.FC = () => {
                     id="activeToggle"
                     checked={activeInput}
                     onChange={e => setActiveInput(e.target.checked)}
-                    className="rounded border-zinc-700 text-amber-500 focus:ring-amber-500 bg-[#121214]"
+                    className="rounded-[4px] border-[rgba(230,215,195,0.3)] text-[#E08B2B] focus:ring-[#E08B2B] bg-[#1A0E1A]"
                   />
-                  <label htmlFor="activeToggle" className="text-xs text-zinc-300 cursor-pointer select-none">
+                  <label htmlFor="activeToggle" className="text-xs text-[#D4C3B3] cursor-pointer select-none">
                     Colaborador Ativo na Operação (aparece na lista de lançamentos)
                   </label>
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-zinc-800">
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-[rgba(230,215,195,0.15)]">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors"
+                  className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || !nameInput.trim()}
-                  className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold shadow-md shadow-amber-500/20 disabled:opacity-50 transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A2A] text-[#140C14] text-xs font-bold shadow-md shadow-[#E08B2B]/20 disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {submitting ? 'Salvando...' : 'Salvar Colaborador'}
                 </button>
@@ -622,21 +622,21 @@ export const SeparadoresView: React.FC = () => {
       {/* MODAL 2: BATCH IMPORT & RE-IMPORT COLLABORATORS */}
       {isImportModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-[#18181b] border border-zinc-700 rounded-xl w-full max-w-4xl shadow-2xl overflow-hidden text-zinc-100 flex flex-col max-h-[90vh]">
+          <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-4xl shadow-2xl overflow-hidden text-[#F7EFE5] flex flex-col max-h-[90vh]">
             {/* Modal Header */}
-            <div className="px-6 py-4 border-b border-zinc-800 bg-[#141416] flex items-center justify-between">
+            <div className="px-6 py-4 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/20 text-sky-400 flex items-center justify-center font-bold">
+                <div className="w-8 h-8 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 text-[#E08B2B] flex items-center justify-center font-bold">
                   <FileSpreadsheet className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-zinc-100">Importar / Atualizar Colaboradores</h2>
-                  <p className="text-xs text-zinc-400">Importe sua planilha com alterações de nomes, status ou novos cadastros</p>
+                  <h2 className="text-base font-bold text-[#F7EFE5]">Importar / Atualizar Colaboradores</h2>
+                  <p className="text-xs text-[#D4C3B3]">Importe sua planilha com alterações de nomes, status ou novos cadastros</p>
                 </div>
               </div>
               <button
                 onClick={() => setIsImportModalOpen(false)}
-                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
+                className="p-1 rounded-[6px] text-[#D4C3B3] hover:text-[#F7EFE5] hover:bg-[#2C1A2C] transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -645,20 +645,20 @@ export const SeparadoresView: React.FC = () => {
             {/* Modal Content */}
             <div className="p-6 overflow-y-auto space-y-5 flex-1">
               {/* Alert / Instructions */}
-              <div className="p-4 rounded-lg bg-[#121214] border border-zinc-800 text-xs text-zinc-300 space-y-2">
-                <div className="flex items-center gap-2 text-amber-400 font-semibold text-xs">
+              <div className="p-4 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-xs text-[#D4C3B3] space-y-2">
+                <div className="flex items-center gap-2 text-[#E08B2B] font-semibold text-xs">
                   <Info className="w-4 h-4" />
                   <span>Como funciona a importação e atualização:</span>
                 </div>
-                <ul className="list-disc list-inside space-y-1 text-zinc-400 pl-1 leading-relaxed text-[11.5px]">
+                <ul className="list-disc list-inside space-y-1 text-[#D4C3B3] pl-1 leading-relaxed text-[11.5px]">
                   <li>
-                    <strong>Atualizar Colaboradores Existentes:</strong> Mantenha a coluna <code className="text-amber-400 px-1 py-0.5 bg-zinc-850 rounded">ID</code> ou o nome original. Se você mudar o nome ou o status (Ativo/Inativo), o sistema aplicará as modificações automaticamente.
+                    <strong>Atualizar Colaboradores Existentes:</strong> Mantenha a coluna <code className="text-[#E08B2B] px-1.5 py-0.5 bg-[#2C1A2C] rounded-[4px]">ID</code> ou o nome original. Se você mudar o nome ou o status (Ativo/Inativo), o sistema aplicará as modificações automaticamente.
                   </li>
                   <li>
                     <strong>Cadastrar Novos Colaboradores:</strong> Adicione novas linhas com o nome do colaborador (a coluna ID pode ficar em branco para novos).
                   </li>
                   <li>
-                    <strong>Formatos Suportados:</strong> Planilhas do Excel (<code className="text-emerald-400 font-mono">.xlsx</code>, <code className="text-emerald-400 font-mono">.xls</code>) ou arquivos <code className="text-sky-400 font-mono">.csv</code>.
+                    <strong>Formatos Suportados:</strong> Planilhas do Excel (<code className="text-[#2D8A66] font-mono font-semibold">.xlsx</code>, <code className="text-[#2D8A66] font-mono font-semibold">.xls</code>) ou arquivos <code className="text-[#E08B2B] font-mono font-semibold">.csv</code>.
                   </li>
                 </ul>
               </div>
@@ -670,8 +670,8 @@ export const SeparadoresView: React.FC = () => {
                 onClick={() => fileInputRef.current?.click()}
                 className={`border-2 border-dashed rounded-xl p-6 text-center cursor-pointer transition-all ${
                   importFile
-                    ? 'border-sky-500/50 bg-sky-500/5'
-                    : 'border-zinc-700/80 hover:border-amber-500/60 bg-[#121214] hover:bg-[#151518]'
+                    ? 'border-[#E08B2B]/60 bg-[#E08B2B]/10'
+                    : 'border-[rgba(230,215,195,0.2)] hover:border-[#E08B2B]/60 bg-[#1A0E1A] hover:bg-[#1D101D]'
                 }`}
               >
                 <input
@@ -687,21 +687,21 @@ export const SeparadoresView: React.FC = () => {
                 />
 
                 <div className="flex flex-col items-center justify-center gap-2">
-                  <div className="w-12 h-12 rounded-full bg-zinc-800 flex items-center justify-center text-zinc-300">
+                  <div className="w-12 h-12 rounded-full bg-[#2C1A2C] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-[#F7EFE5]">
                     {isParsing ? (
-                      <RefreshCw className="w-6 h-6 animate-spin text-amber-400" />
+                      <RefreshCw className="w-6 h-6 animate-spin text-[#E08B2B]" />
                     ) : importFile ? (
-                      <FileSpreadsheet className="w-6 h-6 text-sky-400" />
+                      <FileSpreadsheet className="w-6 h-6 text-[#E08B2B]" />
                     ) : (
-                      <FileUp className="w-6 h-6 text-amber-400" />
+                      <FileUp className="w-6 h-6 text-[#E08B2B]" />
                     )}
                   </div>
 
                   <div>
-                    <p className="text-sm font-semibold text-zinc-200">
+                    <p className="text-sm font-semibold text-[#F7EFE5]">
                       {importFile ? importFile.name : 'Clique para selecionar ou arraste o arquivo aqui'}
                     </p>
-                    <p className="text-xs text-zinc-500 mt-0.5">
+                    <p className="text-xs text-[#D4C3B3] mt-0.5">
                       {importFile
                         ? `${(importFile.size / 1024).toFixed(1)} KB • Clique para escolher outro arquivo`
                         : 'Suporta arquivos .XLSX, .XLS ou .CSV'}
@@ -712,7 +712,7 @@ export const SeparadoresView: React.FC = () => {
 
               {/* Error Box */}
               {importError && (
-                <div className="p-3.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center gap-2.5">
+                <div className="p-3.5 rounded-[6px] bg-[#9E3B4D]/20 border border-[#9E3B4D]/40 text-[#9E3B4D] text-xs flex items-center gap-2.5">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
                   <span>{importError}</span>
                 </div>
@@ -720,7 +720,7 @@ export const SeparadoresView: React.FC = () => {
 
               {/* Success Box */}
               {importSuccessMsg && (
-                <div className="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs flex items-center gap-2.5">
+                <div className="p-3.5 rounded-[6px] bg-[#2D8A66]/20 border border-[#2D8A66]/40 text-[#2D8A66] text-xs flex items-center gap-2.5">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>{importSuccessMsg}</span>
                 </div>
@@ -730,47 +730,47 @@ export const SeparadoresView: React.FC = () => {
               {importSummary && (
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <div className="p-3 rounded-lg bg-[#121214] border border-zinc-800 text-center">
-                      <span className="text-[11px] text-zinc-400 block">Total no Arquivo</span>
-                      <span className="text-lg font-bold font-mono text-zinc-200">{importSummary.total}</span>
+                    <div className="p-3 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-center">
+                      <span className="text-[11px] text-[#D4C3B3] block">Total no Arquivo</span>
+                      <span className="text-lg font-bold font-mono text-[#F7EFE5]">{importSummary.total}</span>
                     </div>
 
-                    <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-center">
-                      <span className="text-[11px] text-emerald-400 block font-medium">Novos a Cadastrar</span>
-                      <span className="text-lg font-bold font-mono text-emerald-400">+{importSummary.novos}</span>
+                    <div className="p-3 rounded-[6px] bg-[#2D8A66]/20 border border-[#2D8A66]/40 text-center">
+                      <span className="text-[11px] text-[#2D8A66] block font-medium">Novos a Cadastrar</span>
+                      <span className="text-lg font-bold font-mono text-[#2D8A66]">+{importSummary.novos}</span>
                     </div>
 
-                    <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-center">
-                      <span className="text-[11px] text-amber-400 block font-medium">Modificações / Atualizações</span>
-                      <span className="text-lg font-bold font-mono text-amber-400">{importSummary.atualizados}</span>
+                    <div className="p-3 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 text-center">
+                      <span className="text-[11px] text-[#E08B2B] block font-medium">Modificações / Atualizações</span>
+                      <span className="text-lg font-bold font-mono text-[#E08B2B]">{importSummary.atualizados}</span>
                     </div>
 
-                    <div className="p-3 rounded-lg bg-zinc-850 border border-zinc-800 text-center">
-                      <span className="text-[11px] text-zinc-400 block">Sem Alterações</span>
-                      <span className="text-lg font-bold font-mono text-zinc-400">{importSummary.semMudanca}</span>
+                    <div className="p-3 rounded-[6px] bg-[#2C1A2C] border border-[rgba(230,215,195,0.15)] text-center">
+                      <span className="text-[11px] text-[#D4C3B3] block">Sem Alterações</span>
+                      <span className="text-lg font-bold font-mono text-[#D4C3B3]">{importSummary.semMudanca}</span>
                     </div>
                   </div>
 
                   {/* Filter Preview Tabs */}
-                  <div className="flex items-center justify-between gap-2 border-b border-zinc-800 pb-2">
+                  <div className="flex items-center justify-between gap-2 border-b border-[rgba(230,215,195,0.15)] pb-2">
                     <div className="flex items-center gap-1 text-xs">
-                      <span className="text-zinc-400 mr-2 font-medium">Pré-visualização:</span>
+                      <span className="text-[#D4C3B3] mr-2 font-medium">Pré-visualização:</span>
                       <button
                         onClick={() => setPreviewFilter('alteracoes')}
-                        className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
+                        className={`px-2.5 py-1 rounded-[4px] text-xs font-semibold transition-colors cursor-pointer ${
                           previewFilter === 'alteracoes'
-                            ? 'bg-amber-500 text-zinc-950'
-                            : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
+                            ? 'bg-[#E08B2B] text-[#140C14] font-bold'
+                            : 'bg-[#2C1A2C] text-[#D4C3B3] hover:text-[#F7EFE5]'
                         }`}
                       >
                         Apenas Alterações & Novos ({importSummary.atualizados + importSummary.novos})
                       </button>
                       <button
                         onClick={() => setPreviewFilter('todos')}
-                        className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
+                        className={`px-2.5 py-1 rounded-[4px] text-xs font-semibold transition-colors cursor-pointer ${
                           previewFilter === 'todos'
-                            ? 'bg-amber-500 text-zinc-950'
-                            : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
+                            ? 'bg-[#E08B2B] text-[#140C14] font-bold'
+                            : 'bg-[#2C1A2C] text-[#D4C3B3] hover:text-[#F7EFE5]'
                         }`}
                       >
                         Todas as Linhas ({parsedRows.length})
@@ -778,10 +778,10 @@ export const SeparadoresView: React.FC = () => {
                       {importSummary.novos > 0 && (
                         <button
                           onClick={() => setPreviewFilter('novos')}
-                          className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
+                          className={`px-2.5 py-1 rounded-[4px] text-xs font-semibold transition-colors cursor-pointer ${
                             previewFilter === 'novos'
-                              ? 'bg-emerald-500 text-zinc-950'
-                              : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
+                              ? 'bg-[#2D8A66] text-[#140C14] font-bold'
+                              : 'bg-[#2C1A2C] text-[#D4C3B3] hover:text-[#F7EFE5]'
                           }`}
                         >
                           Novos ({importSummary.novos})
@@ -790,25 +790,25 @@ export const SeparadoresView: React.FC = () => {
                       {importSummary.atualizados > 0 && (
                         <button
                           onClick={() => setPreviewFilter('atualizar')}
-                          className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
+                          className={`px-2.5 py-1 rounded-[4px] text-xs font-semibold transition-colors cursor-pointer ${
                             previewFilter === 'atualizar'
-                              ? 'bg-amber-500 text-zinc-950'
-                              : 'bg-zinc-800 text-zinc-400 hover:text-zinc-200'
+                              ? 'bg-[#E08B2B] text-[#140C14] font-bold'
+                              : 'bg-[#2C1A2C] text-[#D4C3B3] hover:text-[#F7EFE5]'
                           }`}
                         >
                           Atualizações ({importSummary.atualizados})
                         </button>
                       )}
                     </div>
-                    <span className="text-[11px] text-zinc-500">
+                    <span className="text-[11px] text-[#D4C3B3]/60">
                       Mostrando {filteredPreviewRows.length} linhas
                     </span>
                   </div>
 
                   {/* Preview Table */}
-                  <div className="border border-zinc-800 rounded-lg overflow-hidden max-h-60 overflow-y-auto">
+                  <div className="border border-[rgba(230,215,195,0.15)] rounded-[6px] overflow-hidden max-h-60 overflow-y-auto">
                     <table className="w-full text-left text-xs border-collapse">
-                      <thead className="sticky top-0 bg-[#121214] border-b border-zinc-800 text-zinc-400 font-semibold text-[11px]">
+                      <thead className="sticky top-0 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] text-[#D4C3B3] font-semibold text-[11px]">
                         <tr>
                           <th className="py-2.5 px-3">Status</th>
                           <th className="py-2.5 px-3">ID</th>
@@ -817,68 +817,68 @@ export const SeparadoresView: React.FC = () => {
                           <th className="py-2.5 px-3">Detalhes das Alterações</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-zinc-800/60 bg-[#18181b]">
+                      <tbody className="divide-y divide-[rgba(230,215,195,0.08)] bg-[#231523]">
                         {filteredPreviewRows.length === 0 ? (
                           <tr>
-                            <td colSpan={5} className="py-8 text-center text-zinc-500">
+                            <td colSpan={5} className="py-8 text-center text-[#D4C3B3]">
                               Nenhuma linha corresponde ao filtro selecionado.
                             </td>
                           </tr>
                         ) : (
                           filteredPreviewRows.map((row, idx) => (
-                            <tr key={idx} className="hover:bg-zinc-800/40 transition-colors">
+                            <tr key={idx} className="hover:bg-[#2C1A2C] transition-colors">
                               <td className="py-2.5 px-3">
                                 {row.status === 'novo' ? (
-                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                                  <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#2D8A66]/20 text-[#2D8A66] border border-[#2D8A66]/40">
                                     Novo
                                   </span>
                                 ) : row.status === 'atualizar' ? (
-                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                                  <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#E08B2B]/20 text-[#E08B2B] border border-[#E08B2B]/40">
                                     Atualizar
                                   </span>
                                 ) : row.status === 'sem_mudanca' ? (
-                                  <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-zinc-800 text-zinc-400 border border-zinc-700">
+                                  <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-medium bg-[#2C1A2C] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">
                                     Sem alteração
                                   </span>
                                 ) : (
-                                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-red-500/20 text-red-400 border border-red-500/30">
+                                  <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#9E3B4D]/20 text-[#9E3B4D] border border-[#9E3B4D]/40">
                                     Inválido
                                   </span>
                                 )}
                               </td>
 
-                              <td className="py-2.5 px-3 font-mono text-zinc-400 text-[11px]">
+                              <td className="py-2.5 px-3 font-mono text-[#D4C3B3] text-[11px]">
                                 {row.id || '-'}
                               </td>
 
-                              <td className="py-2.5 px-3 font-semibold text-zinc-100">
+                              <td className="py-2.5 px-3 font-semibold text-[#F7EFE5]">
                                 {row.nome}
                               </td>
 
                               <td className="py-2.5 px-3 text-center">
                                 <span
-                                  className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                  className={`px-2 py-0.5 rounded-[4px] text-[10px] font-semibold ${
                                     row.ativo
-                                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                                      : 'bg-zinc-800 text-zinc-400 border border-zinc-700'
+                                      ? 'bg-[#2D8A66]/20 text-[#2D8A66] border border-[#2D8A66]/30'
+                                      : 'bg-[#2C1A2C] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]'
                                   }`}
                                 >
                                   {row.ativo ? 'Ativo' : 'Inativo'}
                                 </span>
                               </td>
 
-                              <td className="py-2.5 px-3 text-zinc-300 text-[11px]">
+                              <td className="py-2.5 px-3 text-[#D4C3B3] text-[11px]">
                                 {row.mudancas && row.mudancas.length > 0 ? (
                                   <div className="space-y-0.5">
                                     {row.mudancas.map((m, mi) => (
-                                      <div key={mi} className="flex items-center gap-1 text-amber-300/90 font-mono text-[10.5px]">
-                                        <ArrowRight className="w-3 h-3 text-amber-400 shrink-0" />
+                                      <div key={mi} className="flex items-center gap-1 text-[#E08B2B] font-mono text-[10.5px]">
+                                        <ArrowRight className="w-3 h-3 text-[#E08B2B] shrink-0" />
                                         <span>{m}</span>
                                       </div>
                                     ))}
                                   </div>
                                 ) : (
-                                  <span className="text-zinc-500 text-[11px]">—</span>
+                                  <span className="text-[#D4C3B3]/40 text-[11px]">—</span>
                                 )}
                               </td>
                             </tr>
@@ -892,11 +892,11 @@ export const SeparadoresView: React.FC = () => {
             </div>
 
             {/* Modal Footer */}
-            <div className="px-6 py-4 border-t border-zinc-800 bg-[#141416] flex items-center justify-between">
+            <div className="px-6 py-4 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => downloadSampleSeparadoresTemplate('xlsx')}
-                className="text-xs text-amber-400 hover:text-amber-300 flex items-center gap-1.5 transition-colors"
+                className="text-xs text-[#E08B2B] hover:underline flex items-center gap-1.5 transition-colors cursor-pointer font-semibold"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Baixar Modelo Exemplo (.xlsx)</span>
@@ -906,7 +906,7 @@ export const SeparadoresView: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsImportModalOpen(false)}
-                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors"
+                  className="px-4 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -914,7 +914,7 @@ export const SeparadoresView: React.FC = () => {
                   type="button"
                   onClick={handleExecuteImport}
                   disabled={isImporting || !parsedRows || parsedRows.length === 0 || isParsing}
-                  className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-bold shadow-md shadow-amber-500/20 disabled:opacity-50 transition-colors cursor-pointer"
+                  className="flex items-center gap-1.5 px-5 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A2A] text-[#140C14] text-xs font-bold shadow-md shadow-[#E08B2B]/20 disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {isImporting ? (
                     <>
@@ -939,33 +939,33 @@ export const SeparadoresView: React.FC = () => {
       {/* MODAL 3: IN-APP DELETE CONFIRMATION MODAL */}
       {sepToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#18181b] border border-red-500/30 rounded-xl w-full max-w-md shadow-2xl p-6 text-zinc-100 animate-in zoom-in-95 duration-150">
+          <div className="bg-[#231523] border border-[#9E3B4D]/40 rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5] animate-in zoom-in-95 duration-150">
             <div className="flex items-start gap-3.5 mb-4">
-              <div className="w-10 h-10 rounded-full bg-red-500/10 border border-red-500/20 text-red-400 flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-[6px] bg-[#9E3B4D]/20 border border-[#9E3B4D]/40 text-[#9E3B4D] flex items-center justify-center shrink-0">
                 <Trash2 className="w-5 h-5" />
               </div>
               <div className="flex-1">
-                <h3 className="text-base font-bold text-zinc-100">
+                <h3 className="text-base font-bold text-[#F7EFE5]">
                   Excluir Colaborador?
                 </h3>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Esta ação irá remover o cadastro de <strong className="text-zinc-200">{sepToDelete.nome}</strong>.
+                <p className="text-xs text-[#D4C3B3] mt-0.5">
+                  Esta ação irá remover o cadastro de <strong className="text-[#F7EFE5]">{sepToDelete.nome}</strong>.
                 </p>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-[#121214] border border-zinc-800 text-xs text-zinc-400 space-y-2 mb-5">
+            <div className="p-3.5 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-xs text-[#D4C3B3] space-y-2 mb-5">
               <div className="flex items-center justify-between">
                 <span>Identificador:</span>
-                <span className="font-mono text-zinc-300 font-bold">{sepToDelete.id}</span>
+                <span className="font-mono text-[#F7EFE5] font-bold">{sepToDelete.id}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span>Status atual:</span>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${sepToDelete.ativo ? 'bg-emerald-500/20 text-emerald-400' : 'bg-zinc-800 text-zinc-400'}`}>
+                <span className={`px-2 py-0.5 rounded-[4px] text-[10px] font-bold ${sepToDelete.ativo ? 'bg-[#2D8A66]/20 text-[#2D8A66]' : 'bg-[#2C1A2C] text-[#D4C3B3]'}`}>
                   {sepToDelete.ativo ? 'Ativo' : 'Inativo'}
                 </span>
               </div>
-              <div className="text-[11px] text-amber-400/90 pt-1 border-t border-zinc-800/80 flex items-center gap-1.5">
+              <div className="text-[11px] text-[#E08B2B] pt-1 border-t border-[rgba(230,215,195,0.15)] flex items-center gap-1.5">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 <span>Dica: Para manter o histórico de produtividade sem listá-lo nos novos lançamentos, você pode apenas <strong>Inativar</strong>.</span>
               </div>
@@ -976,7 +976,7 @@ export const SeparadoresView: React.FC = () => {
                 type="button"
                 onClick={() => setSepToDelete(null)}
                 disabled={deleting}
-                className="px-3.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-semibold transition-colors order-3 sm:order-1"
+                className="px-3.5 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold border border-[rgba(230,215,195,0.15)] transition-colors order-3 sm:order-1 cursor-pointer"
               >
                 Cancelar
               </button>
@@ -985,7 +985,7 @@ export const SeparadoresView: React.FC = () => {
                   type="button"
                   onClick={handleInactivateInstead}
                   disabled={deleting}
-                  className="px-3.5 py-2 rounded-lg bg-zinc-750 hover:bg-zinc-700 text-amber-400 border border-amber-500/30 text-xs font-bold transition-colors order-2 cursor-pointer"
+                  className="px-3.5 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#E08B2B] border border-[#E08B2B]/40 text-xs font-bold transition-colors order-2 cursor-pointer"
                 >
                   Apenas Inativar
                 </button>
@@ -994,7 +994,7 @@ export const SeparadoresView: React.FC = () => {
                 type="button"
                 onClick={handleConfirmDelete}
                 disabled={deleting}
-                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-md shadow-red-600/20 disabled:opacity-50 transition-colors order-1 sm:order-3 cursor-pointer flex items-center justify-center gap-1.5"
+                className="px-4 py-2 rounded-[6px] bg-[#9E3B4D] hover:bg-[#882F40] text-white text-xs font-bold shadow-md shadow-[#9E3B4D]/30 disabled:opacity-50 transition-colors order-1 sm:order-3 cursor-pointer flex items-center justify-center gap-1.5"
               >
                 {deleting ? (
                   <>

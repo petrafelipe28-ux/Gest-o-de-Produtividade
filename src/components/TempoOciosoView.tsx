@@ -41,15 +41,15 @@ export const TIPOS_PAUSA: {
   border: string;
   toleranciaMinutos: number;
 }[] = [
-  { tipo: 'Almoço', label: 'Almoço / Refeição', icon: Utensils, color: 'text-amber-400', bg: 'bg-amber-500/10', border: 'border-amber-500/30', toleranciaMinutos: 60 },
-  { tipo: 'Café / Lanche', label: 'Café / Lanche', icon: Coffee, color: 'text-orange-400', bg: 'bg-orange-500/10', border: 'border-orange-500/30', toleranciaMinutos: 15 },
-  { tipo: 'Banheiro / Higiene', label: 'Banheiro / Higiene', icon: Clock, color: 'text-blue-400', bg: 'bg-blue-500/10', border: 'border-blue-500/30', toleranciaMinutos: 10 },
-  { tipo: 'Reunião / DDS / Treinamento', label: 'Reunião / DDS', icon: Users, color: 'text-sky-400', bg: 'bg-sky-500/10', border: 'border-sky-500/30', toleranciaMinutos: 30 },
-  { tipo: 'Ambulatório / Saúde', label: 'Ambulatório', icon: Activity, color: 'text-red-400', bg: 'bg-red-500/10', border: 'border-red-500/30', toleranciaMinutos: 20 },
-  { tipo: 'Troca de Pallet / Limpeza', label: 'Pallet / Limpeza', icon: Activity, color: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', toleranciaMinutos: 15 },
-  { tipo: 'Aguardando Abastecimento', label: 'Abastecimento', icon: PackageSearch, color: 'text-purple-400', bg: 'bg-purple-500/10', border: 'border-purple-500/30', toleranciaMinutos: 15 },
-  { tipo: 'Manutenção / Equipamento', label: 'Manutenção', icon: Wrench, color: 'text-rose-400', bg: 'bg-rose-500/10', border: 'border-rose-500/30', toleranciaMinutos: 15 },
-  { tipo: 'Outros', label: 'Outros Motivos', icon: HelpCircle, color: 'text-slate-400', bg: 'bg-slate-500/10', border: 'border-slate-500/30', toleranciaMinutos: 10 }
+  { tipo: 'Almoço', label: 'Almoço / Refeição', icon: Utensils, color: 'text-[#E08B2B]', bg: 'bg-[#E08B2B]/15', border: 'border-[#E08B2B]/30', toleranciaMinutos: 60 },
+  { tipo: 'Café / Lanche', label: 'Café / Lanche', icon: Coffee, color: 'text-orange-400', bg: 'bg-orange-500/15', border: 'border-orange-500/30', toleranciaMinutos: 15 },
+  { tipo: 'Banheiro / Higiene', label: 'Banheiro / Higiene', icon: Clock, color: 'text-sky-400', bg: 'bg-sky-500/15', border: 'border-sky-500/30', toleranciaMinutos: 10 },
+  { tipo: 'Reunião / DDS / Treinamento', label: 'Reunião / DDS', icon: Users, color: 'text-indigo-400', bg: 'bg-indigo-500/15', border: 'border-indigo-500/30', toleranciaMinutos: 30 },
+  { tipo: 'Ambulatório / Saúde', label: 'Ambulatório', icon: Activity, color: 'text-rose-400', bg: 'bg-rose-500/15', border: 'border-rose-500/30', toleranciaMinutos: 20 },
+  { tipo: 'Troca de Pallet / Limpeza', label: 'Pallet / Limpeza', icon: Activity, color: 'text-emerald-400', bg: 'bg-emerald-500/15', border: 'border-emerald-500/30', toleranciaMinutos: 15 },
+  { tipo: 'Aguardando Abastecimento', label: 'Abastecimento', icon: PackageSearch, color: 'text-amber-400', bg: 'bg-amber-500/15', border: 'border-amber-500/30', toleranciaMinutos: 15 },
+  { tipo: 'Manutenção / Equipamento', label: 'Manutenção', icon: Wrench, color: 'text-red-400', bg: 'bg-red-500/15', border: 'border-red-500/30', toleranciaMinutos: 15 },
+  { tipo: 'Outros', label: 'Outros Motivos', icon: HelpCircle, color: 'text-[#D4C3B3]', bg: 'bg-[#2E1C2E]', border: 'border-[rgba(230,215,195,0.2)]', toleranciaMinutos: 10 }
 ];
 
 export const getToleranciaMinutos = (tipo: string): number => {
@@ -338,60 +338,60 @@ export const TempoOciosoView: React.FC = () => {
       {/* Top Banner / Metrics Overview */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         {/* Metric 1: Em Pausa Agora */}
-        <div className="bg-[#151a24] border border-slate-800 rounded-xl p-4 flex items-center justify-between shadow-lg">
+        <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[10px] p-4 flex items-center justify-between shadow-lg">
           <div>
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+            <span className="text-[11px] font-semibold text-[#D4C3B3] uppercase tracking-wider block">
               Em Pausa Agora
             </span>
             <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-extrabold text-amber-400">
+              <span className="text-2xl font-extrabold text-[#E08B2B]">
                 {metrics.emPausaAgora}
               </span>
-              <span className="text-xs text-slate-400">colaboradores ao vivo</span>
+              <span className="text-xs text-[#D4C3B3]">colaboradores ao vivo</span>
             </div>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center border border-amber-500/20">
+          <div className="w-10 h-10 rounded-[8px] bg-[#E08B2B]/15 text-[#E08B2B] flex items-center justify-center border border-[#E08B2B]/30">
             <Clock className="w-5 h-5 animate-pulse" />
           </div>
         </div>
 
         {/* Metric 2: Ociosidade Excedente Hoje */}
-        <div className="bg-[#151a24] border border-slate-800 rounded-xl p-4 flex items-center justify-between shadow-lg">
+        <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[10px] p-4 flex items-center justify-between shadow-lg">
           <div>
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+            <span className="text-[11px] font-semibold text-[#D4C3B3] uppercase tracking-wider block">
               Ociosidade Excedente (Hoje)
             </span>
             <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-extrabold text-purple-400">
+              <span className="text-2xl font-extrabold text-[#E08B2B]">
                 {formatDurationFriendly(metrics.totalOciosoEfetivoHoje)}
               </span>
             </div>
-            <p className="text-[10px] text-slate-500 mt-0.5">
+            <p className="text-[10px] text-[#B8A898] mt-0.5">
               conta apenas minutos que ultrapassaram a tolerância
             </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center border border-purple-500/20">
+          <div className="w-10 h-10 rounded-[8px] bg-[#E08B2B]/15 text-[#E08B2B] flex items-center justify-center border border-[#E08B2B]/30">
             <Timer className="w-5 h-5" />
           </div>
         </div>
 
         {/* Metric 3: Total Pausas */}
-        <div className="bg-[#151a24] border border-slate-800 rounded-xl p-4 flex items-center justify-between shadow-lg">
+        <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[10px] p-4 flex items-center justify-between shadow-lg">
           <div>
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+            <span className="text-[11px] font-semibold text-[#D4C3B3] uppercase tracking-wider block">
               Total de Pausas Registradas
             </span>
             <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-2xl font-extrabold text-slate-100">
+              <span className="text-2xl font-extrabold text-[#F7EFE5]">
                 {metrics.totalRegistrosHoje}
               </span>
-              <span className="text-xs text-slate-400">registros hoje</span>
+              <span className="text-xs text-[#D4C3B3]">registros hoje</span>
             </div>
-            <p className="text-[10px] text-slate-500 mt-0.5">
+            <p className="text-[10px] text-[#B8A898] mt-0.5">
               soma de duração total: {formatDurationFriendly(metrics.duracaoTotalGeral)}
             </p>
           </div>
-          <div className="w-10 h-10 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center border border-slate-700">
+          <div className="w-10 h-10 rounded-[8px] bg-[#2E1C2E] text-[#F7EFE5] flex items-center justify-center border border-[rgba(230,215,195,0.2)]">
             <History className="w-5 h-5" />
           </div>
         </div>
@@ -400,20 +400,20 @@ export const TempoOciosoView: React.FC = () => {
       {/* Main Grid: Left = Iniciar Pausa / Saída (Compact Clean) | Right = Active Pauses Live Monitor */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Quick Start Form - Compact, Clean & Minimalist */}
-        <div className="lg:col-span-5 bg-[#121622] border border-slate-800/90 rounded-2xl p-4 shadow-xl flex flex-col justify-between">
+        <div className="lg:col-span-5 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] p-4 shadow-xl flex flex-col justify-between">
           <div>
             {/* Header */}
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-800/80 mb-3.5">
+            <div className="flex items-center justify-between pb-2.5 border-b border-[rgba(230,215,195,0.1)] mb-3.5">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-amber-500/15 text-amber-400 flex items-center justify-center border border-amber-500/30">
-                  <Play className="w-3.5 h-3.5 fill-amber-400/30" />
+                <div className="w-7 h-7 rounded-[6px] bg-[#E08B2B]/15 text-[#E08B2B] flex items-center justify-center border border-[#E08B2B]/30">
+                  <Play className="w-3.5 h-3.5 fill-[#E08B2B]/40" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-100 text-xs tracking-tight">Iniciar Pausa / Saída</h3>
-                  <p className="text-[10px] text-slate-400">Controle instantâneo em tempo real</p>
+                  <h3 className="font-bold text-[#F7EFE5] text-xs tracking-tight">Iniciar Pausa / Saída</h3>
+                  <p className="text-[10px] text-[#D4C3B3]">Controle instantâneo em tempo real</p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-300 text-[11px] font-mono">
+              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-[#D4C3B3] text-[11px] font-mono">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                 <span>{new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
               </div>
@@ -422,7 +422,7 @@ export const TempoOciosoView: React.FC = () => {
             <form onSubmit={handleIniciarPausa} className="space-y-3">
               {/* 1. Colaborador */}
               <div>
-                <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">
+                <label className="block text-[10px] font-semibold text-[#D4C3B3] uppercase tracking-wider mb-1">
                   Colaborador
                 </label>
                 <div className="relative">
@@ -430,19 +430,19 @@ export const TempoOciosoView: React.FC = () => {
                     value={selectedSeparadorId}
                     onChange={(e) => setSelectedSeparadorId(e.target.value)}
                     required
-                    className="w-full bg-[#0a0e17] border border-slate-700/80 hover:border-slate-600 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-slate-100 font-medium transition-all appearance-none cursor-pointer"
+                    className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] hover:border-[rgba(230,215,195,0.35)] focus:border-[#E08B2B] rounded-[6px] px-3 py-2 text-xs text-[#F7EFE5] font-medium transition-all appearance-none cursor-pointer"
                   >
                     <option value="">Selecione o colaborador...</option>
                     {activeSeparadores.map((s) => {
                       const isPaused = emPausaIds.has(s.id);
                       return (
-                        <option key={s.id} value={s.id} disabled={isPaused} className="bg-[#121622] text-slate-200">
+                        <option key={s.id} value={s.id} disabled={isPaused} className="bg-[#231523] text-[#F7EFE5]">
                           {s.nome} {isPaused ? '(⏸️ JÁ EM PAUSA)' : ''}
                         </option>
                       );
                     })}
                   </select>
-                  <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-slate-400">
+                  <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2.5 text-[#D4C3B3]">
                     <ChevronDown className="w-3.5 h-3.5" />
                   </div>
                 </div>
@@ -451,10 +451,10 @@ export const TempoOciosoView: React.FC = () => {
               {/* 2. Motivo da Saída (Clean Minimalist Grid) */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                  <label className="block text-[10px] font-semibold text-[#D4C3B3] uppercase tracking-wider">
                     Motivo da Saída
                   </label>
-                  <span className="text-[10px] text-amber-400/90 font-mono">
+                  <span className="text-[10px] text-[#E08B2B] font-mono font-semibold">
                     Tolerância: {getToleranciaMinutos(selectedTipo)} min
                   </span>
                 </div>
@@ -468,19 +468,19 @@ export const TempoOciosoView: React.FC = () => {
                         key={item.tipo}
                         type="button"
                         onClick={() => setSelectedTipo(item.tipo)}
-                        className={`px-2 py-1.5 rounded-lg border text-left flex items-center justify-between gap-1 transition-all cursor-pointer ${
+                        className={`px-2 py-1.5 rounded-[6px] border text-left flex items-center justify-between gap-1 transition-all cursor-pointer ${
                           isSelected
-                            ? 'bg-amber-500/20 border-amber-500/90 text-amber-300 font-bold shadow-sm'
-                            : 'bg-[#0a0e17] border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                            ? 'bg-[#E08B2B]/20 border-[#E08B2B] text-[#F7EFE5] font-bold shadow-sm'
+                            : 'bg-[#1A0E1A] border-[rgba(230,215,195,0.15)] text-[#D4C3B3] hover:text-[#F7EFE5] hover:border-[rgba(230,215,195,0.3)]'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <Icon className={`w-3 h-3 shrink-0 ${isSelected ? 'text-amber-400' : 'text-slate-400'}`} />
+                          <Icon className={`w-3 h-3 shrink-0 ${isSelected ? 'text-[#E08B2B]' : 'text-[#D4C3B3]'}`} />
                           <span className="text-[11px] truncate">
                             {item.label}
                           </span>
                         </div>
-                        <span className={`text-[9px] font-mono shrink-0 ${isSelected ? 'text-amber-400' : 'text-slate-500'}`}>
+                        <span className={`text-[9px] font-mono shrink-0 ${isSelected ? 'text-[#E08B2B] font-bold' : 'text-[#B8A898]'}`}>
                           {item.toleranciaMinutos}m
                         </span>
                       </button>
@@ -496,13 +496,13 @@ export const TempoOciosoView: React.FC = () => {
                   placeholder="Observação ou justificativa (opcional)..."
                   value={observacao}
                   onChange={(e) => setObservacao(e.target.value)}
-                  className="w-full bg-[#0a0e17] border border-slate-800 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 transition-all"
+                  className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1.5 text-xs text-[#F7EFE5] placeholder:text-[#B8A898] transition-all"
                 />
               </div>
 
               {/* 4. Retroactive start time toggle (Admin Only) */}
               <div className="pt-0.5">
-                <div className="flex items-center justify-between bg-[#0a0e17]/70 border border-slate-800/80 rounded-lg px-2.5 py-1.5 text-xs">
+                <div className="flex items-center justify-between bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[6px] px-2.5 py-1.5 text-xs">
                   <button
                     type="button"
                     onClick={() => {
@@ -514,18 +514,18 @@ export const TempoOciosoView: React.FC = () => {
                         setUseCustomHoraInicio(false);
                       }
                     }}
-                    className="text-[11px] text-slate-400 hover:text-slate-200 flex items-center gap-1.5 cursor-pointer select-none"
+                    className="text-[11px] text-[#D4C3B3] hover:text-[#F7EFE5] flex items-center gap-1.5 cursor-pointer select-none"
                   >
                     <input
                       type="checkbox"
                       checked={useCustomHoraInicio}
                       readOnly
-                      className="rounded border-slate-700 bg-[#0d111a] text-amber-500 focus:ring-0 pointer-events-none w-3 h-3"
+                      className="rounded-[3px] border-[rgba(230,215,195,0.3)] bg-[#140C14] text-[#E08B2B] focus:ring-0 pointer-events-none w-3 h-3"
                     />
                     <span>Horário retroativo</span>
                     {!hasFullAdminPrivilege && (
                       <span title="Requer permissão de administrador">
-                        <Lock className="w-2.5 h-2.5 text-amber-400/80" />
+                        <Lock className="w-2.5 h-2.5 text-[#E08B2B]" />
                       </span>
                     )}
                   </button>
@@ -535,7 +535,7 @@ export const TempoOciosoView: React.FC = () => {
                       step="1"
                       value={customHoraInicio}
                       onChange={(e) => setCustomHoraInicio(e.target.value)}
-                      className="bg-[#0a0e17] border border-slate-700 focus:border-amber-500 rounded px-1.5 py-0.5 text-[11px] font-mono text-amber-400"
+                      className="bg-[#140C14] border border-[rgba(230,215,195,0.25)] focus:border-[#E08B2B] rounded-[4px] px-1.5 py-0.5 text-[11px] font-mono text-[#E08B2B]"
                     />
                   )}
                 </div>
@@ -545,9 +545,9 @@ export const TempoOciosoView: React.FC = () => {
               <button
                 type="submit"
                 disabled={isSubmitting || !selectedSeparadorId}
-                className="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 active:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-bold text-xs tracking-wide flex items-center justify-center gap-1.5 shadow-md shadow-amber-500/15 transition-all cursor-pointer"
+                className="w-full py-2.5 px-3 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] active:bg-[#C87A22] disabled:opacity-40 disabled:cursor-not-allowed text-[#140C14] font-bold text-xs tracking-wide flex items-center justify-center gap-1.5 shadow-md shadow-[#E08B2B]/20 transition-all cursor-pointer"
               >
-                <Play className="w-3.5 h-3.5 fill-slate-950" />
+                <Play className="w-3.5 h-3.5 fill-[#140C14]" />
                 <span>
                   {isSubmitting
                     ? 'Iniciando...'
@@ -560,28 +560,28 @@ export const TempoOciosoView: React.FC = () => {
           </div>
 
           {/* Minimal Footer */}
-          <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400">
+          <div className="mt-2.5 pt-2 border-t border-[rgba(230,215,195,0.1)] flex items-center justify-between text-[10px] text-[#D4C3B3]">
             <span className="flex items-center gap-1">
-              <Info className="w-3 h-3 text-amber-400/80" />
+              <Info className="w-3 h-3 text-[#E08B2B]" />
               <span>Pausas dentro da tolerância têm 0 min de ociosidade.</span>
             </span>
           </div>
         </div>
 
         {/* Right: Active Live Pauses Monitor */}
-        <div className="lg:col-span-7 bg-[#151a24] border border-slate-800 rounded-2xl p-4 shadow-xl flex flex-col justify-between">
+        <div className="lg:col-span-7 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] p-4 shadow-xl flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-800 mb-3">
+            <div className="flex items-center justify-between pb-2.5 border-b border-[rgba(230,215,195,0.1)] mb-3">
               <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center border border-amber-500/20">
+                <div className="w-7 h-7 rounded-[6px] bg-[#E08B2B]/15 text-[#E08B2B] flex items-center justify-center border border-[#E08B2B]/30">
                   <Timer className="w-3.5 h-3.5 animate-spin" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-slate-100 text-xs">Painel Ao Vivo de Pausas</h3>
-                  <p className="text-[10px] text-slate-400">Colaboradores em intervalo ou ociosidade em andamento</p>
+                  <h3 className="font-bold text-[#F7EFE5] text-xs">Painel Ao Vivo de Pausas</h3>
+                  <p className="text-[10px] text-[#D4C3B3]">Colaboradores em intervalo ou ociosidade em andamento</p>
                 </div>
               </div>
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/30 text-[11px] font-bold font-mono">
+              <span className="px-2 py-0.5 rounded-[6px] bg-[#E08B2B]/15 text-[#E08B2B] border border-[#E08B2B]/30 text-[11px] font-bold font-mono">
                 {ativasHoje.length} em andamento
               </span>
             </div>
@@ -589,13 +589,13 @@ export const TempoOciosoView: React.FC = () => {
             {/* List of active cards */}
             {ativasHoje.length === 0 ? (
               <div className="py-10 flex flex-col items-center justify-center text-center">
-                <div className="w-10 h-10 rounded-xl bg-slate-800/50 flex items-center justify-center text-slate-600 mb-2">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                <div className="w-10 h-10 rounded-[8px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] flex items-center justify-center text-emerald-400 mb-2">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-400" />
                 </div>
-                <h3 className="text-xs font-bold text-slate-200">
+                <h3 className="text-xs font-bold text-[#F7EFE5]">
                   Nenhum colaborador em pausa no momento
                 </h3>
-                <p className="text-[11px] text-slate-400 max-w-sm mt-0.5">
+                <p className="text-[11px] text-[#D4C3B3] max-w-sm mt-0.5">
                   Todos os colaboradores ativos estão disponíveis e operando.
                 </p>
               </div>
@@ -609,28 +609,28 @@ export const TempoOciosoView: React.FC = () => {
                   return (
                     <div
                       key={item.id}
-                      className="bg-[#0d111a] border border-slate-700/80 hover:border-slate-600 rounded-xl p-3 flex flex-col justify-between shadow-md transition-all relative overflow-hidden"
+                      className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] hover:border-[rgba(230,215,195,0.3)] rounded-[8px] p-3 flex flex-col justify-between shadow-md transition-all relative overflow-hidden"
                     >
                       <div className="flex items-start justify-between gap-2 mb-1.5">
                         <div className="flex items-center gap-2">
-                          <div className={`w-6 h-6 rounded-lg ${tipoConf.bg} ${tipoConf.color} flex items-center justify-center border ${tipoConf.border}`}>
+                          <div className={`w-6 h-6 rounded-[6px] ${tipoConf.bg} ${tipoConf.color} flex items-center justify-center border ${tipoConf.border}`}>
                             <Icon className="w-3 h-3" />
                           </div>
                           <div>
-                            <h4 className="text-xs font-bold text-slate-100 leading-tight">
+                            <h4 className="text-xs font-bold text-[#F7EFE5] leading-tight">
                               {item.separador_nome}
                             </h4>
-                            <span className="text-[10px] text-slate-400 flex items-center gap-1">
-                              {item.tipo} • Início: <span className="font-mono text-slate-300 font-semibold">{item.hora_inicio}</span>
+                            <span className="text-[10px] text-[#D4C3B3] flex items-center gap-1">
+                              {item.tipo} • Início: <span className="font-mono text-[#F7EFE5] font-semibold">{item.hora_inicio}</span>
                             </span>
                           </div>
                         </div>
                       </div>
 
                       {/* Tolerance & Status Pill */}
-                      <div className="flex items-center justify-between text-[10px] my-1 bg-slate-900/60 px-2 py-1 rounded border border-slate-800">
-                        <span className="text-slate-400">
-                          Tolerância: <strong className="text-slate-300 font-mono">{elapsed.tolerancia} min</strong>
+                      <div className="flex items-center justify-between text-[10px] my-1 bg-[#140C14] px-2 py-1 rounded-[4px] border border-[rgba(230,215,195,0.1)]">
+                        <span className="text-[#D4C3B3]">
+                          Tolerância: <strong className="text-[#F7EFE5] font-mono">{elapsed.tolerancia} min</strong>
                         </span>
                         {elapsed.isExceeded ? (
                           <span className="text-rose-400 font-bold font-mono">
@@ -644,16 +644,16 @@ export const TempoOciosoView: React.FC = () => {
                       </div>
 
                       {item.observacao && (
-                        <p className="text-[10px] text-slate-400 bg-slate-900/80 px-1.5 py-0.5 rounded border border-slate-800 my-0.5 truncate" title={item.observacao}>
+                        <p className="text-[10px] text-[#D4C3B3] bg-[#140C14] px-1.5 py-0.5 rounded-[4px] border border-[rgba(230,215,195,0.1)] my-0.5 truncate" title={item.observacao}>
                           💬 {item.observacao}
                         </p>
                       )}
 
-                      <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between">
+                      <div className="mt-2 pt-2 border-t border-[rgba(230,215,195,0.1)] flex items-center justify-between">
                         {/* Live Timer badge */}
                         <div className="flex items-center gap-1.5">
-                          <Timer className={`w-3 h-3 ${elapsed.isExceeded ? 'text-rose-400 animate-spin' : 'text-amber-400 animate-spin'}`} />
-                          <span className={`font-mono text-xs font-black tracking-wider ${elapsed.isExceeded ? 'text-rose-400' : 'text-amber-400'}`}>
+                          <Timer className={`w-3 h-3 ${elapsed.isExceeded ? 'text-rose-400 animate-spin' : 'text-[#E08B2B] animate-spin'}`} />
+                          <span className={`font-mono text-xs font-black tracking-wider ${elapsed.isExceeded ? 'text-rose-400' : 'text-[#E08B2B]'}`}>
                             {elapsed.elapsedStr}
                           </span>
                         </div>
@@ -667,7 +667,7 @@ export const TempoOciosoView: React.FC = () => {
                                 setDeletingRecord(item);
                               }, 'Apenas administradores e autorizados podem excluir ou cancelar pausas em andamento.');
                             }}
-                            className="p-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-slate-700/60 transition-colors cursor-pointer"
+                            className="p-1 rounded-[6px] bg-[#2E1C2E] hover:bg-rose-500/20 text-[#D4C3B3] hover:text-rose-400 border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
                             title="Excluir / Cancelar esta pausa"
                           >
                             <Trash2 className="w-3 h-3" />
@@ -675,7 +675,7 @@ export const TempoOciosoView: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setFinishingRecord(item)}
-                            className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shadow-sm flex items-center gap-1 transition-all cursor-pointer"
+                            className="px-2.5 py-1 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] text-[#140C14] font-bold text-xs shadow-sm flex items-center gap-1 transition-all cursor-pointer"
                             title="Registrar retorno imediato"
                           >
                             <CheckCircle2 className="w-3 h-3" />
@@ -690,25 +690,25 @@ export const TempoOciosoView: React.FC = () => {
             )}
           </div>
 
-          <div className="mt-3 pt-2 border-t border-slate-800 text-[10px] text-slate-500 flex items-center justify-between">
+          <div className="mt-3 pt-2 border-t border-[rgba(230,215,195,0.1)] text-[10px] text-[#B8A898] flex items-center justify-between">
             <span>
-              Supervisor ativo: <strong className="text-slate-400">{currentSupervisor?.name || 'Supervisor'}</strong>
+              Supervisor ativo: <strong className="text-[#F7EFE5]">{currentSupervisor?.name || 'Supervisor'}</strong>
             </span>
-            <span className="font-mono text-emerald-400/80">● Sincronizado</span>
+            <span className="font-mono text-emerald-400">● Sincronizado</span>
           </div>
         </div>
       </div>
 
       {/* History & Detailed Records Table */}
-      <div className="bg-[#151a24] border border-slate-800 rounded-2xl shadow-xl overflow-hidden">
+      <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] shadow-xl overflow-hidden">
         {/* Table Header & Controls */}
-        <div className="p-4 border-b border-slate-800 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div className="p-4 border-b border-[rgba(230,215,195,0.15)] flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-              <History className="w-4 h-4 text-amber-400" />
+            <h3 className="text-sm font-bold text-[#F7EFE5] flex items-center gap-2">
+              <History className="w-4 h-4 text-[#E08B2B]" />
               <span>Histórico de Pausas e Tempo Ocioso</span>
             </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-[#D4C3B3] mt-0.5">
               Visualização de saídas e intervalos com tolerâncias aplicadas (apenas excedentes geram ociosidade)
             </p>
           </div>
@@ -717,10 +717,10 @@ export const TempoOciosoView: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handleExportExcel}
-              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-md transition-colors cursor-pointer"
+              className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
               title="Exportar planilha Excel do Tempo Ocioso"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 text-[#E08B2B]" />
               <span>Exportar Excel</span>
             </button>
 
@@ -730,13 +730,13 @@ export const TempoOciosoView: React.FC = () => {
                   setShowManualModal(true);
                 }, 'Apenas administradores e autorizados podem criar registros manuais de tempo ocioso.');
               }}
-              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="px-3 py-1.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] text-[#140C14] text-xs font-bold flex items-center gap-1.5 shadow-md shadow-[#E08B2B]/20 transition-colors cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5 text-amber-400" />
+              <Plus className="w-3.5 h-3.5" />
               <span>Novo Registro</span>
               {!hasFullAdminPrivilege && (
                 <span title="Requer permissão de administrador">
-                  <Lock className="w-3 h-3 text-amber-400/80 ml-0.5" />
+                  <Lock className="w-3 h-3 text-[#140C14] ml-0.5" />
                 </span>
               )}
             </button>
@@ -744,35 +744,35 @@ export const TempoOciosoView: React.FC = () => {
         </div>
 
         {/* Filters Bar */}
-        <div className="p-3.5 bg-[#0e121a] border-b border-slate-800 flex flex-wrap items-center gap-2.5 text-xs">
+        <div className="p-3.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] flex flex-wrap items-center gap-2.5 text-xs">
           {/* Filter Data Selector */}
-          <div className="flex items-center gap-1 bg-[#151a24] p-1 rounded-xl border border-slate-800">
+          <div className="flex items-center gap-1 bg-[#1A0E1A] p-1 rounded-[6px] border border-[rgba(230,215,195,0.15)]">
             <button
               onClick={() => setFiltroData('hoje')}
-              className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${
+              className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
                 filtroData === 'hoje'
-                  ? 'bg-amber-500 text-slate-950 font-bold'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#E08B2B] text-[#140C14] font-bold'
+                  : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
               }`}
             >
               Hoje
             </button>
             <button
               onClick={() => setFiltroData('todos')}
-              className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${
+              className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
                 filtroData === 'todos'
-                  ? 'bg-amber-500 text-slate-950 font-bold'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#E08B2B] text-[#140C14] font-bold'
+                  : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
               }`}
             >
               Todos os Dias
             </button>
             <button
               onClick={() => setFiltroData('custom')}
-              className={`px-2.5 py-1 rounded-lg font-semibold transition-all ${
+              className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
                 filtroData === 'custom'
-                  ? 'bg-amber-500 text-slate-950 font-bold'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#E08B2B] text-[#140C14] font-bold'
+                  : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
               }`}
             >
               Data Específica
@@ -784,7 +784,7 @@ export const TempoOciosoView: React.FC = () => {
               type="date"
               value={customDataInicio}
               onChange={(e) => setCustomDataInicio(e.target.value)}
-              className="bg-[#151a24] border border-slate-700 rounded-xl px-2.5 py-1 text-xs text-slate-200 font-mono"
+              className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5] font-mono"
             />
           )}
 
@@ -792,7 +792,7 @@ export const TempoOciosoView: React.FC = () => {
           <select
             value={filtroSeparador}
             onChange={(e) => setFiltroSeparador(e.target.value)}
-            className="bg-[#151a24] border border-slate-700 rounded-xl px-2.5 py-1 text-xs text-slate-200"
+            className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
           >
             <option value="todos">Todos Colaboradores</option>
             {activeSeparadores.map((s) => (
@@ -806,7 +806,7 @@ export const TempoOciosoView: React.FC = () => {
           <select
             value={filtroTipo}
             onChange={(e) => setFiltroTipo(e.target.value)}
-            className="bg-[#151a24] border border-slate-700 rounded-xl px-2.5 py-1 text-xs text-slate-200"
+            className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
           >
             <option value="todos">Todos os Motivos</option>
             {TIPOS_PAUSA.map((t) => (
@@ -820,7 +820,7 @@ export const TempoOciosoView: React.FC = () => {
           <select
             value={filtroStatus}
             onChange={(e) => setFiltroStatus(e.target.value as any)}
-            className="bg-[#151a24] border border-slate-700 rounded-xl px-2.5 py-1 text-xs text-slate-200"
+            className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
           >
             <option value="todos">Status: Todos</option>
             <option value="em_andamento">Em Andamento</option>
@@ -829,13 +829,13 @@ export const TempoOciosoView: React.FC = () => {
 
           {/* Search Input */}
           <div className="relative flex-1 min-w-[180px]">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#D4C3B3]" />
             <input
               type="text"
               placeholder="Buscar por colaborador ou motivo..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-[#151a24] border border-slate-700 focus:border-amber-500 rounded-xl pl-8 pr-3 py-1 text-xs text-slate-200 placeholder:text-slate-600"
+              className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] pl-8 pr-3 py-1 text-xs text-[#F7EFE5] placeholder:text-[#B8A898]"
             />
           </div>
         </div>
@@ -843,7 +843,7 @@ export const TempoOciosoView: React.FC = () => {
         {/* Records Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#0b0e15] text-slate-400 font-semibold border-b border-slate-800 uppercase tracking-wider text-[10px]">
+            <thead className="bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] uppercase tracking-wider text-[10px]">
               <tr>
                 <th className="px-3.5 py-2.5">Data</th>
                 <th className="px-3.5 py-2.5">Colaborador</th>
@@ -857,10 +857,10 @@ export const TempoOciosoView: React.FC = () => {
                 <th className="px-3.5 py-2.5 text-right">Ações</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 font-medium">
+            <tbody className="divide-y divide-[rgba(230,215,195,0.08)] font-medium">
               {filteredRecords.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-10 text-center text-slate-500">
+                  <td colSpan={10} className="py-10 text-center text-[#D4C3B3]">
                     Nenhum registro encontrado para os filtros selecionados.
                   </td>
                 </tr>
@@ -874,16 +874,16 @@ export const TempoOciosoView: React.FC = () => {
                   const stats = tempoAcumuladoPorSeparador.get(t.separador_id);
 
                   return (
-                    <tr key={t.id} className="hover:bg-slate-800/30 transition-colors">
-                      <td className="px-3.5 py-2.5 font-mono text-slate-300 whitespace-nowrap">
+                    <tr key={t.id} className="hover:bg-[#2C192C] transition-colors">
+                      <td className="px-3.5 py-2.5 font-mono text-[#D4C3B3] whitespace-nowrap">
                         {t.data}
                       </td>
-                      <td className="px-3.5 py-2.5 font-bold text-slate-100 whitespace-nowrap">
+                      <td className="px-3.5 py-2.5 font-bold text-[#F7EFE5] whitespace-nowrap">
                         <div className="flex flex-col">
                           <span>{t.separador_nome}</span>
-                          <span className="text-[10px] text-slate-500 font-normal">
+                          <span className="text-[10px] text-[#D4C3B3] font-normal">
                             {stats?.minutosOciososEfetivos ? (
-                              <span className="text-purple-400 font-mono">
+                              <span className="text-[#E08B2B] font-mono font-semibold">
                                 Total excedente: {formatDurationFriendly(stats.minutosOciososEfetivos)}
                               </span>
                             ) : (
@@ -893,31 +893,31 @@ export const TempoOciosoView: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-3.5 py-2.5 whitespace-nowrap">
-                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold ${tipoConf.bg} ${tipoConf.color} border ${tipoConf.border}`}>
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] text-[11px] font-semibold ${tipoConf.bg} ${tipoConf.color} border ${tipoConf.border}`}>
                           <Icon className="w-3 h-3" />
                           <span>{t.tipo}</span>
                         </span>
                       </td>
-                      <td className="px-3.5 py-2.5 font-mono text-slate-200 whitespace-nowrap">
+                      <td className="px-3.5 py-2.5 font-mono text-[#F7EFE5] whitespace-nowrap">
                         {formatTimeDisplay(t.hora_inicio)}
                       </td>
-                      <td className="px-3.5 py-2.5 font-mono text-slate-200 whitespace-nowrap">
+                      <td className="px-3.5 py-2.5 font-mono text-[#F7EFE5] whitespace-nowrap">
                         {t.hora_fim ? (
                           formatTimeDisplay(t.hora_fim)
                         ) : (
-                          <span className="text-amber-400 font-semibold italic">Em curso</span>
+                          <span className="text-[#E08B2B] font-semibold italic">Em curso</span>
                         )}
                       </td>
                       <td className="px-3.5 py-2.5 font-mono font-bold whitespace-nowrap">
                         {duracao !== null ? (
-                          <span className={`${duracao > tol ? 'text-rose-400' : 'text-slate-200'}`}>
+                          <span className={`${duracao > tol ? 'text-rose-400' : 'text-[#F7EFE5]'}`}>
                             {formatDurationFriendly(duracao)}
                           </span>
                         ) : (
-                          <span className="text-amber-400">Calculando...</span>
+                          <span className="text-[#E08B2B]">Calculando...</span>
                         )}
                       </td>
-                      <td className="px-3.5 py-2.5 font-mono text-slate-400 whitespace-nowrap">
+                      <td className="px-3.5 py-2.5 font-mono text-[#D4C3B3] whitespace-nowrap">
                         {tol} min
                       </td>
                       <td className="px-3.5 py-2.5 font-mono font-bold whitespace-nowrap">
@@ -932,17 +932,17 @@ export const TempoOciosoView: React.FC = () => {
                             </span>
                           )
                         ) : (
-                          <span className="text-slate-500">—</span>
+                          <span className="text-[#B8A898]">—</span>
                         )}
                       </td>
                       <td className="px-3.5 py-2.5 whitespace-nowrap">
                         {t.status === 'em_andamento' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-bold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping" />
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-[#E08B2B]/15 text-[#E08B2B] border border-[#E08B2B]/35 text-[10px] font-bold">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#E08B2B] animate-ping" />
                             EM PAUSA
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-semibold">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-semibold">
                             <CheckCircle2 className="w-3 h-3" />
                             FINALIZADO
                           </span>
@@ -954,7 +954,7 @@ export const TempoOciosoView: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setFinishingRecord(t)}
-                              className="p-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 transition-colors cursor-pointer"
+                              className="p-1 rounded-[6px] bg-[#E08B2B]/20 hover:bg-[#E08B2B] text-[#E08B2B] hover:text-[#140C14] transition-colors cursor-pointer"
                               title="Registrar Retorno"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -967,7 +967,7 @@ export const TempoOciosoView: React.FC = () => {
                                 setEditingRecord(t);
                               }, 'Apenas administradores e autorizados podem editar horários e dados de tempo ocioso.');
                             }}
-                            className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-400 transition-colors cursor-pointer"
+                            className="p-1 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-sky-400 border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
                             title="Editar Registro (Requer autorização)"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
@@ -979,7 +979,7 @@ export const TempoOciosoView: React.FC = () => {
                                 setDeletingRecord(t);
                               }, 'Apenas administradores e autorizados podem excluir registros de tempo ocioso.');
                             }}
-                            className="p-1 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 transition-colors cursor-pointer"
+                            className="p-1 rounded-[6px] bg-[#2E1C2E] hover:bg-rose-500/20 text-[#D4C3B3] hover:text-rose-400 border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
                             title="Excluir Registro (Requer autorização)"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
