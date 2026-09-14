@@ -40,7 +40,7 @@ export const RankingView: React.FC = () => {
 
   useEffect(() => {
     fetchRanking();
-  }, [periodo, customStart, customEnd, onlyActive, lancamentos]);
+  }, [periodo, customStart, customEnd, onlyActive]);
 
   const items = rankingData?.items || [];
 
