@@ -123,6 +123,31 @@ export async function getFirestoreAggregateStats(): Promise<{
   }
 }
 
+export async function verificarECarregarDadosIniciais(): Promise<boolean> {
+  const db = getFirestoreDb();
+  if (!db) {
+    console.log('Firebase não inicializado, seed ignorado.');
+    return false;
+  }
+
+  try {
+    const colRef = collection(db, 'caixas_base');
+    const q = query(colRef, limit(1));
+    const snap = await getDocs(q);
+
+    if (!snap.empty && snap.docs.length > 0) {
+      console.log("Banco de dados já contém registros. Carga inicial ignorada.");
+      return false;
+    }
+
+    console.log("⚡ [Startup Firestore] Banco de dados vazio. Carga inicial autorizada.");
+    return true;
+  } catch (err) {
+    console.error('Erro ao verificar se o banco de dados está vazio:', err);
+    return false;
+  }
+}
+
 export async function syncFromFirestore(options?: SyncOptions): Promise<any | null> {
   const db = getFirestoreDb();
   if (!db) return null;
@@ -261,13 +286,14 @@ export async function batchDeleteFromFirestore(collectionName: string, docIds: s
   }
 }
 
-export async function batchSaveToFirestore(collectionName: string, items: { id: string; [key: string]: any }[]) {
+export async function batchSaveToFirestore(collectionName: string, items: { id: string; [key: string]: any }[]): Promise<number> {
   const db = getFirestoreDb();
-  if (!db || items.length === 0) return;
+  if (!db || items.length === 0) return 0;
 
   try {
     // Firestore batch limit is 500 operations
     const chunkSize = 400;
+    let saved = 0;
     for (let i = 0; i < items.length; i += chunkSize) {
       const chunk = items.slice(i, i + chunkSize);
       const batch = writeBatch(db);
@@ -278,10 +304,13 @@ export async function batchSaveToFirestore(collectionName: string, items: { id: 
         batch.set(docRef, cleaned, { merge: true });
       }
       await batch.commit();
+      saved += chunk.length;
     }
-    console.log(`🔥 Synced ${items.length} items to Firestore collection [${collectionName}].`);
+    console.log(`🔥 [Firestore Persistência] Gravados ${saved} itens na coleção [${collectionName}].`);
+    return saved;
   } catch (error) {
-    console.error(`Error in batch saving to Firestore ${collectionName}:`, error);
+    console.error(`Erro crítico no batchSaveToFirestore [${collectionName}]:`, error);
+    throw error;
   }
 }
 
@@ -396,31 +425,32 @@ export async function listarCaixasCursor(ultimoId?: string, limite: number = 50)
 
   try {
     const limiteSeguro = Math.min(Math.max(1, limite || 50), 50);
-    // 1. Tenta buscar da coleção 'caixas' (ou 'caixas_base' se 'caixas' não existir)
-    let collectionName = 'caixas';
+    const collectionName = 'caixas_base';
     const colRef = collection(db, collectionName);
     
-    // Consulta base ordenada por validade e limitada estritamente a 50 itens
-    let q = query(colRef, orderBy('validade', 'asc'), limit(limiteSeguro));
+    // Consulta base na coleção caixas_base limitada estritamente a 50 itens
+    let q = query(colRef, limit(limiteSeguro));
 
     // Se ultimoId for informado, busca o snapshot do documento para startAfter
     if (ultimoId) {
       const docRef = doc(db, collectionName, ultimoId);
       const ultimoDocSnap = await getDoc(docRef);
       if (ultimoDocSnap.exists()) {
-        q = query(colRef, orderBy('validade', 'asc'), startAfter(ultimoDocSnap), limit(limiteSeguro));
+        q = query(colRef, startAfter(ultimoDocSnap), limit(limiteSeguro));
       }
     }
 
     const snapshot = await getDocs(q);
-    const caixas = snapshot.docs.map(docSnap => ({
-      id: docSnap.id,
-      ...docSnap.data()
-    }));
+    const caixas = snapshot.docs
+      .filter(docSnap => !docSnap.id.startsWith('_meta'))
+      .map(docSnap => ({
+        id: docSnap.id,
+        ...docSnap.data()
+      }));
 
     const ultimoDocRetornado = snapshot.docs[snapshot.docs.length - 1];
     const novoUltimoId = ultimoDocRetornado ? ultimoDocRetornado.id : null;
-    const temMais = caixas.length === limite;
+    const temMais = caixas.length === limiteSeguro;
 
     return {
       caixas,

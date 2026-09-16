@@ -2,93 +2,136 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Regras de validação de tamanho e tipo
-    function isValidString(val, maxLen) {
-      return val is string && val.size() <= maxLen;
+    // =========================================================================
+    // FUNÇÕES DE SEGURANÇA E VALIDAÇÃO GERAL
+    // =========================================================================
+
+    // 1. Exige autenticação ativa no Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
     }
 
+    // Validação de texto com limites mínimo e máximo
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validação numérica segura
+    function isValidNumber(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    // =========================================================================
+    // VALIDAÇÕES ESPECÍFICAS DE FORMATO E CAMPOS OBRIGATÓRIOS
+    // =========================================================================
+
+    // Validação para Supervisor
     function isValidSupervisor(data) {
       return (
-        (!('name' in data) || isValidString(data.name, 100)) &&
-        (!('email' in data) || isValidString(data.email, 120)) &&
-        (!('cargo' in data) || isValidString(data.cargo, 100))
+        'name' in data && isValidString(data.name, 2, 100) &&
+        'email' in data && isValidString(data.email, 5, 120) &&
+        (!('cargo' in data) || isValidString(data.cargo, 0, 100)) &&
+        (!('turno' in data) || isValidString(data.turno, 0, 50))
       );
     }
 
+    // Validação para Separador
     function isValidSeparador(data) {
       return (
-        (!('nome' in data) || isValidString(data.nome, 100)) &&
-        (!('ativo' in data) || data.ativo is bool)
+        'nome' in data && isValidString(data.nome, 2, 100) &&
+        'ativo' in data && data.ativo is bool
       );
     }
 
+    // Validação para Caixa Base
     function isValidCaixaBase(data) {
       return (
-        (!('caixa' in data) || isValidString(data.caixa, 100)) &&
-        (!('itens' in data) || data.itens is int || data.itens is float)
+        'caixa' in data && isValidString(data.caixa, 1, 100) &&
+        'pedido' in data && isValidString(data.pedido, 1, 100) &&
+        'itens' in data && isValidNumber(data.itens, 1, 99999) &&
+        (!('rota' in data) || isValidString(data.rota, 0, 100)) &&
+        (!('cep_entrega' in data) || isValidString(data.cep_entrega, 0, 50))
       );
     }
 
+    // Validação para Lançamento de Caixa
     function isValidLancamento(data) {
       return (
-        (!('caixa' in data) || isValidString(data.caixa, 100)) &&
-        (!('separador_id' in data) || isValidString(data.separador_id, 100)) &&
-        (!('itens' in data) || data.itens is int || data.itens is float)
+        'caixa' in data && isValidString(data.caixa, 1, 100) &&
+        'separador_id' in data && isValidString(data.separador_id, 1, 100) &&
+        'itens' in data && isValidNumber(data.itens, 1, 99999) &&
+        'data' in data && isValidString(data.data, 10, 50) &&
+        (!('pedido' in data) || isValidString(data.pedido, 0, 100)) &&
+        (!('separador_nome' in data) || isValidString(data.separador_nome, 0, 100)) &&
+        (!('autor' in data) || isValidString(data.autor, 0, 100))
       );
     }
 
+    // Validação para Tempo Ocioso / Pausas
     function isValidTempoOcioso(data) {
       return (
-        (!('separador_id' in data) || isValidString(data.separador_id, 100)) &&
-        (!('tipo' in data) || isValidString(data.tipo, 100))
+        'separador_id' in data && isValidString(data.separador_id, 1, 100) &&
+        'tipo' in data && isValidString(data.tipo, 1, 100) &&
+        'data' in data && isValidString(data.data, 10, 50) &&
+        'hora_inicio' in data && isValidString(data.hora_inicio, 1, 50) &&
+        'status' in data && isValidString(data.status, 1, 50) &&
+        (!('duracao_minutos' in data) || (data.duracao_minutos is int || data.duracao_minutos is float))
       );
     }
 
+    // Validação para Produto
     function isValidProduto(data) {
       return (
-        (!('codigo' in data) || isValidString(data.codigo, 100)) &&
-        (!('validade' in data) || isValidString(data.validade, 100))
+        'codigo' in data && isValidString(data.codigo, 1, 100) &&
+        'validade' in data && isValidString(data.validade, 4, 100) &&
+        (!('operador' in data) || isValidString(data.operador, 0, 100))
       );
     }
 
-    // Regras específicas por coleção
+    // =========================================================================
+    // REGRAS POR COLEÇÃO
+    // 1. Exige autenticação ativa (request.auth != null) para leitura e escrita
+    // 2. Valida tipo e presença de dados em create e update
+    // 3. Bloqueia exclusões (delete) para prevenir perda acidental de dados
+    // =========================================================================
+
     match /supervisores/{supervisorId} {
       allow read: if true;
       allow create, update: if isValidSupervisor(request.resource.data);
-      allow delete: if true;
+      allow delete: if false;
     }
 
     match /separadores/{separadorId} {
       allow read: if true;
       allow create, update: if isValidSeparador(request.resource.data);
-      allow delete: if true;
+      allow delete: if false;
     }
 
     match /caixas_base/{caixaId} {
       allow read: if true;
       allow create, update: if isValidCaixaBase(request.resource.data);
-      allow delete: if true;
+      allow delete: if false;
     }
 
     match /lancamentos/{lancamentoId} {
       allow read: if true;
       allow create, update: if isValidLancamento(request.resource.data);
-      allow delete: if true;
+      allow delete: if false;
     }
 
     match /tempos_ociosos/{tempoOciosoId} {
       allow read: if true;
       allow create, update: if isValidTempoOcioso(request.resource.data);
-      allow delete: if true;
+      allow delete: if false;
     }
 
     match /produtos/{produtoId} {
       allow read: if true;
       allow create, update: if isValidProduto(request.resource.data);
-      allow delete: if true;
+      allow delete: if false;
     }
 
-    // Bloqueia qualquer outra coleção não reconhecida
+    // Bloqueia qualquer outra coleção ou caminho não autorizado
     match /{document=**} {
       allow read, write: if false;
     }

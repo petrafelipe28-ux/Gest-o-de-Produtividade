@@ -2,7 +2,16 @@ import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
 import { Supervisor, Separador, CaixaBase, Lancamento, TempoOcioso, TipoTempoOcioso } from '../src/types';
-import { syncFromFirestore, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, batchDeleteFromFirestore, getFirebaseConfigDetails, getFirestoreDb } from './firebase';
+import { 
+  syncFromFirestore, 
+  saveDocumentToFirestore, 
+  deleteDocumentFromFirestore, 
+  batchSaveToFirestore, 
+  batchDeleteFromFirestore, 
+  getFirebaseConfigDetails, 
+  getFirestoreDb,
+  verificarECarregarDadosIniciais 
+} from './firebase';
 
 export interface ProdutoEstoque {
   id: string;
@@ -276,8 +285,25 @@ class Database {
 
   private cloudCaixasTotal: number = 0;
 
+  public async carregarDadosIniciais(): Promise<void> {
+    const podeCarregar = await verificarECarregarDadosIniciais();
+    if (!podeCarregar) {
+      // Trava de segurança ativa: banco de dados já contém registros
+      return;
+    }
+
+    console.log("⚡ [Startup] Banco de dados 100% vazio. Realizando carga inicial padrão...");
+    const initial = generateInitialData();
+    if (initial.supervisores.length > 0) await batchSaveToFirestore('supervisores', initial.supervisores);
+    if (initial.separadores.length > 0) await batchSaveToFirestore('separadores', initial.separadores);
+    if (initial.tempos_ociosos.length > 0) await batchSaveToFirestore('tempos_ociosos', initial.tempos_ociosos);
+  }
+
   public async initFirestoreSync(forceFull: boolean = false): Promise<boolean> {
     try {
+      // Trava de Segurança no Startup: Verifica antes de qualquer seed se o banco já contém dados
+      await this.carregarDadosIniciais();
+
       const hasLocalCaixas = !forceFull && this.data.caixas_base.length > 0;
       const hasLocalLancamentos = !forceFull && this.data.lancamentos.length > 0;
 
@@ -895,11 +921,14 @@ class Database {
       this.data.caixas_base.splice(existingIndex, 1);
       this.data.caixas_base.unshift(existing);
       this.persist();
-      saveDocumentToFirestore('caixas_base', existing.id, existing);
+      saveDocumentToFirestore('caixas_base', existing.id, existing).catch(err => {
+        console.error('Erro ao salvar caixa no Firestore:', err);
+      });
       return { caixa: existing, isNew: false };
     } else {
+      const permanentId = `cx_${cleanCode.replace(/[^A-Za-z0-9_-]/g, '_')}`;
       const newCaixa: CaixaBase = {
-        id: `cx_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+        id: permanentId,
         caixa: cleanCode,
         pedido: caixaData.pedido.trim(),
         itens: Number(caixaData.itens) || 1,
@@ -911,12 +940,14 @@ class Database {
       // Insere no topo da base para garantir visibilidade imediata na Página 1
       this.data.caixas_base.unshift(newCaixa);
       this.persist();
-      saveDocumentToFirestore('caixas_base', newCaixa.id, newCaixa);
+      saveDocumentToFirestore('caixas_base', newCaixa.id, newCaixa).catch(err => {
+        console.error('Erro ao salvar nova caixa no Firestore:', err);
+      });
       return { caixa: newCaixa, isNew: true };
     }
   }
 
-  public bulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): { inserted: number; updated: number; total: number } {
+  public async bulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number }> {
     let inserted = 0;
     let updated = 0;
     const now = new Date().toISOString();
@@ -930,6 +961,7 @@ class Database {
       const capDate = row.data_captacao ? new Date(row.data_captacao).toISOString() : now;
       const cepStr = row.cep_entrega ? String(row.cep_entrega).trim() : '';
       const rotaStr = row.rota ? String(row.rota).trim() : '';
+      const permanentId = existing ? existing.id : `cx_${cleanCode.replace(/[^A-Za-z0-9_-]/g, '_')}`;
 
       if (existing) {
         existing.pedido = String(row.pedido).trim();
@@ -942,7 +974,7 @@ class Database {
         updated++;
       } else {
         const newBox: CaixaBase = {
-          id: `cx_${Date.now()}_${Math.floor(Math.random() * 1000000)}`,
+          id: permanentId,
           caixa: cleanCode,
           pedido: String(row.pedido).trim(),
           itens: itemsCount,
@@ -959,7 +991,8 @@ class Database {
 
     this.persist();
     if (toSave.length > 0) {
-      batchSaveToFirestore('caixas_base', toSave);
+      await batchSaveToFirestore('caixas_base', toSave);
+      console.log(`🔥 [Importação Persistida] ${toSave.length} caixas gravadas diretamente com IDs únicos e permanentes no Firestore.`);
     }
     return { inserted, updated, total: this.data.caixas_base.length };
   }

@@ -719,15 +719,20 @@ app.post('/api/caixas_base', (req: Request, res: Response) => {
   res.status(201).json(result);
 });
 
-app.post('/api/caixas_base/import', (req: Request, res: Response) => {
+app.post('/api/caixas_base/import', async (req: Request, res: Response) => {
   const { rows, autor } = req.body;
   if (!Array.isArray(rows) || rows.length === 0) {
     return res.status(400).json({ error: 'Nenhuma linha válida fornecida para importação' });
   }
 
-  const stats = db.bulkUpsertCaixas(rows);
-  broadcastSSE('BASE_IMPORTED', { stats, count: rows.length }, autor || 'Supervisor');
-  res.json({ success: true, ...stats });
+  try {
+    const stats = await db.bulkUpsertCaixas(rows);
+    broadcastSSE('BASE_IMPORTED', { stats, count: rows.length }, autor || 'Supervisor');
+    res.json({ success: true, ...stats });
+  } catch (err: any) {
+    console.error('Erro na importação e persistência de caixas:', err);
+    res.status(500).json({ error: 'Erro ao persistir caixas no Firestore', details: err?.message });
+  }
 });
 
 app.delete('/api/caixas_base/:id', (req: Request, res: Response) => {
