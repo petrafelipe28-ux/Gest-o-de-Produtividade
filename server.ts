@@ -365,7 +365,7 @@ app.delete('/api/auth/supervisores/:id', (req: Request, res: Response) => {
 
 // --- LANÇAMENTOS ---
 app.get('/api/lancamentos', (req: Request, res: Response) => {
-  const { startDate, endDate, separadorId, search } = req.query;
+  const { startDate, endDate, separadorId, search, limit: qLimit, page: qPage, all } = req.query;
   let list = db.getLancamentos();
 
   if (startDate) {
@@ -390,6 +390,15 @@ app.get('/api/lancamentos', (req: Request, res: Response) => {
       l.separador_nome.toLowerCase().includes(term) ||
       l.autor.toLowerCase().includes(term)
     );
+  }
+
+  // Se all === 'true' (ex: exportação de relatório completo), retorna a lista inteira.
+  // Caso contrário, aplica limite estrito de no máximo 50 registros por página.
+  if (all !== 'true') {
+    const limitNum = Math.min(Math.max(1, parseInt(qLimit as string, 10) || 50), 50);
+    const pageNum = Math.max(1, parseInt(qPage as string, 10) || 1);
+    const startIndex = (pageNum - 1) * limitNum;
+    list = list.slice(startIndex, startIndex + limitNum);
   }
 
   res.json(list);
@@ -601,6 +610,16 @@ app.get('/api/caixas_base_stats', (req: Request, res: Response) => {
   res.json(db.getCaixasBaseStats());
 });
 
+app.get('/api/stats/firestore', async (req: Request, res: Response) => {
+  try {
+    const { getFirestoreAggregateStats } = await import('./server/firebase');
+    const stats = await getFirestoreAggregateStats();
+    res.json(stats);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || 'Erro ao obter estatísticas agregadas do Firestore' });
+  }
+});
+
 app.post('/api/caixas_base_check', (req: Request, res: Response) => {
   const { caixas } = req.body;
   if (!Array.isArray(caixas)) return res.json({ existing: [] });
@@ -728,11 +747,12 @@ app.delete('/api/caixas_base', (req: Request, res: Response) => {
 
 // --- SEPARADORES ---
 app.get('/api/separadores', (req: Request, res: Response) => {
+  const { limit: qLimit, all } = req.query;
   const separadores = db.getSeparadores();
   const lancamentos = db.getLancamentos();
 
   // Attach quick all-time stats
-  const withStats = separadores.map(s => {
+  let withStats = separadores.map(s => {
     const userLaunches = lancamentos.filter(l => l.separador_id === s.id);
     const totalItens = userLaunches.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
     const totalPedidos = new Set(userLaunches.map(l => l.pedido)).size;
@@ -746,6 +766,11 @@ app.get('/api/separadores', (req: Request, res: Response) => {
       ultimo_lancamento: ultimoLancamento
     };
   });
+
+  if (all !== 'true' && qLimit) {
+    const limitNum = Math.min(Math.max(1, parseInt(qLimit as string, 10) || 50), 50);
+    withStats = withStats.slice(0, limitNum);
+  }
 
   res.json(withStats);
 });
@@ -798,7 +823,7 @@ app.delete('/api/separadores/:id', (req: Request, res: Response) => {
 // --- TEMPO OCIOSO & PAUSAS / ALMOÇO ---
 app.get('/api/tempo_ocioso', (req: Request, res: Response) => {
   const list = db.getTemposOciosos();
-  const { data, separador_id, status, tipo } = req.query;
+  const { data, separador_id, status, tipo, limit: qLimit, all } = req.query;
 
   let filtered = list;
   if (data) {
@@ -812,6 +837,11 @@ app.get('/api/tempo_ocioso', (req: Request, res: Response) => {
   }
   if (tipo) {
     filtered = filtered.filter(t => t.tipo === tipo);
+  }
+
+  if (all !== 'true' && qLimit) {
+    const limitNum = Math.min(Math.max(1, parseInt(qLimit as string, 10) || 50), 50);
+    filtered = filtered.slice(0, limitNum);
   }
 
   res.json(filtered);

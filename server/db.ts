@@ -274,15 +274,30 @@ class Database {
     return null;
   }
 
+  private cloudCaixasTotal: number = 0;
+
   public async initFirestoreSync(forceFull: boolean = false): Promise<boolean> {
     try {
       const hasLocalCaixas = !forceFull && this.data.caixas_base.length > 0;
       const hasLocalLancamentos = !forceFull && this.data.lancamentos.length > 0;
 
       console.log(`🔥 [Firestore Sync Econômico] Conectando... (Pular caixas base: ${hasLocalCaixas}, Limitar lançamentos: ${hasLocalLancamentos})`);
+      
+      // 1. Obtém contagens agregadas nativas via getCountFromServer (apenas 1 leitura por coleção)
+      try {
+        const { getFirestoreAggregateStats } = await import('./firebase');
+        const stats = await getFirestoreAggregateStats();
+        if (stats.totalCaixas > 0) {
+          this.cloudCaixasTotal = stats.totalCaixas;
+          console.log(`⚡ [Firestore Count Nativo] Total de caixas na nuvem: ${stats.totalCaixas} (consumiu apenas 1 leitura de agregação)`);
+        }
+      } catch (err) {
+        console.warn('Notice: Could not fetch initial firestore aggregate count:', err);
+      }
+
       const cloudData = await syncFromFirestore({
         skipCaixasBaseIfHasLocal: hasLocalCaixas,
-        maxLancamentos: hasLocalLancamentos ? 150 : undefined
+        maxLancamentos: 50 // Estritamente no máximo 50 registros
       });
 
       if (cloudData) {
@@ -698,10 +713,10 @@ class Database {
   }
 
   public getCaixasBaseStats(): { total: number; totalSeparadas: number; totalPendentes: number } {
-    const total = this.data.caixas_base.length;
+    const total = this.cloudCaixasTotal > 0 ? this.cloudCaixasTotal : this.data.caixas_base.length;
     const launchedBoxesSet = new Set(this.data.lancamentos.map(l => l.caixa.trim().toUpperCase()));
     const totalSeparadas = this.data.caixas_base.filter(c => launchedBoxesSet.has(c.caixa.trim().toUpperCase())).length;
-    const totalPendentes = total - totalSeparadas;
+    const totalPendentes = Math.max(0, total - totalSeparadas);
     return { total, totalSeparadas, totalPendentes };
   }
 

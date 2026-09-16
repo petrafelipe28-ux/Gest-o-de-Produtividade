@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { Supervisor, Separador, CaixaBase, Lancamento, RankingSummary, SSEMessage, PeriodoFiltro, TempoOcioso, TipoTempoOcioso, CaixasBaseStats, CaixasBasePageResponse } from '../types';
 import { getPeriodDates } from '../utils/dateUtils';
 import { safeFetchJson } from '../utils/apiUtils';
@@ -186,20 +186,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setNotifications(prev => prev.filter(t => t.id !== id));
   };
 
+  const isFetchingRef = useRef(false);
+
   // Fetch all initial data
   const fetchData = useCallback(async () => {
+    if (isFetchingRef.current) {
+      console.log('⚡ [Economia] Ignorando chamada concorrente de fetchData.');
+      return;
+    }
+    isFetchingRef.current = true;
+
     try {
+      // Todas as rotas de inicialização possuem limitação estrita de 50 registros
       const [lancRes, caixasRes, sepRes, supRes, tempoRes] = await Promise.all([
-        fetch('/api/lancamentos'),
-        fetch('/api/caixas_base?limit=50&offset=0'),
-        fetch('/api/separadores'),
-        fetch('/api/auth/supervisores'),
-        fetch('/api/tempo_ocioso')
+        fetch('/api/lancamentos?limit=50&page=1'),
+        fetch('/api/caixas_base?limit=50&offset=0&page=1'),
+        fetch('/api/separadores?limit=50'),
+        fetch('/api/auth/supervisores?limit=50'),
+        fetch('/api/tempo_ocioso?limit=50')
       ]);
 
       if (lancRes.ok) {
         const data = await lancRes.json();
-        setLancamentos(data);
+        setLancamentos(Array.isArray(data) ? data : (data.data || []));
       }
       if (caixasRes.ok) {
         const json = await caixasRes.json();
@@ -214,20 +223,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (sepRes.ok) {
         const data = await sepRes.json();
-        setSeparadores(data);
+        setSeparadores(Array.isArray(data) ? data : (data.data || []));
       }
       if (supRes.ok) {
         const data = await supRes.json();
-        setSupervisores(data);
+        setSupervisores(Array.isArray(data) ? data : (data.data || []));
       }
       if (tempoRes.ok) {
         const data = await tempoRes.json();
-        setTemposOciosos(data);
+        setTemposOciosos(Array.isArray(data) ? data : (data.data || []));
       }
     } catch (err) {
       console.error('Error loading data:', err);
     } finally {
       setIsLoading(false);
+      isFetchingRef.current = false;
     }
   }, []);
 

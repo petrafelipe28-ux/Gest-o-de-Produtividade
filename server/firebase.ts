@@ -1,5 +1,19 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, collection, getDocs, doc, getDoc, setDoc, deleteDoc, writeBatch, query, orderBy, limit, startAfter } from 'firebase/firestore';
+import { 
+  getFirestore, 
+  collection, 
+  getDocs, 
+  doc, 
+  getDoc, 
+  setDoc, 
+  deleteDoc, 
+  writeBatch, 
+  query, 
+  orderBy, 
+  limit, 
+  startAfter, 
+  getCountFromServer 
+} from 'firebase/firestore';
 import fs from 'fs';
 import path from 'path';
 
@@ -35,6 +49,80 @@ export interface SyncOptions {
   maxLancamentos?: number;
 }
 
+/**
+ * Realiza contagem nativa de documentos usando a agregação do Firestore (Count Aggregation).
+ * IMPORTANTE: Consome estritamente 1 ÚNICA leitura no Firestore, mesmo para 15.000+ documentos,
+ * eliminando qualquer leitura completa desnecessária com getDocs().
+ */
+export async function getFirestoreCollectionCount(collectionName: string): Promise<number> {
+  const db = getFirestoreDb();
+  if (!db) return 0;
+
+  try {
+    const colRef = collection(db, collectionName);
+    const countSnap = await getCountFromServer(colRef);
+    return countSnap.data().count;
+  } catch (err) {
+    console.error(`🔥 [Firestore Count] Erro ao obter contagem de [${collectionName}]:`, err);
+    return 0;
+  }
+}
+
+/**
+ * Retorna as estatísticas consolidadas de contagem de todas as coleções
+ * consumindo exatamente 1 leitura por coleção no Firestore (Total: 6 leituras).
+ */
+export async function getFirestoreAggregateStats(): Promise<{
+  totalCaixas: number;
+  totalLancamentos: number;
+  totalSeparadores: number;
+  totalSupervisores: number;
+  totalTemposOciosos: number;
+  totalProdutos: number;
+}> {
+  const db = getFirestoreDb();
+  if (!db) {
+    return {
+      totalCaixas: 0,
+      totalLancamentos: 0,
+      totalSeparadores: 0,
+      totalSupervisores: 0,
+      totalTemposOciosos: 0,
+      totalProdutos: 0,
+    };
+  }
+
+  try {
+    const [cxSnap, lancSnap, sepSnap, supSnap, toSnap, prodSnap] = await Promise.all([
+      getCountFromServer(collection(db, 'caixas_base')).catch(() => null),
+      getCountFromServer(collection(db, 'lancamentos')).catch(() => null),
+      getCountFromServer(collection(db, 'separadores')).catch(() => null),
+      getCountFromServer(collection(db, 'supervisores')).catch(() => null),
+      getCountFromServer(collection(db, 'tempos_ociosos')).catch(() => null),
+      getCountFromServer(collection(db, 'produtos')).catch(() => null),
+    ]);
+
+    return {
+      totalCaixas: cxSnap ? cxSnap.data().count : 0,
+      totalLancamentos: lancSnap ? lancSnap.data().count : 0,
+      totalSeparadores: sepSnap ? sepSnap.data().count : 0,
+      totalSupervisores: supSnap ? supSnap.data().count : 0,
+      totalTemposOciosos: toSnap ? toSnap.data().count : 0,
+      totalProdutos: prodSnap ? prodSnap.data().count : 0,
+    };
+  } catch (err) {
+    console.error('🔥 [Firestore Stats] Erro ao obter estatísticas agregadas:', err);
+    return {
+      totalCaixas: 0,
+      totalLancamentos: 0,
+      totalSeparadores: 0,
+      totalSupervisores: 0,
+      totalTemposOciosos: 0,
+      totalProdutos: 0,
+    };
+  }
+}
+
 export async function syncFromFirestore(options?: SyncOptions): Promise<any | null> {
   const db = getFirestoreDb();
   if (!db) return null;
@@ -43,63 +131,69 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
     const result: Record<string, any[]> = {};
     let totalDocs = 0;
 
-    // 1. Supervisores (poucos documentos: ~2 a 10)
+    // 1. Supervisores (limitado a 50)
     const supRef = collection(db, 'supervisores');
-    const supSnap = await getDocs(supRef);
+    const supQ = query(supRef, limit(50));
+    const supSnap = await getDocs(supQ);
     result['supervisores'] = supSnap.docs
       .filter(doc => !doc.id.startsWith('_'))
       .map(doc => ({ id: doc.id, ...doc.data() }));
     totalDocs += supSnap.docs.length;
 
-    // 2. Separadores (poucos documentos: ~20 a 30)
+    // 2. Separadores (limitado a 50)
     const sepRef = collection(db, 'separadores');
-    const sepSnap = await getDocs(sepRef);
+    const sepQ = query(sepRef, limit(50));
+    const sepSnap = await getDocs(sepQ);
     result['separadores'] = sepSnap.docs
       .filter(doc => !doc.id.startsWith('_'))
       .map(doc => ({ id: doc.id, ...doc.data() }));
     totalDocs += sepSnap.docs.length;
 
-    // 3. Tempos Ociosos (poucos documentos)
+    // 3. Tempos Ociosos (limitado a 50)
     const toRef = collection(db, 'tempos_ociosos');
-    const toSnap = await getDocs(toRef);
+    const toQ = query(toRef, limit(50));
+    const toSnap = await getDocs(toQ);
     result['tempos_ociosos'] = toSnap.docs
       .filter(doc => !doc.id.startsWith('_'))
       .map(doc => ({ id: doc.id, ...doc.data() }));
     totalDocs += toSnap.docs.length;
 
     // 4. Caixas Base
-    // Sincroniza todas as caixas salvas no Firestore para não perder novos registros
-    const cxRef = collection(db, 'caixas_base');
-    const cxSnap = await getDocs(cxRef);
-    result['caixas_base'] = cxSnap.docs
+    // Se o sistema já possui cache local ou options.skipCaixasBaseIfHasLocal for true:
+    // PULA TOTALMENTE a busca de caixas para poupar milhares de leituras!
+    // Se precisar buscar, NUNCA busca sem limite: restringe estritamente a 50 itens.
+    if (!options?.skipCaixasBaseIfHasLocal) {
+      const cxRef = collection(db, 'caixas_base');
+      const cxQ = query(cxRef, limit(50));
+      const cxSnap = await getDocs(cxQ);
+      result['caixas_base'] = cxSnap.docs
+        .filter(doc => !doc.id.startsWith('_'))
+        .map(doc => ({ id: doc.id, ...doc.data() }));
+      totalDocs += cxSnap.docs.length;
+    } else {
+      result['caixas_base'] = [];
+      console.log('⚡ [Economia Firestore] Caixas base mantidas do cache local - 0 leituras consumidas.');
+    }
+
+    // 5. Lançamentos (Usa limite estrito de no máximo 50 itens na subida)
+    const maxLanc = Math.min(options?.maxLancamentos || 50, 50);
+    const lancRef = collection(db, 'lancamentos');
+    let lancSnap;
+    try {
+      const lancQ = query(lancRef, orderBy('data', 'desc'), limit(maxLanc));
+      lancSnap = await getDocs(lancQ);
+    } catch {
+      // Fallback sem ordenação caso o índice ainda não esteja gerado
+      const lancQFallback = query(lancRef, limit(maxLanc));
+      lancSnap = await getDocs(lancQFallback);
+    }
+    result['lancamentos'] = lancSnap.docs
       .filter(doc => !doc.id.startsWith('_'))
       .map(doc => ({ id: doc.id, ...doc.data() }));
-    totalDocs += cxSnap.docs.length;
+    totalDocs += lancSnap.docs.length;
 
-    // 5. Lançamentos (Usa limite se já temos histórico local)
-    if (options?.maxLancamentos && options.maxLancamentos > 0) {
-      const lancRef = collection(db, 'lancamentos');
-      const lancQ = query(lancRef, orderBy('data', 'desc'), limit(options.maxLancamentos));
-      const lancSnap = await getDocs(lancQ);
-      result['lancamentos'] = lancSnap.docs
-        .filter(doc => !doc.id.startsWith('_'))
-        .map(doc => ({ id: doc.id, ...doc.data() }));
-      totalDocs += lancSnap.docs.length;
-      console.log(`⚡ [Economia Firestore] Carregados apenas os ${lancSnap.docs.length} lançamentos mais recentes.`);
-    } else {
-      const lancRef = collection(db, 'lancamentos');
-      const lancSnap = await getDocs(lancRef);
-      result['lancamentos'] = lancSnap.docs
-        .filter(doc => !doc.id.startsWith('_'))
-        .map(doc => ({ id: doc.id, ...doc.data() }));
-      totalDocs += lancSnap.docs.length;
-    }
-
-    if (totalDocs > 0) {
-      console.log(`🔥 [Firestore] Sincronização concluída com ${totalDocs} leituras otimizadas.`);
-      return result;
-    }
-    return null;
+    console.log(`⚡ [Economia Firestore] Inicialização concluída com apenas ${totalDocs} documentos lidos no total.`);
+    return result;
   } catch (error) {
     console.error('Error syncing from Firebase Firestore:', error);
     return null;
@@ -272,8 +366,9 @@ export async function listarProdutos(limite: number = 50): Promise<any[]> {
   }
 
   try {
+    const limiteSeguro = Math.min(Math.max(1, limite || 50), 50);
     const colRef = collection(db, 'produtos');
-    const q = query(colRef, orderBy('validade', 'asc'), limit(limite));
+    const q = query(colRef, orderBy('validade', 'asc'), limit(limiteSeguro));
     const snapshot = await getDocs(q);
 
     return snapshot.docs.map(docSnap => ({
@@ -300,19 +395,20 @@ export async function listarCaixasCursor(ultimoId?: string, limite: number = 50)
   }
 
   try {
+    const limiteSeguro = Math.min(Math.max(1, limite || 50), 50);
     // 1. Tenta buscar da coleção 'caixas' (ou 'caixas_base' se 'caixas' não existir)
     let collectionName = 'caixas';
     const colRef = collection(db, collectionName);
     
     // Consulta base ordenada por validade e limitada estritamente a 50 itens
-    let q = query(colRef, orderBy('validade', 'asc'), limit(limite));
+    let q = query(colRef, orderBy('validade', 'asc'), limit(limiteSeguro));
 
     // Se ultimoId for informado, busca o snapshot do documento para startAfter
     if (ultimoId) {
       const docRef = doc(db, collectionName, ultimoId);
       const ultimoDocSnap = await getDoc(docRef);
       if (ultimoDocSnap.exists()) {
-        q = query(colRef, orderBy('validade', 'asc'), startAfter(ultimoDocSnap), limit(limite));
+        q = query(colRef, orderBy('validade', 'asc'), startAfter(ultimoDocSnap), limit(limiteSeguro));
       }
     }
 

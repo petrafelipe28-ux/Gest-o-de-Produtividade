@@ -415,8 +415,12 @@ export const BaseGeralView: React.FC = () => {
     }
   }, [cursorHistory, searchTerm]);
 
-  // Carrega a primeira página via cursor na montagem
+  // Inicializa com dados já carregados no contexto ou carrega via cursor sob demanda
   useEffect(() => {
+    if (caixasBase && caixasBase.length > 0) {
+      setCursorCaixas(caixasBase.slice(0, 50));
+      return;
+    }
     fetchCursorPage(0, [null]);
   }, []);
 
