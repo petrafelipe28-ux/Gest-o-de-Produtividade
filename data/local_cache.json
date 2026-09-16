@@ -3,132 +3,132 @@
     {
       "id": "sup_admin_felipe",
       "role": "administrador",
-      "avatarColor": "#ec4899",
-      "turno": "Manhã",
-      "email": "petrafelipe28@gmail.com",
-      "cargo": "Administrador Geral de Operações",
       "createdAt": "2026-09-02T17:41:18.027Z",
+      "turno": "Manhã",
+      "cargo": "Administrador Geral de Operações",
+      "email": "petrafelipe28@gmail.com",
+      "avatarColor": "#ec4899",
       "name": "Felipe Petra"
     }
   ],
   "separadores": [
     {
       "id": "sep_1788978306449_2073",
+      "updatedAt": "2026-09-16T14:00:16.820Z",
+      "ativo": false,
       "nome": "FLAVIA",
-      "ativo": true,
-      "createdAt": "2026-09-09T18:25:06.449Z",
-      "updatedAt": "2026-09-16T13:06:15.698Z"
+      "createdAt": "2026-09-09T18:25:06.449Z"
     },
     {
       "id": "sep_1788978306449_215",
-      "createdAt": "2026-09-09T18:25:06.449Z",
+      "ativo": true,
       "updatedAt": "2026-09-09T18:25:06.449Z",
       "nome": "CLAUDIA VALERIA",
-      "ativo": true
+      "createdAt": "2026-09-09T18:25:06.449Z"
     },
     {
       "id": "sep_1788978306449_2487",
       "nome": "Marilene",
+      "updatedAt": "2026-09-09T18:25:06.449Z",
       "createdAt": "2026-09-09T18:25:06.449Z",
-      "ativo": true,
-      "updatedAt": "2026-09-09T18:25:06.449Z"
+      "ativo": true
     },
     {
       "id": "sep_1788978306449_2881",
-      "ativo": true,
       "nome": "GUSTAVO",
       "updatedAt": "2026-09-09T18:25:06.449Z",
-      "createdAt": "2026-09-09T18:25:06.449Z"
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "ativo": true
     },
     {
       "id": "sep_1788978306449_3043",
-      "updatedAt": "2026-09-14T18:17:57.612Z",
+      "nome": "BRUNO HENRIQUE",
       "createdAt": "2026-09-09T18:25:06.449Z",
       "ativo": true,
-      "nome": "BRUNO HENRIQUE"
+      "updatedAt": "2026-09-14T18:17:57.612Z"
     },
     {
       "id": "sep_1788978306449_3254",
-      "ativo": true,
-      "createdAt": "2026-09-09T18:25:06.449Z",
+      "nome": "MARCO ANTONIO",
       "updatedAt": "2026-09-09T18:25:06.449Z",
-      "nome": "MARCO ANTONIO"
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "ativo": true
     },
     {
       "id": "sep_1788978306449_3889",
-      "updatedAt": "2026-09-09T18:25:06.449Z",
+      "nome": "DEISE",
       "createdAt": "2026-09-09T18:25:06.449Z",
-      "ativo": true,
-      "nome": "DEISE"
+      "updatedAt": "2026-09-09T18:25:06.449Z",
+      "ativo": true
     },
     {
       "id": "sep_1788978306449_4169",
+      "nome": "DANIEL ROCHA",
       "createdAt": "2026-09-09T18:25:06.449Z",
       "updatedAt": "2026-09-09T18:25:06.449Z",
-      "nome": "DANIEL ROCHA",
       "ativo": true
     },
     {
       "id": "sep_1788978306449_4301",
+      "createdAt": "2026-09-09T18:25:06.449Z",
       "nome": "LIRIAN",
-      "ativo": true,
       "updatedAt": "2026-09-09T18:25:06.449Z",
-      "createdAt": "2026-09-09T18:25:06.449Z"
+      "ativo": true
     },
     {
       "id": "sep_1788978306449_4564",
       "createdAt": "2026-09-09T18:25:06.449Z",
-      "updatedAt": "2026-09-09T18:25:06.449Z",
       "ativo": true,
+      "updatedAt": "2026-09-09T18:25:06.449Z",
       "nome": "EDUARDO"
     },
     {
       "id": "sep_1788978306449_5677",
+      "createdAt": "2026-09-09T18:25:06.449Z",
       "ativo": true,
       "updatedAt": "2026-09-09T18:25:06.449Z",
-      "createdAt": "2026-09-09T18:25:06.449Z",
       "nome": "LIGIA"
     },
     {
       "id": "sep_1788978306449_6603",
-      "createdAt": "2026-09-09T18:25:06.449Z",
+      "nome": "LEONARDO ROCHA",
       "updatedAt": "2026-09-09T18:25:06.449Z",
-      "ativo": true,
-      "nome": "LEONARDO ROCHA"
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "ativo": true
     },
     {
       "id": "sep_1788978306449_7209",
-      "createdAt": "2026-09-09T18:25:06.449Z",
       "updatedAt": "2026-09-09T18:25:06.449Z",
-      "ativo": true,
-      "nome": "CAIO MEIRELES"
+      "nome": "CAIO MEIRELES",
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "ativo": true
     },
     {
       "id": "sep_1788978306449_7545",
+      "nome": "GABRIEL SOUZA",
       "updatedAt": "2026-09-14T18:18:10.750Z",
       "createdAt": "2026-09-09T18:25:06.449Z",
-      "nome": "GABRIEL SOUZA",
       "ativo": true
     },
     {
       "id": "sep_1788978306449_761",
+      "ativo": true,
       "createdAt": "2026-09-09T18:25:06.449Z",
       "nome": "DAIANE TEREZA",
-      "updatedAt": "2026-09-09T18:25:06.449Z",
-      "ativo": true
+      "updatedAt": "2026-09-09T18:25:06.449Z"
     },
     {
       "id": "sep_1788978306449_826",
-      "createdAt": "2026-09-09T18:25:06.449Z",
-      "ativo": true,
       "updatedAt": "2026-09-09T18:25:06.449Z",
-      "nome": "GABRIEL BORGES"
+      "ativo": true,
+      "nome": "GABRIEL BORGES",
+      "createdAt": "2026-09-09T18:25:06.449Z"
     },
     {
       "id": "sep_1788978306449_8644",
-      "ativo": true,
       "createdAt": "2026-09-09T18:25:06.449Z",
       "updatedAt": "2026-09-09T18:25:06.449Z",
+      "ativo": true,
       "nome": "CATIA BISPO"
     },
     {
@@ -140,10 +140,10 @@
     },
     {
       "id": "sep_1788978306449_9002",
-      "ativo": true,
       "updatedAt": "2026-09-09T18:25:06.449Z",
-      "createdAt": "2026-09-09T18:25:06.449Z",
-      "nome": "LUCAS OLIVEIRA"
+      "nome": "LUCAS OLIVEIRA",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z"
     }
   ],
   "caixas_base": [
@@ -123677,183 +123677,183 @@
   "tempos_ociosos": [
     {
       "id": "to_1788532534327_1",
-      "duracao_minutos": 60,
-      "hora_inicio": "12:00:00",
       "hora_fim": "13:00:00",
-      "separador_nome": "Carlos Eduardo Silva",
       "createdAt": "2026-09-04T13:35:34.324Z",
       "autor_nome": "Carlos Mendonça",
+      "separador_nome": "Carlos Eduardo Silva",
       "autor_email": "supervisor1@cdlog.com",
       "tipo": "Almoço",
-      "data": "2026-09-04",
-      "separador_id": "sep_1",
       "observacao": "Horário regular de almoço",
-      "status": "finalizado"
+      "duracao_minutos": 60,
+      "status": "finalizado",
+      "hora_inicio": "12:00:00",
+      "separador_id": "sep_1",
+      "data": "2026-09-04"
     },
     {
       "id": "to_1788533475157_1",
-      "separador_nome": "Carlos Eduardo Silva",
       "createdAt": "2026-09-04T13:51:15.156Z",
-      "separador_id": "sep_1",
-      "hora_inicio": "12:00:00",
+      "data": "2026-09-04",
       "hora_fim": "13:00:00",
+      "hora_inicio": "12:00:00",
+      "observacao": "Horário regular de almoço",
+      "separador_id": "sep_1",
+      "tipo": "Almoço",
+      "autor_email": "supervisor1@cdlog.com",
       "duracao_minutos": 60,
       "autor_nome": "Carlos Mendonça",
-      "tipo": "Almoço",
-      "data": "2026-09-04",
-      "autor_email": "supervisor1@cdlog.com",
-      "observacao": "Horário regular de almoço",
-      "status": "finalizado"
+      "status": "finalizado",
+      "separador_nome": "Carlos Eduardo Silva"
     },
     {
       "id": "to_1788534334327_2",
       "autor_nome": "Carlos Mendonça",
-      "status": "finalizado",
-      "hora_inicio": "10:15:00",
-      "observacao": "Pausa rápida matutina",
-      "separador_nome": "Bruno Henrique Santos",
-      "createdAt": "2026-09-04T11:35:34.324Z",
-      "separador_id": "sep_2",
       "data": "2026-09-04",
-      "tipo": "Café / Lanche",
       "hora_fim": "10:27:00",
+      "hora_inicio": "10:15:00",
+      "autor_email": "supervisor1@cdlog.com",
+      "createdAt": "2026-09-04T11:35:34.324Z",
+      "observacao": "Pausa rápida matutina",
+      "separador_id": "sep_2",
+      "separador_nome": "Bruno Henrique Santos",
+      "status": "finalizado",
       "duracao_minutos": 12,
-      "autor_email": "supervisor1@cdlog.com"
+      "tipo": "Café / Lanche"
     },
     {
       "id": "to_1788534810173_1",
-      "createdAt": "2026-09-04T14:13:30.173Z",
-      "duracao_minutos": 60,
-      "data": "2026-09-04",
-      "tipo": "Almoço",
-      "status": "finalizado",
       "separador_id": "sep_1",
-      "autor_email": "supervisor1@cdlog.com",
-      "hora_inicio": "12:00:00",
-      "separador_nome": "Carlos Eduardo Silva",
       "autor_nome": "Carlos Mendonça",
+      "autor_email": "supervisor1@cdlog.com",
+      "data": "2026-09-04",
+      "separador_nome": "Carlos Eduardo Silva",
+      "status": "finalizado",
+      "duracao_minutos": 60,
+      "hora_fim": "13:00:00",
       "observacao": "Horário regular de almoço",
-      "hora_fim": "13:00:00"
+      "hora_inicio": "12:00:00",
+      "createdAt": "2026-09-04T14:13:30.173Z",
+      "tipo": "Almoço"
     },
     {
       "id": "to_1788535275157_2",
-      "duracao_minutos": 12,
+      "separador_nome": "Bruno Henrique Santos",
+      "observacao": "Pausa rápida matutina",
       "createdAt": "2026-09-04T11:51:15.156Z",
+      "status": "finalizado",
+      "autor_email": "supervisor1@cdlog.com",
+      "data": "2026-09-04",
+      "duracao_minutos": 12,
+      "hora_inicio": "10:15:00",
+      "autor_nome": "Carlos Mendonça",
       "separador_id": "sep_2",
       "tipo": "Café / Lanche",
-      "data": "2026-09-04",
-      "hora_inicio": "10:15:00",
-      "separador_nome": "Bruno Henrique Santos",
-      "autor_nome": "Carlos Mendonça",
-      "autor_email": "supervisor1@cdlog.com",
-      "hora_fim": "10:27:00",
-      "observacao": "Pausa rápida matutina",
-      "status": "finalizado"
+      "hora_fim": "10:27:00"
     },
     {
       "id": "to_1788536610173_2",
+      "createdAt": "2026-09-04T12:13:30.173Z",
+      "autor_nome": "Carlos Mendonça",
+      "separador_id": "sep_2",
+      "tipo": "Café / Lanche",
+      "hora_inicio": "10:15:00",
       "separador_nome": "Bruno Henrique Santos",
       "autor_email": "supervisor1@cdlog.com",
-      "separador_id": "sep_2",
-      "data": "2026-09-04",
-      "tipo": "Café / Lanche",
       "status": "finalizado",
-      "autor_nome": "Carlos Mendonça",
+      "observacao": "Pausa rápida matutina",
+      "data": "2026-09-04",
       "hora_fim": "10:27:00",
-      "duracao_minutos": 12,
-      "hora_inicio": "10:15:00",
-      "createdAt": "2026-09-04T12:13:30.173Z",
-      "observacao": "Pausa rápida matutina"
+      "duracao_minutos": 12
     },
     {
       "id": "to_1788537976165_1",
-      "autor_nome": "Carlos Mendonça",
-      "separador_nome": "Carlos Eduardo Silva",
-      "duracao_minutos": 60,
       "observacao": "Horário regular de almoço",
-      "autor_email": "supervisor1@cdlog.com",
       "data": "2026-09-04",
-      "tipo": "Almoço",
-      "status": "finalizado",
-      "hora_inicio": "12:00:00",
-      "createdAt": "2026-09-04T15:06:16.164Z",
+      "autor_email": "supervisor1@cdlog.com",
       "hora_fim": "13:00:00",
-      "separador_id": "sep_1"
+      "createdAt": "2026-09-04T15:06:16.164Z",
+      "autor_nome": "Carlos Mendonça",
+      "hora_inicio": "12:00:00",
+      "status": "finalizado",
+      "tipo": "Almoço",
+      "separador_nome": "Carlos Eduardo Silva",
+      "separador_id": "sep_1",
+      "duracao_minutos": 60
     },
     {
       "id": "to_1788539776165_2",
-      "tipo": "Café / Lanche",
-      "data": "2026-09-04",
-      "observacao": "Pausa rápida matutina",
-      "status": "finalizado",
-      "hora_fim": "10:27:00",
-      "autor_nome": "Carlos Mendonça",
-      "autor_email": "supervisor1@cdlog.com",
-      "hora_inicio": "10:15:00",
       "createdAt": "2026-09-04T13:06:16.164Z",
-      "separador_id": "sep_2",
-      "duracao_minutos": 12,
-      "separador_nome": "Bruno Henrique Santos"
-    },
-    {
-      "id": "to_1788547413102_1",
-      "hora_inicio": "12:00:00",
-      "duracao_minutos": 60,
-      "autor_nome": "Carlos Mendonça",
-      "createdAt": "2026-09-04T17:43:33.102Z",
-      "separador_nome": "Carlos Eduardo Silva",
-      "observacao": "Horário regular de almoço",
       "data": "2026-09-04",
-      "tipo": "Almoço",
-      "separador_id": "sep_1",
-      "status": "finalizado",
       "autor_email": "supervisor1@cdlog.com",
-      "hora_fim": "13:00:00"
-    },
-    {
-      "id": "to_1788547703182_1",
       "autor_nome": "Carlos Mendonça",
-      "duracao_minutos": 60,
-      "autor_email": "supervisor1@cdlog.com",
-      "separador_id": "sep_1",
-      "hora_fim": "13:00:00",
       "status": "finalizado",
-      "separador_nome": "Carlos Eduardo Silva",
-      "observacao": "Horário regular de almoço",
-      "tipo": "Almoço",
-      "data": "2026-09-04",
-      "createdAt": "2026-09-04T17:48:23.181Z",
-      "hora_inicio": "12:00:00"
-    },
-    {
-      "id": "to_1788549213102_2",
-      "hora_fim": "10:27:00",
-      "separador_nome": "Bruno Henrique Santos",
-      "autor_email": "supervisor1@cdlog.com",
-      "separador_id": "sep_2",
       "tipo": "Café / Lanche",
-      "data": "2026-09-04",
-      "status": "finalizado",
-      "autor_nome": "Carlos Mendonça",
-      "hora_inicio": "10:15:00",
       "duracao_minutos": 12,
-      "createdAt": "2026-09-04T15:43:33.102Z",
+      "separador_nome": "Bruno Henrique Santos",
+      "hora_inicio": "10:15:00",
+      "separador_id": "sep_2",
+      "hora_fim": "10:27:00",
       "observacao": "Pausa rápida matutina"
     },
     {
-      "id": "to_1788549503182_2",
-      "hora_inicio": "10:15:00",
-      "separador_id": "sep_2",
-      "data": "2026-09-04",
-      "tipo": "Café / Lanche",
-      "duracao_minutos": 12,
+      "id": "to_1788547413102_1",
+      "tipo": "Almoço",
+      "createdAt": "2026-09-04T17:43:33.102Z",
+      "autor_email": "supervisor1@cdlog.com",
+      "separador_nome": "Carlos Eduardo Silva",
+      "duracao_minutos": 60,
       "autor_nome": "Carlos Mendonça",
       "status": "finalizado",
+      "data": "2026-09-04",
+      "hora_fim": "13:00:00",
+      "separador_id": "sep_1",
+      "hora_inicio": "12:00:00",
+      "observacao": "Horário regular de almoço"
+    },
+    {
+      "id": "to_1788547703182_1",
+      "autor_email": "supervisor1@cdlog.com",
+      "status": "finalizado",
+      "autor_nome": "Carlos Mendonça",
+      "hora_fim": "13:00:00",
+      "separador_id": "sep_1",
+      "separador_nome": "Carlos Eduardo Silva",
+      "tipo": "Almoço",
+      "observacao": "Horário regular de almoço",
+      "createdAt": "2026-09-04T17:48:23.181Z",
+      "data": "2026-09-04",
+      "hora_inicio": "12:00:00",
+      "duracao_minutos": 60
+    },
+    {
+      "id": "to_1788549213102_2",
+      "observacao": "Pausa rápida matutina",
       "hora_fim": "10:27:00",
+      "autor_email": "supervisor1@cdlog.com",
+      "data": "2026-09-04",
+      "status": "finalizado",
+      "autor_nome": "Carlos Mendonça",
+      "separador_id": "sep_2",
       "separador_nome": "Bruno Henrique Santos",
+      "hora_inicio": "10:15:00",
+      "duracao_minutos": 12,
+      "tipo": "Café / Lanche",
+      "createdAt": "2026-09-04T15:43:33.102Z"
+    },
+    {
+      "id": "to_1788549503182_2",
+      "separador_nome": "Bruno Henrique Santos",
+      "hora_fim": "10:27:00",
+      "data": "2026-09-04",
+      "autor_nome": "Carlos Mendonça",
+      "autor_email": "supervisor1@cdlog.com",
+      "status": "finalizado",
+      "separador_id": "sep_2",
+      "duracao_minutos": 12,
       "observacao": "Pausa rápida matutina",
       "createdAt": "2026-09-04T15:48:23.181Z",
-      "autor_email": "supervisor1@cdlog.com"
+      "tipo": "Café / Lanche",
+      "hora_inicio": "10:15:00"
     }
   ],
   "produtos": []

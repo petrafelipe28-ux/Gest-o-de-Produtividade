@@ -368,78 +368,67 @@ export const BaseGeralView: React.FC = () => {
   // Pagination & Server-side state
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(50);
-  const [serverTotal, setServerTotal] = useState<number>(totalCaixasBase || 12056);
-  const [serverTotalPages, setServerTotalPages] = useState<number>(Math.ceil((totalCaixasBase || 12056) / 50));
+  const [serverTotal, setServerTotal] = useState<number>(totalCaixasBase || 0);
+  const [serverTotalPages, setServerTotalPages] = useState<number>(Math.max(1, Math.ceil((totalCaixasBase || 0) / 50)));
   const [pageJumpInput, setPageJumpInput] = useState<string>('');
+  const [isPageLoading, setIsPageLoading] = useState<boolean>(false);
 
-  // Cursor Pagination Mode (startAfter - Firestore) - Permanente e Definitivo (50 itens por página)
-  const [cursorHistory, setCursorHistory] = useState<(string | null)[]>([null]);
-  const [cursorPageIndex, setCursorPageIndex] = useState<number>(0);
-  const [cursorCaixas, setCursorCaixas] = useState<CaixaBase[]>([]);
-  const [cursorUltimoId, setCursorUltimoId] = useState<string | null>(null);
-  const [cursorTemMais, setCursorTemMais] = useState<boolean>(true);
-  const [isCursorLoading, setIsCursorLoading] = useState<boolean>(false);
-
-  const fetchCursorPage = useCallback(async (targetIndex: number, currentHistory?: (string | null)[], searchVal?: string) => {
-    setIsCursorLoading(true);
+  const loadPage = useCallback(async (page: number, size?: number, searchVal?: string) => {
+    setIsPageLoading(true);
     try {
-      const history = currentHistory || cursorHistory;
-      const cursor = history[targetIndex] || null;
+      const activeSize = size || pageSize;
       const activeSearch = searchVal !== undefined ? searchVal : searchTerm;
-      const params = new URLSearchParams();
-      if (cursor) params.append('ultimoId', cursor);
-      if (activeSearch) params.append('search', activeSearch);
-      
-      const queryString = params.toString();
-      const url = queryString ? `/api/caixas?${queryString}` : '/api/caixas';
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Falha ao carregar caixas da API /api/caixas');
-      const data: { caixas: CaixaBase[]; ultimoId: string | null; temMais: boolean } = await res.json();
-
-      setCursorCaixas(data.caixas || []);
-      setCursorUltimoId(data.ultimoId);
-      setCursorTemMais(data.temMais);
-      setCursorPageIndex(targetIndex);
-
-      // Armazena o novo cursor retornado no histórico para a próxima página
-      if (data.ultimoId && targetIndex + 1 >= history.length) {
-        setCursorHistory(prev => [...prev.slice(0, targetIndex + 1), data.ultimoId]);
+      const res = await fetchCaixasBasePage({ page, pageSize: activeSize, search: activeSearch });
+      if (res) {
+        setCurrentPage(res.page || page);
+        setServerTotal(res.total);
+        setServerTotalPages(res.totalPages || Math.max(1, Math.ceil(res.total / activeSize)));
       }
     } catch (err: any) {
-      setFeedback({
-        message: err.message || 'Erro ao carregar caixas por cursor',
-        type: 'error'
-      });
+      console.error('Erro ao carregar página da base:', err);
     } finally {
-      setIsCursorLoading(false);
+      setIsPageLoading(false);
     }
-  }, [cursorHistory, searchTerm]);
+  }, [fetchCaixasBasePage, pageSize, searchTerm]);
 
-  // Inicializa com dados já carregados no contexto ou carrega via cursor sob demanda
+  // Carrega página 1 na inicialização
   useEffect(() => {
-    if (caixasBase && caixasBase.length > 0) {
-      setCursorCaixas(caixasBase.slice(0, 50));
-      return;
-    }
-    fetchCursorPage(0, [null]);
+    loadPage(1, pageSize);
   }, []);
 
-  const handleProximaPagina = () => {
-    if (!cursorTemMais || isCursorLoading) return;
-    fetchCursorPage(cursorPageIndex + 1);
+  const handleSearchChange = (val: string) => {
+    setSearchTerm(val);
+    setCurrentPage(1);
+    loadPage(1, pageSize, val);
   };
 
-  const handlePaginaAnterior = () => {
-    if (cursorPageIndex <= 0 || isCursorLoading) return;
-    fetchCursorPage(cursorPageIndex - 1);
+  const handlePageChange = (newPage: number) => {
+    if (newPage < 1 || newPage > serverTotalPages || newPage === currentPage || isPageLoading) return;
+    setCurrentPage(newPage);
+    loadPage(newPage, pageSize);
   };
 
-  const displayedCaixas = cursorCaixas.length > 0 ? cursorCaixas : caixasBase.slice(0, 50);
+  const handlePageSizeChange = (newSize: number) => {
+    setPageSize(newSize);
+    setCurrentPage(1);
+    loadPage(1, newSize);
+  };
+
+  const handleJumpToPage = (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = parseInt(pageJumpInput.trim(), 10);
+    if (!isNaN(target) && target >= 1 && target <= serverTotalPages) {
+      handlePageChange(target);
+      setPageJumpInput('');
+    }
+  };
+
+  const displayedCaixas = caixasBase;
 
   const totalSeparadas = caixasBaseStats?.totalSeparadas || 0;
   const totalPendentes = caixasBaseStats?.totalPendentes !== undefined
     ? caixasBaseStats.totalPendentes
-    : (totalCaixasBase || 12056) - totalSeparadas;
+    : (totalCaixasBase || 0) - totalSeparadas;
 
   return (
     <div className="space-y-6">
@@ -606,16 +595,10 @@ export const BaseGeralView: React.FC = () => {
               type="text"
               placeholder="Buscar por caixa, pedido, rota ou destino..."
               value={searchTerm}
-              onChange={e => {
-                const val = e.target.value;
-                setSearchTerm(val);
-                setCursorHistory([null]);
-                setCursorPageIndex(0);
-                fetchCursorPage(0, [null], val);
-              }}
+              onChange={e => handleSearchChange(e.target.value)}
               className="w-full pl-9 pr-9 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] placeholder-[#D4C3B3]/60 focus:outline-none focus:border-[#E08B2B] transition-colors"
             />
-            {isCursorLoading && (
+            {isPageLoading && (
               <RefreshCw className="w-3.5 h-3.5 text-[#E08B2B] animate-spin absolute right-3 top-2.5" />
             )}
           </div>
@@ -697,7 +680,7 @@ export const BaseGeralView: React.FC = () => {
                   <td colSpan={8} className="py-12 text-center text-[#D4C3B3]">
                     <Database className="w-8 h-8 mx-auto text-[#D4C3B3]/40 mb-2" />
                     <p className="font-semibold text-[#F7EFE5]">
-                      {isCursorLoading ? 'Carregando caixas...' : 'Nenhuma caixa encontrada na Base Geral'}
+                      {isPageLoading ? 'Carregando caixas...' : 'Nenhuma caixa encontrada na Base Geral'}
                     </p>
                     <p className="text-xs text-[#D4C3B3] mt-0.5">
                       {searchTerm ? 'Tente buscar por outro termo ou limpe o campo de busca.' : 'Importe uma planilha (.xlsx/.csv) acima ou clique em "Nova Caixa Manual".'}
@@ -785,14 +768,17 @@ export const BaseGeralView: React.FC = () => {
           </table>
         </div>
 
-        {/* Footer with Clean Cursor Pagination Controls */}
-        <div className="px-4 py-3 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-between gap-3 text-xs text-[#D4C3B3]">
+        {/* Footer with Full Multi-Page Pagination Controls */}
+        <div className="px-4 py-3 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-between gap-4 text-xs text-[#D4C3B3]">
+          {/* Informações da página e registros */}
           <div className="flex items-center gap-3">
             <span className="text-[#D4C3B3]">
-              Página <strong className="text-[#E08B2B] font-bold font-mono">{cursorPageIndex + 1}</strong> • Exibindo{' '}
-              <strong className="text-[#F7EFE5] font-mono">{displayedCaixas.length}</strong> caixas por página
+              Mostrando <strong className="text-[#F7EFE5] font-mono">{serverTotal === 0 ? 0 : (currentPage - 1) * pageSize + 1}</strong> a{' '}
+              <strong className="text-[#F7EFE5] font-mono">{Math.min(currentPage * pageSize, serverTotal)}</strong> de{' '}
+              <strong className="text-[#E08B2B] font-bold font-mono">{serverTotal.toLocaleString('pt-BR')}</strong> caixas
+              {' '}(Página <strong className="text-[#E08B2B] font-mono">{currentPage}</strong> de <strong className="text-[#F7EFE5] font-mono">{serverTotalPages}</strong>)
             </span>
-            {isCursorLoading && (
+            {(isPageLoading || isCaixasLoading) && (
               <span className="flex items-center gap-1.5 text-[#E08B2B] text-[11px]">
                 <RefreshCw className="w-3 h-3 animate-spin" />
                 <span>Carregando...</span>
@@ -800,29 +786,117 @@ export const BaseGeralView: React.FC = () => {
             )}
           </div>
 
-          {/* Navigation controls: btnAnterior & btnProxima */}
-          <div className="flex items-center gap-2">
+          {/* Controles de Navegação de Páginas Numeradas */}
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Seletor de itens por página */}
+            <div className="flex items-center gap-1.5 mr-2">
+              <span className="text-[11px] text-[#D4C3B3]/70">Exibir:</span>
+              <select
+                value={pageSize}
+                onChange={e => handlePageSizeChange(Number(e.target.value))}
+                className="bg-[#2C1A2C] border border-[rgba(230,215,195,0.15)] rounded-[4px] px-2 py-1 text-xs text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] cursor-pointer"
+              >
+                <option value={50}>50 / pág</option>
+                <option value={100}>100 / pág</option>
+                <option value={200}>200 / pág</option>
+              </select>
+            </div>
+
+            {/* Primeira página */}
             <button
-              id="btnAnterior"
-              onClick={handlePaginaAnterior}
-              disabled={cursorPageIndex === 0 || isCursorLoading}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#E08B2B] hover:text-[#140C14] disabled:opacity-30 disabled:hover:bg-[#2C1A2C] disabled:hover:text-[#D4C3B3] disabled:cursor-not-allowed text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] transition-all cursor-pointer text-xs font-semibold shadow-sm"
-              title="Página Anterior"
+              onClick={() => handlePageChange(1)}
+              disabled={currentPage === 1 || isPageLoading}
+              className="p-1.5 rounded-[4px] bg-[#2C1A2C] hover:bg-[#E08B2B] hover:text-[#140C14] disabled:opacity-30 disabled:hover:bg-[#2C1A2C] disabled:hover:text-[#D4C3B3] disabled:cursor-not-allowed text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
+              title="Primeira Página"
             >
-              <ChevronLeft className="w-4 h-4" />
-              <span>Página Anterior</span>
+              <ChevronsLeft className="w-3.5 h-3.5" />
             </button>
 
+            {/* Página anterior */}
+            <button
+              id="btnAnterior"
+              onClick={() => handlePageChange(currentPage - 1)}
+              disabled={currentPage === 1 || isPageLoading}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-[4px] bg-[#2C1A2C] hover:bg-[#E08B2B] hover:text-[#140C14] disabled:opacity-30 disabled:hover:bg-[#2C1A2C] disabled:hover:text-[#D4C3B3] disabled:cursor-not-allowed text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer text-xs font-semibold"
+              title="Página Anterior"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span>Anterior</span>
+            </button>
+
+            {/* Botões numéricos de página */}
+            <div className="flex items-center gap-1">
+              {generatePageNumbers(currentPage, serverTotalPages).map((p, idx) => {
+                if (p === '...') {
+                  return (
+                    <span key={`ellipsis-${idx}`} className="px-1.5 py-0.5 text-[#D4C3B3]/50 select-none">
+                      ...
+                    </span>
+                  );
+                }
+                const pageNum = p as number;
+                const isActive = pageNum === currentPage;
+                return (
+                  <button
+                    key={`page-${pageNum}`}
+                    onClick={() => handlePageChange(pageNum)}
+                    disabled={isPageLoading}
+                    className={`min-w-[28px] h-7 px-1.5 rounded-[4px] text-xs font-mono font-bold transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-[#E08B2B] text-[#140C14] shadow-sm shadow-[#E08B2B]/30'
+                        : 'bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)]'
+                    }`}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Próxima página */}
             <button
               id="btnProxima"
-              onClick={handleProximaPagina}
-              disabled={!cursorTemMais || isCursorLoading}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#E08B2B] hover:text-[#140C14] disabled:opacity-30 disabled:hover:bg-[#2C1A2C] disabled:hover:text-[#D4C3B3] disabled:cursor-not-allowed text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] transition-all cursor-pointer text-xs font-semibold shadow-sm"
+              onClick={() => handlePageChange(currentPage + 1)}
+              disabled={currentPage === serverTotalPages || isPageLoading}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-[4px] bg-[#2C1A2C] hover:bg-[#E08B2B] hover:text-[#140C14] disabled:opacity-30 disabled:hover:bg-[#2C1A2C] disabled:hover:text-[#D4C3B3] disabled:cursor-not-allowed text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer text-xs font-semibold"
               title="Próxima Página"
             >
-              <span>Próxima Página</span>
-              <ChevronRight className="w-4 h-4" />
+              <span>Próxima</span>
+              <ChevronRight className="w-3.5 h-3.5" />
             </button>
+
+            {/* Última página */}
+            <button
+              onClick={() => handlePageChange(serverTotalPages)}
+              disabled={currentPage === serverTotalPages || isPageLoading}
+              className="p-1.5 rounded-[4px] bg-[#2C1A2C] hover:bg-[#E08B2B] hover:text-[#140C14] disabled:opacity-30 disabled:hover:bg-[#2C1A2C] disabled:hover:text-[#D4C3B3] disabled:cursor-not-allowed text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
+              title="Última Página"
+            >
+              <ChevronsRight className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Formulário Ir para página */}
+            {serverTotalPages > 1 && (
+              <form onSubmit={handleJumpToPage} className="flex items-center gap-1 ml-2">
+                <span className="text-[11px] text-[#D4C3B3]/70">Ir:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={serverTotalPages}
+                  value={pageJumpInput}
+                  onChange={e => setPageJumpInput(e.target.value)}
+                  placeholder={String(currentPage)}
+                  className="w-12 px-1.5 py-1 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[4px] text-xs text-center font-mono text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B]"
+                />
+                <button
+                  type="submit"
+                  disabled={!pageJumpInput.trim() || isPageLoading}
+                  className="px-2 py-1 bg-[#2C1A2C] hover:bg-[#E08B2B] hover:text-[#140C14] disabled:opacity-30 disabled:hover:bg-[#2C1A2C] disabled:hover:text-[#D4C3B3] text-[#F7EFE5] text-[11px] font-bold rounded-[4px] transition-colors cursor-pointer border border-[rgba(230,215,195,0.15)]"
+                >
+                  Ir
+                </button>
+              </form>
+            )}
           </div>
         </div>
       </div>
