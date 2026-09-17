@@ -7,6 +7,7 @@ import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor } 
 import { calculateRanking } from './server/ranking';
 import { sharePointService } from './server/sharepoint';
 import { myCache, invalidateCache } from './server/cache';
+import { redis, redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvailable } from './server/redis';
 import { SSEMessage, Supervisor } from './src/types';
 
 const app = express();
@@ -77,6 +78,9 @@ app.get('/api/health', (req: Request, res: Response) => {
 // ROTA 1: Bipar um produto por vez (Entrada individual/instantânea)
 // Invalida o cache após salvar com sucesso
 // -------------------------------------------------------------
+// ROTA 1: Bipar um produto por vez (Entrada individual/instantânea)
+// Invalida o cache após salvar com sucesso
+// -------------------------------------------------------------
 app.post('/api/bipar', async (req: Request, res: Response) => {
   try {
     const { codigo, validade, operador } = req.body;
@@ -88,11 +92,13 @@ app.post('/api/bipar', async (req: Request, res: Response) => {
     try {
       const id = await biparProduto({ codigo, validade, operador });
       db.addProduto({ id, codigo, validade, operador: operador || 'Sistema' });
+      await redisDel('caixas:lista');
       invalidateCache('Bipagem de produto individual');
       return res.status(201).json({ status: 'sucesso', id });
     } catch (cloudErr) {
       // Grava no banco local caso o Firestore esteja offline
       const localItem = db.addProduto({ codigo, validade, operador: operador || 'Sistema' });
+      await redisDel('caixas:lista');
       invalidateCache('Bipagem de produto individual (local)');
       return res.status(201).json({ status: 'sucesso', id: localItem.id });
     }
@@ -120,6 +126,7 @@ app.post('/api/produtos/lote', async (req: Request, res: Response) => {
       console.warn('Firestore offline para o lote de produtos, gravando localmente:', cloudErr);
     }
     db.addProdutosLote(produtos);
+    await redisDel('caixas:lista');
     invalidateCache(`Lote de ${produtos.length} produtos gravado`);
 
     return res.status(200).json({ status: 'sucesso', mensagem: `${produtos.length} produtos processados!` });
@@ -171,7 +178,7 @@ app.get('/api/produtos', async (req: Request, res: Response) => {
 });
 
 // Edição de status de produto com invalidação automática de cache
-app.put('/api/produtos/:id', (req: Request, res: Response) => {
+app.put('/api/produtos/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const { status, codigo, validade, operador } = req.body;
@@ -179,6 +186,7 @@ app.put('/api/produtos/:id', (req: Request, res: Response) => {
     if (!updated) {
       return res.status(404).json({ error: 'Produto não encontrado' });
     }
+    await redisDel('caixas:lista');
     invalidateCache(`Status do produto ${id} alterado`);
     return res.json({ success: true, id });
   } catch (err: any) {
@@ -187,13 +195,14 @@ app.put('/api/produtos/:id', (req: Request, res: Response) => {
 });
 
 // Exclusão de produto com invalidação automática de cache
-app.delete('/api/produtos/:id', (req: Request, res: Response) => {
+app.delete('/api/produtos/:id', async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
     const deleted = db.deleteProduto(id);
     if (!deleted) {
       return res.status(404).json({ error: 'Produto não encontrado' });
     }
+    await redisDel('caixas:lista');
     invalidateCache(`Produto ${id} excluído`);
     return res.json({ success: true, id });
   } catch (err: any) {
@@ -202,7 +211,7 @@ app.delete('/api/produtos/:id', (req: Request, res: Response) => {
 });
 
 // -------------------------------------------------------------
-// ROTA 4: Paginação de Caixas com Cache TTL (1200s), Busca com Limite e Refresh Bypass
+// ROTA 4: Leitura de Caixas com Cache Redis (Chave caixas:lista, TTL 600s), Fallback Firestore e Invalidação
 // -------------------------------------------------------------
 app.get('/api/caixas', async (req: Request, res: Response) => {
   try {
@@ -212,30 +221,43 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
     const limite = Math.min(Math.max(1, rawLimit), 50); // Limite obrigatório (máximo 50)
     const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
 
+    const isInitialList = !ultimoId && page === 1;
+    // Chave principal do Redis conforme especificado: 'caixas:lista'
+    const redisKey = isInitialList ? 'caixas:lista' : `caixas:lista_${ultimoId || 'start'}_p${page}_l${limite}`;
     const cacheKey = `caixas_cursor_${ultimoId || 'start'}_page_${page}_limit_${limite}`;
 
-    // 1. Retorna do cache se presente e não for refresh manual
+    // 1. Antes de consultar o Firestore, verifica se a chave caixas:lista existe no Redis (Cache Hit)
     if (!isRefresh) {
+      const redisCached = await redisGet(redisKey);
+      if (redisCached) {
+        console.log(`⚡ [Redis Cache Hit] Chave "${redisKey}" retornada diretamente do Redis.`);
+        return res.status(200).json(redisCached);
+      }
+
+      // Fallback em memória RAM local caso o Redis não possua a chave
       const cached = myCache.get(cacheKey);
       if (cached) {
         return res.status(200).json(cached);
       }
     }
 
-    // 2. Busca no Firestore com cursor e limite obrigatório de 50
+    // 2. Cache Miss: Busca os dados no Firestore com cursor e limite obrigatório de 50
     let resultado: any = null;
     try {
       resultado = await listarCaixasCursor(ultimoId, limite);
     } catch (cloudErr) {
-      console.warn('Firestore indisponível ao consultar caixas, usando fallback:', cloudErr);
+      console.warn('⚠️ [Firestore] Indisponível ao consultar caixas, usando fallback local:', cloudErr);
     }
 
     if (!resultado || !Array.isArray(resultado.caixas) || resultado.caixas.length === 0) {
       resultado = db.getCaixasPaginadasCursor(ultimoId, limite);
     }
 
-    // 3. Armazena no cache por 1200 segundos (20 minutos)
-    myCache.set(cacheKey, resultado, 1200);
+    // 3. Salva o resultado no Redis com TTL de 10 minutos (600 segundos)
+    await redisSet(redisKey, resultado, 600);
+    // Também mantém no cache de memória local
+    myCache.set(cacheKey, resultado, 600);
+
     return res.status(200).json(resultado);
   } catch (erro) {
     console.error('Erro na rota GET /api/caixas:', erro);
@@ -486,7 +508,7 @@ app.get('/api/lancamentos', (req: Request, res: Response) => {
   res.json(list);
 });
 
-app.post('/api/lancamentos', (req: Request, res: Response) => {
+app.post('/api/lancamentos', async (req: Request, res: Response) => {
   const { separador_id, caixa, pedido, itens, autor, autor_email, data, observacoes } = req.body;
 
   if (!separador_id || !caixa) {
@@ -505,7 +527,8 @@ app.post('/api/lancamentos', (req: Request, res: Response) => {
       observacoes
     });
 
-    // Invalida o cache após salvar novo lançamento
+    // Invalida o cache no Redis e local após salvar novo lançamento
+    await redisDel('caixas:lista');
     invalidateCache('Novo lançamento inserido');
 
     // Real-time broadcast to all connected supervisors
@@ -541,7 +564,7 @@ app.post('/api/lancamentos', (req: Request, res: Response) => {
 });
 
 // Batch Lancamentos for multiple beeped picklists at once
-app.post('/api/lancamentos/batch', (req: Request, res: Response) => {
+app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
   const { entries, autor, autor_email } = req.body;
   if (!Array.isArray(entries) || entries.length === 0) {
     return res.status(400).json({ error: 'Nenhum lançamento fornecido para o lote' });
@@ -556,7 +579,8 @@ app.post('/api/lancamentos/batch', (req: Request, res: Response) => {
 
     const result = db.bulkAddLancamentos(formattedEntries);
 
-    // Invalida cache após lote de lançamentos
+    // Invalida cache no Redis e local após lote de lançamentos
+    await redisDel('caixas:lista');
     invalidateCache(`Lote de ${result.totalInserted} lançamentos inserido`);
 
     // Broadcast batch to all supervisors
@@ -590,25 +614,27 @@ app.post('/api/lancamentos/batch', (req: Request, res: Response) => {
   }
 });
 
-app.put('/api/lancamentos/:id', (req: Request, res: Response) => {
+app.put('/api/lancamentos/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const updated = db.updateLancamento(id, req.body);
   if (!updated) {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
 
+  await redisDel('caixas:lista');
   invalidateCache(`Lançamento ${id} atualizado`);
   broadcastSSE('LANCAMENTO_UPDATED', { lancamento: updated }, req.body.autor || 'Supervisor');
   res.json(updated);
 });
 
-app.post('/api/lancamentos/bulk-delete', (req: Request, res: Response) => {
+app.post('/api/lancamentos/bulk-delete', async (req: Request, res: Response) => {
   const { ids, autor } = req.body;
   if (!Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ error: 'Nenhum ID fornecido para exclusão' });
   }
 
   const result = db.bulkDeleteLancamentos(ids);
+  await redisDel('caixas:lista');
   invalidateCache(`${result.deletedCount} lançamentos excluídos em lote`);
   
   // Broadcast to all supervisors
@@ -620,13 +646,14 @@ app.post('/api/lancamentos/bulk-delete', (req: Request, res: Response) => {
   res.json({ success: true, ...result });
 });
 
-app.post('/api/lancamentos/bulk-update', (req: Request, res: Response) => {
+app.post('/api/lancamentos/bulk-update', async (req: Request, res: Response) => {
   const { ids, updates, autor } = req.body;
   if (!Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ error: 'Nenhum ID fornecido para atualização' });
   }
 
   const result = db.bulkUpdateLancamentos(ids, updates || {});
+  await redisDel('caixas:lista');
   invalidateCache(`${result.updatedCount} lançamentos atualizados em lote`);
   
   // Broadcast to all supervisors
@@ -638,20 +665,22 @@ app.post('/api/lancamentos/bulk-update', (req: Request, res: Response) => {
   res.json({ success: true, ...result });
 });
 
-app.delete('/api/lancamentos/:id', (req: Request, res: Response) => {
+app.delete('/api/lancamentos/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const success = db.deleteLancamento(id);
   if (!success) {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
 
+  await redisDel('caixas:lista');
   invalidateCache(`Lançamento ${id} excluído`);
   broadcastSSE('LANCAMENTO_DELETED', { id }, 'Supervisor');
   res.json({ success: true, id });
 });
 
 // --- CAIXAS BASE ---
-app.get('/api/caixas_base', (req: Request, res: Response) => {
+// Suporta Cache Redis (chave caixas:lista na listagem inicial, TTL 600s), com fallback transparente
+app.get('/api/caixas_base', async (req: Request, res: Response) => {
   const isRefresh = req.query.refresh === 'true';
   const { search, limit, offset, page, pageSize, all } = req.query;
 
@@ -670,11 +699,19 @@ app.get('/api/caixas_base', (req: Request, res: Response) => {
   }
   const currPage = Math.floor(off / lim) + 1;
 
+  const isInitialList = !search && currPage === 1 && off === 0 && all !== 'true';
+  const redisKey = isInitialList ? 'caixas:lista' : `caixas:lista_base_p${currPage}_l${lim}_s${search || 'none'}`;
   const cacheKey = all === 'true'
     ? `caixas_base_all_search_${search || 'none'}`
     : `caixas_base_page_${currPage}_limit_${lim}_offset_${off}_search_${search || 'none'}`;
 
+  // 1. Verifica Redis (Cache Hit) e Memória Local
   if (!isRefresh) {
+    const redisCached = await redisGet(redisKey);
+    if (redisCached) {
+      console.log(`⚡ [Redis Hit] Chave "${redisKey}" retornada do Redis para caixas_base.`);
+      return res.json(redisCached);
+    }
     const cached = myCache.get(cacheKey);
     if (cached) {
       return res.json(cached);
@@ -701,7 +738,8 @@ app.get('/api/caixas_base', (req: Request, res: Response) => {
       totalPendentes: stats.totalPendentes,
       data: list
     };
-    myCache.set(cacheKey, result, 1200);
+    await redisSet(redisKey, result, 600);
+    myCache.set(cacheKey, result, 600);
     return res.json(result);
   }
 
@@ -711,7 +749,9 @@ app.get('/api/caixas_base', (req: Request, res: Response) => {
     offset: off
   });
 
-  myCache.set(cacheKey, result, 1200);
+  // 2. Salva no Redis com TTL 600s e em memória local
+  await redisSet(redisKey, result, 600);
+  myCache.set(cacheKey, result, 600);
   res.json(result);
 });
 
@@ -819,7 +859,7 @@ app.get('/api/caixas_base/:caixa', async (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/caixas_base', (req: Request, res: Response) => {
+app.post('/api/caixas_base', async (req: Request, res: Response) => {
   const { caixa, pedido, itens, data_captacao, cep_entrega, rota } = req.body;
   if (!caixa || !pedido) {
     return res.status(400).json({ error: 'Caixa e Pedido são obrigatórios' });
@@ -834,6 +874,7 @@ app.post('/api/caixas_base', (req: Request, res: Response) => {
     rota: rota || undefined
   });
 
+  await redisDel('caixas:lista');
   broadcastSSE('CAIXA_UPDATED', result.caixa, 'Supervisor');
   invalidateCache(`Caixa base ${caixa} gravada`);
   res.status(201).json(result);
@@ -847,7 +888,8 @@ const handleImportCaixas = async (req: Request, res: Response) => {
 
   try {
     const stats = await db.bulkUpsertCaixas(rows);
-    // Invalidação imediata do cache para que a nova planilha apareça instantaneamente
+    // Invalidação imediata do cache Redis e local para que a nova planilha apareça instantaneamente
+    await redisDel('caixas:lista');
     invalidateCache(`Importação de planilhas concluída: ${rows.length} registros`);
     broadcastSSE('BASE_IMPORTED', { stats, count: rows.length }, autor || 'Supervisor');
     res.json({ success: true, ...stats });
@@ -861,21 +903,51 @@ app.post('/api/caixas_base/import', handleImportCaixas);
 app.post('/api/importar', handleImportCaixas);
 app.post('/api/import', handleImportCaixas);
 
-app.delete('/api/caixas_base/:id', (req: Request, res: Response) => {
+app.delete('/api/caixas_base/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const success = db.deleteCaixa(id);
   if (!success) {
     return res.status(404).json({ error: 'Caixa não encontrada' });
   }
+  await redisDel('caixas:lista');
   invalidateCache(`Caixa ${id} excluída`);
   res.json({ success: true });
 });
 
-app.delete('/api/caixas_base', (req: Request, res: Response) => {
+app.delete('/api/caixas_base', async (req: Request, res: Response) => {
   db.clearAllCaixas();
+  await redisDel('caixas:lista');
   invalidateCache('Base geral de caixas limpa');
   broadcastSSE('BASE_IMPORTED', { action: 'cleared' }, 'Supervisor');
   res.json({ success: true, message: 'Base geral limpa com sucesso' });
+});
+
+// Endpoint de Diagnóstico e Monitoramento de Cache (Redis + Local)
+app.get('/api/cache/status', async (req: Request, res: Response) => {
+  const isRedisUp = isRedisAvailable();
+  let redisHasLista = false;
+  if (isRedisUp) {
+    try {
+      const data = await redisGet('caixas:lista');
+      redisHasLista = Boolean(data);
+    } catch {
+      redisHasLista = false;
+    }
+  }
+
+  res.json({
+    status: 'ok',
+    redis: {
+      connected: isRedisUp,
+      configured: Boolean(process.env.REDIS_URL),
+      keyCaixasListaCached: redisHasLista,
+      ttlSeconds: 600
+    },
+    localCache: {
+      keysCount: myCache.keys().length,
+      ttlSeconds: 600
+    }
+  });
 });
 
 // --- SEPARADORES ---

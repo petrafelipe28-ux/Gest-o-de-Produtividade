@@ -449,6 +449,12 @@ class Database {
   }
 
   private persist() {
+    // Se REDIS_URL estiver configurado, desativa a escrita do cache em disco local para poupar I/O e evitar OOM
+    if (process.env.REDIS_URL) {
+      this.lastFirebaseSync = new Date().toISOString();
+      return;
+    }
+
     try {
       fs.writeFileSync(LOCAL_CACHE_PATH, JSON.stringify(this.data, null, 2), 'utf-8');
     } catch (e) {
