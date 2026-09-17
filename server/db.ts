@@ -10,7 +10,11 @@ import {
   batchDeleteFromFirestore, 
   getFirebaseConfigDetails, 
   getFirestoreDb,
-  verificarECarregarDadosIniciais 
+  verificarECarregarDadosIniciais,
+  verificarSeFirestoreTemDados,
+  saveCaixasSnapshotToFirestore,
+  loadCaixasSnapshotFromFirestore,
+  carregarTodasCaixasFirestore
 } from './firebase';
 
 export interface ProdutoEstoque {
@@ -19,6 +23,7 @@ export interface ProdutoEstoque {
   validade: string;
   operador: string;
   criadoEm: string;
+  status?: string;
 }
 
 interface DatabaseSchema {
@@ -230,7 +235,7 @@ class Database {
     this.ensureDataDir();
     const local = this.loadLocalCache();
     this.data = local || generateInitialData();
-    this.initFirestoreSync();
+    // Preload do Firestore no boot REMOVIDO para consumo zero no startup do Render.
   }
 
   private loadLocalCache(): DatabaseSchema | null {
@@ -286,13 +291,13 @@ class Database {
   private cloudCaixasTotal: number = 0;
 
   public async carregarDadosIniciais(): Promise<void> {
-    const podeCarregar = await verificarECarregarDadosIniciais();
-    if (!podeCarregar) {
-      // Trava de segurança ativa: banco de dados já contém registros
+    const temDados = await verificarSeFirestoreTemDados();
+    if (temDados) {
+      console.log("🔒 [Blindagem Boot] Trava ativa: Firestore já possui dados salvos. Carga inicial de seed CANCELADA (zero resets, zero sobrescrita).");
       return;
     }
 
-    console.log("⚡ [Startup] Banco de dados 100% vazio. Realizando carga inicial padrão...");
+    console.log("⚡ [Startup] Banco de dados 100% virgem no Firestore. Realizando setup inicial de supervisores e separadores...");
     const initial = generateInitialData();
     if (initial.supervisores.length > 0) await batchSaveToFirestore('supervisores', initial.supervisores);
     if (initial.separadores.length > 0) await batchSaveToFirestore('separadores', initial.separadores);
@@ -301,8 +306,35 @@ class Database {
 
   public async initFirestoreSync(forceFull: boolean = false): Promise<boolean> {
     try {
-      // Trava de Segurança no Startup: Verifica antes de qualquer seed se o banco já contém dados
+      // 1. Trava de Segurança no Startup: Verifica antes de qualquer seed se o banco já contém dados
       await this.carregarDadosIniciais();
+
+      // 2. Blindagem do Cache no Boot (Eliminar Picos de 3.000 Leituras):
+      // Se a instância subir (Cold Start no Render) e o cache em memória não tiver caixas,
+      // popule o cache em memória diretamente dos dados salvos no Firestore respeitando 100%
+      // as planilhas importadas anteriormente, usando snapshot compacto para zero pico de leitura.
+      if (this.data.caixas_base.length === 0) {
+        console.log("⚡ [Cold Start Boot] Cache em memória de caixas vazio. Recuperando dados salvos no Firestore...");
+        const snapshotCaixas = await loadCaixasSnapshotFromFirestore();
+        if (snapshotCaixas && snapshotCaixas.length > 0) {
+          this.data.caixas_base = snapshotCaixas;
+          this.cloudCaixasTotal = snapshotCaixas.length;
+          this.persist();
+          console.log(`⚡ [Cold Start Boot] Cache em memória populado com ${snapshotCaixas.length} caixas via snapshot (Economizou milhares de leituras!).`);
+        } else {
+          const cloudBoxes = await carregarTodasCaixasFirestore();
+          if (cloudBoxes && cloudBoxes.length > 0) {
+            this.data.caixas_base = cloudBoxes;
+            this.cloudCaixasTotal = cloudBoxes.length;
+            this.persist();
+            saveCaixasSnapshotToFirestore(cloudBoxes).catch(() => {});
+            console.log(`⚡ [Cold Start Boot] Cache populado com ${cloudBoxes.length} caixas do Firestore.`);
+          }
+        }
+      } else {
+        // Se já temos caixas em disco/memória, garantimos o snapshot no Firestore para cold starts futuros
+        saveCaixasSnapshotToFirestore(this.data.caixas_base).catch(() => {});
+      }
 
       const hasLocalCaixas = !forceFull && this.data.caixas_base.length > 0;
       const hasLocalLancamentos = !forceFull && this.data.lancamentos.length > 0;
@@ -953,10 +985,18 @@ class Database {
     const now = new Date().toISOString();
     const toSave: CaixaBase[] = [];
 
+    // O(1) Map para processamento instantâneo mesmo com 50.000+ caixas
+    const existingMap = new Map<string, CaixaBase>();
+    for (const c of this.data.caixas_base) {
+      existingMap.set(c.caixa.toUpperCase(), c);
+    }
+
+    const newBoxes: CaixaBase[] = [];
+
     for (const row of rows) {
       if (!row.caixa || !row.pedido) continue;
       const cleanCode = String(row.caixa).trim().toUpperCase();
-      const existing = this.data.caixas_base.find(c => c.caixa.toUpperCase() === cleanCode);
+      const existing = existingMap.get(cleanCode);
       const itemsCount = Math.max(1, parseInt(String(row.itens), 10) || 1);
       const capDate = row.data_captacao ? new Date(row.data_captacao).toISOString() : now;
       const cepStr = row.cep_entrega ? String(row.cep_entrega).trim() : '';
@@ -983,16 +1023,31 @@ class Database {
           rota: rotaStr || undefined,
           updatedAt: now
         };
-        this.data.caixas_base.push(newBox);
+        newBoxes.push(newBox);
+        existingMap.set(cleanCode, newBox);
         toSave.push(newBox);
         inserted++;
       }
     }
 
+    // Sincroniza o Cache em Memória IMEDIATAMENTE:
+    // Coloca as novas caixas no TOPO do cache em memória para que apareçam na mesma hora na Página 1
+    if (newBoxes.length > 0) {
+      this.data.caixas_base = [...newBoxes, ...this.data.caixas_base];
+    }
+    this.cloudCaixasTotal = this.data.caixas_base.length;
+
+    // Salva imediatamente no disco local
     this.persist();
+
+    // Salva no Firestore
     if (toSave.length > 0) {
       await batchSaveToFirestore('caixas_base', toSave);
       console.log(`🔥 [Importação Persistida] ${toSave.length} caixas gravadas diretamente com IDs únicos e permanentes no Firestore.`);
+      // Atualiza o snapshot compacto para garantir que futuros boots no Render continuem com 0 picos
+      saveCaixasSnapshotToFirestore(this.data.caixas_base).catch(err => {
+        console.warn('Notice updating snapshot on import:', err);
+      });
     }
     return { inserted, updated, total: this.data.caixas_base.length };
   }
@@ -1325,7 +1380,11 @@ class Database {
   }
 
   public resetToSeeds(): DatabaseSchema {
+    const existingCaixas = [...this.data.caixas_base];
     const initial = generateInitialData();
+    if (existingCaixas.length > 0) {
+      initial.caixas_base = existingCaixas;
+    }
     this.data = initial;
     this.persist();
     return initial;
@@ -1721,6 +1780,26 @@ class Database {
       return a.validade.localeCompare(b.validade);
     });
     return sorted.slice(0, limite);
+  }
+
+  public updateProduto(id: string, updates: Partial<ProdutoEstoque>): boolean {
+    if (!this.data.produtos) return false;
+    const item = this.data.produtos.find(p => p.id === id);
+    if (!item) return false;
+    Object.assign(item, updates);
+    this.persist();
+    return true;
+  }
+
+  public deleteProduto(id: string): boolean {
+    if (!this.data.produtos) return false;
+    const initialLen = this.data.produtos.length;
+    this.data.produtos = this.data.produtos.filter(p => p.id !== id);
+    if (this.data.produtos.length !== initialLen) {
+      this.persist();
+      return true;
+    }
+    return false;
   }
 }
 

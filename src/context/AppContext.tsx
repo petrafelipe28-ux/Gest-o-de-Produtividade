@@ -74,7 +74,7 @@ interface AppContextType {
   importCaixas: (rows: any[]) => Promise<{ inserted: number; updated: number; total: number }>;
   deleteCaixa: (id: string) => Promise<void>;
   clearBaseGeral: () => Promise<void>;
-  fetchCaixasBasePage: (params: { page: number; pageSize?: number; search?: string }) => Promise<CaixasBasePageResponse | null>;
+  fetchCaixasBasePage: (params: { page: number; pageSize?: number; search?: string; refresh?: boolean }) => Promise<CaixasBasePageResponse | null>;
   
   // Actions - Separadores
   addSeparador: (nome: string) => Promise<void>;
@@ -241,14 +241,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  const fetchCaixasBasePage = useCallback(async (params: { page: number; pageSize?: number; search?: string }): Promise<CaixasBasePageResponse | null> => {
+  const fetchCaixasBasePage = useCallback(async (params: { page: number; pageSize?: number; search?: string; refresh?: boolean }): Promise<CaixasBasePageResponse | null> => {
     setIsCaixasLoading(true);
     try {
       const page = Math.max(1, params.page || 1);
-      const limit = params.pageSize || 50;
+      // Trava rígida de segurança: limite restrito a no máximo 50 caixas por busca
+      const limit = Math.min(Math.max(1, params.pageSize || 50), 50);
       const offset = (page - 1) * limit;
       const searchParam = params.search && params.search.trim() ? `&search=${encodeURIComponent(params.search.trim())}` : '';
-      const res = await fetch(`/api/caixas_base?limit=${limit}&offset=${offset}&page=${page}${searchParam}`);
+      const refreshParam = params.refresh ? '&refresh=true' : '';
+      const res = await fetch(`/api/caixas_base?limit=${limit}&offset=${offset}&page=${page}${searchParam}${refreshParam}`);
       if (res.ok) {
         const json: CaixasBasePageResponse = await res.json();
         setCaixasBase(json.data || []);
@@ -269,9 +271,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return null;
   }, []);
 
+  // Inicialização segura: array de dependências vazio [] evita loops infinitos a cada renderização
   useEffect(() => {
     fetchData();
-  }, [fetchData]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Connect to SSE stream for real-time multi-user updates
   useEffect(() => {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   Boxes,
@@ -192,10 +192,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     lancamentosRef.current = lancamentos;
   }, [lancamentos]);
 
-  // Active pickers sorted alphabetically
-  const activeSeparadores = separadores
-    .filter(s => s.ativo)
-    .sort((a, b) => a.nome.localeCompare(b.nome));
+  // Active pickers sorted alphabetically (memoizado para evitar re-render loop)
+  const activeSeparadores = useMemo(() => {
+    return separadores
+      .filter(s => s.ativo)
+      .sort((a, b) => a.nome.localeCompare(b.nome));
+  }, [separadores]);
 
   // Auto-select active separador on mount and keep persisted
   useEffect(() => {

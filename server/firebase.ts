@@ -123,12 +123,16 @@ export async function getFirestoreAggregateStats(): Promise<{
   }
 }
 
-export async function verificarECarregarDadosIniciais(): Promise<boolean> {
+/**
+ * Blindagem do Cache no Boot (Eliminar Picos de Leituras):
+ * Adiciona uma trava no carregamento inicial: verifica com .limit(1) se o Firestore
+ * já possui dados em caixas_base ou separadores.
+ * Se já contiver dados, QUALQUER script de seed (reset da base original) ou sobrescrita
+ * é ESTRITAMENTE BLOQUEADO, respeitando 100% as planilhas importadas anteriormente.
+ */
+export async function verificarSeFirestoreTemDados(): Promise<boolean> {
   const db = getFirestoreDb();
-  if (!db) {
-    console.log('Firebase não inicializado, seed ignorado.');
-    return false;
-  }
+  if (!db) return false;
 
   try {
     const colRef = collection(db, 'caixas_base');
@@ -136,15 +140,133 @@ export async function verificarECarregarDadosIniciais(): Promise<boolean> {
     const snap = await getDocs(q);
 
     if (!snap.empty && snap.docs.length > 0) {
-      console.log("Banco de dados já contém registros. Carga inicial ignorada.");
-      return false;
+      console.log("🔒 [Blindagem Boot] Firestore já possui caixas_base cadastradas. Seed e sobrescrita BLOQUEADOS.");
+      return true;
     }
 
-    console.log("⚡ [Startup Firestore] Banco de dados vazio. Carga inicial autorizada.");
-    return true;
-  } catch (err) {
-    console.error('Erro ao verificar se o banco de dados está vazio:', err);
+    const sepRef = collection(db, 'separadores');
+    const sepSnap = await getDocs(query(sepRef, limit(1)));
+    if (!sepSnap.empty && sepSnap.docs.length > 0) {
+      console.log("🔒 [Blindagem Boot] Firestore já possui separadores cadastrados. Seed e sobrescrita BLOQUEADOS.");
+      return true;
+    }
+
     return false;
+  } catch (err) {
+    console.error('Erro ao verificar registros no Firestore:', err);
+    // Em caso de erro na checagem, por segurança NUNCA autoriza seed
+    return true;
+  }
+}
+
+export async function verificarECarregarDadosIniciais(): Promise<boolean> {
+  const temDados = await verificarSeFirestoreTemDados();
+  if (temDados) {
+    console.log("🔒 [Blindagem Boot] Banco de dados já contém registros. Carga inicial ignorada.");
+    return false;
+  }
+  console.log("⚡ [Startup Firestore] Banco de dados 100% vazio. Carga inicial autorizada.");
+  return true;
+}
+
+/**
+ * Salva snapshot compacto das caixas em documentos particionados (3.000 itens por doc).
+ * Isso permite que um Cold Start no Render recupere todas as ~18.000 caixas em apenas ~6 leituras,
+ * em vez de disparar 18.000 leituras individuais no Firestore.
+ */
+export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void> {
+  const db = getFirestoreDb();
+  if (!db || !Array.isArray(caixas) || caixas.length === 0) return;
+
+  try {
+    const CHUNK_SIZE = 3000;
+    const totalParts = Math.ceil(caixas.length / CHUNK_SIZE);
+    
+    for (let i = 0; i < totalParts; i++) {
+      const chunk = caixas.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+      const partDocRef = doc(db, '_cache_snapshots', `part_${i}`);
+      await setDoc(partDocRef, {
+        partIndex: i,
+        count: chunk.length,
+        items: chunk,
+        updatedAt: new Date().toISOString()
+      });
+    }
+
+    const metaRef = doc(db, '_cache_snapshots', '_manifest');
+    await setDoc(metaRef, {
+      totalItems: caixas.length,
+      totalParts,
+      chunkSize: CHUNK_SIZE,
+      updatedAt: new Date().toISOString()
+    });
+
+    console.log(`⚡ [Firestore Snapshot] Snapshot salvo com sucesso: ${caixas.length} caixas divididas em ${totalParts} partes.`);
+  } catch (err) {
+    console.warn('Notice: Could not save caixas snapshot to Firestore:', err);
+  }
+}
+
+/**
+ * Carrega o snapshot particionado das caixas do Firestore.
+ * Elimina picos de 3.000+ leituras no boot/cold start.
+ */
+export async function loadCaixasSnapshotFromFirestore(): Promise<any[] | null> {
+  const db = getFirestoreDb();
+  if (!db) return null;
+
+  try {
+    const metaRef = doc(db, '_cache_snapshots', '_manifest');
+    const metaSnap = await getDoc(metaRef);
+    if (!metaSnap.exists()) {
+      return null;
+    }
+
+    const meta = metaSnap.data();
+    const totalParts = meta?.totalParts || 0;
+    if (totalParts <= 0) return null;
+
+    const allCaixas: any[] = [];
+    for (let i = 0; i < totalParts; i++) {
+      const partRef = doc(db, '_cache_snapshots', `part_${i}`);
+      const partSnap = await getDoc(partRef);
+      if (partSnap.exists()) {
+        const pData = partSnap.data();
+        if (Array.isArray(pData?.items)) {
+          allCaixas.push(...pData.items);
+        }
+      }
+    }
+
+    if (allCaixas.length > 0) {
+      console.log(`⚡ [Blindagem Boot] Recuperadas ${allCaixas.length} caixas do Firestore em apenas ${totalParts + 1} leituras!`);
+      return allCaixas;
+    }
+    return null;
+  } catch (err) {
+    console.warn('Notice: Could not load snapshot from Firestore:', err);
+    return null;
+  }
+}
+
+/**
+ * Fallback para carregar caixas diretamente da coleção caso o snapshot ainda não exista.
+ * Aplica trava rígida com .limit(50) no Firestore, impedindo requisições pesadas de 300+ itens.
+ */
+export async function carregarTodasCaixasFirestore(): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) return [];
+
+  try {
+    const cxRef = collection(db, 'caixas_base');
+    const q = query(cxRef, limit(50));
+    const snap = await getDocs(q);
+    return snap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+  } catch (err) {
+    console.error('Erro ao listar caixas do Firestore:', err);
+    return [];
   }
 }
 

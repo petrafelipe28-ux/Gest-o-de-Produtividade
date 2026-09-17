@@ -6,6 +6,7 @@ import { db } from './server/db';
 import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor } from './server/firebase';
 import { calculateRanking } from './server/ranking';
 import { sharePointService } from './server/sharepoint';
+import { myCache, invalidateCache } from './server/cache';
 import { SSEMessage, Supervisor } from './src/types';
 
 const app = express();
@@ -74,6 +75,7 @@ app.get('/api/health', (req: Request, res: Response) => {
 
 // -------------------------------------------------------------
 // ROTA 1: Bipar um produto por vez (Entrada individual/instantânea)
+// Invalida o cache após salvar com sucesso
 // -------------------------------------------------------------
 app.post('/api/bipar', async (req: Request, res: Response) => {
   try {
@@ -86,10 +88,12 @@ app.post('/api/bipar', async (req: Request, res: Response) => {
     try {
       const id = await biparProduto({ codigo, validade, operador });
       db.addProduto({ id, codigo, validade, operador: operador || 'Sistema' });
+      invalidateCache('Bipagem de produto individual');
       return res.status(201).json({ status: 'sucesso', id });
     } catch (cloudErr) {
       // Grava no banco local caso o Firestore esteja offline
       const localItem = db.addProduto({ codigo, validade, operador: operador || 'Sistema' });
+      invalidateCache('Bipagem de produto individual (local)');
       return res.status(201).json({ status: 'sucesso', id: localItem.id });
     }
   } catch (erro) {
@@ -100,6 +104,7 @@ app.post('/api/bipar', async (req: Request, res: Response) => {
 
 // -------------------------------------------------------------
 // ROTA 2: Subir todos os códigos acumulados de uma vez (Batch Write)
+// Invalida o cache após o commit do lote no Firestore
 // -------------------------------------------------------------
 app.post('/api/produtos/lote', async (req: Request, res: Response) => {
   try {
@@ -115,6 +120,7 @@ app.post('/api/produtos/lote', async (req: Request, res: Response) => {
       console.warn('Firestore offline para o lote de produtos, gravando localmente:', cloudErr);
     }
     db.addProdutosLote(produtos);
+    invalidateCache(`Lote de ${produtos.length} produtos gravado`);
 
     return res.status(200).json({ status: 'sucesso', mensagem: `${produtos.length} produtos processados!` });
   } catch (erro) {
@@ -124,50 +130,113 @@ app.post('/api/produtos/lote', async (req: Request, res: Response) => {
 });
 
 // -------------------------------------------------------------
-// ROTA 3: Visualização do estoque por ordem de vencimento (Paginado)
+// ROTA 3: Visualização do estoque por ordem de vencimento (Paginado com Cache TTL e Refresh Bypass)
 // -------------------------------------------------------------
 app.get('/api/produtos', async (req: Request, res: Response) => {
   try {
-    const limite = parseInt(req.query.limite as string) || 50; // Padrão: 50 itens
+    const isRefresh = req.query.refresh === 'true';
+    const rawLimit = parseInt((req.query.limite || req.query.limit) as string, 10) || 50;
+    const limite = Math.min(Math.max(1, rawLimit), 50); // Limite obrigatório (máximo 50)
+    const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
 
+    const cacheKey = `produtos_page_${page}_limit_${limite}`;
+
+    // 1. Verifica cache em memória RAM (se não for refresh forçado)
+    if (!isRefresh) {
+      const cached = myCache.get(cacheKey);
+      if (cached) {
+        return res.status(200).json(cached);
+      }
+    }
+
+    // 2. Se não existir no cache ou ?refresh=true, busca no Firestore com .limit() obrigatório
     let produtos: any[] = [];
     try {
       produtos = await listarProdutos(limite);
     } catch (cloudErr) {
-      console.warn('Firestore offline ao listar produtos, usando cache local:', cloudErr);
+      console.warn('Firestore offline ao listar produtos, usando fallback local:', cloudErr);
     }
 
     if (!produtos || produtos.length === 0) {
       produtos = db.getProdutos(limite);
     }
 
+    // 3. Salva no cache com TTL de 1200 segundos (20 minutos)
+    myCache.set(cacheKey, produtos, 1200);
     return res.status(200).json(produtos);
   } catch (erro) {
-    console.error('Erro na consulta:', erro);
+    console.error('Erro na consulta /api/produtos:', erro);
     return res.status(500).json({ erro: 'Erro ao buscar dados.' });
   }
 });
 
+// Edição de status de produto com invalidação automática de cache
+app.put('/api/produtos/:id', (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { status, codigo, validade, operador } = req.body;
+    const updated = db.updateProduto(id, { status, codigo, validade, operador });
+    if (!updated) {
+      return res.status(404).json({ error: 'Produto não encontrado' });
+    }
+    invalidateCache(`Status do produto ${id} alterado`);
+    return res.json({ success: true, id });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Erro ao atualizar produto' });
+  }
+});
+
+// Exclusão de produto com invalidação automática de cache
+app.delete('/api/produtos/:id', (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const deleted = db.deleteProduto(id);
+    if (!deleted) {
+      return res.status(404).json({ error: 'Produto não encontrado' });
+    }
+    invalidateCache(`Produto ${id} excluído`);
+    return res.json({ success: true, id });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message || 'Erro ao excluir produto' });
+  }
+});
+
 // -------------------------------------------------------------
-// ROTA 4: Paginação por Cursor de Caixas no Firestore (startAfter)
+// ROTA 4: Paginação de Caixas com Cache TTL (1200s), Busca com Limite e Refresh Bypass
 // -------------------------------------------------------------
 app.get('/api/caixas', async (req: Request, res: Response) => {
   try {
+    const isRefresh = req.query.refresh === 'true';
     const ultimoId = req.query.ultimoId ? String(req.query.ultimoId) : undefined;
-    const limite = 50; // Limite fixo estrito de 50 itens por página
+    const rawLimit = parseInt((req.query.limite || req.query.limit) as string, 10) || 50;
+    const limite = Math.min(Math.max(1, rawLimit), 50); // Limite obrigatório (máximo 50)
+    const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
 
-    try {
-      const resultado = await listarCaixasCursor(ultimoId, limite);
-      if (resultado && (resultado.caixas.length > 0 || ultimoId)) {
-        return res.status(200).json(resultado);
+    const cacheKey = `caixas_cursor_${ultimoId || 'start'}_page_${page}_limit_${limite}`;
+
+    // 1. Retorna do cache se presente e não for refresh manual
+    if (!isRefresh) {
+      const cached = myCache.get(cacheKey);
+      if (cached) {
+        return res.status(200).json(cached);
       }
-    } catch (cloudErr) {
-      console.warn('Firestore offline ou coleção vazia para /api/caixas, usando cache local:', cloudErr);
     }
 
-    // Fallback gracioso local com ordenação por validade e cursor
-    const fallback = db.getCaixasPaginadasCursor(ultimoId, limite);
-    return res.status(200).json(fallback);
+    // 2. Busca no Firestore com cursor e limite obrigatório de 50
+    let resultado: any = null;
+    try {
+      resultado = await listarCaixasCursor(ultimoId, limite);
+    } catch (cloudErr) {
+      console.warn('Firestore indisponível ao consultar caixas, usando fallback:', cloudErr);
+    }
+
+    if (!resultado || !Array.isArray(resultado.caixas) || resultado.caixas.length === 0) {
+      resultado = db.getCaixasPaginadasCursor(ultimoId, limite);
+    }
+
+    // 3. Armazena no cache por 1200 segundos (20 minutos)
+    myCache.set(cacheKey, resultado, 1200);
+    return res.status(200).json(resultado);
   } catch (erro) {
     console.error('Erro na rota GET /api/caixas:', erro);
     return res.status(500).json({ erro: 'Erro interno ao consultar caixas.' });
@@ -365,7 +434,21 @@ app.delete('/api/auth/supervisores/:id', (req: Request, res: Response) => {
 
 // --- LANÇAMENTOS ---
 app.get('/api/lancamentos', (req: Request, res: Response) => {
+  const isRefresh = req.query.refresh === 'true';
   const { startDate, endDate, separadorId, search, limit: qLimit, page: qPage, all } = req.query;
+
+  const limitNum = Math.min(Math.max(1, parseInt(qLimit as string, 10) || 50), 50);
+  const pageNum = Math.max(1, parseInt(qPage as string, 10) || 1);
+
+  const cacheKey = `lancamentos_page_${pageNum}_limit_${limitNum}_search_${search || 'none'}_sep_${separadorId || 'none'}_start_${startDate || 'none'}_end_${endDate || 'none'}_all_${all || 'false'}`;
+
+  if (!isRefresh) {
+    const cached = myCache.get(cacheKey);
+    if (cached) {
+      return res.json(cached);
+    }
+  }
+
   let list = db.getLancamentos();
 
   if (startDate) {
@@ -395,12 +478,11 @@ app.get('/api/lancamentos', (req: Request, res: Response) => {
   // Se all === 'true' (ex: exportação de relatório completo), retorna a lista inteira.
   // Caso contrário, aplica limite estrito de no máximo 50 registros por página.
   if (all !== 'true') {
-    const limitNum = Math.min(Math.max(1, parseInt(qLimit as string, 10) || 50), 50);
-    const pageNum = Math.max(1, parseInt(qPage as string, 10) || 1);
     const startIndex = (pageNum - 1) * limitNum;
     list = list.slice(startIndex, startIndex + limitNum);
   }
 
+  myCache.set(cacheKey, list, 1200);
   res.json(list);
 });
 
@@ -422,6 +504,9 @@ app.post('/api/lancamentos', (req: Request, res: Response) => {
       data,
       observacoes
     });
+
+    // Invalida o cache após salvar novo lançamento
+    invalidateCache('Novo lançamento inserido');
 
     // Real-time broadcast to all connected supervisors
     broadcastSSE('LANCAMENTO_CREATED', {
@@ -471,6 +556,9 @@ app.post('/api/lancamentos/batch', (req: Request, res: Response) => {
 
     const result = db.bulkAddLancamentos(formattedEntries);
 
+    // Invalida cache após lote de lançamentos
+    invalidateCache(`Lote de ${result.totalInserted} lançamentos inserido`);
+
     // Broadcast batch to all supervisors
     broadcastSSE('LANCAMENTOS_BATCH_CREATED', {
       lancamentos: result.lancamentos,
@@ -509,6 +597,7 @@ app.put('/api/lancamentos/:id', (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
 
+  invalidateCache(`Lançamento ${id} atualizado`);
   broadcastSSE('LANCAMENTO_UPDATED', { lancamento: updated }, req.body.autor || 'Supervisor');
   res.json(updated);
 });
@@ -520,6 +609,7 @@ app.post('/api/lancamentos/bulk-delete', (req: Request, res: Response) => {
   }
 
   const result = db.bulkDeleteLancamentos(ids);
+  invalidateCache(`${result.deletedCount} lançamentos excluídos em lote`);
   
   // Broadcast to all supervisors
   broadcastSSE('LANCAMENTOS_BULK_DELETED', {
@@ -537,6 +627,7 @@ app.post('/api/lancamentos/bulk-update', (req: Request, res: Response) => {
   }
 
   const result = db.bulkUpdateLancamentos(ids, updates || {});
+  invalidateCache(`${result.updatedCount} lançamentos atualizados em lote`);
   
   // Broadcast to all supervisors
   broadcastSSE('LANCAMENTOS_BULK_UPDATED', {
@@ -554,13 +645,41 @@ app.delete('/api/lancamentos/:id', (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
 
+  invalidateCache(`Lançamento ${id} excluído`);
   broadcastSSE('LANCAMENTO_DELETED', { id }, 'Supervisor');
   res.json({ success: true, id });
 });
 
 // --- CAIXAS BASE ---
 app.get('/api/caixas_base', (req: Request, res: Response) => {
+  const isRefresh = req.query.refresh === 'true';
   const { search, limit, offset, page, pageSize, all } = req.query;
+
+  const rawLim = limit !== undefined 
+    ? (parseInt(limit as string, 10) || 50) 
+    : (pageSize !== undefined ? (parseInt(pageSize as string, 10) || 50) : 50);
+  // Trava rígida de segurança: limite forçado a no máximo 50 registros (impede requisições de 300 itens)
+  const lim = Math.min(Math.max(1, rawLim), 50);
+
+  let off = 0;
+  if (offset !== undefined) {
+    off = parseInt(offset as string, 10) || 0;
+  } else if (page !== undefined) {
+    const p = Math.max(1, parseInt(page as string, 10) || 1);
+    off = (p - 1) * lim;
+  }
+  const currPage = Math.floor(off / lim) + 1;
+
+  const cacheKey = all === 'true'
+    ? `caixas_base_all_search_${search || 'none'}`
+    : `caixas_base_page_${currPage}_limit_${lim}_offset_${off}_search_${search || 'none'}`;
+
+  if (!isRefresh) {
+    const cached = myCache.get(cacheKey);
+    if (cached) {
+      return res.json(cached);
+    }
+  }
 
   // Se explicitamente solicitado todos os registros (ex: exportação bruta)
   if (all === 'true') {
@@ -575,26 +694,15 @@ app.get('/api/caixas_base', (req: Request, res: Response) => {
       );
     }
     const stats = db.getCaixasBaseStats();
-    return res.json({
+    const result = {
       total: list.length,
       totalBase: stats.total,
       totalSeparadas: stats.totalSeparadas,
       totalPendentes: stats.totalPendentes,
       data: list
-    });
-  }
-
-  // Paginação real no backend
-  const lim = limit !== undefined 
-    ? (parseInt(limit as string, 10) || 50) 
-    : (pageSize !== undefined ? (parseInt(pageSize as string, 10) || 50) : 50);
-
-  let off = 0;
-  if (offset !== undefined) {
-    off = parseInt(offset as string, 10) || 0;
-  } else if (page !== undefined) {
-    const p = Math.max(1, parseInt(page as string, 10) || 1);
-    off = (p - 1) * lim;
+    };
+    myCache.set(cacheKey, result, 1200);
+    return res.json(result);
   }
 
   const result = db.getCaixasBasePaginated({
@@ -603,11 +711,22 @@ app.get('/api/caixas_base', (req: Request, res: Response) => {
     offset: off
   });
 
+  myCache.set(cacheKey, result, 1200);
   res.json(result);
 });
 
 app.get('/api/caixas_base_stats', (req: Request, res: Response) => {
-  res.json(db.getCaixasBaseStats());
+  const isRefresh = req.query.refresh === 'true';
+  const cacheKey = 'caixas_base_stats';
+  if (!isRefresh) {
+    const cached = myCache.get(cacheKey);
+    if (cached) {
+      return res.json(cached);
+    }
+  }
+  const stats = db.getCaixasBaseStats();
+  myCache.set(cacheKey, stats, 1200);
+  res.json(stats);
 });
 
 app.get('/api/stats/firestore', async (req: Request, res: Response) => {
@@ -716,10 +835,11 @@ app.post('/api/caixas_base', (req: Request, res: Response) => {
   });
 
   broadcastSSE('CAIXA_UPDATED', result.caixa, 'Supervisor');
+  invalidateCache(`Caixa base ${caixa} gravada`);
   res.status(201).json(result);
 });
 
-app.post('/api/caixas_base/import', async (req: Request, res: Response) => {
+const handleImportCaixas = async (req: Request, res: Response) => {
   const { rows, autor } = req.body;
   if (!Array.isArray(rows) || rows.length === 0) {
     return res.status(400).json({ error: 'Nenhuma linha válida fornecida para importação' });
@@ -727,13 +847,19 @@ app.post('/api/caixas_base/import', async (req: Request, res: Response) => {
 
   try {
     const stats = await db.bulkUpsertCaixas(rows);
+    // Invalidação imediata do cache para que a nova planilha apareça instantaneamente
+    invalidateCache(`Importação de planilhas concluída: ${rows.length} registros`);
     broadcastSSE('BASE_IMPORTED', { stats, count: rows.length }, autor || 'Supervisor');
     res.json({ success: true, ...stats });
   } catch (err: any) {
     console.error('Erro na importação e persistência de caixas:', err);
     res.status(500).json({ error: 'Erro ao persistir caixas no Firestore', details: err?.message });
   }
-});
+};
+
+app.post('/api/caixas_base/import', handleImportCaixas);
+app.post('/api/importar', handleImportCaixas);
+app.post('/api/import', handleImportCaixas);
 
 app.delete('/api/caixas_base/:id', (req: Request, res: Response) => {
   const { id } = req.params;
@@ -741,18 +867,30 @@ app.delete('/api/caixas_base/:id', (req: Request, res: Response) => {
   if (!success) {
     return res.status(404).json({ error: 'Caixa não encontrada' });
   }
+  invalidateCache(`Caixa ${id} excluída`);
   res.json({ success: true });
 });
 
 app.delete('/api/caixas_base', (req: Request, res: Response) => {
   db.clearAllCaixas();
+  invalidateCache('Base geral de caixas limpa');
   broadcastSSE('BASE_IMPORTED', { action: 'cleared' }, 'Supervisor');
   res.json({ success: true, message: 'Base geral limpa com sucesso' });
 });
 
 // --- SEPARADORES ---
 app.get('/api/separadores', (req: Request, res: Response) => {
+  const isRefresh = req.query.refresh === 'true';
   const { limit: qLimit, all } = req.query;
+  const cacheKey = `separadores_all_${all || 'false'}_limit_${qLimit || 'none'}`;
+
+  if (!isRefresh) {
+    const cached = myCache.get(cacheKey);
+    if (cached) {
+      return res.json(cached);
+    }
+  }
+
   const separadores = db.getSeparadores();
   const lancamentos = db.getLancamentos();
 
@@ -777,6 +915,7 @@ app.get('/api/separadores', (req: Request, res: Response) => {
     withStats = withStats.slice(0, limitNum);
   }
 
+  myCache.set(cacheKey, withStats, 1200);
   res.json(withStats);
 });
 
@@ -787,6 +926,7 @@ app.post('/api/separadores', (req: Request, res: Response) => {
   }
 
   const newSep = db.addSeparador(nome);
+  invalidateCache(`Novo separador ${nome} cadastrado`);
   broadcastSSE('SEPARADOR_CREATED', newSep, autor || 'Supervisor');
   res.status(201).json(newSep);
 });
@@ -798,6 +938,7 @@ app.post('/api/separadores/import', (req: Request, res: Response) => {
   }
 
   const stats = db.bulkUpsertSeparadores(rows);
+  invalidateCache(`Lote de separadores importado: ${rows.length} registros`);
   broadcastSSE('SEPARADORES_IMPORTED', { stats, count: rows.length }, autor || 'Supervisor');
   res.json({ success: true, ...stats });
 });
@@ -811,6 +952,7 @@ app.put('/api/separadores/:id', (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Separador não encontrado' });
   }
 
+  invalidateCache(`Separador ${id} atualizado`);
   broadcastSSE('SEPARADOR_UPDATED', updated, autor || 'Supervisor');
   res.json(updated);
 });
@@ -821,15 +963,25 @@ app.delete('/api/separadores/:id', (req: Request, res: Response) => {
   if (!success) {
     return res.status(404).json({ error: 'Separador não encontrado' });
   }
+  invalidateCache(`Separador ${id} excluído`);
   broadcastSSE('SEPARADOR_DELETED', { id }, (req.query.autor as string) || 'Supervisor');
   res.json({ success: true, id });
 });
 
 // --- TEMPO OCIOSO & PAUSAS / ALMOÇO ---
 app.get('/api/tempo_ocioso', (req: Request, res: Response) => {
-  const list = db.getTemposOciosos();
+  const isRefresh = req.query.refresh === 'true';
   const { data, separador_id, status, tipo, limit: qLimit, all } = req.query;
+  const cacheKey = `tempo_ocioso_data_${data || 'all'}_sep_${separador_id || 'all'}_status_${status || 'all'}_tipo_${tipo || 'all'}_limit_${qLimit || '50'}_all_${all || 'false'}`;
 
+  if (!isRefresh) {
+    const cached = myCache.get(cacheKey);
+    if (cached) {
+      return res.json(cached);
+    }
+  }
+
+  const list = db.getTemposOciosos();
   let filtered = list;
   if (data) {
     filtered = filtered.filter(t => t.data === data);
@@ -849,6 +1001,7 @@ app.get('/api/tempo_ocioso', (req: Request, res: Response) => {
     filtered = filtered.slice(0, limitNum);
   }
 
+  myCache.set(cacheKey, filtered, 1200);
   res.json(filtered);
 });
 
@@ -868,6 +1021,7 @@ app.post('/api/tempo_ocioso/iniciar', (req: Request, res: Response) => {
     data
   });
 
+  invalidateCache(`Pausa ${tipo} iniciada para colaborador ${separador_id}`);
   broadcastSSE('TEMPO_OCIOSO_STARTED', record, autor_nome || 'Supervisor');
   res.status(201).json(record);
 });
@@ -883,6 +1037,7 @@ app.post('/api/tempo_ocioso/finalizar', (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Registro de tempo ocioso não encontrado' });
   }
 
+  invalidateCache(`Pausa ${id} finalizada`);
   broadcastSSE('TEMPO_OCIOSO_FINISHED', updated, autor_nome || 'Supervisor');
 
   // Envio seguro em segundo plano para o SharePoint / Power Automate
@@ -937,6 +1092,7 @@ app.post('/api/tempo_ocioso/manual', (req: Request, res: Response) => {
     autor_email
   });
 
+  invalidateCache(`Pausa manual registrada para ${separador_id}`);
   broadcastSSE('TEMPO_OCIOSO_CREATED', record, autor_nome || 'Supervisor');
   res.status(201).json(record);
 });
@@ -950,6 +1106,7 @@ app.put('/api/tempo_ocioso/:id', (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Registro de tempo ocioso não encontrado' });
   }
 
+  invalidateCache(`Tempo ocioso ${id} atualizado`);
   broadcastSSE('TEMPO_OCIOSO_UPDATED', updated, autor_nome || 'Supervisor');
   res.json(updated);
 });
@@ -961,13 +1118,24 @@ app.delete('/api/tempo_ocioso/:id', (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Registro de tempo ocioso não encontrado' });
   }
 
+  invalidateCache(`Tempo ocioso ${id} excluído`);
   broadcastSSE('TEMPO_OCIOSO_DELETED', { id }, (req.query.autor as string) || 'Supervisor');
   res.json({ success: true, id });
 });
 
 // --- RANKING ---
 app.get('/api/ranking', (req: Request, res: Response) => {
+  const isRefresh = req.query.refresh === 'true';
   const { startDate, endDate, onlyActive, periodo } = req.query;
+  const cacheKey = `ranking_start_${startDate || 'none'}_end_${endDate || 'none'}_active_${onlyActive || 'false'}_periodo_${periodo || 'Geral'}`;
+
+  if (!isRefresh) {
+    const cached = myCache.get(cacheKey);
+    if (cached) {
+      return res.json(cached);
+    }
+  }
+
   const lancamentos = db.getLancamentos();
   const separadores = db.getSeparadores();
 
@@ -978,7 +1146,26 @@ app.get('/api/ranking', (req: Request, res: Response) => {
     periodoName: (periodo as string) || 'Geral'
   });
 
+  myCache.set(cacheKey, summary, 1200);
   res.json(summary);
+});
+
+// --- CACHE MANAGEMENT & STATUS ---
+app.get('/api/cache/status', (_req: Request, res: Response) => {
+  const stats = myCache.getStats();
+  const keys = myCache.keys();
+  res.json({
+    status: 'ok',
+    ttlSegundos: 1200,
+    totalChaves: keys.length,
+    chaves: keys,
+    stats
+  });
+});
+
+app.post('/api/cache/flush', (_req: Request, res: Response) => {
+  invalidateCache('Solicitação manual de limpeza de cache');
+  res.json({ success: true, message: 'Cache em memória limpo com sucesso' });
 });
 
 // Reset seed data endpoint (for testing/demo)
