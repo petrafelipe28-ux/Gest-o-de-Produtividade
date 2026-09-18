@@ -14,18 +14,25 @@ export const myCache = new NodeCache({
 });
 
 /**
- * Invalida todo o cache em memória após gravações (POST, PUT, DELETE, Importações)
- * e também invalida o Redis (caixas:lista) simultaneamente.
- * Garante que a próxima requisição de leitura traga dados frescos sem defasagem.
+ * Invalidação Seletiva e Cirúrgica do Cache
+ * PRESERVA a lista de caixas e produtos em memória para NUNCA engatilhar
+ * recarga completa no Firestore após uma gravação.
  */
 export function invalidateCache(motivo?: string): void {
-  const chavesAntes = myCache.keys().length;
-  myCache.flushAll();
-  console.log(`🧹 [Invalidação de Cache] myCache.flushAll() executado (${motivo || 'Gravação'}). ${chavesAntes} chaves locais invalidadas.`);
+  // Invalida apenas chaves voláteis de ranking e estatísticas agregadas, NUNCA caixas nem produtos
+  const allKeys = myCache.keys();
+  const keysToInvalidate = allKeys.filter(k => 
+    k.startsWith('ranking_') || k.startsWith('stats_')
+  );
   
-  // Invalida Redis de forma assíncrona/não-bloqueante
+  if (keysToInvalidate.length > 0) {
+    myCache.del(keysToInvalidate);
+    console.log(`🧹 [Cache Local] ${keysToInvalidate.length} chaves voláteis renovadas (${motivo || 'Gravação'}).`);
+  }
+
+  // Renova TTL do Redis sem apagar caixas:lista
   invalidateRedisCaixas(motivo).catch(err => {
-    console.warn('⚠️ [Redis] Falha ao invalidar cache caixas:lista no Redis:', err?.message);
+    console.warn('⚠️ [Redis] Falha ao renovar TTL no Redis:', err?.message);
   });
 }
 

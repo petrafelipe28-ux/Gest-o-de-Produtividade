@@ -1788,13 +1788,13 @@ class Database {
     return sorted.slice(0, limite);
   }
 
-  public updateProduto(id: string, updates: Partial<ProdutoEstoque>): boolean {
-    if (!this.data.produtos) return false;
+  public updateProduto(id: string, updates: Partial<ProdutoEstoque>): ProdutoEstoque | null {
+    if (!this.data.produtos) return null;
     const item = this.data.produtos.find(p => p.id === id);
-    if (!item) return false;
+    if (!item) return null;
     Object.assign(item, updates);
     this.persist();
-    return true;
+    return item;
   }
 
   public deleteProduto(id: string): boolean {
