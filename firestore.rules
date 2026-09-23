@@ -98,37 +98,37 @@ service cloud.firestore {
     match /supervisores/{supervisorId} {
       allow read: if true;
       allow create, update: if isValidSupervisor(request.resource.data);
-      allow delete: if false;
+      allow delete: if true;
     }
 
     match /separadores/{separadorId} {
       allow read: if true;
       allow create, update: if isValidSeparador(request.resource.data);
-      allow delete: if false;
+      allow delete: if true;
     }
 
     match /caixas_base/{caixaId} {
       allow read: if true;
       allow create, update: if isValidCaixaBase(request.resource.data);
-      allow delete: if false;
+      allow delete: if true;
     }
 
     match /lancamentos/{lancamentoId} {
       allow read: if true;
       allow create, update: if isValidLancamento(request.resource.data);
-      allow delete: if false;
+      allow delete: if true;
     }
 
     match /tempos_ociosos/{tempoOciosoId} {
       allow read: if true;
       allow create, update: if isValidTempoOcioso(request.resource.data);
-      allow delete: if false;
+      allow delete: if true;
     }
 
     match /produtos/{produtoId} {
       allow read: if true;
       allow create, update: if isValidProduto(request.resource.data);
-      allow delete: if false;
+      allow delete: if true;
     }
 
     // Bloqueia qualquer outra coleção ou caminho não autorizado

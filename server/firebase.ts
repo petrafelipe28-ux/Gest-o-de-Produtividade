@@ -374,16 +374,35 @@ export async function saveDocumentToFirestore(collectionName: string, docId: str
   }
 }
 
-export async function deleteDocumentFromFirestore(collectionName: string, docId: string) {
+export async function deleteDocumentFromFirestore(collectionName: string, docId: string): Promise<boolean> {
   const db = getFirestoreDb();
-  if (!db) return;
+  if (!db) return false;
 
   try {
     const docRef = doc(db, collectionName, docId);
     await deleteDoc(docRef);
     console.log(`🔥 [Firestore] Deleted document ${docId} from [${collectionName}]`);
+
+    // Para coleções de cadastro (separadores, supervisores), verifica se há registros remanescentes com esse id
+    if (collectionName === 'separadores' || collectionName === 'supervisores') {
+      try {
+        const snap = await getDocs(collection(db, collectionName));
+        for (const d of snap.docs) {
+          const data = d.data();
+          if (d.id === docId || data.id === docId) {
+            await deleteDoc(d.ref);
+            console.log(`🔥 [Firestore] Cleaned up matching doc ${d.id} from [${collectionName}]`);
+          }
+        }
+      } catch {
+        // ignora erro no scan secundário
+      }
+    }
+
+    return true;
   } catch (error) {
     console.error(`Error deleting doc from ${collectionName}:`, error);
+    return false;
   }
 }
 

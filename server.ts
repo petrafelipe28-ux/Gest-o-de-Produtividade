@@ -456,14 +456,14 @@ app.put('/api/auth/supervisores/:id', (req: Request, res: Response) => {
   res.json(updated);
 });
 
-app.delete('/api/auth/supervisores/:id', (req: Request, res: Response) => {
+app.delete('/api/auth/supervisores/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const existing = db.getSupervisorById(id);
   if (!existing) {
     return res.status(404).json({ error: 'Supervisor não encontrado' });
   }
 
-  const result = db.deleteSupervisor(id);
+  const result = await db.deleteSupervisor(id);
   if (!result.success) {
     return res.status(400).json({ error: result.error || 'Erro ao excluir supervisor' });
   }
@@ -667,7 +667,7 @@ app.post('/api/lancamentos/bulk-delete', async (req: Request, res: Response) => 
     return res.status(400).json({ error: 'Nenhum ID fornecido para exclusão' });
   }
 
-  const result = db.bulkDeleteLancamentos(ids);
+  const result = await db.bulkDeleteLancamentos(ids);
   invalidateCache(`${result.deletedCount} lançamentos excluídos em lote`);
   
   // Broadcast to all supervisors
@@ -700,7 +700,7 @@ app.post('/api/lancamentos/bulk-update', async (req: Request, res: Response) => 
 
 app.delete('/api/lancamentos/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
-  const success = db.deleteLancamento(id);
+  const success = await db.deleteLancamento(id);
   if (!success) {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
@@ -898,7 +898,7 @@ app.post('/api/caixas_base', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Caixa e Pedido são obrigatórios' });
   }
 
-  const result = db.upsertCaixa({
+  const result = await db.upsertCaixa({
     caixa,
     pedido,
     itens: Number(itens) || 1,
@@ -939,7 +939,7 @@ app.post('/api/import', handleImportCaixas);
 
 app.delete('/api/caixas_base/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
-  const success = db.deleteCaixa(id);
+  const success = await db.deleteCaixa(id);
   if (!success) {
     return res.status(404).json({ error: 'Caixa não encontrada' });
   }
@@ -1063,9 +1063,9 @@ app.put('/api/separadores/:id', (req: Request, res: Response) => {
   res.json(updated);
 });
 
-app.delete('/api/separadores/:id', (req: Request, res: Response) => {
+app.delete('/api/separadores/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
-  const success = db.deleteSeparador(id);
+  const success = await db.deleteSeparador(id);
   if (!success) {
     return res.status(404).json({ error: 'Separador não encontrado' });
   }
@@ -1217,9 +1217,9 @@ app.put('/api/tempo_ocioso/:id', (req: Request, res: Response) => {
   res.json(updated);
 });
 
-app.delete('/api/tempo_ocioso/:id', (req: Request, res: Response) => {
+app.delete('/api/tempo_ocioso/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
-  const success = db.deleteTempoOcioso(id);
+  const success = await db.deleteTempoOcioso(id);
   if (!success) {
     return res.status(404).json({ error: 'Registro de tempo ocioso não encontrado' });
   }

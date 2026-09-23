@@ -641,7 +641,7 @@ class Database {
     return updated;
   }
 
-  public deleteSupervisor(id: string): { success: boolean; error?: string } {
+  public async deleteSupervisor(id: string): Promise<{ success: boolean; error?: string }> {
     if (this.data.supervisores.length <= 1) {
       return {
         success: false,
@@ -656,7 +656,7 @@ class Database {
 
     this.data.supervisores.splice(supIndex, 1);
     this.persist();
-    deleteDocumentFromFirestore('supervisores', id);
+    await deleteDocumentFromFirestore('supervisores', id);
     return { success: true };
   }
 
@@ -762,12 +762,17 @@ class Database {
     return { inserted, updated, total: this.data.separadores.length };
   }
 
-  public deleteSeparador(id: string): boolean {
-    const index = this.data.separadores.findIndex(s => s.id === id);
+  public async deleteSeparador(id: string): Promise<boolean> {
+    const cleanId = (id || '').trim();
+    const index = this.data.separadores.findIndex(s => 
+      s.id === cleanId || 
+      s.id.toLowerCase() === cleanId.toLowerCase() || 
+      s.nome.trim().toLowerCase() === cleanId.toLowerCase()
+    );
     if (index === -1) return false;
-    this.data.separadores.splice(index, 1);
+    const removed = this.data.separadores.splice(index, 1)[0];
     this.persist();
-    deleteDocumentFromFirestore('separadores', id);
+    await deleteDocumentFromFirestore('separadores', removed.id);
     return true;
   }
 
@@ -942,7 +947,7 @@ class Database {
     });
   }
 
-  public upsertCaixa(caixaData: Omit<CaixaBase, 'id' | 'updatedAt'>): { caixa: CaixaBase; isNew: boolean } {
+  public async upsertCaixa(caixaData: Omit<CaixaBase, 'id' | 'updatedAt'>): Promise<{ caixa: CaixaBase; isNew: boolean }> {
     const cleanCode = caixaData.caixa.trim().toUpperCase();
     const now = new Date().toISOString();
     const existingIndex = this.data.caixas_base.findIndex(c => c.caixa.toUpperCase() === cleanCode);
@@ -959,7 +964,7 @@ class Database {
       this.data.caixas_base.splice(existingIndex, 1);
       this.data.caixas_base.unshift(existing);
       this.persist();
-      saveDocumentToFirestore('caixas_base', existing.id, existing).catch(err => {
+      await saveDocumentToFirestore('caixas_base', existing.id, existing).catch(err => {
         console.error('Erro ao salvar caixa no Firestore:', err);
       });
       return { caixa: existing, isNew: false };
@@ -978,7 +983,7 @@ class Database {
       // Insere no topo da base para garantir visibilidade imediata na Página 1
       this.data.caixas_base.unshift(newCaixa);
       this.persist();
-      saveDocumentToFirestore('caixas_base', newCaixa.id, newCaixa).catch(err => {
+      await saveDocumentToFirestore('caixas_base', newCaixa.id, newCaixa).catch(err => {
         console.error('Erro ao salvar nova caixa no Firestore:', err);
       });
       return { caixa: newCaixa, isNew: true };
@@ -1058,12 +1063,12 @@ class Database {
     return { inserted, updated, total: this.data.caixas_base.length };
   }
 
-  public deleteCaixa(id: string): boolean {
+  public async deleteCaixa(id: string): Promise<boolean> {
     const index = this.data.caixas_base.findIndex(c => c.id === id);
     if (index === -1) return false;
     this.data.caixas_base.splice(index, 1);
     this.persist();
-    deleteDocumentFromFirestore('caixas_base', id);
+    await deleteDocumentFromFirestore('caixas_base', id);
     return true;
   }
 
@@ -1327,16 +1332,16 @@ class Database {
     return item;
   }
 
-  public deleteLancamento(id: string): boolean {
+  public async deleteLancamento(id: string): Promise<boolean> {
     const index = this.data.lancamentos.findIndex(l => l.id === id);
     if (index === -1) return false;
     this.data.lancamentos.splice(index, 1);
     this.persist();
-    deleteDocumentFromFirestore('lancamentos', id);
+    await deleteDocumentFromFirestore('lancamentos', id);
     return true;
   }
 
-  public bulkDeleteLancamentos(ids: string[]): { deletedCount: number; deletedIds: string[] } {
+  public async bulkDeleteLancamentos(ids: string[]): Promise<{ deletedCount: number; deletedIds: string[] }> {
     const idSet = new Set(ids);
     const deletedIds: string[] = [];
     
@@ -1350,7 +1355,7 @@ class Database {
 
     if (deletedIds.length > 0) {
       this.persist();
-      deletedIds.forEach(did => deleteDocumentFromFirestore('lancamentos', did));
+      await Promise.all(deletedIds.map(did => deleteDocumentFromFirestore('lancamentos', did)));
     }
     return { deletedCount: deletedIds.length, deletedIds };
   }
@@ -1601,13 +1606,13 @@ class Database {
     return record;
   }
 
-  public deleteTempoOcioso(id: string): boolean {
+  public async deleteTempoOcioso(id: string): Promise<boolean> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
     const index = this.data.tempos_ociosos.findIndex(t => t.id === id);
     if (index === -1) return false;
     this.data.tempos_ociosos.splice(index, 1);
     this.persist();
-    deleteDocumentFromFirestore('tempos_ociosos', id);
+    await deleteDocumentFromFirestore('tempos_ociosos', id);
     return true;
   }
 

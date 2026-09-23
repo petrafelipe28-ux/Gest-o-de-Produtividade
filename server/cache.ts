@@ -19,10 +19,17 @@ export const myCache = new NodeCache({
  * recarga completa no Firestore após uma gravação.
  */
 export function invalidateCache(motivo?: string): void {
-  // Invalida apenas chaves voláteis de ranking e estatísticas agregadas, NUNCA caixas nem produtos
+  // Invalida chaves de paginação, filtros, rankings, listagens e estatísticas
+  // Preserva a integridade e memória local autoritativa sem fazer recargas pesadas no Firestore
   const allKeys = myCache.keys();
   const keysToInvalidate = allKeys.filter(k => 
-    k.startsWith('ranking_') || k.startsWith('stats_')
+    k.startsWith('separadores_') ||
+    k.startsWith('supervisores_') ||
+    k.startsWith('tempo_ocioso_') ||
+    k.startsWith('ranking_') || 
+    k.startsWith('stats_') ||
+    k.startsWith('caixas_') ||
+    k.startsWith('lancamentos_')
   );
   
   if (keysToInvalidate.length > 0) {

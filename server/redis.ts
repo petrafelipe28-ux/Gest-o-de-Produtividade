@@ -235,6 +235,12 @@ export async function updateRedisCaixa(caixaItem: any): Promise<void> {
           if (typeof cachedLista.total === 'number') {
             cachedLista.total += 1;
           }
+          if (typeof cachedLista.totalBase === 'number') {
+            cachedLista.totalBase += 1;
+          }
+          if (typeof cachedLista.totalPendentes === 'number') {
+            cachedLista.totalPendentes += 1;
+          }
         }
         modified = true;
       }
@@ -299,6 +305,7 @@ export async function updateRedisCaixasLote(caixasItems: any[]): Promise<void> {
         : (Array.isArray(cachedLista.data) ? cachedLista.data : (Array.isArray(cachedLista) ? cachedLista : null));
 
       if (targetArray) {
+        let newInsertedCount = 0;
         for (const item of caixasItems) {
           const itemId = item.id || item._id;
           const itemCode = item.caixa || item.codigo;
@@ -309,7 +316,13 @@ export async function updateRedisCaixasLote(caixasItems: any[]): Promise<void> {
             targetArray[idx] = { ...targetArray[idx], ...item, updatedAt: new Date().toISOString() };
           } else {
             targetArray.unshift({ ...item, updatedAt: new Date().toISOString() });
+            newInsertedCount++;
           }
+        }
+        if (newInsertedCount > 0) {
+          if (typeof cachedLista.total === 'number') cachedLista.total += newInsertedCount;
+          if (typeof cachedLista.totalBase === 'number') cachedLista.totalBase += newInsertedCount;
+          if (typeof cachedLista.totalPendentes === 'number') cachedLista.totalPendentes += newInsertedCount;
         }
         // Limita o tamanho do cache da lista inicial
         if (targetArray.length > 100) {
@@ -355,6 +368,12 @@ export async function removeRedisCaixa(caixaIdOrCode: string): Promise<void> {
           modified = true;
           if (typeof cachedLista.total === 'number') {
             cachedLista.total = Math.max(0, cachedLista.total - 1);
+          }
+          if (typeof cachedLista.totalBase === 'number') {
+            cachedLista.totalBase = Math.max(0, cachedLista.totalBase - 1);
+          }
+          if (typeof cachedLista.totalPendentes === 'number') {
+            cachedLista.totalPendentes = Math.max(0, cachedLista.totalPendentes - 1);
           }
         }
       } else if (Array.isArray(cachedLista)) {
