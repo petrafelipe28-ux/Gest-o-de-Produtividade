@@ -97,6 +97,18 @@
         "criadoEm": { "type": "string" }
       },
       "required": ["codigo", "validade"]
+    },
+    "_cache_snapshots": {
+      "title": "Cache Snapshot",
+      "description": "Snapshots particionados compactos para boot e recuperação ultrarrápida",
+      "type": "object",
+      "properties": {
+        "partIndex": { "type": "number" },
+        "count": { "type": "number" },
+        "totalItems": { "type": "number" },
+        "totalParts": { "type": "number" },
+        "updatedAt": { "type": "string" }
+      }
     }
   }
 }

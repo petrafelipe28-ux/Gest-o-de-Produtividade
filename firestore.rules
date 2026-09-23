@@ -131,6 +131,10 @@ service cloud.firestore {
       allow delete: if true;
     }
 
+    match /_cache_snapshots/{docId} {
+      allow read, write: if true;
+    }
+
     // Bloqueia qualquer outra coleção ou caminho não autorizado
     match /{document=**} {
       allow read, write: if false;

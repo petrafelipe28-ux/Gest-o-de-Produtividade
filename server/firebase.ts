@@ -12,6 +12,7 @@ import {
   orderBy, 
   limit, 
   startAfter, 
+  where,
   getCountFromServer 
 } from 'firebase/firestore';
 import fs from 'fs';
@@ -179,7 +180,7 @@ export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void
   if (!db || !Array.isArray(caixas) || caixas.length === 0) return;
 
   try {
-    const CHUNK_SIZE = 3000;
+    const CHUNK_SIZE = 1500;
     const totalParts = Math.ceil(caixas.length / CHUNK_SIZE);
     
     for (let i = 0; i < totalParts; i++) {
@@ -250,8 +251,33 @@ export async function loadCaixasSnapshotFromFirestore(): Promise<any[] | null> {
 }
 
 /**
- * Fallback para carregar caixas diretamente da coleção caso o snapshot ainda não exista.
- * Aplica trava rígida com .limit(50) no Firestore, impedindo requisições pesadas de 300+ itens.
+ * Carrega caixas novas ou atualizadas no Firestore após uma data de referência (Delta Sync).
+ */
+export async function carregarNovasCaixasFirestore(afterDate: string): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db || !afterDate) return [];
+
+  try {
+    const cxRef = collection(db, 'caixas_base');
+    const q = query(cxRef, where('updatedAt', '>', afterDate), limit(2000));
+    const snap = await getDocs(q);
+    const newItems = snap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+
+    if (newItems.length > 0) {
+      console.log(`🔥 [Firestore Delta Sync] Encontradas ${newItems.length} caixas novas/atualizadas no Firestore após ${afterDate}.`);
+    }
+    return newItems;
+  } catch (err) {
+    console.warn('Notice: Could not perform delta sync on caixas_base:', err);
+    return [];
+  }
+}
+
+/**
+ * Fallback para carregar todas as caixas da coleção caixas_base caso o snapshot ainda não exista.
+ * Utiliza paginação por cursor em lotes para recuperar toda a base sem perdas.
  */
 export async function carregarTodasCaixasFirestore(): Promise<any[]> {
   const db = getFirestoreDb();
@@ -259,11 +285,26 @@ export async function carregarTodasCaixasFirestore(): Promise<any[]> {
 
   try {
     const cxRef = collection(db, 'caixas_base');
-    const q = query(cxRef, limit(50));
-    const snap = await getDocs(q);
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
+    let lastDoc: any = null;
+    const all: any[] = [];
+    const BATCH = 2000;
+
+    while (true) {
+      const q = lastDoc ? query(cxRef, startAfter(lastDoc), limit(BATCH)) : query(cxRef, limit(BATCH));
+      const snap = await getDocs(q);
+      if (snap.empty) break;
+
+      for (const d of snap.docs) {
+        if (!d.id.startsWith('_')) {
+          all.push({ id: d.id, ...d.data() });
+        }
+      }
+      lastDoc = snap.docs[snap.docs.length - 1];
+      if (snap.size < BATCH) break;
+    }
+
+    console.log(`🔥 [Firestore Full Sync] Carregadas todas as ${all.length} caixas da coleção caixas_base.`);
+    return all;
   } catch (err) {
     console.error('Erro ao listar caixas do Firestore:', err);
     return [];

@@ -14,7 +14,8 @@ import {
   verificarSeFirestoreTemDados,
   saveCaixasSnapshotToFirestore,
   loadCaixasSnapshotFromFirestore,
-  carregarTodasCaixasFirestore
+  carregarTodasCaixasFirestore,
+  carregarNovasCaixasFirestore
 } from './firebase';
 
 export interface ProdutoEstoque {
@@ -304,35 +305,90 @@ class Database {
     if (initial.tempos_ociosos.length > 0) await batchSaveToFirestore('tempos_ociosos', initial.tempos_ociosos);
   }
 
+  public mergeCaixasWithMemory(boxes: CaixaBase[]): number {
+    if (!Array.isArray(boxes) || boxes.length === 0) return 0;
+    const existingMap = new Map<string, CaixaBase>();
+    for (const c of this.data.caixas_base) {
+      if (c && c.caixa) {
+        existingMap.set(c.caixa.toUpperCase(), c);
+      }
+    }
+    const newBoxes: CaixaBase[] = [];
+    for (const b of boxes) {
+      if (!b || !b.caixa) continue;
+      const code = b.caixa.toUpperCase();
+      const existing = existingMap.get(code);
+      if (existing) {
+        Object.assign(existing, b);
+      } else {
+        newBoxes.push(b);
+        existingMap.set(code, b);
+      }
+    }
+    if (newBoxes.length > 0) {
+      this.data.caixas_base = [...newBoxes, ...this.data.caixas_base];
+    }
+    this.cloudCaixasTotal = this.data.caixas_base.length;
+    return newBoxes.length;
+  }
+
   public async initFirestoreSync(forceFull: boolean = false): Promise<boolean> {
     try {
       // 1. Trava de Segurança no Startup: Verifica antes de qualquer seed se o banco já contém dados
       await this.carregarDadosIniciais();
 
-      // 2. Blindagem do Cache no Boot (Eliminar Picos de 3.000 Leituras):
-      // Se a instância subir (Cold Start no Render) e o cache em memória não tiver caixas,
-      // popule o cache em memória diretamente dos dados salvos no Firestore respeitando 100%
-      // as planilhas importadas anteriormente, usando snapshot compacto para zero pico de leitura.
-      if (this.data.caixas_base.length === 0) {
-        console.log("⚡ [Cold Start Boot] Cache em memória de caixas vazio. Recuperando dados salvos no Firestore...");
+      // 2. Consulta contagem nativa agregada no Firestore (1 leitura econômica)
+      let firestoreTotalCaixas = 0;
+      try {
+        const { getFirestoreAggregateStats } = await import('./firebase');
+        const stats = await getFirestoreAggregateStats();
+        if (stats.totalCaixas > 0) {
+          firestoreTotalCaixas = stats.totalCaixas;
+          this.cloudCaixasTotal = stats.totalCaixas;
+          console.log(`⚡ [Firestore Count Nativo] Total de caixas na nuvem: ${stats.totalCaixas}`);
+        }
+      } catch (err) {
+        console.warn('Notice: Could not fetch initial firestore aggregate count:', err);
+      }
+
+      // 3. Blindagem e Sincronização Automática:
+      // Se a base local estiver vazia OU o Firestore contiver mais caixas do que a memória local:
+      if (this.data.caixas_base.length === 0 || (firestoreTotalCaixas > 0 && firestoreTotalCaixas > this.data.caixas_base.length)) {
+        console.log(`⚡ [Sincronização Firestore] Base local tem ${this.data.caixas_base.length} caixas, Firestore tem ${firestoreTotalCaixas}. Sincronizando...`);
+        // Tenta primeiro snapshot particionado compacto (poucas leituras rápidas)
         const snapshotCaixas = await loadCaixasSnapshotFromFirestore();
-        if (snapshotCaixas && snapshotCaixas.length > 0) {
-          this.data.caixas_base = snapshotCaixas;
-          this.cloudCaixasTotal = snapshotCaixas.length;
+        if (snapshotCaixas && snapshotCaixas.length > this.data.caixas_base.length) {
+          this.mergeCaixasWithMemory(snapshotCaixas);
           this.persist();
-          console.log(`⚡ [Cold Start Boot] Cache em memória populado com ${snapshotCaixas.length} caixas via snapshot (Economizou milhares de leituras!).`);
-        } else {
+          console.log(`⚡ [Snapshot Boot] Base atualizada com ${snapshotCaixas.length} caixas via snapshot.`);
+        }
+
+        // Se ainda faltam dados ou não havia snapshot, carrega do Firestore
+        if (this.data.caixas_base.length === 0 || (firestoreTotalCaixas > 0 && this.data.caixas_base.length < firestoreTotalCaixas)) {
           const cloudBoxes = await carregarTodasCaixasFirestore();
           if (cloudBoxes && cloudBoxes.length > 0) {
-            this.data.caixas_base = cloudBoxes;
-            this.cloudCaixasTotal = cloudBoxes.length;
+            this.mergeCaixasWithMemory(cloudBoxes);
             this.persist();
-            saveCaixasSnapshotToFirestore(cloudBoxes).catch(() => {});
-            console.log(`⚡ [Cold Start Boot] Cache populado com ${cloudBoxes.length} caixas do Firestore.`);
+            saveCaixasSnapshotToFirestore(this.data.caixas_base).catch(() => {});
+            console.log(`⚡ [Full Sync Boot] Base atualizada com ${this.data.caixas_base.length} caixas do Firestore.`);
           }
         }
       } else {
-        // Se já temos caixas em disco/memória, garantimos o snapshot no Firestore para cold starts futuros
+        // Delta sync leve: busca caixas adicionadas/alteradas após o registro mais recente
+        try {
+          const newest = this.data.caixas_base[0]?.updatedAt || this.data.caixas_base[0]?.data_captacao;
+          if (newest) {
+            const newBoxes = await carregarNovasCaixasFirestore(newest);
+            if (newBoxes.length > 0) {
+              this.mergeCaixasWithMemory(newBoxes);
+              this.persist();
+              saveCaixasSnapshotToFirestore(this.data.caixas_base).catch(() => {});
+            }
+          }
+        } catch {
+          // ignore delta sync error
+        }
+        // Salva snapshot no Firestore caso ainda não exista
         saveCaixasSnapshotToFirestore(this.data.caixas_base).catch(() => {});
       }
 

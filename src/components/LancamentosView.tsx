@@ -1168,12 +1168,9 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
   // Cálculos Operacionais WMS
   const colaboradoresAtivos = activeSeparadores.length; // Ex: 21 ativos
-  const capacidadeAtual = colaboradoresAtivos * metaPorColaborador; // Ex: 21 * 80 = 1680
   const colaboradoresNecessarios = metaPorColaborador > 0
     ? (pedidosPendentes > 0 ? Math.round(pedidosPendentes / metaPorColaborador) : 0)
     : 0; // Ex: 740 / 80 = 9.25 -> 9 colaboradores (>= 9.50 arredonda para 10)
-  const saldoPedidos = capacidadeAtual - pedidosPendentes;
-  const isFolga = saldoPedidos >= 0;
 
   return (
     <div className="space-y-3">
@@ -1202,7 +1199,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               setIsEditingOperationalConfig(true);
             }}
             className="flex items-center gap-1.5 cursor-pointer hover:text-[#F7EFE5] transition-colors"
-            title="Clique para alterar Meta de Pedidos por Colaborador"
+            title="Clique para alterar Pedidos por Colaborador"
           >
             <span className="text-[#D4C3B3]">Ped/Colab:</span>
             <span className="font-mono font-bold text-[#F7EFE5]">{metaPorColaborador}</span>
@@ -2790,7 +2787,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             >
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-[#D4C3B3] mb-1 flex items-center justify-between">
-                  <span>Pedidos Pendentes (Onda / Turno)</span>
+                  <span>Pedidos Pendentes</span>
                   <button
                     type="button"
                     onClick={() => setTempPendentes(caixasBaseStats?.total || totalCaixasBase || 1250)}
@@ -2823,7 +2820,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-[#D4C3B3] mb-1">
-                  Meta por Colaborador (Peças/Caixas por Turno)
+                  Ped. por Colaborador
                 </label>
                 <input
                   type="number"
@@ -2884,7 +2881,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     </div>
 
                     <p className="text-[10px] text-[#D4C3B3] pt-1 leading-normal italic">
-                      "Com {tempPendentes} pedidos e meta de {tempMeta} ped/colab: {tempPendentes}/{tempMeta} = {(tempPendentes/tempMeta).toFixed(2)} → {simNecessarios} colaboradores necessários."
+                      "Com {tempPendentes} pedidos e {tempMeta} ped/colab: {tempPendentes}/{tempMeta} = {(tempPendentes/tempMeta).toFixed(2)} → {simNecessarios} colaboradores necessários."
                     </p>
                   </div>
                 );
