@@ -841,9 +841,9 @@ export const TempoOciosoView: React.FC = () => {
         </div>
 
         {/* Records Table */}
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] uppercase tracking-wider text-[10px]">
+            <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] uppercase tracking-wider text-[10px] backdrop-blur-md shadow-sm">
               <tr>
                 <th className="px-3.5 py-2.5">Data</th>
                 <th className="px-3.5 py-2.5">Colaborador</th>

@@ -19,16 +19,230 @@
   --border-medium: rgba(230, 215, 195, 0.2);
 }
 
+html.light, [data-theme="light"] {
+  --bg-main: #F7F4EE;
+  --bg-card: #FFFFFF;
+  --bg-card-alt: #F3ECE2;
+  --bg-card-highlight: #EAE0D3;
+  --bg-input: #FFFFFF;
+  --petra-gold: #6B1D2F;
+  --petra-gold-hover: #521322;
+  --petra-sand: #3D2935;
+  --petra-sand-light: #23121E;
+  --petra-text-sub: #6D5864;
+  --border-card: rgba(90, 45, 60, 0.12);
+  --border-subtle: rgba(90, 45, 60, 0.08);
+  --border-medium: rgba(90, 45, 60, 0.18);
+}
+
 @layer base {
   body {
     background-color: #140C14;
     color: #F7EFE5;
     font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
     -webkit-font-smoothing: antialiased;
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+
+  html.light body {
+    background-color: #F7F4EE;
+    color: #23121E;
   }
 }
 
-/* Custom Petra Wine & Gold scrollbar */
+/* ==========================================================
+   GRUPO PETRA — MODO CLARO (CLEAN LIGHT THEME)
+   ========================================================== */
+html.light .bg-\[\#140C14\] { background-color: #F7F4EE !important; }
+html.light .bg-\[\#231523\] { background-color: #FFFFFF !important; }
+html.light .bg-\[\#1D101D\] { background-color: #F3ECE2 !important; }
+html.light .bg-\[\#1A0E1A\] { background-color: #FAF6F0 !important; }
+html.light .bg-\[\#2C1A2C\] { background-color: #ECE2D5 !important; }
+html.light .bg-\[\#382238\] { background-color: #E2D4C3 !important; }
+html.light .bg-\[\#2E1C2E\] { background-color: #ECE2D5 !important; }
+html.light .bg-\[\#2B1B2B\] { background-color: #ECE2D5 !important; }
+html.light .bg-\[\#1F131F\] { background-color: #F5EEE5 !important; }
+html.light .bg-\[\#241724\] { background-color: #F5EEE5 !important; }
+html.light .bg-\[\#160E17\] { background-color: #F7F4EE !important; }
+html.light .bg-\[\#18181b\] { background-color: #FFFFFF !important; }
+html.light .bg-\[\#0f131c\] { background-color: #F3ECE2 !important; }
+html.light .bg-\[\#181d29\] { background-color: #ECE2D5 !important; }
+html.light .bg-\[\#161c28\] { background-color: #F7F4EE !important; }
+html.light .bg-\[\#151923\] { background-color: #F7F4EE !important; }
+html.light .bg-\[\#141721\] { background-color: #F7F4EE !important; }
+html.light .bg-\[\#121622\] { background-color: #F7F4EE !important; }
+html.light .bg-\[\#0e111a\] { background-color: #F7F4EE !important; }
+html.light .bg-\[\#3B243B\] { background-color: #E2D4C3 !important; }
+html.light .bg-\[\#342034\] { background-color: #E2D4C3 !important; }
+html.light .bg-\[\#281828\] { background-color: #ECE2D5 !important; }
+html.light .bg-\[\#2C192C\] { background-color: #ECE2D5 !important; }
+html.light .bg-\[\#1A111A\] { background-color: #FAF6F0 !important; }
+
+/* Light mode text colors */
+html.light .text-\[\#F7EFE5\] { color: #23121E !important; }
+html.light .text-\[\#F4EBE1\] { color: #23121E !important; }
+html.light .text-\[\#E6D7C3\] { color: #3F2937 !important; }
+html.light .text-\[\#D4C3B3\] { color: #6C5966 !important; }
+html.light .text-\[\#B8A898\] { color: #6C5966 !important; }
+html.light .text-\[\#140C14\] { color: #140C14 !important; }
+html.light .text-\[\#1A111A\] { color: #1A111A !important; }
+
+/* Light mode borders and dividers */
+html.light .border-\[rgba\(230\,215\,195\,0\.15\)\] { border-color: rgba(90, 45, 60, 0.12) !important; }
+html.light .border-\[rgba\(230\,215\,195\,0\.2\)\] { border-color: rgba(90, 45, 60, 0.18) !important; }
+html.light .border-\[rgba\(230\,215\,195\,0\.12\)\] { border-color: rgba(90, 45, 60, 0.10) !important; }
+html.light .border-\[rgba\(230\,215\,195\,0\.1\)\] { border-color: rgba(90, 45, 60, 0.08) !important; }
+html.light .border-\[rgba\(230\,215\,195\,0\.3\)\] { border-color: rgba(90, 45, 60, 0.22) !important; }
+html.light .border-\[rgba\(230\,215\,195\,0\.08\)\] { border-color: rgba(90, 45, 60, 0.08) !important; }
+html.light .border-\[rgba\(230\,215\,195\,0\.25\)\] { border-color: rgba(90, 45, 60, 0.18) !important; }
+html.light .border-\[rgba\(230\,215\,195\,0\.35\)\] { border-color: rgba(90, 45, 60, 0.25) !important; }
+html.light .border-\[\#E6D7C3\] { border-color: rgba(90, 45, 60, 0.20) !important; }
+html.light .divide-\[rgba\(230\,215\,195\,0\.08\)\] > * + * { border-color: rgba(90, 45, 60, 0.08) !important; }
+html.light .divide-\[rgba\(230\,215\,195\,0\.15\)\] > * + * { border-color: rgba(90, 45, 60, 0.12) !important; }
+
+/* ==========================================================
+   TODOS OS ELEMENTOS EM TOM AMARELO -> FUNDO VINHO & LETRAS BRANCAS
+   (Abas, Lote Múltiplo, Adicionar, Período, Confirmar Lote,
+    Nova Caixa Manual, Salvar, Filtros Ativos, etc.)
+   ========================================================== */
+
+/* 1. Botões e Abas Ativas com fundo sólido */
+html.light .bg-\[\#E08B2B\],
+html.light .bg-\[\#D48C38\],
+html.light .bg-\[\#C87A2A\],
+html.light .bg-\[\#C87A24\],
+html.light .bg-\[\#C87A22\],
+html.light .bg-\[\#F29B38\],
+html.light .bg-\[\#C57B30\] {
+  background-color: #6B1D2F !important;
+  color: #FFFFFF !important;
+  border-color: #521322 !important;
+}
+
+/* 2. Forçar letras e ícones de todos os botões/elementos amarelo sólido para BRANCO */
+html.light .bg-\[\#E08B2B\],
+html.light .bg-\[\#E08B2B\] *,
+html.light .bg-\[\#D48C38\],
+html.light .bg-\[\#D48C38\] *,
+html.light .bg-\[\#C87A2A\],
+html.light .bg-\[\#C87A2A\] *,
+html.light .bg-\[\#C87A24\],
+html.light .bg-\[\#C87A24\] *,
+html.light .bg-\[\#C87A22\],
+html.light .bg-\[\#C87A22\] *,
+html.light .bg-\[\#F29B38\],
+html.light .bg-\[\#F29B38\] *,
+html.light .bg-\[\#C57B30\],
+html.light .bg-\[\#C57B30\] * {
+  color: #FFFFFF !important;
+}
+
+/* Letras de classes como text-[#140C14] quando sobre bg-[#E08B2B] ficam BRANCAS */
+html.light .bg-\[\#E08B2B\].text-\[\#140C14\],
+html.light .bg-\[\#E08B2B\] .text-\[\#140C14\],
+html.light .bg-\[\#C87A2A\].text-\[\#140C14\],
+html.light .bg-\[\#F29B38\].text-\[\#140C14\] {
+  color: #FFFFFF !important;
+}
+
+/* 3. Hover nos botões de ação */
+html.light .hover\:bg-\[\#C87A2A\]:hover,
+html.light .hover\:bg-\[\#C87A24\]:hover,
+html.light .hover\:bg-\[\#F29B38\]:hover,
+html.light .hover\:bg-\[\#B8650E\]:hover,
+html.light .hover\:bg-\[\#D48C38\]:hover,
+html.light .hover\:bg-\[\#E08B2B\]:hover {
+  background-color: #521322 !important;
+  color: #FFFFFF !important;
+}
+
+html.light .hover\:bg-\[\#C87A2A\]:hover *,
+html.light .hover\:bg-\[\#C87A24\]:hover *,
+html.light .hover\:bg-\[\#F29B38\]:hover *,
+html.light .hover\:bg-\[\#E08B2B\]:hover * {
+  color: #FFFFFF !important;
+}
+
+/* 4. Checkbox "Apenas colaboradores ativos" e inputs do sistema */
+html.light input[type="checkbox"],
+html.light input[type="radio"],
+html.light .accent-\[\#E08B2B\] {
+  accent-color: #6B1D2F !important;
+}
+
+/* 5. Badges e destaques translúcidos (ex: tags de status ou aviso) */
+html.light .bg-\[\#E08B2B\]\/20,
+html.light .bg-\[\#E08B2B\]\/15,
+html.light .bg-\[\#E08B2B\]\/10 {
+  background-color: rgba(107, 29, 47, 0.10) !important;
+  color: #6B1D2F !important;
+  border-color: rgba(107, 29, 47, 0.25) !important;
+}
+
+html.light .bg-\[\#E08B2B\]\/20 *,
+html.light .bg-\[\#E08B2B\]\/15 *,
+html.light .bg-\[\#E08B2B\]\/10 * {
+  color: #6B1D2F !important;
+}
+
+/* 6. Textos avulsos e ícones de tom amarelo viram Vinho Nobre no modo claro */
+html.light .text-\[\#E08B2B\],
+html.light .text-\[\#D48C38\],
+html.light .text-\[\#C87A2A\] {
+  color: #6B1D2F !important;
+}
+
+/* 7. Bordas em tom amarelo viram Vinho Nobre no modo claro */
+html.light .border-\[\#E08B2B\],
+html.light .border-\[\#D48C38\] {
+  border-color: #6B1D2F !important;
+}
+
+html.light .focus\:border-\[\#E08B2B\]:focus {
+  border-color: #6B1D2F !important;
+}
+
+/* 8. Sombras com tom amarelo viram sombra elegante em vinho */
+html.light [class*="shadow-\[\#E08B2B\]"] {
+  box-shadow: 0 4px 14px rgba(107, 29, 47, 0.22) !important;
+}
+
+/* 9. Badges de contadores dentro de botões ativos (ex: tabs) */
+html.light .bg-\[\#E08B2B\] span.font-mono {
+  background-color: rgba(255, 255, 255, 0.22) !important;
+  color: #FFFFFF !important;
+}
+
+/* Light mode form inputs */
+html.light input:not([type="checkbox"]):not([type="radio"]),
+html.light select,
+html.light textarea {
+  background-color: #FFFFFF !important;
+  color: #23121E !important;
+  border-color: rgba(90, 45, 60, 0.22) !important;
+}
+
+html.light input::placeholder,
+html.light textarea::placeholder {
+  color: #8C7A87 !important;
+}
+
+/* Light mode table hover */
+html.light tr:hover {
+  background-color: #F8F3EC !important;
+}
+
+/* Light mode shadows */
+html.light .shadow-xl,
+html.light .shadow-2xl {
+  box-shadow: 0 10px 25px -5px rgba(90, 45, 60, 0.07), 0 8px 10px -6px rgba(90, 45, 60, 0.04) !important;
+}
+
+html.light header {
+  box-shadow: 0 4px 20px -2px rgba(90, 45, 60, 0.06) !important;
+}
+
+/* Custom Scrollbar - Dark & Light */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -48,4 +262,47 @@
   background: #E08B2B;
 }
 
+html.light ::-webkit-scrollbar-track {
+  background: #F7F4EE;
+}
 
+html.light ::-webkit-scrollbar-thumb {
+  background: #D8CCBE;
+  border-radius: 4px;
+  border: 1px solid rgba(90, 45, 60, 0.12);
+}
+
+html.light ::-webkit-scrollbar-thumb:hover {
+  background: #6B1D2F;
+}
+
+/* Sticky Header with Backdrop Blur */
+.sticky-table-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Skeleton Loading Shimmer */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, rgba(230, 215, 195, 0.06) 25%, rgba(230, 215, 195, 0.15) 50%, rgba(230, 215, 195, 0.06) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+
+html.light .skeleton-shimmer {
+  background: linear-gradient(90deg, rgba(90, 45, 60, 0.05) 25%, rgba(90, 45, 60, 0.12) 50%, rgba(90, 45, 60, 0.05) 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}

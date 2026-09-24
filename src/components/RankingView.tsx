@@ -213,10 +213,10 @@ export const RankingView: React.FC = () => {
           </span>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
           <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] text-[#D4C3B3] font-semibold uppercase tracking-wider text-[11px]">
+            <thead className="sticky top-0 z-10 shadow-sm">
+              <tr className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] text-[#D4C3B3] font-semibold uppercase tracking-wider text-[11px] backdrop-blur-md">
                 <th className="py-3 px-4 text-center w-14">#</th>
                 <th className="py-3 px-4">Separador</th>
                 <th className="py-3 px-4 text-right">Itens</th>
@@ -228,11 +228,17 @@ export const RankingView: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
               {loading ? (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-[#D4C3B3]">
-                    <p className="text-xs font-medium">Carregando dados do ranking...</p>
-                  </td>
-                </tr>
+                Array.from({ length: 5 }).map((_, i) => (
+                  <tr key={i} className="animate-pulse">
+                    <td className="py-4 px-4 text-center"><div className="w-6 h-6 rounded-full bg-[rgba(230,215,195,0.1)] mx-auto" /></td>
+                    <td className="py-4 px-4"><div className="h-4 bg-[rgba(230,215,195,0.1)] rounded w-36 mb-1" /><div className="h-3 bg-[rgba(230,215,195,0.06)] rounded w-20" /></td>
+                    <td className="py-4 px-4 text-right"><div className="h-4 bg-[rgba(230,215,195,0.1)] rounded w-12 ml-auto" /></td>
+                    <td className="py-4 px-4 text-right"><div className="h-4 bg-[rgba(230,215,195,0.1)] rounded w-12 ml-auto" /></td>
+                    <td className="py-4 px-4"><div className="h-2.5 bg-[rgba(230,215,195,0.1)] rounded-full w-full" /></td>
+                    <td className="py-4 px-4 text-center"><div className="h-5 bg-[rgba(230,215,195,0.1)] rounded-full w-20 mx-auto" /></td>
+                    <td className="py-4 px-4"></td>
+                  </tr>
+                ))
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-[#D4C3B3]">

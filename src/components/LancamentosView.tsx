@@ -2212,10 +2212,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         )}
 
         {/* Table */}
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
           <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] text-[#D4C3B3] font-semibold uppercase tracking-wider text-[11px]">
+            <thead className="sticky top-0 z-10 shadow-sm">
+              <tr className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] text-[#D4C3B3] font-semibold uppercase tracking-wider text-[11px] backdrop-blur-md">
                 <th className="py-3 px-3 w-10 text-center">
                   <div className="flex items-center justify-center">
                     <input

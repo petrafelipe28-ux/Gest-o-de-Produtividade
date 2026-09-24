@@ -256,7 +256,10 @@ export const SeparadoresView: React.FC = () => {
     if (statusFilter === 'ativos' && !s.ativo) return false;
     if (statusFilter === 'inativos' && s.ativo) return false;
     if (searchTerm) {
-      return s.nome.toLowerCase().includes(searchTerm.toLowerCase().trim());
+      const term = searchTerm.toLowerCase().trim();
+      const matchNome = (s.nome || '').toLowerCase().includes(term);
+      const matchId = s.id ? String(s.id).toLowerCase().includes(term) : false;
+      return matchNome || matchId;
     }
     return true;
   });
@@ -348,7 +351,7 @@ export const SeparadoresView: React.FC = () => {
               <Search className="w-4 h-4 text-[#D4C3B3] absolute left-3 top-2.5" />
               <input
                 type="text"
-                placeholder="Buscar colaborador por nome..."
+                placeholder="Buscar colaborador por nome ou ID..."
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 className="w-full pl-9 pr-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] placeholder-[#D4C3B3]/60 focus:outline-none focus:border-[#E08B2B] transition-colors"
@@ -442,12 +445,11 @@ export const SeparadoresView: React.FC = () => {
         </div>
 
         {/* Table */}
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
           <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] text-[#D4C3B3] font-semibold uppercase tracking-wider text-[11px]">
+            <thead className="sticky top-0 z-10 shadow-sm">
+              <tr className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] text-[#D4C3B3] font-semibold uppercase tracking-wider text-[11px] backdrop-blur-md">
                 <th className="py-3 px-4">#</th>
-                <th className="py-3 px-4">ID</th>
                 <th className="py-3 px-4">Nome do Colaborador</th>
                 <th className="py-3 px-4 text-center">Status</th>
                 <th className="py-3 px-4 text-right">Total Caixas</th>
@@ -460,7 +462,7 @@ export const SeparadoresView: React.FC = () => {
             <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-[#D4C3B3]">
+                  <td colSpan={8} className="py-12 text-center text-[#D4C3B3]">
                     <Users className="w-8 h-8 mx-auto text-[#D4C3B3]/40 mb-2" />
                     <p className="font-semibold text-[#F7EFE5]">Nenhum separador encontrado</p>
                   </td>
@@ -472,17 +474,8 @@ export const SeparadoresView: React.FC = () => {
                       {index + 1}
                     </td>
 
-                    <td className="py-3 px-4 font-mono text-[#D4C3B3]/60 text-[11px]">
-                      {sep.id}
-                    </td>
-
                     <td className="py-3 px-4">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-full bg-[#2C1A2C] border border-[rgba(230,215,195,0.2)] text-[#E08B2B] flex items-center justify-center font-bold text-xs">
-                          {sep.nome.charAt(0)}
-                        </div>
-                        <span className="font-semibold text-[#F7EFE5]">{sep.nome}</span>
-                      </div>
+                      <span className="font-semibold text-[#F7EFE5]">{sep.nome}</span>
                     </td>
 
                     <td className="py-3 px-4 text-center">

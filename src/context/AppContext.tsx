@@ -106,6 +106,11 @@ interface AppContextType {
   // Ranking calculation
   getRanking: (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive?: boolean) => Promise<RankingSummary>;
 
+  // Theme Management
+  theme: 'dark' | 'light';
+  toggleTheme: () => void;
+  setTheme: (theme: 'dark' | 'light') => void;
+
   // System
   refreshAll: () => Promise<void>;
   resetDemoSeeds: () => Promise<void>;
@@ -114,6 +119,37 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // Theme State with localStorage persistence (Default: dark)
+  const [theme, setThemeState] = useState<'dark' | 'light'>(() => {
+    try {
+      const saved = localStorage.getItem('petra_theme');
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      // ignore
+    }
+    return 'dark';
+  });
+
+  useEffect(() => {
+    try {
+      if (theme === 'light') {
+        document.documentElement.classList.add('light');
+        document.documentElement.classList.remove('dark');
+        document.documentElement.setAttribute('data-theme', 'light');
+      } else {
+        document.documentElement.classList.remove('light');
+        document.documentElement.classList.add('dark');
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+      localStorage.setItem('petra_theme', theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setThemeState(prev => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
   // Default supervisor Carlos Mendonça (Turno Manhã)
   const [currentSupervisor, setCurrentSupervisor] = useState<Supervisor | null>(() => {
     const saved = localStorage.getItem('cd_current_supervisor');
@@ -1125,6 +1161,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateTempoOcioso,
         deleteTempoOcioso,
         getRanking,
+        theme,
+        toggleTheme,
+        setTheme: setThemeState,
         refreshAll: fetchData,
         resetDemoSeeds
       }}

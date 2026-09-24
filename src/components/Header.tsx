@@ -22,7 +22,9 @@ import {
   HardDrive,
   Timer,
   ClockAlert,
-  Cloud
+  Cloud,
+  Sun,
+  Moon
 } from 'lucide-react';
 import { formatTimeSP } from '../utils/dateUtils';
 
@@ -55,7 +57,9 @@ export const Header: React.FC<HeaderProps> = ({
     totalCaixasBase,
     separadores,
     temposOciosos,
-    resetDemoSeeds
+    resetDemoSeeds,
+    theme,
+    toggleTheme
   } = useApp();
 
   const [currentTime, setCurrentTime] = useState<string>('');
@@ -109,8 +113,28 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-        {/* Right side status indicators: Nuvem e Supervisores Online */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        {/* Right side status indicators: Nuvem, Tema e Supervisores Online */}
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          {/* Theme Toggle Button (Light / Dark) */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#231523] hover:bg-[#2C1A2C] border border-[rgba(230,215,195,0.15)] text-[#F7EFE5] shadow-sm transition-all cursor-pointer"
+            title={theme === 'dark' ? 'Alternar para Modo Claro (Identidade Grupo Petra)' : 'Alternar para Modo Escuro (Vinho & Ouro)'}
+          >
+            {theme === 'dark' ? (
+              <>
+                <Sun className="w-3.5 h-3.5 text-[#E08B2B]" />
+                <span className="text-[11px] font-medium hidden sm:inline">Modo Claro</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-3.5 h-3.5 text-[#B5660D]" />
+                <span className="text-[11px] font-medium hidden sm:inline">Modo Escuro</span>
+              </>
+            )}
+          </button>
+
           {/* Cloud Firestore Status Button */}
           <button
             type="button"
@@ -120,7 +144,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Cloud className="w-3.5 h-3.5 text-[#E08B2B]" />
             <span className="w-1.5 h-1.5 rounded-full bg-[#2D8A66] animate-pulse"></span>
-            <span className="text-[11px] font-medium text-[#F7EFE5]">Nuvem</span>
+            <span className="text-[11px] font-medium text-[#F7EFE5] hidden sm:inline">Nuvem</span>
           </button>
 
           {/* Live Multi-user Presence Indicator */}
