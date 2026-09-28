@@ -69,6 +69,16 @@ const INITIAL_SEPARADORES_NAMES = [
 
 const INITIAL_SUPERVISORES: Supervisor[] = [
   {
+    id: 'sup_admin_felipe',
+    name: 'Felipe Petra',
+    email: 'petrafelipe28@gmail.com',
+    cargo: 'Administrador Geral de Operações',
+    turno: 'Manhã',
+    avatarColor: '#6B1D2F',
+    role: 'administrador',
+    createdAt: '2026-01-01T00:00:00.000Z'
+  },
+  {
     id: 'sup_1',
     name: 'Carlos Mendonça',
     email: 'supervisor1@cdlog.com',
@@ -272,9 +282,16 @@ class Database {
             }
           }
 
+          let sups: Supervisor[] = Array.isArray(parsed.supervisores) && parsed.supervisores.length > 0 ? parsed.supervisores : INITIAL_SUPERVISORES;
+          for (const initSup of INITIAL_SUPERVISORES) {
+            if (!sups.some(s => s.email.toLowerCase() === initSup.email.toLowerCase())) {
+              sups.push(initSup);
+            }
+          }
+
           console.log(`⚡ [Cache Local Ativo] Carregado do disco em 1ms: ${caixas.length} caixas, ${parsed.lancamentos?.length || 0} lançamentos, ${parsed.separadores?.length || 0} separadores (Economizou milhares de leituras no Firestore!).`);
           return {
-            supervisores: Array.isArray(parsed.supervisores) && parsed.supervisores.length > 0 ? parsed.supervisores : INITIAL_SUPERVISORES,
+            supervisores: sups,
             separadores: Array.isArray(parsed.separadores) ? parsed.separadores : [],
             caixas_base: caixas,
             lancamentos: Array.isArray(parsed.lancamentos) ? parsed.lancamentos : [],
@@ -674,6 +691,18 @@ class Database {
   }
 
   public addSupervisor(supervisor: Supervisor): Supervisor {
+    const existingIndex = this.data.supervisores.findIndex(
+      s => s.id === supervisor.id || s.email.toLowerCase() === supervisor.email.toLowerCase()
+    );
+    if (existingIndex >= 0) {
+      this.data.supervisores[existingIndex] = {
+        ...this.data.supervisores[existingIndex],
+        ...supervisor
+      };
+      this.persist();
+      saveDocumentToFirestore('supervisores', this.data.supervisores[existingIndex].id, this.data.supervisores[existingIndex]);
+      return this.data.supervisores[existingIndex];
+    }
     this.data.supervisores.push(supervisor);
     this.persist();
     saveDocumentToFirestore('supervisores', supervisor.id, supervisor);

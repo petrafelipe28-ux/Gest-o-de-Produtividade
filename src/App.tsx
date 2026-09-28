@@ -31,6 +31,14 @@ const MainApp: React.FC = () => {
     setIsAuthOpen(true);
   };
 
+  // If user is not authenticated as a supervisor, automatically show login modal with email/Google
+  useEffect(() => {
+    if (!isLoading && !currentSupervisor) {
+      setAuthTab('login');
+      setIsAuthOpen(true);
+    }
+  }, [isLoading, currentSupervisor]);
+
   const handleOpenFiscalTiming = () => {
     setIsFiscalTimingOpen(true);
   };

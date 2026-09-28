@@ -15,7 +15,7 @@ interface AppContextType {
   // Current user & Auth
   currentSupervisor: Supervisor | null;
   supervisores: Supervisor[];
-  login: (email: string) => Promise<void>;
+  login: (email: string, name?: string) => Promise<Supervisor | void>;
   logout: () => void;
   registerSupervisor: (data: {
     name: string;
@@ -160,15 +160,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       }
     }
-    return {
-      id: 'sup_1',
-      name: 'Carlos Mendonça',
-      email: 'supervisor1@cdlog.com',
-      cargo: 'Supervisor Geral de Operações',
-      turno: 'Manhã',
-      avatarColor: '#f59e0b',
-      role: 'administrador'
-    };
+    return null;
   });
 
   const [supervisores, setSupervisores] = useState<Supervisor[]>([]);
@@ -617,18 +609,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [currentSupervisor, fetchData]);
 
   // Auth methods
-  const login = async (email: string) => {
+  const login = async (email: string, name?: string) => {
     const data = await safeFetchJson<{ supervisor: Supervisor }>(
       '/api/auth/login',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email })
+        body: JSON.stringify({ email, name })
       },
       'Erro ao realizar login'
     );
     setCurrentSupervisor(data.supervisor);
     await fetchData();
+    return data.supervisor;
   };
 
   const logout = () => {

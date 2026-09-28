@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --bg-main: #140C14;
   --bg-card: #231523;
@@ -78,14 +80,131 @@ html.light .bg-\[\#281828\] { background-color: #ECE2D5 !important; }
 html.light .bg-\[\#2C192C\] { background-color: #ECE2D5 !important; }
 html.light .bg-\[\#1A111A\] { background-color: #FAF6F0 !important; }
 
-/* Light mode text colors */
-html.light .text-\[\#F7EFE5\] { color: #23121E !important; }
-html.light .text-\[\#F4EBE1\] { color: #23121E !important; }
-html.light .text-\[\#E6D7C3\] { color: #3F2937 !important; }
-html.light .text-\[\#D4C3B3\] { color: #6C5966 !important; }
-html.light .text-\[\#B8A898\] { color: #6C5966 !important; }
+/* Light mode text colors - Alto contraste e nitidez */
+html.light .text-\[\#F7EFE5\],
+html.light [class*="text-\[\#F7EFE5\]"] { color: #23121E !important; }
+html.light .text-\[\#F4EBE1\],
+html.light [class*="text-\[\#F4EBE1\]"] { color: #23121E !important; }
+html.light .text-\[\#E6D7C3\],
+html.light [class*="text-\[\#E6D7C3\]"] { color: #23121E !important; }
+html.light .text-\[\#D4C3B3\],
+html.light [class*="text-\[\#D4C3B3\]"] { color: #382433 !important; }
+html.light .text-\[\#B8A898\],
+html.light [class*="text-\[\#B8A898\]"] { color: #523849 !important; }
+html.light .text-\[\#A8988B\],
+html.light [class*="text-\[\#A8988B\]"] { color: #523849 !important; }
 html.light .text-\[\#140C14\] { color: #140C14 !important; }
 html.light .text-\[\#1A111A\] { color: #1A111A !important; }
+
+/* Inactive tabs hover no modo claro: transparente cor de areia */
+html.light .hover-sand:hover,
+html.light .hover\:bg-sand:hover {
+  background-color: rgba(215, 198, 180, 0.45) !important;
+}
+
+/* Regras explícitas de componentes para modo claro e modo escuro */
+/* 1. Abas de Navegação Ativas */
+html.light .nav-tab-active {
+  background-color: #651C2C !important;
+  color: #FFFFFF !important;
+  border-color: transparent !important;
+}
+html.light .nav-tab-active span,
+html.light .nav-tab-active svg {
+  color: #FFFFFF !important;
+}
+html.light .nav-tab-active .nav-badge {
+  background-color: rgba(255, 255, 255, 0.2) !important;
+  color: #FFFFFF !important;
+}
+
+html.dark .nav-tab-active,
+:root:not(.light) .nav-tab-active {
+  background-color: #E08B2B !important;
+  color: #140C14 !important;
+  border-color: rgba(224, 139, 43, 0.3) !important;
+}
+html.dark .nav-tab-active span,
+html.dark .nav-tab-active svg,
+:root:not(.light) .nav-tab-active span,
+:root:not(.light) .nav-tab-active svg {
+  color: #140C14 !important;
+}
+html.dark .nav-tab-active .nav-badge,
+:root:not(.light) .nav-tab-active .nav-badge {
+  background-color: rgba(20, 12, 20, 0.2) !important;
+  color: #140C14 !important;
+}
+
+/* 2. Botão Ativo do Modo de Bipagem (Lote / Individual) */
+html.light .mode-btn-active {
+  background-color: #651C2C !important;
+  color: #FFFFFF !important;
+}
+html.light .mode-btn-active svg {
+  color: #FFFFFF !important;
+}
+
+html.dark .mode-btn-active,
+:root:not(.light) .mode-btn-active {
+  background-color: #E08B2B !important;
+  color: #140C14 !important;
+}
+html.dark .mode-btn-active svg,
+:root:not(.light) .mode-btn-active svg {
+  color: #140C14 !important;
+}
+
+/* 3. Botão + ADICIONAR */
+html.light .btn-adicionar {
+  background-color: #651C2C !important;
+  color: #FFFFFF !important;
+}
+html.light .btn-adicionar:hover {
+  background-color: #521322 !important;
+}
+
+html.dark .btn-adicionar,
+:root:not(.light) .btn-adicionar {
+  background-color: #E08B2B !important;
+  color: #140C14 !important;
+}
+html.dark .btn-adicionar:hover,
+:root:not(.light) .btn-adicionar:hover {
+  background-color: #C87A24 !important;
+}
+
+/* 4. Botão CONFIRMAR LOTE */
+html.light .btn-confirmar-lote {
+  background-color: #651C2C !important;
+  color: #FFFFFF !important;
+}
+html.light .btn-confirmar-lote:hover {
+  background-color: #521322 !important;
+}
+
+html.dark .btn-confirmar-lote,
+:root:not(.light) .btn-confirmar-lote {
+  background-color: #E08B2B !important;
+  color: #140C14 !important;
+}
+html.dark .btn-confirmar-lote:hover,
+:root:not(.light) .btn-confirmar-lote:hover {
+  background-color: #C87A24 !important;
+}
+
+/* 5. Menu Popover do Supervisor */
+html.light .supervisor-menu-dropdown {
+  background-color: #FFFFFF !important;
+  color: #23121E !important;
+  border-color: rgba(90, 45, 60, 0.15) !important;
+}
+html.dark .supervisor-menu-dropdown,
+:root:not(.light) .supervisor-menu-dropdown {
+  background-color: #140C14 !important;
+  color: #F7EFE5 !important;
+  border-color: rgba(230, 215, 195, 0.15) !important;
+}
 
 /* Light mode borders and dividers */
 html.light .border-\[rgba\(230\,215\,195\,0\.15\)\] { border-color: rgba(90, 45, 60, 0.12) !important; }
@@ -100,117 +219,11 @@ html.light .border-\[\#E6D7C3\] { border-color: rgba(90, 45, 60, 0.20) !importan
 html.light .divide-\[rgba\(230\,215\,195\,0\.08\)\] > * + * { border-color: rgba(90, 45, 60, 0.08) !important; }
 html.light .divide-\[rgba\(230\,215\,195\,0\.15\)\] > * + * { border-color: rgba(90, 45, 60, 0.12) !important; }
 
-/* ==========================================================
-   TODOS OS ELEMENTOS EM TOM AMARELO -> FUNDO VINHO & LETRAS BRANCAS
-   (Abas, Lote Múltiplo, Adicionar, Período, Confirmar Lote,
-    Nova Caixa Manual, Salvar, Filtros Ativos, etc.)
-   ========================================================== */
-
-/* 1. Botões e Abas Ativas com fundo sólido */
-html.light .bg-\[\#E08B2B\],
-html.light .bg-\[\#D48C38\],
-html.light .bg-\[\#C87A2A\],
-html.light .bg-\[\#C87A24\],
-html.light .bg-\[\#C87A22\],
-html.light .bg-\[\#F29B38\],
-html.light .bg-\[\#C57B30\] {
-  background-color: #6B1D2F !important;
-  color: #FFFFFF !important;
-  border-color: #521322 !important;
-}
-
-/* 2. Forçar letras e ícones de todos os botões/elementos amarelo sólido para BRANCO */
-html.light .bg-\[\#E08B2B\],
-html.light .bg-\[\#E08B2B\] *,
-html.light .bg-\[\#D48C38\],
-html.light .bg-\[\#D48C38\] *,
-html.light .bg-\[\#C87A2A\],
-html.light .bg-\[\#C87A2A\] *,
-html.light .bg-\[\#C87A24\],
-html.light .bg-\[\#C87A24\] *,
-html.light .bg-\[\#C87A22\],
-html.light .bg-\[\#C87A22\] *,
-html.light .bg-\[\#F29B38\],
-html.light .bg-\[\#F29B38\] *,
-html.light .bg-\[\#C57B30\],
-html.light .bg-\[\#C57B30\] * {
-  color: #FFFFFF !important;
-}
-
-/* Letras de classes como text-[#140C14] quando sobre bg-[#E08B2B] ficam BRANCAS */
-html.light .bg-\[\#E08B2B\].text-\[\#140C14\],
-html.light .bg-\[\#E08B2B\] .text-\[\#140C14\],
-html.light .bg-\[\#C87A2A\].text-\[\#140C14\],
-html.light .bg-\[\#F29B38\].text-\[\#140C14\] {
-  color: #FFFFFF !important;
-}
-
-/* 3. Hover nos botões de ação */
-html.light .hover\:bg-\[\#C87A2A\]:hover,
-html.light .hover\:bg-\[\#C87A24\]:hover,
-html.light .hover\:bg-\[\#F29B38\]:hover,
-html.light .hover\:bg-\[\#B8650E\]:hover,
-html.light .hover\:bg-\[\#D48C38\]:hover,
-html.light .hover\:bg-\[\#E08B2B\]:hover {
-  background-color: #521322 !important;
-  color: #FFFFFF !important;
-}
-
-html.light .hover\:bg-\[\#C87A2A\]:hover *,
-html.light .hover\:bg-\[\#C87A24\]:hover *,
-html.light .hover\:bg-\[\#F29B38\]:hover *,
-html.light .hover\:bg-\[\#E08B2B\]:hover * {
-  color: #FFFFFF !important;
-}
-
-/* 4. Checkbox "Apenas colaboradores ativos" e inputs do sistema */
+/* Checkbox "Apenas colaboradores ativos" e inputs do sistema */
 html.light input[type="checkbox"],
 html.light input[type="radio"],
 html.light .accent-\[\#E08B2B\] {
   accent-color: #6B1D2F !important;
-}
-
-/* 5. Badges e destaques translúcidos (ex: tags de status ou aviso) */
-html.light .bg-\[\#E08B2B\]\/20,
-html.light .bg-\[\#E08B2B\]\/15,
-html.light .bg-\[\#E08B2B\]\/10 {
-  background-color: rgba(107, 29, 47, 0.10) !important;
-  color: #6B1D2F !important;
-  border-color: rgba(107, 29, 47, 0.25) !important;
-}
-
-html.light .bg-\[\#E08B2B\]\/20 *,
-html.light .bg-\[\#E08B2B\]\/15 *,
-html.light .bg-\[\#E08B2B\]\/10 * {
-  color: #6B1D2F !important;
-}
-
-/* 6. Textos avulsos e ícones de tom amarelo viram Vinho Nobre no modo claro */
-html.light .text-\[\#E08B2B\],
-html.light .text-\[\#D48C38\],
-html.light .text-\[\#C87A2A\] {
-  color: #6B1D2F !important;
-}
-
-/* 7. Bordas em tom amarelo viram Vinho Nobre no modo claro */
-html.light .border-\[\#E08B2B\],
-html.light .border-\[\#D48C38\] {
-  border-color: #6B1D2F !important;
-}
-
-html.light .focus\:border-\[\#E08B2B\]:focus {
-  border-color: #6B1D2F !important;
-}
-
-/* 8. Sombras com tom amarelo viram sombra elegante em vinho */
-html.light [class*="shadow-\[\#E08B2B\]"] {
-  box-shadow: 0 4px 14px rgba(107, 29, 47, 0.22) !important;
-}
-
-/* 9. Badges de contadores dentro de botões ativos (ex: tabs) */
-html.light .bg-\[\#E08B2B\] span.font-mono {
-  background-color: rgba(255, 255, 255, 0.22) !important;
-  color: #FFFFFF !important;
 }
 
 /* Light mode form inputs */
@@ -222,9 +235,29 @@ html.light textarea {
   border-color: rgba(90, 45, 60, 0.22) !important;
 }
 
+/* Universal option styling for dark and light mode */
+select option {
+  background-color: #241724;
+  color: #FFFFFF;
+}
+
+html.light select option,
+[data-theme="light"] select option {
+  background-color: #FFFFFF !important;
+  color: #23121E !important;
+}
+
+/* High contrast placeholders */
+input::placeholder,
+textarea::placeholder {
+  color: #A8988B;
+  opacity: 1;
+}
+
 html.light input::placeholder,
 html.light textarea::placeholder {
-  color: #8C7A87 !important;
+  color: #6C5966 !important;
+  opacity: 1;
 }
 
 /* Light mode table hover */

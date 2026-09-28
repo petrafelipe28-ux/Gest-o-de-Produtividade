@@ -357,27 +357,31 @@ app.get('/api/auth/supervisores', (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/login', (req: Request, res: Response) => {
-  const { email, password } = req.body;
+  const { email, name } = req.body;
   if (!email) {
     return res.status(400).json({ error: 'Email é obrigatório' });
   }
 
-  let supervisor = db.getSupervisorByEmail(email);
+  const cleanEmail = email.toLowerCase().trim();
+  let supervisor = db.getSupervisorByEmail(cleanEmail);
+
   if (!supervisor) {
-    // If not found, create a new supervisor dynamically
-    const namePart = email.split('@')[0].replace(/[._]/g, ' ');
-    const formattedName = namePart.charAt(0).toUpperCase() + namePart.slice(1);
-    const colors = ['#f59e0b', '#10b981', '#6366f1', '#ec4899', '#06b6d4', '#84cc16'];
-    const avatarColor = colors[Math.floor(Math.random() * colors.length)];
-    
+    // 2 Formas de Criar Contas: Forma 2 é o primeiro acesso / login via Google ou E-mail
+    // Cria automaticamente o cadastro do supervisor e salva permanentemente no sistema!
+    const isMasterAdmin = cleanEmail === 'petrafelipe28@gmail.com';
+    const providedName = (name && typeof name === 'string' && name.trim())
+      ? name.trim()
+      : (isMasterAdmin ? 'Felipe Petra' : cleanEmail.split('@')[0].replace(/[._]/g, ' '));
+    const formattedName = providedName.charAt(0).toUpperCase() + providedName.slice(1);
+
     supervisor = db.addSupervisor({
-      id: `sup_${Date.now()}`,
+      id: isMasterAdmin ? 'sup_admin_felipe' : `sup_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       name: formattedName,
-      email: email.toLowerCase().trim(),
-      cargo: 'Supervisor de Operações',
-      turno: 'Geral',
-      avatarColor,
-      role: 'supervisor',
+      email: cleanEmail,
+      cargo: isMasterAdmin ? 'Administrador Geral de Operações' : 'Supervisor de Operações',
+      turno: 'Manhã',
+      avatarColor: isMasterAdmin ? '#6B1D2F' : '#E08B2B',
+      role: isMasterAdmin ? 'administrador' : 'supervisor',
       createdAt: new Date().toISOString()
     });
 
@@ -399,22 +403,25 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Nome e email são obrigatórios' });
   }
 
-  const existing = db.getSupervisorByEmail(email);
+  const cleanEmail = email.toLowerCase().trim();
+  const existing = db.getSupervisorByEmail(cleanEmail);
   if (existing) {
-    return res.status(400).json({ error: 'Supervisor com este e-mail já existe' });
+    // Se já existir, retorna o supervisor existente para permitir login direto
+    return res.status(200).json(existing);
   }
 
   const colors = ['#f59e0b', '#10b981', '#6366f1', '#ec4899', '#06b6d4', '#84cc16', '#8b5cf6', '#14b8a6'];
   const finalColor = avatarColor || colors[Math.floor(Math.random() * colors.length)];
+  const isMasterAdmin = cleanEmail === 'petrafelipe28@gmail.com';
 
   const newSupervisor = db.addSupervisor({
-    id: `sup_${Date.now()}`,
+    id: isMasterAdmin ? 'sup_admin_felipe' : `sup_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
     name: name.trim(),
-    email: email.toLowerCase().trim(),
+    email: cleanEmail,
     cargo: cargo?.trim() || 'Supervisor de Operações',
-    turno: turno || 'Geral',
+    turno: turno || 'Manhã',
     avatarColor: finalColor,
-    role: role || 'supervisor',
+    role: isMasterAdmin ? 'administrador' : (role || 'supervisor'),
     createdAt: new Date().toISOString()
   });
 

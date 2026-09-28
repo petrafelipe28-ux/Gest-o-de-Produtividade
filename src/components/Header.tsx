@@ -24,7 +24,8 @@ import {
   ClockAlert,
   Cloud,
   Sun,
-  Moon
+  Moon,
+  LogIn
 } from 'lucide-react';
 import { formatTimeSP } from '../utils/dateUtils';
 
@@ -147,65 +148,69 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="text-[11px] font-medium text-[#F7EFE5] hidden sm:inline">Nuvem</span>
           </button>
 
-          {/* Live Multi-user Presence Indicator */}
+          {/* Live Multi-user Presence Indicator / Login Button */}
           <div className="relative">
-            <button
-              type="button"
-              onClick={() => {
-                if (currentSupervisor) {
-                  setShowMenu(!showMenu);
-                } else {
-                  onOpenAuth('quick');
-                }
-              }}
-              className="flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#231523] hover:bg-[#2C1A2C] border border-[rgba(230,215,195,0.15)] text-[#F7EFE5] transition-all cursor-pointer shadow-sm"
-              title={currentSupervisor ? `${currentSupervisor.name} - Clique para opções` : "Conexão multiusuário em tempo real (Clique para identificar supervisor)"}
-            >
-              <span className="relative flex h-2 w-2">
-                <span
-                  className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                    isConnected ? 'bg-[#2D8A66]' : 'bg-[#C57B30]'
-                  }`}
-                />
-                <span
-                  className={`relative inline-flex rounded-full h-2 w-2 ${
-                    isConnected ? 'bg-[#2D8A66]' : 'bg-[#C57B30]'
-                  }`}
-                />
-              </span>
-              <span className="text-[11px] text-[#F7EFE5]">
-                {isConnected
-                  ? `${Math.max(1, onlineSupervisores.length)} Supervisor${
-                      onlineSupervisores.length > 1 ? 'es' : ''
-                    } Online`
-                  : 'Reconectando...'}
-              </span>
-              {currentSupervisor && (
+            {currentSupervisor ? (
+              <button
+                type="button"
+                onClick={() => setShowMenu(!showMenu)}
+                className="flex items-center gap-2 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#231523] hover:bg-[#2C1A2C] border border-[rgba(230,215,195,0.15)] text-[#F7EFE5] transition-all cursor-pointer shadow-sm"
+                title={`${currentSupervisor.name} - Clique para opções`}
+              >
+                <span className="relative flex h-2 w-2">
+                  <span
+                    className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+                      isConnected ? 'bg-[#2D8A66]' : 'bg-[#C57B30]'
+                    }`}
+                  />
+                  <span
+                    className={`relative inline-flex rounded-full h-2 w-2 ${
+                      isConnected ? 'bg-[#2D8A66]' : 'bg-[#C57B30]'
+                    }`}
+                  />
+                </span>
+                <span className="text-[11px] text-[#F7EFE5]">
+                  {isConnected
+                    ? `${Math.max(1, onlineSupervisores.length)} Supervisor${
+                        onlineSupervisores.length > 1 ? 'es' : ''
+                      } Online`
+                    : 'Reconectando...'}
+                </span>
                 <span className="text-[10px] text-[#D4C3B3] font-normal border-l border-[rgba(230,215,195,0.15)] pl-1.5 ml-0.5 max-w-[100px] truncate hidden sm:inline-block">
                   {currentSupervisor.name.split(' ')[0]}
                 </span>
-              )}
-            </button>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onOpenAuth('login')}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold bg-[#E08B2B] hover:bg-[#C87A24] text-[#140C14] border border-[rgba(230,215,195,0.3)] transition-all cursor-pointer shadow-sm"
+                title="Entrar com conta Google / E-mail de supervisor"
+              >
+                <LogIn className="w-3.5 h-3.5 text-[#140C14]" />
+                <span>Entrar no Sistema</span>
+              </button>
+            )}
 
             {showMenu && currentSupervisor && (
-              <div className="absolute right-0 mt-2 w-64 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl shadow-2xl py-1.5 text-xs text-[#F7EFE5] z-50 animate-in fade-in zoom-in-95 backdrop-blur-md">
-                <div className="px-3 py-2 border-b border-[rgba(230,215,195,0.12)]">
-                  <p className="font-bold text-[#F7EFE5]">{currentSupervisor.name}</p>
-                  <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#E08B2B] font-medium">
+              <div className="supervisor-menu-dropdown absolute right-0 mt-2 w-64 rounded-xl shadow-2xl py-1.5 text-xs z-50 animate-in fade-in zoom-in-95 backdrop-blur-md border border-[rgba(90,45,60,0.15)] dark:border-[rgba(230,215,195,0.15)]">
+                <div className="px-3 py-2 border-b border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.12)]">
+                  <p className="font-bold text-[#140C14] dark:text-[#F7EFE5]">{currentSupervisor.name}</p>
+                  <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#6B1D2F] dark:text-[#E08B2B] font-semibold">
                     <Briefcase className="w-3 h-3" />
                     <span>{currentSupervisor.cargo || 'Supervisor de Operações'}</span>
                   </div>
-                  <p className="text-[10px] text-[#D4C3B3] truncate mt-0.5">{currentSupervisor.email}</p>
+                  <p className="text-[10px] text-[#23121E]/70 dark:text-[#D4C3B3] truncate mt-0.5">{currentSupervisor.email}</p>
                   <div className="mt-1 flex items-center gap-1.5 text-[10px]">
-                    <span className="px-1.5 py-0.5 rounded bg-[#1A0E1A] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)]">
+                    <span className="px-1.5 py-0.5 rounded bg-[rgba(215,198,180,0.4)] dark:bg-[#1A0E1A] text-[#23121E] dark:text-[#F7EFE5] border border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.15)]">
                       Turno {currentSupervisor.turno}
                     </span>
                     {currentSupervisor.role === 'administrador' ? (
-                      <span className="px-1.5 py-0.5 rounded bg-[#D48C38]/20 text-[#D48C38] border border-[#D48C38]/30 font-semibold">
+                      <span className="px-1.5 py-0.5 rounded bg-[#D48C38]/20 text-[#6B1D2F] dark:text-[#D48C38] border border-[#D48C38]/30 font-semibold">
                         Administrador
                       </span>
                     ) : (
-                      <span className="px-1.5 py-0.5 rounded bg-[#1F131F] text-[#E6D7C3]/70 border border-[#E6D7C3]/10">
+                      <span className="px-1.5 py-0.5 rounded bg-[rgba(215,198,180,0.2)] dark:bg-[#1F131F] text-[#23121E]/80 dark:text-[#E6D7C3]/70 border border-[rgba(90,45,60,0.1)] dark:border-[#E6D7C3]/10">
                         Supervisor
                       </span>
                     )}
@@ -218,22 +223,10 @@ export const Header: React.FC<HeaderProps> = ({
                     setShowMenu(false);
                     onOpenAuth('quick');
                   }}
-                  className="w-full text-left px-3 py-2 hover:bg-[#2B1B2B] flex items-center gap-2 text-[#E6D7C3] cursor-pointer"
+                  className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#23121E] dark:text-[#E6D7C3] cursor-pointer"
                 >
-                  <User className="w-3.5 h-3.5 text-[#D48C38]" />
+                  <User className="w-3.5 h-3.5 text-[#E08B2B]" />
                   <span>Alternar Supervisor</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMenu(false);
-                    onOpenAuth('manage');
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-[#2B1B2B] flex items-center gap-2 text-[#E6D7C3] font-semibold cursor-pointer"
-                >
-                  <Settings2 className="w-3.5 h-3.5 text-[#D48C38]" />
-                  <span>Painel Admin (Perfis & Cargos)</span>
                 </button>
 
                 <button
@@ -242,10 +235,22 @@ export const Header: React.FC<HeaderProps> = ({
                     setShowMenu(false);
                     onOpenAuth('register');
                   }}
-                  className="w-full text-left px-3 py-2 hover:bg-[#2B1B2B] flex items-center gap-2 text-[#2D8A66] cursor-pointer font-medium"
+                  className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#2D8A66] cursor-pointer font-medium"
                 >
                   <UserPlus className="w-3.5 h-3.5" />
-                  <span>Novo Cadastro com Cargo</span>
+                  <span>Criar Nova Conta / Perfil</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    onOpenAuth('manage');
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#23121E] dark:text-[#E6D7C3] font-semibold cursor-pointer"
+                >
+                  <Settings2 className="w-3.5 h-3.5 text-[#E08B2B]" />
+                  <span>Painel Admin (Perfis & Cargos)</span>
                 </button>
 
                 {onOpenFiscalTiming && (
@@ -255,9 +260,9 @@ export const Header: React.FC<HeaderProps> = ({
                       setShowMenu(false);
                       onOpenFiscalTiming();
                     }}
-                    className="w-full text-left px-3 py-2 hover:bg-[#2B1B2B] flex items-center gap-2 text-[#E6D7C3] cursor-pointer"
+                    className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#23121E] dark:text-[#E6D7C3] cursor-pointer"
                   >
-                    <Clock className="w-3.5 h-3.5 text-[#D48C38]" />
+                    <Clock className="w-3.5 h-3.5 text-[#E08B2B]" />
                     <span>Timing de Exportação Fiscal</span>
                   </button>
                 )}
@@ -269,26 +274,26 @@ export const Header: React.FC<HeaderProps> = ({
                       setShowMenu(false);
                       onOpenNetworkStorage();
                     }}
-                    className="w-full text-left px-3 py-2 hover:bg-[#2B1B2B] flex items-center gap-2 text-[#2D8A66] font-semibold cursor-pointer"
+                    className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#2D8A66] font-semibold cursor-pointer"
                   >
-                    <HardDrive className="w-3.5 h-3.5" />
+                    <HardDrive className="w-3.5 h-3.5 text-[#2D8A66]" />
                     <span>Servidor de Rede (Unidade F:)</span>
                   </button>
                 )}
 
-                <div className="my-1 border-t border-[#E6D7C3]/10" />
+                <div className="my-1 border-t border-[rgba(90,45,60,0.1)] dark:border-[#E6D7C3]/10" />
 
                 <button
                   type="button"
                   onClick={handleResetSeeds}
                   disabled={resetting}
-                  className="w-full text-left px-3 py-2 hover:bg-[#2B1B2B] flex items-center gap-2 text-[#E6D7C3]/70 text-xs cursor-pointer"
+                  className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#23121E]/80 dark:text-[#E6D7C3]/70 text-xs cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5 text-[#D48C38]" />
+                  <RotateCcw className="w-3.5 h-3.5 text-[#E08B2B]" />
                   <span>{resetting ? 'Restaurando...' : 'Restaurar Dados Exemplo'}</span>
                 </button>
 
-                <div className="my-1 border-t border-[#E6D7C3]/10" />
+                <div className="my-1 border-t border-[rgba(90,45,60,0.1)] dark:border-[#E6D7C3]/10" />
 
                 <button
                   type="button"
@@ -297,9 +302,9 @@ export const Header: React.FC<HeaderProps> = ({
                     logout();
                     onOpenAuth('quick');
                   }}
-                  className="w-full text-left px-3 py-2 hover:bg-[#9E3B4D]/20 flex items-center gap-2 text-[#9E3B4D] cursor-pointer"
+                  className="w-full text-left px-3 py-2 hover:bg-[rgba(158,59,77,0.15)] dark:hover:bg-[#9E3B4D]/20 flex items-center gap-2 text-[#9E3B4D] cursor-pointer font-medium"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
+                  <LogOut className="w-3.5 h-3.5 text-[#9E3B4D]" />
                   <span>Desconectar</span>
                 </button>
               </div>
@@ -309,24 +314,24 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {/* Navigation Tabs Bar */}
-      <div className="px-4 lg:px-8 flex items-center justify-between overflow-x-auto scrollbar-none bg-[#1D101D]">
+      <div className="px-4 lg:px-8 flex items-center justify-between overflow-x-auto scrollbar-none bg-[#F3ECE2] dark:bg-[#1D101D]">
         <nav className="flex space-x-1 sm:space-x-2 py-2">
           {/* Tab 1: Lançamentos */}
           <button
             onClick={() => setActiveTab('lancamentos')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
               activeTab === 'lancamentos'
-                ? 'bg-[#E08B2B] text-[#140C14] shadow-md shadow-[#E08B2B]/25 font-bold'
-                : 'text-[#D4C3B3] hover:text-[#F7EFE5] hover:bg-[#231523]'
+                ? 'nav-tab-active shadow-sm font-bold border'
+                : 'text-[#23121E] dark:text-[#F7EFE5] hover:text-[#23121E] dark:hover:text-[#F7EFE5] hover:bg-[rgba(90,45,60,0.06)] dark:hover:bg-[#231523]'
             }`}
           >
             <Boxes className="w-4 h-4" />
             <span>Lançamentos</span>
             <span
-              className={`text-[11px] font-mono px-1.5 py-0.5 rounded ${
+              className={`nav-badge text-[11px] font-mono px-1.5 py-0.5 rounded ${
                 activeTab === 'lancamentos'
-                  ? 'bg-[#140C14]/20 text-[#140C14] font-bold'
-                  : 'bg-[#231523] text-[#E08B2B] border border-[rgba(230,215,195,0.15)] font-semibold'
+                  ? 'font-bold'
+                  : 'bg-white/60 dark:bg-[#231523] text-[#23121E] dark:text-[#E08B2B] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)] font-semibold'
               }`}
             >
               {launchesTodayCount} hoje
@@ -338,17 +343,17 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setActiveTab('ranking')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
               activeTab === 'ranking'
-                ? 'bg-[#E08B2B] text-[#140C14] shadow-md shadow-[#E08B2B]/25 font-bold'
-                : 'text-[#D4C3B3] hover:text-[#F7EFE5] hover:bg-[#231523]'
+                ? 'nav-tab-active shadow-sm font-bold border'
+                : 'text-[#23121E] dark:text-[#F7EFE5] hover:text-[#23121E] dark:hover:text-[#F7EFE5] hover:bg-[rgba(90,45,60,0.06)] dark:hover:bg-[#231523]'
             }`}
           >
             <Trophy className="w-4 h-4" />
             <span>Ranking & Desempenho</span>
             <span
-              className={`text-[10px] font-mono uppercase px-1.5 py-0.5 rounded ${
+              className={`nav-badge text-[10px] font-mono uppercase px-1.5 py-0.5 rounded ${
                 activeTab === 'ranking'
-                  ? 'bg-[#140C14]/20 text-[#140C14] font-bold'
-                  : 'bg-[#231523] text-[#2D8A66] border border-[rgba(230,215,195,0.15)] font-bold'
+                  ? 'font-bold'
+                  : 'bg-[#2D8A66]/15 dark:bg-[#231523] text-[#2D8A66] border border-[#2D8A66]/30 dark:border-[rgba(230,215,195,0.15)] font-bold'
               }`}
             >
               Fórmula Excel
@@ -360,17 +365,17 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setActiveTab('base')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
               activeTab === 'base'
-                ? 'bg-[#E08B2B] text-[#140C14] shadow-md shadow-[#E08B2B]/25 font-bold'
-                : 'text-[#D4C3B3] hover:text-[#F7EFE5] hover:bg-[#231523]'
+                ? 'nav-tab-active shadow-sm font-bold border'
+                : 'text-[#23121E] dark:text-[#F7EFE5] hover:text-[#23121E] dark:hover:text-[#F7EFE5] hover:bg-[rgba(90,45,60,0.06)] dark:hover:bg-[#231523]'
             }`}
           >
             <Database className="w-4 h-4" />
             <span>Base Geral de Caixas</span>
             <span
-              className={`text-[11px] font-mono px-1.5 py-0.5 rounded ${
+              className={`nav-badge text-[11px] font-mono px-1.5 py-0.5 rounded ${
                 activeTab === 'base'
-                  ? 'bg-[#140C14]/20 text-[#140C14] font-bold'
-                  : 'bg-[#231523] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] font-semibold'
+                  ? 'font-bold'
+                  : 'bg-white/60 dark:bg-[#231523] text-[#23121E] dark:text-[#F7EFE5] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)] font-semibold'
               }`}
             >
               {(totalCaixasBase || 12056).toLocaleString('pt-BR')}
@@ -382,17 +387,17 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setActiveTab('separadores')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
               activeTab === 'separadores'
-                ? 'bg-[#E08B2B] text-[#140C14] shadow-md shadow-[#E08B2B]/25 font-bold'
-                : 'text-[#D4C3B3] hover:text-[#F7EFE5] hover:bg-[#231523]'
+                ? 'nav-tab-active shadow-sm font-bold border'
+                : 'text-[#23121E] dark:text-[#F7EFE5] hover:text-[#23121E] dark:hover:text-[#F7EFE5] hover:bg-[rgba(90,45,60,0.06)] dark:hover:bg-[#231523]'
             }`}
           >
             <Users className="w-4 h-4" />
             <span>Separadores</span>
             <span
-              className={`text-[11px] font-mono px-1.5 py-0.5 rounded ${
+              className={`nav-badge text-[11px] font-mono px-1.5 py-0.5 rounded ${
                 activeTab === 'separadores'
-                  ? 'bg-[#140C14]/20 text-[#140C14] font-bold'
-                  : 'bg-[#231523] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] font-semibold'
+                  ? 'font-bold'
+                  : 'bg-white/60 dark:bg-[#231523] text-[#23121E] dark:text-[#F7EFE5] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)] font-semibold'
               }`}
             >
               {activePickersCount} ativos
@@ -404,8 +409,8 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={() => setActiveTab('tempo_ocioso')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
               activeTab === 'tempo_ocioso'
-                ? 'bg-[#E08B2B] text-[#140C14] shadow-md shadow-[#E08B2B]/25 font-bold'
-                : 'text-[#D4C3B3] hover:text-[#F7EFE5] hover:bg-[#231523]'
+                ? 'nav-tab-active shadow-sm font-bold border'
+                : 'text-[#23121E] dark:text-[#F7EFE5] hover:text-[#23121E] dark:hover:text-[#F7EFE5] hover:bg-[rgba(90,45,60,0.06)] dark:hover:bg-[#231523]'
             }`}
           >
             <Timer className="w-4 h-4" />
@@ -416,10 +421,10 @@ export const Header: React.FC<HeaderProps> = ({
                 <span
                   className={`text-[11px] font-mono px-1.5 py-0.5 rounded ${
                     activeTab === 'tempo_ocioso'
-                      ? 'bg-[#140C14]/20 text-[#140C14] font-bold'
+                      ? 'bg-white/20 dark:bg-[#140C14]/20 text-white dark:text-[#140C14] font-bold'
                       : activePauses > 0
                         ? 'bg-[#C57B30]/20 text-[#E08B2B] border border-[#C57B30]/40 font-bold animate-pulse'
-                        : 'bg-[#231523] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]'
+                        : 'bg-white/60 dark:bg-[#231523] text-[#23121E]/80 dark:text-[#D4C3B3] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)] font-semibold'
                   }`}
                 >
                   {activePauses > 0 ? `${activePauses} em pausa` : '0 em pausa'}

@@ -562,7 +562,7 @@ export const SeparadoresView: React.FC = () => {
 
             <form onSubmit={handleSave} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1.5">
+                <label className="block text-xs font-bold text-[#F7EFE5] mb-1.5">
                   Nome Completo do Colaborador *
                 </label>
                 <input
@@ -572,7 +572,7 @@ export const SeparadoresView: React.FC = () => {
                   value={nameInput}
                   onChange={e => setNameInput(e.target.value)}
                   placeholder="ex: Carlos Eduardo Silva"
-                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-sm text-[#F7EFE5] placeholder-[#D4C3B3]/60 focus:outline-none focus:border-[#E08B2B] transition-colors"
+                  className="w-full px-3 py-2 bg-[#1A0E1A] border border-[rgba(230,215,195,0.25)] rounded-[6px] text-sm font-semibold text-white placeholder:text-[#A8988B] focus:outline-none focus:border-[#E08B2B] transition-colors"
                 />
               </div>
 

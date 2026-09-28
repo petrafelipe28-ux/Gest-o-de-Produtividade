@@ -1244,14 +1244,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             <span className="text-xs font-bold uppercase tracking-wider text-[#D4C3B3]">
               Modo de Bipagem:
             </span>
-            <div className="inline-flex items-center p-0.5 bg-[#140C14] border border-[rgba(230,215,195,0.15)] rounded-[6px]">
+            <div className="inline-flex items-center p-0.5 bg-[rgba(215,198,180,0.3)] dark:bg-[#140C14] border border-[rgba(90,45,60,0.18)] dark:border-[rgba(230,215,195,0.15)] rounded-[6px]">
               <button
                 type="button"
                 onClick={() => setScanMode('batch')}
                 className={`flex items-center gap-1.5 px-3 py-1 rounded-[4px] text-xs font-bold transition-colors cursor-pointer ${
                   scanMode === 'batch'
-                    ? 'bg-[#E08B2B] text-[#140C14] shadow-sm font-bold'
-                    : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
+                    ? 'mode-btn-active shadow-xs'
+                    : 'mode-btn-inactive'
                 }`}
               >
                 <Layers className="w-3 h-3" />
@@ -1262,8 +1262,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 onClick={() => setScanMode('single')}
                 className={`flex items-center gap-1.5 px-3 py-1 rounded-[4px] text-xs font-bold transition-colors cursor-pointer ${
                   scanMode === 'single'
-                    ? 'bg-[#E08B2B] text-[#140C14] shadow-sm font-bold'
-                    : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
+                    ? 'mode-btn-active shadow-xs'
+                    : 'mode-btn-inactive'
                 }`}
               >
                 <Zap className="w-3 h-3" />
@@ -1418,7 +1418,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   />
                   <button
                     type="submit"
-                    className="absolute right-1.5 top-1.5 bottom-1.5 px-3.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A24] text-[#140C14] font-extrabold text-xs uppercase tracking-wide flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
+                    className="btn-adicionar absolute right-1.5 top-1.5 bottom-1.5 px-3.5 rounded-[6px] font-extrabold text-xs uppercase tracking-wide flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
                   >
                     <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                     <span>+ ADICIONAR</span>
@@ -1699,7 +1699,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     type="button"
                     onClick={handleConfirmBatchLaunch}
                     disabled={saving || batchItems.length === 0}
-                    className="w-full sm:w-auto px-5 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A24] text-[#140C14] font-extrabold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-md"
+                    className="btn-confirmar-lote w-full sm:w-auto px-5 py-2 rounded-[6px] font-extrabold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-md"
                   >
                     {saving ? (
                       <>
@@ -1992,8 +1992,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               onClick={() => setPeriodo('hoje')}
               className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors cursor-pointer ${
                 periodo === 'hoje'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-extrabold shadow-sm'
-                  : 'bg-[#2C1A2C] text-[#F7EFE5] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)]'
+                  ? 'bg-[#E2D4C3] dark:bg-[#E08B2B] text-[#23121E] dark:text-[#140C14] font-extrabold shadow-xs border border-[rgba(90,45,60,0.2)] dark:border-[#E08B2B]/30'
+                  : 'bg-[rgba(215,198,180,0.2)] dark:bg-[#2C1A2C] text-[#23121E]/80 dark:text-[#F7EFE5] hover:bg-[rgba(215,198,180,0.4)] dark:hover:bg-[#382238] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)]'
               }`}
             >
               Hoje
@@ -2003,8 +2003,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               onClick={() => setPeriodo('ontem')}
               className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors cursor-pointer ${
                 periodo === 'ontem'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-extrabold shadow-sm'
-                  : 'bg-[#2C1A2C] text-[#F7EFE5] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)]'
+                  ? 'bg-[#E2D4C3] dark:bg-[#E08B2B] text-[#23121E] dark:text-[#140C14] font-extrabold shadow-xs border border-[rgba(90,45,60,0.2)] dark:border-[#E08B2B]/30'
+                  : 'bg-[rgba(215,198,180,0.2)] dark:bg-[#2C1A2C] text-[#23121E]/80 dark:text-[#F7EFE5] hover:bg-[rgba(215,198,180,0.4)] dark:hover:bg-[#382238] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)]'
               }`}
             >
               Ontem
@@ -2014,8 +2014,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               onClick={() => setPeriodo('esta_semana')}
               className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors cursor-pointer ${
                 periodo === 'esta_semana'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-extrabold shadow-sm'
-                  : 'bg-[#2C1A2C] text-[#F7EFE5] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)]'
+                  ? 'bg-[#E2D4C3] dark:bg-[#E08B2B] text-[#23121E] dark:text-[#140C14] font-extrabold shadow-xs border border-[rgba(90,45,60,0.2)] dark:border-[#E08B2B]/30'
+                  : 'bg-[rgba(215,198,180,0.2)] dark:bg-[#2C1A2C] text-[#23121E]/80 dark:text-[#F7EFE5] hover:bg-[rgba(215,198,180,0.4)] dark:hover:bg-[#382238] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)]'
               }`}
             >
               Esta Semana
@@ -2025,8 +2025,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               onClick={() => setPeriodo('este_mes')}
               className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors cursor-pointer ${
                 periodo === 'este_mes'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-extrabold shadow-sm'
-                  : 'bg-[#2C1A2C] text-[#F7EFE5] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)]'
+                  ? 'bg-[#E2D4C3] dark:bg-[#E08B2B] text-[#23121E] dark:text-[#140C14] font-extrabold shadow-xs border border-[rgba(90,45,60,0.2)] dark:border-[#E08B2B]/30'
+                  : 'bg-[rgba(215,198,180,0.2)] dark:bg-[#2C1A2C] text-[#23121E]/80 dark:text-[#F7EFE5] hover:bg-[rgba(215,198,180,0.4)] dark:hover:bg-[#382238] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)]'
               }`}
             >
               Este Mês
@@ -2036,8 +2036,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               onClick={() => setPeriodo('personalizado')}
               className={`px-3 py-1.5 rounded-[6px] text-xs font-semibold transition-colors cursor-pointer ${
                 periodo === 'personalizado'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-extrabold shadow-sm'
-                  : 'bg-[#2C1A2C] text-[#F7EFE5] hover:bg-[#382238] border border-[rgba(230,215,195,0.15)]'
+                  ? 'bg-[#E2D4C3] dark:bg-[#E08B2B] text-[#23121E] dark:text-[#140C14] font-extrabold shadow-xs border border-[rgba(90,45,60,0.2)] dark:border-[#E08B2B]/30'
+                  : 'bg-[rgba(215,198,180,0.2)] dark:bg-[#2C1A2C] text-[#23121E]/80 dark:text-[#F7EFE5] hover:bg-[rgba(215,198,180,0.4)] dark:hover:bg-[#382238] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)]'
               }`}
             >
               Personalizado
