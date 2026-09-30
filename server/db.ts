@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
 import { Supervisor, Separador, CaixaBase, Lancamento, TempoOcioso, TipoTempoOcioso } from '../src/types';
+import { hashPassword, FELIPE_DEFAULT_PASSWORD, ADMIN_MASTER_KEY } from './authSecurity';
 import { 
   syncFromFirestore, 
   saveDocumentToFirestore, 
@@ -67,46 +68,20 @@ const INITIAL_SEPARADORES_NAMES = [
   'Igor Batista Santana'
 ];
 
+const felipeSecurity = hashPassword(FELIPE_DEFAULT_PASSWORD);
+
 const INITIAL_SUPERVISORES: Supervisor[] = [
   {
     id: 'sup_admin_felipe',
     name: 'Felipe Petra',
     email: 'petrafelipe28@gmail.com',
-    cargo: 'Administrador Geral de Operações',
+    cargo: 'Gestor Logístico',
     turno: 'Manhã',
     avatarColor: '#6B1D2F',
     role: 'administrador',
+    passwordHash: felipeSecurity.hash,
+    passwordSalt: felipeSecurity.salt,
     createdAt: '2026-01-01T00:00:00.000Z'
-  },
-  {
-    id: 'sup_1',
-    name: 'Carlos Mendonça',
-    email: 'supervisor1@cdlog.com',
-    cargo: 'Supervisor Geral de Operações',
-    turno: 'Manhã',
-    avatarColor: '#f59e0b', // Amber
-    role: 'administrador',
-    createdAt: '2026-01-10T06:00:00.000Z'
-  },
-  {
-    id: 'sup_2',
-    name: 'Mariana Duarte',
-    email: 'supervisor2@cdlog.com',
-    cargo: 'Supervisora de Expedição',
-    turno: 'Tarde',
-    avatarColor: '#10b981', // Green
-    role: 'supervisor',
-    createdAt: '2026-01-15T14:00:00.000Z'
-  },
-  {
-    id: 'sup_3',
-    name: 'Roberto Alves',
-    email: 'supervisor3@cdlog.com',
-    cargo: 'Líder Operacional de Logística',
-    turno: 'Noite',
-    avatarColor: '#6366f1', // Indigo
-    role: 'supervisor',
-    createdAt: '2026-01-20T22:00:00.000Z'
   }
 ];
 
@@ -143,8 +118,8 @@ function generateInitialData(): DatabaseSchema {
       duracao_minutos: 60,
       status: 'finalizado',
       observacao: 'Horário regular de almoço',
-      autor_nome: 'Carlos Mendonça',
-      autor_email: 'supervisor1@cdlog.com',
+      autor_nome: 'Felipe Petra',
+      autor_email: 'petrafelipe28@gmail.com',
       createdAt: new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString()
     },
     {
@@ -158,8 +133,8 @@ function generateInitialData(): DatabaseSchema {
       duracao_minutos: 12,
       status: 'finalizado',
       observacao: 'Pausa rápida matutina',
-      autor_nome: 'Carlos Mendonça',
-      autor_email: 'supervisor1@cdlog.com',
+      autor_nome: 'Felipe Petra',
+      autor_email: 'petrafelipe28@gmail.com',
       createdAt: new Date(now.getTime() - 4 * 60 * 60 * 1000).toISOString()
     }
   ];
@@ -282,11 +257,22 @@ class Database {
             }
           }
 
-          let sups: Supervisor[] = Array.isArray(parsed.supervisores) && parsed.supervisores.length > 0 ? parsed.supervisores : INITIAL_SUPERVISORES;
-          for (const initSup of INITIAL_SUPERVISORES) {
-            if (!sups.some(s => s.email.toLowerCase() === initSup.email.toLowerCase())) {
-              sups.push(initSup);
-            }
+          let sups: Supervisor[] = Array.isArray(parsed.supervisores) && parsed.supervisores.length > 0 ? parsed.supervisores : [...INITIAL_SUPERVISORES];
+          // Assegura que a conta principal de Felipe Petra esteja sempre presente como Gestor Logístico com hash de senha
+          const felipeIndex = sups.findIndex(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com');
+          if (felipeIndex >= 0) {
+            sups[felipeIndex] = {
+              ...sups[felipeIndex],
+              id: 'sup_admin_felipe',
+              name: 'Felipe Petra',
+              email: 'petrafelipe28@gmail.com',
+              cargo: 'Gestor Logístico',
+              role: 'administrador',
+              passwordHash: sups[felipeIndex].passwordHash || INITIAL_SUPERVISORES[0].passwordHash,
+              passwordSalt: sups[felipeIndex].passwordSalt || INITIAL_SUPERVISORES[0].passwordSalt
+            };
+          } else {
+            sups.unshift(INITIAL_SUPERVISORES[0]);
           }
 
           console.log(`⚡ [Cache Local Ativo] Carregado do disco em 1ms: ${caixas.length} caixas, ${parsed.lancamentos?.length || 0} lançamentos, ${parsed.separadores?.length || 0} separadores (Economizou milhares de leituras no Firestore!).`);
@@ -433,7 +419,28 @@ class Database {
 
       if (cloudData) {
         if (Array.isArray(cloudData.supervisores) && cloudData.supervisores.length > 0) {
-          this.data.supervisores = cloudData.supervisores;
+          const map = new Map<string, Supervisor>();
+          for (const s of cloudData.supervisores) {
+            if (s && s.email) map.set(s.email.toLowerCase(), s);
+          }
+          for (const s of this.data.supervisores) {
+            if (s && s.email && !map.has(s.email.toLowerCase())) {
+              map.set(s.email.toLowerCase(), s);
+            }
+          }
+          // Garante Felipe Petra sempre como Gestor Logístico com credenciais mestras
+          const felipe = map.get('petrafelipe28@gmail.com') || INITIAL_SUPERVISORES[0];
+          map.set('petrafelipe28@gmail.com', {
+            ...felipe,
+            id: 'sup_admin_felipe',
+            name: 'Felipe Petra',
+            email: 'petrafelipe28@gmail.com',
+            cargo: 'Gestor Logístico',
+            role: 'administrador',
+            passwordHash: felipe.passwordHash || INITIAL_SUPERVISORES[0].passwordHash,
+            passwordSalt: felipe.passwordSalt || INITIAL_SUPERVISORES[0].passwordSalt
+          });
+          this.data.supervisores = Array.from(map.values());
         }
         if (Array.isArray(cloudData.separadores) && cloudData.separadores.length > 0) {
           this.data.separadores = cloudData.separadores;
@@ -679,6 +686,16 @@ class Database {
 
   // --- Supervisores ---
   public getSupervisores(): Supervisor[] {
+    if (!this.data.supervisores || this.data.supervisores.length === 0) {
+      this.data.supervisores = [...INITIAL_SUPERVISORES];
+    } else {
+      const hasFelipe = this.data.supervisores.some(
+        s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com'
+      );
+      if (!hasFelipe) {
+        this.data.supervisores.unshift(INITIAL_SUPERVISORES[0]);
+      }
+    }
     return this.data.supervisores;
   }
 
@@ -688,6 +705,21 @@ class Database {
 
   public getSupervisorByEmail(email: string): Supervisor | undefined {
     return this.data.supervisores.find(s => s.email.toLowerCase() === email.toLowerCase());
+  }
+
+  public updateSupervisorPassword(emailOrId: string, newPassword: string): Supervisor | null {
+    const clean = emailOrId.toLowerCase().trim();
+    const supIndex = this.data.supervisores.findIndex(
+      s => s.id === emailOrId || s.email.toLowerCase() === clean
+    );
+    if (supIndex === -1) return null;
+
+    const { hash, salt } = hashPassword(newPassword);
+    this.data.supervisores[supIndex].passwordHash = hash;
+    this.data.supervisores[supIndex].passwordSalt = salt;
+    this.persist();
+    saveDocumentToFirestore('supervisores', this.data.supervisores[supIndex].id, this.data.supervisores[supIndex]);
+    return this.data.supervisores[supIndex];
   }
 
   public addSupervisor(supervisor: Supervisor): Supervisor {
@@ -743,6 +775,20 @@ class Database {
     this.persist();
     await deleteDocumentFromFirestore('supervisores', id);
     return { success: true };
+  }
+
+  public async resetSupervisoresToOnlyFelipe(): Promise<Supervisor> {
+    const felipe: Supervisor = INITIAL_SUPERVISORES[0];
+    this.data.supervisores = [felipe];
+    this.persist();
+
+    try {
+      await saveDocumentToFirestore('supervisores', felipe.id, felipe);
+    } catch (err) {
+      console.error('Error saving Felipe to Firestore:', err);
+    }
+
+    return felipe;
   }
 
   // --- Separadores ---
@@ -1552,8 +1598,8 @@ class Database {
       hora_inicio: horaInicioStr,
       status: 'em_andamento',
       observacao: entry.observacao?.trim() || undefined,
-      autor_nome: entry.autor_nome || 'Supervisor',
-      autor_email: entry.autor_email || 'supervisor@cdlog.com',
+      autor_nome: entry.autor_nome || 'Felipe Petra',
+      autor_email: entry.autor_email || 'petrafelipe28@gmail.com',
       createdAt: new Date().toISOString()
     };
 
@@ -1640,8 +1686,8 @@ class Database {
       duracao_minutos: duracao,
       status,
       observacao: entry.observacao?.trim() || undefined,
-      autor_nome: entry.autor_nome || 'Supervisor',
-      autor_email: entry.autor_email || 'supervisor@cdlog.com',
+      autor_nome: entry.autor_nome || 'Felipe Petra',
+      autor_email: entry.autor_email || 'petrafelipe28@gmail.com',
       createdAt: new Date().toISOString()
     };
 

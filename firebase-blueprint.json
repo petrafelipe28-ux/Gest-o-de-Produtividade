@@ -12,7 +12,9 @@
         "turno": { "type": "string" },
         "avatarColor": { "type": "string" },
         "role": { "type": "string" },
-        "createdAt": { "type": "string" }
+        "createdAt": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "passwordSalt": { "type": "string" }
       },
       "required": ["name", "email"]
     },

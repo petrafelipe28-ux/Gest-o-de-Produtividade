@@ -9,6 +9,16 @@ import { sharePointService } from './server/sharepoint';
 import { myCache, invalidateCache } from './server/cache';
 import { redis, redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvailable, updateRedisCaixa, updateRedisCaixasLote, removeRedisCaixa, DEFAULT_REDIS_TTL } from './server/redis';
 import { SSEMessage, Supervisor } from './src/types';
+import { 
+  ADMIN_MASTER_KEY, 
+  FELIPE_DEFAULT_PASSWORD, 
+  MASTER_ADMIN_EMAIL, 
+  hashPassword, 
+  verifyPassword, 
+  isSuperiorRole, 
+  isMasterAuthorized, 
+  sanitizeSupervisor 
+} from './server/authSecurity';
 
 const app = express();
 const PORT = 3000;
@@ -347,102 +357,209 @@ app.get('/api/events', (req: Request, res: Response) => {
 // --- AUTH & SUPERVISORES ---
 app.get('/api/auth/supervisores', (req: Request, res: Response) => {
   const list = db.getSupervisores();
-  // Attach current online status from active SSE clients
   const activeEmails = new Set(Array.from(sseClients.values()).map(c => c.supervisorEmail.toLowerCase()));
-  const withStatus = list.map(s => ({
-    ...s,
-    online: activeEmails.has(s.email.toLowerCase())
-  }));
+  const withStatus = list.map(s => {
+    const sanitized = sanitizeSupervisor(s);
+    return {
+      ...sanitized,
+      online: activeEmails.has(s.email.toLowerCase())
+    };
+  });
   res.json(withStatus);
 });
 
+app.post('/api/auth/verify-admin-key', (req: Request, res: Response) => {
+  const { key } = req.body;
+  const valid = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+  if (!valid) {
+    return res.status(401).json({ valid: false, error: 'Chave de administrador incorreta' });
+  }
+  res.json({ valid: true, message: 'Autorização administrativa concedida com sucesso' });
+});
+
 app.post('/api/auth/login', (req: Request, res: Response) => {
-  const { email, name } = req.body;
-  if (!email) {
-    return res.status(400).json({ error: 'Email é obrigatório' });
+  const { email, password } = req.body;
+  if (!email || typeof email !== 'string') {
+    return res.status(400).json({ error: 'E-mail é obrigatório para identificação da conta' });
   }
 
   const cleanEmail = email.toLowerCase().trim();
   let supervisor = db.getSupervisorByEmail(cleanEmail);
 
   if (!supervisor) {
-    // 2 Formas de Criar Contas: Forma 2 é o primeiro acesso / login via Google ou E-mail
-    // Cria automaticamente o cadastro do supervisor e salva permanentemente no sistema!
-    const isMasterAdmin = cleanEmail === 'petrafelipe28@gmail.com';
-    const providedName = (name && typeof name === 'string' && name.trim())
-      ? name.trim()
-      : (isMasterAdmin ? 'Felipe Petra' : cleanEmail.split('@')[0].replace(/[._]/g, ' '));
-    const formattedName = providedName.charAt(0).toUpperCase() + providedName.slice(1);
-
-    supervisor = db.addSupervisor({
-      id: isMasterAdmin ? 'sup_admin_felipe' : `sup_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      name: formattedName,
-      email: cleanEmail,
-      cargo: isMasterAdmin ? 'Administrador Geral de Operações' : 'Supervisor de Operações',
-      turno: 'Manhã',
-      avatarColor: isMasterAdmin ? '#6B1D2F' : '#E08B2B',
-      role: isMasterAdmin ? 'administrador' : 'supervisor',
-      createdAt: new Date().toISOString()
-    });
-
-    broadcastSSE('SUPERVISOR_CREATED', supervisor, formattedName);
+    return res.status(404).json({ error: 'Conta de funcionário não encontrada. Solicite o cadastro ou crie uma nova conta.' });
   }
 
+  // Validação estrita de senha: toda conta sem exceção precisa de senha
+  if (!password || typeof password !== 'string' || !password.trim()) {
+    return res.status(400).json({ error: 'A senha é obrigatória para acessar esta conta. Informe a senha cadastrada.' });
+  }
+
+  const inputPass = password.trim();
+
+  // Tratamento da conta master do Felipe
+  const isFelipe = supervisor.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
+  if (isFelipe) {
+    if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+      if (!supervisor.passwordHash) {
+        db.updateSupervisorPassword(supervisor.id, FELIPE_DEFAULT_PASSWORD);
+        supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
+      }
+    } else {
+      const isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
+      if (!isValid) {
+        return res.status(401).json({ error: 'Senha incorreta para a conta de Felipe Petra. Digite a senha correta.' });
+      }
+    }
+  } else {
+    // Funcionário comum
+    if (!supervisor.passwordHash) {
+      db.updateSupervisorPassword(supervisor.id, inputPass);
+      supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
+    } else {
+      const isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
+      if (!isValid) {
+        return res.status(401).json({ error: 'Senha incorreta para este perfil de funcionário.' });
+      }
+    }
+  }
+
+  const sanitized = sanitizeSupervisor(supervisor);
   res.json({
     success: true,
     supervisor: {
-      ...supervisor,
+      ...sanitized,
       online: true
     }
   });
 });
 
 app.post('/api/auth/register', (req: Request, res: Response) => {
-  const { name, email, cargo, turno, role, avatarColor } = req.body;
+  const { 
+    name, 
+    email, 
+    cargo, 
+    turno, 
+    role, 
+    avatarColor, 
+    password, 
+    confirmPassword, 
+    requesterEmail, 
+    adminKey 
+  } = req.body;
+
   if (!name || !email) {
-    return res.status(400).json({ error: 'Nome e email são obrigatórios' });
+    return res.status(400).json({ error: 'Nome e e-mail são obrigatórios' });
+  }
+
+  // Validação obrigatória da senha
+  if (!password || typeof password !== 'string' || password.trim().length < 4) {
+    return res.status(400).json({ error: 'A criação de senha é obrigatória (mínimo de 4 caracteres).' });
+  }
+
+  if (password.trim() !== (confirmPassword || '').trim()) {
+    return res.status(400).json({ error: 'A confirmação de senha não confere com a senha informada.' });
   }
 
   const cleanEmail = email.toLowerCase().trim();
   const existing = db.getSupervisorByEmail(cleanEmail);
   if (existing) {
-    // Se já existir, retorna o supervisor existente para permitir login direto
-    return res.status(200).json(existing);
+    return res.status(400).json({ error: 'Já existe um perfil cadastrado com este e-mail.' });
+  }
+
+  // Validação de segurança no Backend para Funções de Nível Superior
+  const requestedCargo = (cargo || 'Supervisor de Logística').trim();
+  const requestedRole = (role || 'supervisor') as Supervisor['role'];
+  const wantsSuperior = isSuperiorRole(requestedCargo, requestedRole);
+
+  const isMaster = cleanEmail === MASTER_ADMIN_EMAIL;
+
+  if (wantsSuperior && !isMaster) {
+    const isAuthorized = isMasterAuthorized(requesterEmail, adminKey);
+    if (!isAuthorized) {
+      return res.status(403).json({ 
+        error: 'Apenas o Gestor Logístico (Felipe Petra) ou a chave mestra de autorização pode atribuir funções de nível superior (Gestor Logístico / Administrador Geral).' 
+      });
+    }
   }
 
   const colors = ['#f59e0b', '#10b981', '#6366f1', '#ec4899', '#06b6d4', '#84cc16', '#8b5cf6', '#14b8a6'];
   const finalColor = avatarColor || colors[Math.floor(Math.random() * colors.length)];
-  const isMasterAdmin = cleanEmail === 'petrafelipe28@gmail.com';
+
+  const { hash, salt } = hashPassword(password.trim());
 
   const newSupervisor = db.addSupervisor({
-    id: isMasterAdmin ? 'sup_admin_felipe' : `sup_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    id: isMaster ? 'sup_admin_felipe' : `sup_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
     name: name.trim(),
     email: cleanEmail,
-    cargo: cargo?.trim() || 'Supervisor de Operações',
+    cargo: isMaster ? 'Gestor Logístico' : requestedCargo,
     turno: turno || 'Manhã',
     avatarColor: finalColor,
-    role: isMasterAdmin ? 'administrador' : (role || 'supervisor'),
+    role: isMaster ? 'administrador' : requestedRole,
+    passwordHash: hash,
+    passwordSalt: salt,
     createdAt: new Date().toISOString()
   });
 
-  broadcastSSE('SUPERVISOR_CREATED', newSupervisor, name.trim());
-  res.status(201).json(newSupervisor);
+  const sanitized = sanitizeSupervisor(newSupervisor);
+  broadcastSSE('SUPERVISOR_CREATED', sanitized, name.trim());
+  res.status(201).json(sanitized);
 });
 
 app.put('/api/auth/supervisores/:id', (req: Request, res: Response) => {
   const { id } = req.params;
-  const { name, email, cargo, turno, role, avatarColor } = req.body;
+  const { 
+    name, 
+    email, 
+    cargo, 
+    turno, 
+    role, 
+    avatarColor, 
+    requesterEmail, 
+    adminKey 
+  } = req.body;
 
   const existing = db.getSupervisorById(id);
   if (!existing) {
     return res.status(404).json({ error: 'Supervisor não encontrado' });
   }
 
+  const isTargetFelipe = existing.id === 'sup_admin_felipe' || existing.email.toLowerCase() === MASTER_ADMIN_EMAIL;
+
+  // Verificação de permissões do solicitante
+  const isMaster = isMasterAuthorized(requesterEmail, adminKey);
+  const isSelf = requesterEmail && requesterEmail.toLowerCase().trim() === existing.email.toLowerCase();
+
+  if (!isMaster && !isSelf) {
+    return res.status(403).json({ error: 'Apenas administradores ou o próprio funcionário podem atualizar o cadastro.' });
+  }
+
+  // Validação de mudança de funções de nível superior
+  if (cargo !== undefined || role !== undefined) {
+    const nextCargo = cargo !== undefined ? cargo.trim() : existing.cargo;
+    const nextRole = role !== undefined ? role : existing.role;
+
+    if (isSuperiorRole(nextCargo, nextRole)) {
+      if (!isMaster) {
+        return res.status(403).json({ 
+          error: 'Apenas o Gestor Logístico (Felipe Petra) ou chave de autorização pode atribuir funções de nível superior.' 
+        });
+      }
+    }
+  }
+
+  // Felipe nunca pode perder o cargo de Gestor Logístico ou papel de administrador
+  if (isTargetFelipe) {
+    if (role !== undefined && role !== 'administrador') {
+      return res.status(400).json({ error: 'A conta de Felipe Petra não pode ter privilégios administrativos reduzidos.' });
+    }
+  }
+
   // If email is changed, check uniqueness
   if (email && email.toLowerCase().trim() !== existing.email.toLowerCase()) {
     const duplicate = db.getSupervisorByEmail(email);
     if (duplicate && duplicate.id !== id) {
-      return res.status(400).json({ error: 'Já existe outro supervisor com este e-mail' });
+      return res.status(400).json({ error: 'Já existe outro funcionário cadastrado com este e-mail' });
     }
   }
 
@@ -456,18 +573,31 @@ app.put('/api/auth/supervisores/:id', (req: Request, res: Response) => {
 
   const updated = db.updateSupervisor(id, updates);
   if (!updated) {
-    return res.status(404).json({ error: 'Erro ao atualizar supervisor' });
+    return res.status(404).json({ error: 'Erro ao atualizar dados do funcionário' });
   }
 
-  broadcastSSE('SUPERVISOR_UPDATED', updated, updated.name);
-  res.json(updated);
+  const sanitized = sanitizeSupervisor(updated);
+  broadcastSSE('SUPERVISOR_UPDATED', sanitized, updated.name);
+  res.json(sanitized);
 });
 
 app.delete('/api/auth/supervisores/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
+  const requesterEmail = (req.query.requesterEmail as string) || (req.body?.requesterEmail as string);
+  const adminKey = (req.query.adminKey as string) || (req.body?.adminKey as string);
+
   const existing = db.getSupervisorById(id);
   if (!existing) {
     return res.status(404).json({ error: 'Supervisor não encontrado' });
+  }
+
+  if (existing.id === 'sup_admin_felipe' || existing.email.toLowerCase() === MASTER_ADMIN_EMAIL) {
+    return res.status(403).json({ error: 'A conta principal de Felipe Petra não pode ser excluída do sistema.' });
+  }
+
+  const isMaster = isMasterAuthorized(requesterEmail, adminKey);
+  if (!isMaster) {
+    return res.status(403).json({ error: 'Apenas o Gestor Logístico ou chave de autorização pode excluir perfis.' });
   }
 
   const result = await db.deleteSupervisor(id);
@@ -477,6 +607,119 @@ app.delete('/api/auth/supervisores/:id', async (req: Request, res: Response) => 
 
   broadcastSSE('SUPERVISOR_DELETED', { id, name: existing.name, email: existing.email }, existing.name);
   res.json({ success: true, id, name: existing.name });
+});
+
+app.post('/api/auth/change-password', (req: Request, res: Response) => {
+  const { 
+    email, 
+    currentPassword, 
+    newPassword, 
+    confirmNewPassword, 
+    requesterEmail, 
+    adminKey 
+  } = req.body;
+
+  if (!email) {
+    return res.status(400).json({ error: 'E-mail do funcionário é obrigatório.' });
+  }
+
+  const cleanEmail = email.toLowerCase().trim();
+  const supervisor = db.getSupervisorByEmail(cleanEmail);
+  if (!supervisor) {
+    return res.status(404).json({ error: 'Funcionário não encontrado.' });
+  }
+
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 4) {
+    return res.status(400).json({ error: 'A nova senha deve possuir pelo menos 4 caracteres.' });
+  }
+
+  if (newPassword.trim() !== (confirmNewPassword || '').trim()) {
+    return res.status(400).json({ error: 'A confirmação da nova senha não confere.' });
+  }
+
+  const isMaster = isMasterAuthorized(requesterEmail, adminKey);
+  const isSelf = requesterEmail && requesterEmail.toLowerCase().trim() === cleanEmail;
+
+  if (!isMaster && !isSelf) {
+    return res.status(403).json({ error: 'Você não possui permissão para alterar a senha de outro funcionário.' });
+  }
+
+  // Se for o próprio funcionário alterando sua senha, valida a senha atual obrigatoriamente
+  if (isSelf && !isMaster) {
+    if (!currentPassword) {
+      return res.status(400).json({ error: 'Informe sua senha atual para autorizar a alteração.' });
+    }
+    const isValid = verifyPassword(currentPassword.trim(), supervisor.passwordHash, supervisor.passwordSalt);
+    if (!isValid) {
+      return res.status(401).json({ error: 'A senha atual informada está incorreta.' });
+    }
+  }
+
+  const updated = db.updateSupervisorPassword(supervisor.id, newPassword.trim());
+  if (!updated) {
+    return res.status(500).json({ error: 'Falha ao atualizar a senha no banco de dados.' });
+  }
+
+  res.json({ success: true, message: 'Senha alterada com sucesso!' });
+});
+
+app.post('/api/auth/reset-password', (req: Request, res: Response) => {
+  const { 
+    email, 
+    adminKey, 
+    newPassword, 
+    confirmNewPassword 
+  } = req.body;
+
+  if (!email) {
+    return res.status(400).json({ error: 'E-mail do funcionário é obrigatório.' });
+  }
+
+  const cleanEmail = email.toLowerCase().trim();
+  const supervisor = db.getSupervisorByEmail(cleanEmail);
+  if (!supervisor) {
+    return res.status(404).json({ error: 'Funcionário não encontrado no sistema.' });
+  }
+
+  // Validação segura de autorização (exige a chave de autorização administrativa Vdaxis2018)
+  if (!adminKey || adminKey.trim() !== ADMIN_MASTER_KEY) {
+    return res.status(403).json({ 
+      error: 'Validação de autorização falhou. A recuperação de senha requer a Chave de Autorização Administrativa (Vdaxis2018) fornecida pela gestão.' 
+    });
+  }
+
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 4) {
+    return res.status(400).json({ error: 'A nova senha deve possuir pelo menos 4 caracteres.' });
+  }
+
+  if (newPassword.trim() !== (confirmNewPassword || '').trim()) {
+    return res.status(400).json({ error: 'A confirmação da nova senha não confere.' });
+  }
+
+  const updated = db.updateSupervisorPassword(supervisor.id, newPassword.trim());
+  if (!updated) {
+    return res.status(500).json({ error: 'Falha ao gravar nova senha no banco de dados.' });
+  }
+
+  res.json({ 
+    success: true, 
+    message: 'Senha redefinida com sucesso no banco de dados! Você já pode entrar com sua nova senha.' 
+  });
+});
+
+app.post('/api/auth/reset-to-only-felipe', async (req: Request, res: Response) => {
+  try {
+    const adminKey = req.body?.adminKey;
+    if (!adminKey || adminKey.trim() !== ADMIN_MASTER_KEY) {
+      return res.status(403).json({ error: 'Chave de autorização master necessária.' });
+    }
+    const felipe = await db.resetSupervisoresToOnlyFelipe();
+    const sanitized = sanitizeSupervisor(felipe);
+    broadcastSSE('SUPERVISORS_RESET', [sanitized], 'Felipe Petra');
+    res.json({ success: true, supervisor: sanitized, supervisores: [sanitized] });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Erro ao redefinir contas' });
+  }
 });
 
 // --- LANÇAMENTOS ---

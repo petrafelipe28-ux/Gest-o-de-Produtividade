@@ -11,11 +11,22 @@ interface NotificationToast {
   timestamp: string;
 }
 
+export const FELIPE_PETRA_SUPERVISOR: Supervisor = {
+  id: 'sup_admin_felipe',
+  name: 'Felipe Petra',
+  email: 'petrafelipe28@gmail.com',
+  cargo: 'Gestor Logístico',
+  turno: 'Manhã',
+  avatarColor: '#6B1D2F',
+  role: 'administrador',
+  createdAt: '2026-01-01T00:00:00.000Z'
+};
+
 interface AppContextType {
   // Current user & Auth
   currentSupervisor: Supervisor | null;
   supervisores: Supervisor[];
-  login: (email: string, name?: string) => Promise<Supervisor | void>;
+  login: (email: string, password: string) => Promise<Supervisor>;
   logout: () => void;
   registerSupervisor: (data: {
     name: string;
@@ -24,9 +35,27 @@ interface AppContextType {
     turno: Supervisor['turno'];
     role?: Supervisor['role'];
     avatarColor?: string;
+    password: string;
+    confirmPassword: string;
+    adminKey?: string;
   }) => Promise<Supervisor>;
-  updateSupervisor: (id: string, updates: Partial<Supervisor>) => Promise<Supervisor>;
-  deleteSupervisor: (id: string) => Promise<void>;
+  updateSupervisor: (id: string, updates: Partial<Supervisor>, adminKey?: string) => Promise<Supervisor>;
+  deleteSupervisor: (id: string, adminKey?: string) => Promise<void>;
+  changePassword: (data: {
+    email: string;
+    currentPassword?: string;
+    newPassword: string;
+    confirmNewPassword: string;
+    adminKey?: string;
+  }) => Promise<void>;
+  resetPassword: (data: {
+    email: string;
+    newPassword: string;
+    confirmNewPassword: string;
+    adminKey: string;
+  }) => Promise<void>;
+  verifyAdminKey: (key: string) => Promise<boolean>;
+  resetAccountsToOnlyFelipe: (adminKey?: string) => Promise<void>;
   
   // Real-time connection
   isConnected: boolean;
@@ -150,15 +179,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toggleTheme = useCallback(() => {
     setThemeState(prev => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
-  // Default supervisor Carlos Mendonça (Turno Manhã)
+  // Sessão autenticada estritamente via senha informada
   const [currentSupervisor, setCurrentSupervisor] = useState<Supervisor | null>(() => {
-    const saved = localStorage.getItem('cd_current_supervisor');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        return null;
+    try {
+      const session = sessionStorage.getItem('cd_auth_session');
+      if (session) {
+        const parsed = JSON.parse(session);
+        if (parsed && parsed.email) {
+          return parsed;
+        }
       }
+    } catch {
+      // ignore
     }
     return null;
   });
@@ -255,7 +287,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       if (supRes.ok) {
         const data = await supRes.json();
-        setSupervisores(Array.isArray(data) ? data : (data.data || []));
+        const list: Supervisor[] = Array.isArray(data) ? data : (data.data || []);
+        const hasFelipe = list.some(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com');
+        const finalSups = hasFelipe ? list : [FELIPE_PETRA_SUPERVISOR, ...list];
+        setSupervisores(finalSups);
+        setCurrentSupervisor(prev => {
+          if (!prev) return null;
+          const found = finalSups.find(s => s.id === prev.id || s.email.toLowerCase() === prev.email.toLowerCase());
+          return found || prev;
+        });
       }
       if (tempoRes.ok) {
         const data = await tempoRes.json();
@@ -505,20 +545,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               case 'SUPERVISOR_DELETED': {
                 const { id, name } = sse.payload;
                 setSupervisores(prev => prev.filter(s => s.id !== id));
-                if (currentSupervisor.id === id) {
+                if (currentSupervisor?.id === id) {
+                  sessionStorage.removeItem('cd_auth_session');
+                  localStorage.removeItem('cd_current_supervisor');
                   setCurrentSupervisor(null);
                   addNotification(
-                    `Seu perfil de supervisor (${name}) foi removido do sistema.`,
+                    `Perfil (${name}) removido. Selecione uma conta e digite a senha.`,
                     'Sistema',
-                    'warning'
+                    'info'
                   );
-                } else if (sse.sender !== currentSupervisor.name) {
+                } else if (sse.sender !== currentSupervisor?.name) {
                   addNotification(
                     `Supervisor ${name} foi removido do sistema`,
                     sse.sender,
                     'warning'
                   );
                 }
+                break;
+              }
+
+              case 'SUPERVISORS_RESET': {
+                setSupervisores([FELIPE_PETRA_SUPERVISOR]);
+                if (currentSupervisor?.email.toLowerCase() !== 'petrafelipe28@gmail.com') {
+                  sessionStorage.removeItem('cd_auth_session');
+                  localStorage.removeItem('cd_current_supervisor');
+                  setCurrentSupervisor(null);
+                }
+                addNotification(
+                  'Base de contas sincronizada: apenas Felipe Petra ativo.',
+                  'Sistema',
+                  'success'
+                );
                 break;
               }
 
@@ -609,22 +666,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [currentSupervisor, fetchData]);
 
   // Auth methods
-  const login = async (email: string, name?: string) => {
-    const data = await safeFetchJson<{ supervisor: Supervisor }>(
+  const login = async (email: string, password: string): Promise<Supervisor> => {
+    const data = await safeFetchJson<{ success: boolean; supervisor: Supervisor }>(
       '/api/auth/login',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, name })
+        body: JSON.stringify({ email, password })
       },
       'Erro ao realizar login'
     );
     setCurrentSupervisor(data.supervisor);
+    sessionStorage.setItem('cd_auth_session', JSON.stringify(data.supervisor));
+    localStorage.setItem('cd_current_supervisor', JSON.stringify(data.supervisor));
     await fetchData();
     return data.supervisor;
   };
 
   const logout = () => {
+    sessionStorage.removeItem('cd_auth_session');
+    localStorage.removeItem('cd_current_supervisor');
     setCurrentSupervisor(null);
   };
 
@@ -635,52 +696,132 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     turno: Supervisor['turno'];
     role?: Supervisor['role'];
     avatarColor?: string;
+    password: string;
+    confirmPassword: string;
+    adminKey?: string;
   }): Promise<Supervisor> => {
     const newSup = await safeFetchJson<Supervisor>(
       '/api/auth/register',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
+        body: JSON.stringify({
+          ...data,
+          requesterEmail: currentSupervisor?.email
+        })
       },
-      'Erro ao cadastrar supervisor'
+      'Erro ao cadastrar funcionário'
     );
     setSupervisores(prev => {
       if (prev.some(s => s.id === newSup.id)) return prev;
       return [...prev, newSup];
     });
-    setCurrentSupervisor(newSup);
     return newSup;
   };
 
-  const updateSupervisor = async (id: string, updates: Partial<Supervisor>): Promise<Supervisor> => {
+  const updateSupervisor = async (id: string, updates: Partial<Supervisor>, adminKey?: string): Promise<Supervisor> => {
     const updatedSup = await safeFetchJson<Supervisor>(
       `/api/auth/supervisores/${id}`,
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates)
+        body: JSON.stringify({
+          ...updates,
+          requesterEmail: currentSupervisor?.email,
+          adminKey
+        })
       },
-      'Erro ao atualizar supervisor'
+      'Erro ao atualizar funcionário'
     );
     setSupervisores(prev => prev.map(s => s.id === id ? updatedSup : s));
     if (currentSupervisor?.id === id) {
       setCurrentSupervisor(updatedSup);
+      sessionStorage.setItem('cd_auth_session', JSON.stringify(updatedSup));
     }
     return updatedSup;
   };
 
-  const deleteSupervisor = async (id: string): Promise<void> => {
+  const deleteSupervisor = async (id: string, adminKey?: string): Promise<void> => {
+    const query = new URLSearchParams({
+      requesterEmail: currentSupervisor?.email || '',
+      adminKey: adminKey || ''
+    }).toString();
     await safeFetchJson(
-      `/api/auth/supervisores/${id}`,
+      `/api/auth/supervisores/${id}?${query}`,
       {
         method: 'DELETE'
       },
-      'Erro ao excluir supervisor'
+      'Erro ao excluir funcionário'
     );
     setSupervisores(prev => prev.filter(s => s.id !== id));
     if (currentSupervisor?.id === id) {
-      setCurrentSupervisor(null);
+      logout();
+    }
+  };
+
+  const changePassword = async (data: {
+    email: string;
+    currentPassword?: string;
+    newPassword: string;
+    confirmNewPassword: string;
+    adminKey?: string;
+  }): Promise<void> => {
+    await safeFetchJson(
+      '/api/auth/change-password',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...data,
+          requesterEmail: currentSupervisor?.email
+        })
+      },
+      'Erro ao alterar senha'
+    );
+  };
+
+  const resetPassword = async (data: {
+    email: string;
+    newPassword: string;
+    confirmNewPassword: string;
+    adminKey: string;
+  }): Promise<void> => {
+    await safeFetchJson(
+      '/api/auth/reset-password',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+      },
+      'Erro ao redefinir senha'
+    );
+  };
+
+  const verifyAdminKey = async (key: string): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/auth/verify-admin-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key })
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const resetAccountsToOnlyFelipe = async (adminKey?: string): Promise<void> => {
+    const res = await safeFetchJson<{ success: boolean; supervisor: Supervisor; supervisores: Supervisor[] }>(
+      '/api/auth/reset-to-only-felipe',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adminKey })
+      },
+      'Erro ao redefinir contas'
+    );
+    if (res.supervisores) {
+      setSupervisores(res.supervisores);
     }
   };
 
@@ -692,15 +833,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     itens?: number;
     observacoes?: string;
   }) => {
-    const supervisor = currentSupervisor || (supervisores.length > 0 ? supervisores[0] : {
-      id: 'sup_1',
-      name: 'Carlos Mendonça',
-      email: 'supervisor1@cdlog.com',
-      cargo: 'Supervisor Geral de Operações',
-      turno: 'Manhã',
-      avatarColor: '#f59e0b',
-      role: 'administrador'
-    });
+    const supervisor = currentSupervisor || (supervisores.length > 0 ? supervisores[0] : FELIPE_PETRA_SUPERVISOR);
 
     const result = await safeFetchJson<{
       lancamento: Lancamento;
@@ -736,15 +869,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     itens?: number;
     observacoes?: string;
   }[]) => {
-    const supervisor = currentSupervisor || (supervisores.length > 0 ? supervisores[0] : {
-      id: 'sup_1',
-      name: 'Carlos Mendonça',
-      email: 'supervisor1@cdlog.com',
-      cargo: 'Supervisor Geral de Operações',
-      turno: 'Manhã',
-      avatarColor: '#f59e0b',
-      role: 'administrador'
-    });
+    const supervisor = currentSupervisor || (supervisores.length > 0 ? supervisores[0] : FELIPE_PETRA_SUPERVISOR);
 
     const result = await safeFetchJson<{
       lancamentos: Lancamento[];
@@ -1118,6 +1243,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         registerSupervisor,
         updateSupervisor,
         deleteSupervisor,
+        changePassword,
+        resetPassword,
+        verifyAdminKey,
+        resetAccountsToOnlyFelipe,
         isConnected,
         onlineSupervisores,
         notifications,

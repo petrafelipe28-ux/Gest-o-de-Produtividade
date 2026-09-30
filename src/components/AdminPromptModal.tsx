@@ -26,14 +26,14 @@ export const AdminPromptModal: React.FC<AdminPromptModalProps> = ({
     setError(null);
     const pass = password.trim();
     
-    // Senhas mestras aceitas no sistema
-    if (pass === 'admin123' || pass === 'admin' || pass === 'cdlog2026' || pass === '123456') {
+    // Validação da Chave Administrativa Mestra Oficial do Sistema
+    if (pass === 'Vdaxis2018') {
       setPassword('');
       setError(null);
       onSuccess();
       onClose();
     } else {
-      setError('Senha incorreta. Apenas administradores ou autorizados têm permissão.');
+      setError('Chave de administrador incorreta. Apenas autorizações com a chave master têm permissão.');
     }
   };
 

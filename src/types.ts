@@ -9,6 +9,9 @@ export interface Supervisor {
   online?: boolean;
   lastActive?: string;
   createdAt?: string;
+  hasPassword?: boolean;
+  passwordHash?: string;
+  passwordSalt?: string;
 }
 
 export interface Separador {
@@ -180,6 +183,7 @@ export interface SSEMessage {
     | 'SUPERVISOR_CREATED'
     | 'SUPERVISOR_UPDATED'
     | 'SUPERVISOR_DELETED'
+    | 'SUPERVISORS_RESET'
     | 'SUPERVISOR_PRESENCE'
     | 'TEMPO_OCIOSO_STARTED'
     | 'TEMPO_OCIOSO_FINISHED'

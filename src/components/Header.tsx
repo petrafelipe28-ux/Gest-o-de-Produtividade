@@ -25,14 +25,15 @@ import {
   Cloud,
   Sun,
   Moon,
-  LogIn
+  LogIn,
+  KeyRound
 } from 'lucide-react';
 import { formatTimeSP } from '../utils/dateUtils';
 
 interface HeaderProps {
   activeTab: 'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso';
   setActiveTab: (tab: 'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso') => void;
-  onOpenAuth: (tab?: 'quick' | 'login' | 'register' | 'manage') => void;
+  onOpenAuth: (tab?: 'quick' | 'login' | 'register' | 'manage' | 'changePassword' | 'forgotPassword') => void;
   onOpenFiscalTiming?: () => void;
   onOpenNetworkStorage?: () => void;
   onOpenSharePoint?: () => void;
@@ -227,6 +228,18 @@ export const Header: React.FC<HeaderProps> = ({
                 >
                   <User className="w-3.5 h-3.5 text-[#E08B2B]" />
                   <span>Alternar Supervisor</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    onOpenAuth('changePassword');
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#23121E] dark:text-[#E6D7C3] cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-[#E08B2B]" />
+                  <span>Alterar Minha Senha</span>
                 </button>
 
                 <button

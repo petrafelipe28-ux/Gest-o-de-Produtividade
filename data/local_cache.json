@@ -4,51 +4,37 @@
       "id": "sup_admin_felipe",
       "avatarColor": "#ec4899",
       "createdAt": "2026-09-02T17:41:18.027Z",
-      "cargo": "Administrador Geral de Operações",
+      "cargo": "Gestor Logístico",
       "email": "petrafelipe28@gmail.com",
       "turno": "Manhã",
       "name": "Felipe Petra",
-      "role": "administrador"
-    },
-    {
-      "id": "sup_1",
-      "name": "Carlos Mendonça",
-      "email": "supervisor1@cdlog.com",
-      "cargo": "Supervisor Geral de Operações",
-      "turno": "Manhã",
-      "avatarColor": "#f59e0b",
       "role": "administrador",
-      "createdAt": "2026-01-10T06:00:00.000Z"
+      "passwordHash": "3702827bcf84d5d60e52d7babaebded8707d64623ff2abe5a66063ee2fa1b3e81ceb5a7910bbeac768d7394b82884551392a37601f600dc23e3d8d71830984d7",
+      "passwordSalt": "7f144d7c20331a9d297aa8077b277d13"
     },
     {
-      "id": "sup_2",
-      "name": "Mariana Duarte",
-      "email": "supervisor2@cdlog.com",
-      "cargo": "Supervisora de Expedição",
-      "turno": "Tarde",
-      "avatarColor": "#10b981",
-      "role": "supervisor",
-      "createdAt": "2026-01-15T14:00:00.000Z"
-    },
-    {
-      "id": "sup_3",
-      "name": "Roberto Alves",
-      "email": "supervisor3@cdlog.com",
-      "cargo": "Líder Operacional de Logística",
-      "turno": "Noite",
-      "avatarColor": "#6366f1",
-      "role": "supervisor",
-      "createdAt": "2026-01-20T22:00:00.000Z"
-    },
-    {
-      "id": "sup_1790343604409_969",
-      "name": "Carlos Teste",
-      "email": "carlos.teste@cdlog.com",
-      "cargo": "Supervisor de Triagem",
+      "id": "sup_1790774691361_982",
+      "name": "Carlos Eduardo",
+      "email": "carlos@cdlog.com",
+      "cargo": "Supervisor de Logística",
       "turno": "Manhã",
       "avatarColor": "#8b5cf6",
       "role": "supervisor",
-      "createdAt": "2026-09-25T13:40:04.409Z"
+      "passwordHash": "f9dd3fd4873bf3a1193fec8c0ffbb5d360c43391bcb4ac080dc98080634eabf2b7ded80c3ec58b4b36fb6b223f184fb6140930f1c96c9d5eb5f185adf79724c4",
+      "passwordSalt": "aab2af09a15053dc327534b81db22f93",
+      "createdAt": "2026-09-30T13:24:51.361Z"
+    },
+    {
+      "id": "sup_1790774850372_171",
+      "name": "Ana Paula",
+      "email": "anapaula@cdlog.com",
+      "cargo": "Supervisor de Logística",
+      "turno": "Manhã",
+      "avatarColor": "#f59e0b",
+      "role": "supervisor",
+      "passwordHash": "620a04b09461dfdc1f0245724aeeeb1ed40539faa376035d1338a173cdf4a0f763db6e684868baa5523d609c73397758a147d8e983f4fa1c938deff650c7f766",
+      "passwordSalt": "9d00cd692f9b37339ad6582d64e74107",
+      "createdAt": "2026-09-30T13:27:30.372Z"
     }
   ],
   "separadores": [
