@@ -82,7 +82,7 @@ export const AdminPromptModal: React.FC<AdminPromptModalProps> = ({
             <label className="block font-bold text-[#D4C3B3] mb-1">Senha de Administrador / Autorizado</label>
             <input
               type="password"
-              placeholder="Digite a senha..."
+              placeholder="Digite a chave administrativa..."
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               autoFocus

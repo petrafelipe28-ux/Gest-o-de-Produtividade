@@ -86,65 +86,12 @@ const INITIAL_SUPERVISORES: Supervisor[] = [
 ];
 
 function generateInitialData(): DatabaseSchema {
-  const now = new Date();
-  const todayStr = now.toISOString();
-
-  // Create 22 separadores
-  const separadores: Separador[] = INITIAL_SEPARADORES_NAMES.map((nome, index) => ({
-    id: `sep_${index + 1}`,
-    nome,
-    ativo: index < 20, // 20 active, 2 inactive for testing
-    createdAt: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString(),
-    updatedAt: todayStr
-  }));
-
-  // Clean caixas_base by default so user has 0 dummy boxes and can create 1000+ caixas freely
-  const caixas_base: CaixaBase[] = [];
-
-  // Initial lancamentos empty by default
-  const lancamentos: Lancamento[] = [];
-  const activeSeparadores = separadores.filter(s => s.ativo);
-
-  // Pre-seed some sample tempos ociosos (lunch & breaks)
-  const tempos_ociosos: TempoOcioso[] = [
-    {
-      id: `to_${Date.now() - 3600000}_1`,
-      separador_id: activeSeparadores[0]?.id || 'sep_1',
-      separador_nome: activeSeparadores[0]?.nome || 'Carlos Eduardo Silva',
-      tipo: 'Almoço',
-      data: todayStr.split('T')[0],
-      hora_inicio: '12:00:00',
-      hora_fim: '13:00:00',
-      duracao_minutos: 60,
-      status: 'finalizado',
-      observacao: 'Horário regular de almoço',
-      autor_nome: 'Felipe Petra',
-      autor_email: 'petrafelipe28@gmail.com',
-      createdAt: new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString()
-    },
-    {
-      id: `to_${Date.now() - 1800000}_2`,
-      separador_id: activeSeparadores[1]?.id || 'sep_2',
-      separador_nome: activeSeparadores[1]?.nome || 'Bruno Henrique Santos',
-      tipo: 'Café / Lanche',
-      data: todayStr.split('T')[0],
-      hora_inicio: '10:15:00',
-      hora_fim: '10:27:00',
-      duracao_minutos: 12,
-      status: 'finalizado',
-      observacao: 'Pausa rápida matutina',
-      autor_nome: 'Felipe Petra',
-      autor_email: 'petrafelipe28@gmail.com',
-      createdAt: new Date(now.getTime() - 4 * 60 * 60 * 1000).toISOString()
-    }
-  ];
-
   return {
-    supervisores: INITIAL_SUPERVISORES,
-    separadores,
-    caixas_base,
-    lancamentos,
-    tempos_ociosos,
+    supervisores: [...INITIAL_SUPERVISORES],
+    separadores: [],
+    caixas_base: [],
+    lancamentos: [],
+    tempos_ociosos: [],
     produtos: []
   };
 }
@@ -258,7 +205,9 @@ class Database {
           }
 
           let sups: Supervisor[] = Array.isArray(parsed.supervisores) && parsed.supervisores.length > 0 ? parsed.supervisores : [...INITIAL_SUPERVISORES];
-          // Assegura que a conta principal de Felipe Petra esteja sempre presente como Gestor Logístico com hash de senha
+          // Remove contas criadas exclusivamente para teste
+          sups = sups.filter(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com' || (!s.email?.toLowerCase().includes('anapaula') && !s.email?.toLowerCase().includes('carlos@cdlog')));
+          // Assegura que a conta principal de Felipe Petra esteja sempre presente como Gestor Logístico com a senha oficial Oboti132
           const felipeIndex = sups.findIndex(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com');
           if (felipeIndex >= 0) {
             sups[felipeIndex] = {
@@ -268,8 +217,8 @@ class Database {
               email: 'petrafelipe28@gmail.com',
               cargo: 'Gestor Logístico',
               role: 'administrador',
-              passwordHash: sups[felipeIndex].passwordHash || INITIAL_SUPERVISORES[0].passwordHash,
-              passwordSalt: sups[felipeIndex].passwordSalt || INITIAL_SUPERVISORES[0].passwordSalt
+              passwordHash: INITIAL_SUPERVISORES[0].passwordHash,
+              passwordSalt: INITIAL_SUPERVISORES[0].passwordSalt
             };
           } else {
             sups.unshift(INITIAL_SUPERVISORES[0]);
@@ -295,17 +244,8 @@ class Database {
   private cloudCaixasTotal: number = 0;
 
   public async carregarDadosIniciais(): Promise<void> {
-    const temDados = await verificarSeFirestoreTemDados();
-    if (temDados) {
-      console.log("🔒 [Blindagem Boot] Trava ativa: Firestore já possui dados salvos. Carga inicial de seed CANCELADA (zero resets, zero sobrescrita).");
-      return;
-    }
-
-    console.log("⚡ [Startup] Banco de dados 100% virgem no Firestore. Realizando setup inicial de supervisores e separadores...");
-    const initial = generateInitialData();
-    if (initial.supervisores.length > 0) await batchSaveToFirestore('supervisores', initial.supervisores);
-    if (initial.separadores.length > 0) await batchSaveToFirestore('separadores', initial.separadores);
-    if (initial.tempos_ociosos.length > 0) await batchSaveToFirestore('tempos_ociosos', initial.tempos_ociosos);
+    console.log("🔒 [Carga Inicial] Auto-seed desativado: preservação estrita dos dados reais do CD.");
+    return;
   }
 
   public mergeCaixasWithMemory(boxes: CaixaBase[]): number {
@@ -800,18 +740,30 @@ class Database {
     return this.data.separadores.find(s => s.id === id);
   }
 
-  public addSeparador(nome: string): Separador {
+  public async addSeparador(nome: string): Promise<Separador> {
+    const cleanNome = nome.trim();
+    const existing = this.data.separadores.find(s => s.nome.toLowerCase() === cleanNome.toLowerCase());
+    if (existing) {
+      if (!existing.ativo) {
+        existing.ativo = true;
+        existing.updatedAt = new Date().toISOString();
+        this.persist();
+        await saveDocumentToFirestore('separadores', existing.id, existing);
+      }
+      return existing;
+    }
+
     const now = new Date().toISOString();
     const newSep: Separador = {
       id: `sep_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      nome: nome.trim(),
+      nome: cleanNome,
       ativo: true,
       createdAt: now,
       updatedAt: now
     };
     this.data.separadores.push(newSep);
     this.persist();
-    saveDocumentToFirestore('separadores', newSep.id, newSep);
+    await saveDocumentToFirestore('separadores', newSep.id, newSep);
     return newSep;
   }
 

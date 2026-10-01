@@ -1,1 +1,148 @@
-{}
+{
+  "supervisores": [
+    {
+      "id": "sup_admin_felipe",
+      "name": "Felipe Petra",
+      "email": "petrafelipe28@gmail.com",
+      "cargo": "Gestor Logístico",
+      "turno": "Manhã",
+      "avatarColor": "#6B1D2F",
+      "role": "administrador",
+      "passwordHash": "dd4c812db7ac043a33a7b9f12d6ea7c5b4ca647e249e467e8f029a59c50fe36dd0544c242a5b326f5ea3febf684b694665a3717ddb5702a634b27a25a9f35ccc",
+      "passwordSalt": "0cf136bb94536ca36f784881713f3cff",
+      "createdAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "separadores": [
+    {
+      "id": "sep_1",
+      "nome": "FLAVIA",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.979Z"
+    },
+    {
+      "id": "sep_2",
+      "nome": "CLAUDIA VALERIA",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_3",
+      "nome": "GUSTAVO",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_4",
+      "nome": "BRUNO HENRIQUE",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_5",
+      "nome": "MARCO ANTONIO",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_6",
+      "nome": "DEISE",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_7",
+      "nome": "DANIEL ROCHA",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_8",
+      "nome": "LIRIAN",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_9",
+      "nome": "EDUARDO",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_10",
+      "nome": "LIGIA",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_11",
+      "nome": "LEONARDO ROCHA",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_12",
+      "nome": "CAIO MEIRELES",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_13",
+      "nome": "GABRIEL SOUZA",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_14",
+      "nome": "DAIANE TEREZA",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_15",
+      "nome": "GABRIEL BORGES",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_16",
+      "nome": "CATIA BISPO",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_17",
+      "nome": "ITALLO",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_18",
+      "nome": "LUCAS OLIVEIRA",
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    }
+  ],
+  "caixas_base": [],
+  "lancamentos": [],
+  "tempos_ociosos": [],
+  "produtos": []
+}

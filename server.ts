@@ -17,6 +17,8 @@ import {
   verifyPassword, 
   isSuperiorRole, 
   isMasterAuthorized, 
+  getHierarchyLevel,
+  canEditUser,
   sanitizeSupervisor 
 } from './server/authSecurity';
 
@@ -529,9 +531,31 @@ app.put('/api/auth/supervisores/:id', (req: Request, res: Response) => {
   // Verificação de permissões do solicitante
   const isMaster = isMasterAuthorized(requesterEmail, adminKey);
   const isSelf = requesterEmail && requesterEmail.toLowerCase().trim() === existing.email.toLowerCase();
+  const requester = requesterEmail ? db.getSupervisorByEmail(requesterEmail.toLowerCase().trim()) : null;
 
-  if (!isMaster && !isSelf) {
-    return res.status(403).json({ error: 'Apenas administradores ou o próprio funcionário podem atualizar o cadastro.' });
+  if (!isMaster) {
+    if (!isSelf) {
+      if (!canEditUser(requester, existing, adminKey)) {
+        return res.status(403).json({ 
+          error: 'Você não possui nível hierárquico suficiente para alterar dados de outros colaboradores. Apenas a liderança autorizada ou autorização administrativa master podem realizar esta operação.' 
+        });
+      }
+    } else {
+      // O próprio colaborador não pode alterar sua própria função, cargo ou permissões se não tiver nível de gestão
+      if ((cargo !== undefined && cargo.trim() !== existing.cargo) || (role !== undefined && role !== existing.role)) {
+        return res.status(403).json({ 
+          error: 'Funcionários comuns não podem alterar a própria função, cargo ou permissões hierárquicas. Solicite a alteração ao Gestor Logístico.' 
+        });
+      }
+      if (name !== undefined && name.trim() !== existing.name) {
+        const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
+        if (reqLevel < 2) {
+          return res.status(403).json({ 
+            error: 'A alteração de dados cadastrais como nome exige autorização da liderança ou chave administrativa.' 
+          });
+        }
+      }
+    }
   }
 
   // Validação de mudança de funções de nível superior

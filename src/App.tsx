@@ -20,21 +20,21 @@ const MainApp: React.FC = () => {
   const { currentSupervisor, isLoading } = useApp();
   const [activeTab, setActiveTab] = useState<'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso'>('lancamentos');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
-  const [authTab, setAuthTab] = useState<'quick' | 'login' | 'register' | 'manage' | 'changePassword' | 'forgotPassword'>('quick');
+  const [authTab, setAuthTab] = useState<'login' | 'register' | 'manage'>('login');
   const [isFiscalTimingOpen, setIsFiscalTimingOpen] = useState(false);
   const [isNetworkStorageOpen, setIsNetworkStorageOpen] = useState(false);
   const [isSharePointOpen, setIsSharePointOpen] = useState(false);
   const [isFirebaseOpen, setIsFirebaseOpen] = useState(false);
 
-  const handleOpenAuth = (tab: 'quick' | 'login' | 'register' | 'manage' | 'changePassword' | 'forgotPassword' = 'quick') => {
-    setAuthTab(tab);
+  const handleOpenAuth = (tab: 'login' | 'register' | 'manage' | any = 'login') => {
+    setAuthTab(tab === 'register' || tab === 'manage' ? tab : 'login');
     setIsAuthOpen(true);
   };
 
-  // Se o usuário não estiver autenticado, exibe automaticamente o modal de seleção e senha
+  // Se o usuário não estiver autenticado, exibe automaticamente o modal de autenticação por e-mail e senha
   useEffect(() => {
     if (!isLoading && !currentSupervisor) {
-      setAuthTab('quick');
+      setAuthTab('login');
       setIsAuthOpen(true);
     }
   }, [isLoading, currentSupervisor]);

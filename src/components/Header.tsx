@@ -26,14 +26,15 @@ import {
   Sun,
   Moon,
   LogIn,
-  KeyRound
+  KeyRound,
+  Mail
 } from 'lucide-react';
 import { formatTimeSP } from '../utils/dateUtils';
 
 interface HeaderProps {
   activeTab: 'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso';
   setActiveTab: (tab: 'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso') => void;
-  onOpenAuth: (tab?: 'quick' | 'login' | 'register' | 'manage' | 'changePassword' | 'forgotPassword') => void;
+  onOpenAuth: (tab?: 'login' | 'register' | 'manage' | any) => void;
   onOpenFiscalTiming?: () => void;
   onOpenNetworkStorage?: () => void;
   onOpenSharePoint?: () => void;
@@ -194,132 +195,126 @@ export const Header: React.FC<HeaderProps> = ({
             )}
 
             {showMenu && currentSupervisor && (
-              <div className="supervisor-menu-dropdown absolute right-0 mt-2 w-64 rounded-xl shadow-2xl py-1.5 text-xs z-50 animate-in fade-in zoom-in-95 backdrop-blur-md border border-[rgba(90,45,60,0.15)] dark:border-[rgba(230,215,195,0.15)]">
-                <div className="px-3 py-2 border-b border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.12)]">
-                  <p className="font-bold text-[#140C14] dark:text-[#F7EFE5]">{currentSupervisor.name}</p>
-                  <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#6B1D2F] dark:text-[#E08B2B] font-semibold">
-                    <Briefcase className="w-3 h-3" />
-                    <span>{currentSupervisor.cargo || 'Supervisor de Operações'}</span>
+              <div className="supervisor-menu-dropdown absolute right-0 mt-2 w-72 rounded-xl shadow-2xl py-2 text-xs z-50 animate-in fade-in zoom-in-95 backdrop-blur-md bg-[#FAF6F0] dark:bg-[#1D101D] border border-[rgba(90,45,60,0.18)] dark:border-[rgba(230,215,195,0.18)]">
+                {/* Cabeçalho do Perfil Ativo */}
+                <div className="px-3.5 py-2.5 border-b border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.12)]">
+                  <p className="font-extrabold text-sm text-[#140C14] dark:text-[#F7EFE5] truncate">{currentSupervisor.name}</p>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#6B1D2F] dark:text-[#E08B2B] font-bold">
+                    <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{currentSupervisor.cargo || 'Operações'}</span>
                   </div>
-                  <p className="text-[10px] text-[#23121E]/70 dark:text-[#D4C3B3] truncate mt-0.5">{currentSupervisor.email}</p>
-                  <div className="mt-1 flex items-center gap-1.5 text-[10px]">
-                    <span className="px-1.5 py-0.5 rounded bg-[rgba(215,198,180,0.4)] dark:bg-[#1A0E1A] text-[#23121E] dark:text-[#F7EFE5] border border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.15)]">
+                  <p className="text-[10px] text-[#23121E]/70 dark:text-[#D4C3B3] truncate mt-0.5 font-mono">{currentSupervisor.email}</p>
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[10px]">
+                    <span className="px-2 py-0.5 rounded bg-[rgba(215,198,180,0.4)] dark:bg-[#1A0E1A] text-[#23121E] dark:text-[#F7EFE5] border border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.15)] font-semibold">
                       Turno {currentSupervisor.turno}
                     </span>
                     {currentSupervisor.role === 'administrador' ? (
-                      <span className="px-1.5 py-0.5 rounded bg-[#D48C38]/20 text-[#6B1D2F] dark:text-[#D48C38] border border-[#D48C38]/30 font-semibold">
+                      <span className="px-2 py-0.5 rounded bg-[#E08B2B]/20 text-[#6B1D2F] dark:text-[#E08B2B] border border-[#E08B2B]/30 font-bold">
                         Administrador
                       </span>
                     ) : (
-                      <span className="px-1.5 py-0.5 rounded bg-[rgba(215,198,180,0.2)] dark:bg-[#1F131F] text-[#23121E]/80 dark:text-[#E6D7C3]/70 border border-[rgba(90,45,60,0.1)] dark:border-[#E6D7C3]/10">
-                        Supervisor
+                      <span className="px-2 py-0.5 rounded bg-gray-100 dark:bg-white/10 text-[#23121E]/80 dark:text-[#D4C3B3] font-semibold">
+                        Operacional
                       </span>
                     )}
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMenu(false);
-                    onOpenAuth('quick');
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#23121E] dark:text-[#E6D7C3] cursor-pointer"
-                >
-                  <User className="w-3.5 h-3.5 text-[#E08B2B]" />
-                  <span>Alternar Supervisor</span>
-                </button>
+                {/* SESSÃO 1: ACESSO E CONTAS */}
+                <div className="py-1.5 border-b border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.12)]">
+                  <div className="px-3.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#6B1D2F] dark:text-[#E08B2B]/80 flex items-center gap-1.5">
+                    <User className="w-3 h-3" />
+                    <span>Acesso e Contas</span>
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMenu(false);
-                    onOpenAuth('changePassword');
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#23121E] dark:text-[#E6D7C3] cursor-pointer"
-                >
-                  <KeyRound className="w-3.5 h-3.5 text-[#E08B2B]" />
-                  <span>Alterar Minha Senha</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMenu(false);
-                    onOpenAuth('register');
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#2D8A66] cursor-pointer font-medium"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Criar Nova Conta / Perfil</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMenu(false);
-                    onOpenAuth('manage');
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#23121E] dark:text-[#E6D7C3] font-semibold cursor-pointer"
-                >
-                  <Settings2 className="w-3.5 h-3.5 text-[#E08B2B]" />
-                  <span>Painel Admin (Perfis & Cargos)</span>
-                </button>
-
-                {onOpenFiscalTiming && (
                   <button
                     type="button"
                     onClick={() => {
                       setShowMenu(false);
-                      onOpenFiscalTiming();
+                      onOpenAuth('login');
                     }}
-                    className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#23121E] dark:text-[#E6D7C3] cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2.5 text-[#23121E] dark:text-[#E6D7C3] cursor-pointer font-medium"
                   >
-                    <Clock className="w-3.5 h-3.5 text-[#E08B2B]" />
-                    <span>Timing de Exportação Fiscal</span>
+                    <Mail className="w-3.5 h-3.5 text-[#6B1D2F] dark:text-[#E08B2B]" />
+                    <span>Entrar com E-mail</span>
                   </button>
-                )}
 
-                {onOpenNetworkStorage && (
                   <button
                     type="button"
                     onClick={() => {
                       setShowMenu(false);
-                      onOpenNetworkStorage();
+                      onOpenAuth('register');
                     }}
-                    className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#2D8A66] font-semibold cursor-pointer"
+                    className="w-full text-left px-3.5 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2.5 text-[#2D8A66] cursor-pointer font-semibold"
                   >
-                    <HardDrive className="w-3.5 h-3.5 text-[#2D8A66]" />
-                    <span>Servidor de Rede (Unidade F:)</span>
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Criar Novo Perfil</span>
                   </button>
-                )}
+                </div>
 
-                <div className="my-1 border-t border-[rgba(90,45,60,0.1)] dark:border-[#E6D7C3]/10" />
+                {/* SESSÃO 2: FERRAMENTAS DO SISTEMA */}
+                <div className="py-1.5 border-b border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.12)]">
+                  <div className="px-3.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#6B1D2F] dark:text-[#E08B2B]/80 flex items-center gap-1.5">
+                    <Settings2 className="w-3 h-3" />
+                    <span>Ferramentas do Sistema</span>
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={handleResetSeeds}
-                  disabled={resetting}
-                  className="w-full text-left px-3 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2 text-[#23121E]/80 dark:text-[#E6D7C3]/70 text-xs cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-[#E08B2B]" />
-                  <span>{resetting ? 'Restaurando...' : 'Restaurar Dados Exemplo'}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMenu(false);
+                      onOpenAuth('manage');
+                    }}
+                    className="w-full text-left px-3.5 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2.5 text-[#23121E] dark:text-[#E6D7C3] font-semibold cursor-pointer"
+                  >
+                    <Shield className="w-3.5 h-3.5 text-[#E08B2B]" />
+                    <span>Painel Admin & Hierarquia</span>
+                  </button>
 
-                <div className="my-1 border-t border-[rgba(90,45,60,0.1)] dark:border-[#E6D7C3]/10" />
+                  {onOpenFiscalTiming && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMenu(false);
+                        onOpenFiscalTiming();
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2.5 text-[#23121E] dark:text-[#E6D7C3] cursor-pointer font-medium"
+                    >
+                      <Clock className="w-3.5 h-3.5 text-[#E08B2B]" />
+                      <span>Timing de Exportação Fiscal</span>
+                    </button>
+                  )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMenu(false);
-                    logout();
-                    onOpenAuth('quick');
-                  }}
-                  className="w-full text-left px-3 py-2 hover:bg-[rgba(158,59,77,0.15)] dark:hover:bg-[#9E3B4D]/20 flex items-center gap-2 text-[#9E3B4D] cursor-pointer font-medium"
-                >
-                  <LogOut className="w-3.5 h-3.5 text-[#9E3B4D]" />
-                  <span>Desconectar</span>
-                </button>
+                  {onOpenNetworkStorage && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMenu(false);
+                        onOpenNetworkStorage();
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2.5 text-[#2D8A66] font-semibold cursor-pointer"
+                    >
+                      <HardDrive className="w-3.5 h-3.5 text-[#2D8A66]" />
+                      <span>Servidor de Rede (Unidade F:)</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* SESSÃO SAIR */}
+                <div className="pt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMenu(false);
+                      logout();
+                      onOpenAuth('login');
+                    }}
+                    className="w-full text-left px-3.5 py-2 hover:bg-rose-500/10 dark:hover:bg-rose-500/15 flex items-center gap-2.5 text-rose-600 dark:text-rose-400 cursor-pointer font-bold"
+                  >
+                    <LogOut className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                    <span>Sair da Conta</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
