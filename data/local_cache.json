@@ -8,9 +8,21 @@
       "turno": "Manhã",
       "avatarColor": "#6B1D2F",
       "role": "administrador",
-      "passwordHash": "dd4c812db7ac043a33a7b9f12d6ea7c5b4ca647e249e467e8f029a59c50fe36dd0544c242a5b326f5ea3febf684b694665a3717ddb5702a634b27a25a9f35ccc",
-      "passwordSalt": "0cf136bb94536ca36f784881713f3cff",
+      "passwordHash": "d8b8b007f40a53198e2e337056f43488d927e65d7d30881880023736dd7cff2d06f4876f3b1ae9f4be46c8122fd164b91d1919eda655fa6959c7d646a2d1d46a",
+      "passwordSalt": "f87ccf89a65da8f04aaa7ce507f2bd0f",
       "createdAt": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": "sup_1790876364387_718",
+      "name": "João Silva",
+      "email": "joao.silva@cdlog.com",
+      "cargo": "Colaborador",
+      "turno": "Manhã",
+      "avatarColor": "#8b5cf6",
+      "role": "supervisor",
+      "passwordHash": "cc6b4939ef293ccb16714c35549964755ee556b0d0fa6389a0341604e229df91b6e07d8d05f65961dffa5b68c0b8bc3243e4bbe9d8d078f255374fd7c87b2988",
+      "passwordSalt": "81c7ce976325b234306c87a57f36f471",
+      "createdAt": "2026-10-01T17:39:24.387Z"
     }
   ],
   "separadores": [
@@ -139,6 +151,13 @@
       "ativo": true,
       "createdAt": "2026-09-09T18:25:06.449Z",
       "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_1790876347965_749",
+      "nome": "Marcos Vinicius",
+      "ativo": true,
+      "createdAt": "2026-10-01T17:39:07.965Z",
+      "updatedAt": "2026-10-01T17:39:07.965Z"
     }
   ],
   "caixas_base": [],

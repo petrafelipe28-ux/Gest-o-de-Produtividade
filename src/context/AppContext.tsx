@@ -481,8 +481,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
 
               case 'SEPARADOR_CREATED': {
-                const newSep = sse.payload;
-                setSeparadores(prev => [...prev, newSep]);
+                const newSep: Separador = sse.payload;
+                if (!newSep || !newSep.id) break;
+                setSeparadores(prev => {
+                  if (prev.some(s => s.id === newSep.id || s.nome.trim().toLowerCase() === newSep.nome.trim().toLowerCase())) {
+                    return prev;
+                  }
+                  return [...prev, newSep];
+                });
                 break;
               }
 
@@ -1056,7 +1062,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
       'Erro ao cadastrar separador'
     );
-    setSeparadores(prev => [...prev, newSep]);
+    setSeparadores(prev => {
+      if (!newSep || !newSep.id) return prev;
+      if (prev.some(s => s.id === newSep.id || s.nome.trim().toLowerCase() === newSep.nome.trim().toLowerCase())) {
+        return prev;
+      }
+      return [...prev, newSep];
+    });
   };
 
   const updateSeparador = async (id: string, updates: { nome?: string; ativo?: boolean }) => {

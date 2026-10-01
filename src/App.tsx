@@ -8,6 +8,7 @@ import { SeparadoresView } from './components/SeparadoresView';
 import { TempoOciosoView } from './components/TempoOciosoView';
 import { ToastContainer } from './components/ToastContainer';
 import { AuthModal } from './components/AuthModal';
+import { SwitchAccountModal } from './components/SwitchAccountModal';
 import { FiscalTimingModal } from './components/FiscalTimingModal';
 import { NetworkStorageModal } from './components/NetworkStorageModal';
 import { SharePointSyncModal } from './components/SharePointSyncModal';
@@ -21,6 +22,7 @@ const MainApp: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso'>('lancamentos');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<'login' | 'register' | 'manage'>('login');
+  const [isSwitchAccountOpen, setIsSwitchAccountOpen] = useState(false);
   const [isFiscalTimingOpen, setIsFiscalTimingOpen] = useState(false);
   const [isNetworkStorageOpen, setIsNetworkStorageOpen] = useState(false);
   const [isSharePointOpen, setIsSharePointOpen] = useState(false);
@@ -79,6 +81,7 @@ const MainApp: React.FC = () => {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         onOpenAuth={handleOpenAuth}
+        onOpenSwitchAccount={() => setIsSwitchAccountOpen(true)}
         onOpenFiscalTiming={handleOpenFiscalTiming}
         onOpenNetworkStorage={handleOpenNetworkStorage}
         onOpenSharePoint={handleOpenSharePoint}
@@ -114,11 +117,17 @@ const MainApp: React.FC = () => {
         </div>
       </footer>
 
-      {/* Supervisor Auth / Switch Modal */}
+      {/* Supervisor Auth / Admin Modal */}
       <AuthModal
         isOpen={isAuthOpen}
         onClose={() => setIsAuthOpen(false)}
         initialTab={authTab}
+      />
+
+      {/* Switch Account Modal (Simple, dedicated account switcher) */}
+      <SwitchAccountModal
+        isOpen={isSwitchAccountOpen}
+        onClose={() => setIsSwitchAccountOpen(false)}
       />
 
       {/* Timing Fiscal (CFOP) Export Modal */}

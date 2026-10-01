@@ -128,6 +128,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const isRegisteringRef = React.useRef(false);
 
   // Register state
   const [regName, setRegName] = useState('');
@@ -263,10 +264,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // 2. CADASTRO DE NOVO PERFIL
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isRegisteringRef.current || loading) return;
+
     const finalCargo = regCargoSelect === 'Outro...' ? regCargoCustom.trim() : regCargoSelect;
+    const cleanName = regName.trim();
+    const cleanEmail = regEmail.toLowerCase().trim();
     
-    if (!regName.trim() || !regEmail.trim()) {
+    if (!cleanName || !cleanEmail) {
       setError('Nome e e-mail são obrigatórios.');
+      return;
+    }
+
+    // Pre-validação de colaborador existente por e-mail ou nome idêntico
+    const duplicate = supervisores.find(s => 
+      s.email.toLowerCase().trim() === cleanEmail || 
+      s.name.toLowerCase().trim() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      setError(`O colaborador "${duplicate.name}" já está cadastrado no sistema com o e-mail "${duplicate.email}".`);
       return;
     }
 
@@ -293,6 +308,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const executeRegister = async (cargoToSave: string) => {
+    if (isRegisteringRef.current) return;
+    isRegisteringRef.current = true;
     setError(null);
     setLoading(true);
     try {
@@ -322,6 +339,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setError(err?.message || 'Falha ao criar perfil.');
     } finally {
       setLoading(false);
+      isRegisteringRef.current = false;
     }
   };
 

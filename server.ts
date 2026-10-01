@@ -436,7 +436,9 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/auth/register', (req: Request, res: Response) => {
+const pendingSupervisorRegisters = new Set<string>();
+
+app.post('/api/auth/register', async (req: Request, res: Response) => {
   const { 
     name, 
     email, 
@@ -454,6 +456,13 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Nome e e-mail são obrigatórios' });
   }
 
+  const cleanEmail = email.toLowerCase().trim();
+
+  // Proteção contra múltiplos cliques simultâneos
+  if (pendingSupervisorRegisters.has(cleanEmail)) {
+    return res.status(409).json({ error: 'Operação de cadastro em andamento. Aguarde a conclusão.' });
+  }
+
   // Validação obrigatória da senha
   if (!password || typeof password !== 'string' || password.trim().length < 4) {
     return res.status(400).json({ error: 'A criação de senha é obrigatória (mínimo de 4 caracteres).' });
@@ -463,11 +472,13 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'A confirmação de senha não confere com a senha informada.' });
   }
 
-  const cleanEmail = email.toLowerCase().trim();
   const existing = db.getSupervisorByEmail(cleanEmail);
   if (existing) {
-    return res.status(400).json({ error: 'Já existe um perfil cadastrado com este e-mail.' });
+    return res.status(409).json({ error: 'Já existe um perfil cadastrado com este e-mail.' });
   }
+
+  pendingSupervisorRegisters.add(cleanEmail);
+  try {
 
   // Validação de segurança no Backend para Funções de Nível Superior
   const requestedCargo = (cargo || 'Supervisor de Logística').trim();
@@ -506,6 +517,9 @@ app.post('/api/auth/register', (req: Request, res: Response) => {
   const sanitized = sanitizeSupervisor(newSupervisor);
   broadcastSSE('SUPERVISOR_CREATED', sanitized, name.trim());
   res.status(201).json(sanitized);
+  } finally {
+    pendingSupervisorRegisters.delete(cleanEmail);
+  }
 });
 
 app.put('/api/auth/supervisores/:id', (req: Request, res: Response) => {
@@ -1299,16 +1313,50 @@ app.get('/api/separadores', (req: Request, res: Response) => {
   res.json(withStats);
 });
 
-app.post('/api/separadores', (req: Request, res: Response) => {
+const pendingSeparadorCreates = new Set<string>();
+
+app.post('/api/separadores', async (req: Request, res: Response) => {
   const { nome, autor } = req.body;
-  if (!nome || !nome.trim()) {
-    return res.status(400).json({ error: 'Nome do separador é obrigatório' });
+  if (!nome || typeof nome !== 'string' || !nome.trim()) {
+    return res.status(400).json({ error: 'Nome do colaborador é obrigatório' });
   }
 
-  const newSep = db.addSeparador(nome);
-  invalidateCache(`Novo separador ${nome} cadastrado`);
-  broadcastSSE('SEPARADOR_CREATED', newSep, autor || 'Supervisor');
-  res.status(201).json(newSep);
+  const cleanNome = nome.trim();
+  const normalizedKey = cleanNome.toLowerCase();
+
+  // Proteção contra múltiplos cliques rápidos e requisições simultâneas
+  if (pendingSeparadorCreates.has(normalizedKey)) {
+    await new Promise(r => setTimeout(r, 400));
+    const created = db.getSeparadorByNome(cleanNome);
+    if (created) {
+      return res.status(200).json(created);
+    }
+  }
+
+  pendingSeparadorCreates.add(normalizedKey);
+  try {
+    const existing = db.getSeparadorByNome(cleanNome);
+    if (existing) {
+      if (!existing.ativo) {
+        existing.ativo = true;
+        db.updateSeparador(existing.id, { ativo: true });
+        invalidateCache(`Colaborador ${cleanNome} reativado`);
+        broadcastSSE('SEPARADOR_UPDATED', existing, autor || 'Supervisor');
+        return res.status(200).json(existing);
+      }
+      return res.status(409).json({ 
+        error: `O colaborador "${cleanNome}" já está cadastrado no sistema.`,
+        collaborator: existing
+      });
+    }
+
+    const newSep = await db.addSeparador(cleanNome);
+    invalidateCache(`Novo colaborador ${cleanNome} cadastrado`);
+    broadcastSSE('SEPARADOR_CREATED', newSep, autor || 'Supervisor');
+    res.status(201).json(newSep);
+  } finally {
+    pendingSeparadorCreates.delete(normalizedKey);
+  }
 });
 
 app.post('/api/separadores/import', (req: Request, res: Response) => {

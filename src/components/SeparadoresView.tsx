@@ -36,6 +36,7 @@ export const SeparadoresView: React.FC = () => {
   const [nameInput, setNameInput] = useState('');
   const [activeInput, setActiveInput] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
 
   // In-app Delete Confirmation Modal State
   const [sepToDelete, setSepToDelete] = useState<Separador | null>(null);
@@ -93,23 +94,37 @@ export const SeparadoresView: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nameInput.trim()) return;
+    if (isSubmittingRef.current || submitting) return;
 
+    const cleanName = nameInput.trim();
+    if (!cleanName) return;
+
+    // Verificação de duplicidade no frontend antes do envio
+    const duplicate = separadores.find(s => s.nome.toLowerCase().trim() === cleanName.toLowerCase());
+    if (duplicate && (!editingSep || duplicate.id !== editingSep.id)) {
+      setFeedback({
+        message: `O colaborador "${cleanName}" já está cadastrado no sistema.`,
+        type: 'error'
+      });
+      return;
+    }
+
+    isSubmittingRef.current = true;
     setSubmitting(true);
     try {
       if (editingSep) {
         await updateSeparador(editingSep.id, {
-          nome: nameInput.trim(),
+          nome: cleanName,
           ativo: activeInput
         });
         setFeedback({
-          message: `Colaborador "${nameInput.trim()}" atualizado com sucesso!`,
+          message: `Colaborador "${cleanName}" atualizado com sucesso!`,
           type: 'success'
         });
       } else {
-        await addSeparador(nameInput.trim());
+        await addSeparador(cleanName);
         setFeedback({
-          message: `Colaborador "${nameInput.trim()}" cadastrado com sucesso!`,
+          message: `Colaborador "${cleanName}" cadastrado com sucesso!`,
           type: 'success'
         });
       }
@@ -122,6 +137,7 @@ export const SeparadoresView: React.FC = () => {
       });
     } finally {
       setSubmitting(false);
+      isSubmittingRef.current = false;
     }
   };
 
@@ -602,9 +618,16 @@ export const SeparadoresView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={submitting || !nameInput.trim()}
-                  className="px-4 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A2A] text-[#140C14] text-xs font-bold shadow-md shadow-[#E08B2B]/20 disabled:opacity-50 transition-colors cursor-pointer"
+                  className="px-4 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#C87A2A] text-[#140C14] text-xs font-bold shadow-md shadow-[#E08B2B]/20 disabled:opacity-50 transition-colors cursor-pointer flex items-center gap-1.5"
                 >
-                  {submitting ? 'Salvando...' : 'Salvar Colaborador'}
+                  {submitting ? (
+                    <>
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                      <span>Salvando...</span>
+                    </>
+                  ) : (
+                    <span>Salvar Colaborador</span>
+                  )}
                 </button>
               </div>
             </form>

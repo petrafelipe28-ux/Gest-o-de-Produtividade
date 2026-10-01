@@ -740,6 +740,11 @@ class Database {
     return this.data.separadores.find(s => s.id === id);
   }
 
+  public getSeparadorByNome(nome: string): Separador | undefined {
+    const clean = nome.trim().toLowerCase();
+    return this.data.separadores.find(s => s.nome.trim().toLowerCase() === clean);
+  }
+
   public async addSeparador(nome: string): Promise<Separador> {
     const cleanNome = nome.trim();
     const existing = this.data.separadores.find(s => s.nome.toLowerCase() === cleanNome.toLowerCase());

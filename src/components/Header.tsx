@@ -35,6 +35,7 @@ interface HeaderProps {
   activeTab: 'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso';
   setActiveTab: (tab: 'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso') => void;
   onOpenAuth: (tab?: 'login' | 'register' | 'manage' | any) => void;
+  onOpenSwitchAccount?: () => void;
   onOpenFiscalTiming?: () => void;
   onOpenNetworkStorage?: () => void;
   onOpenSharePoint?: () => void;
@@ -45,6 +46,7 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   setActiveTab,
   onOpenAuth,
+  onOpenSwitchAccount,
   onOpenFiscalTiming,
   onOpenNetworkStorage,
   onOpenSharePoint,
@@ -226,6 +228,22 @@ export const Header: React.FC<HeaderProps> = ({
                     <User className="w-3 h-3" />
                     <span>Acesso e Contas</span>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMenu(false);
+                      if (onOpenSwitchAccount) {
+                        onOpenSwitchAccount();
+                      } else {
+                        onOpenAuth('login');
+                      }
+                    }}
+                    className="w-full text-left px-3.5 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2.5 text-[#23121E] dark:text-[#E6D7C3] cursor-pointer font-medium"
+                  >
+                    <UserCheck className="w-3.5 h-3.5 text-[#6B1D2F] dark:text-[#E08B2B]" />
+                    <span>Alterar Conta</span>
+                  </button>
 
                   <button
                     type="button"
