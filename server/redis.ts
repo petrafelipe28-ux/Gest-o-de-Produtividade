@@ -121,26 +121,17 @@ export async function redisSet(key: string, value: any, ttlSeconds: number = DEF
 }
 
 /**
- * Deleta uma ou mais chaves específicas do Redis (Protegendo 'caixas:lista')
+ * Deleta uma ou mais chaves específicas do Redis
  */
 export async function redisDel(...keys: string[]): Promise<boolean> {
   const client = getRedisClient();
   if (!client || !isRedisConnected || keys.length === 0) return false;
 
-  // Proteção estrita: impede exclusão da chave principal de caixas
-  const filteredKeys = keys.filter(k => k !== 'caixas:lista');
-  if (keys.includes('caixas:lista')) {
-    // Ao invés de deletar, apenas renova o TTL da lista
-    redisTouch('caixas:lista', DEFAULT_REDIS_TTL).catch(() => {});
-  }
-
-  if (filteredKeys.length === 0) return true;
-
   try {
-    await client.del(...filteredKeys);
+    await client.del(...keys);
     return true;
   } catch (err: any) {
-    console.warn(`⚠️ [Redis] Erro ao excluir chave(s) ${filteredKeys.join(', ')}:`, err.message);
+    console.warn(`⚠️ [Redis] Erro ao excluir chave(s) ${keys.join(', ')}:`, err.message);
     return false;
   }
 }
@@ -398,17 +389,39 @@ export async function removeRedisCaixa(caixaIdOrCode: string): Promise<void> {
 }
 
 /**
- * Invalidação segura: preserva 'caixas:lista' a menos que seja forçado
+ * Invalida o cache de caixas no Redis para garantir que dados novos sejam servidos imediatamente
  */
 export async function invalidateRedisCaixas(motivo?: string): Promise<void> {
-  // Mantida apenas para compatibilidade, sem apagar caixas:lista
   const client = getRedisClient();
   if (!client || !isRedisConnected) return;
 
   try {
-    // Renova o TTL da lista sem deletar
-    await redisTouch('caixas:lista', DEFAULT_REDIS_TTL);
+    await client.del('caixas:lista');
+    // Busca chaves de paginação e limpa
+    const keys = await client.keys('caixas:lista_*');
+    if (keys.length > 0) {
+      await client.del(...keys);
+    }
+    console.log(`🧹 [Redis] Cache caixas:lista invalidado com sucesso (${motivo || 'Alteração de dados'}).`);
   } catch (err: any) {
-    console.warn('⚠️ [Redis] Erro ao renovar TTL:', err.message);
+    console.warn('⚠️ [Redis] Erro ao invalidar caixas:lista:', err.message);
+  }
+}
+
+/**
+ * Invalida todas as chaves de listagem no Redis (supervisores, separadores, caixas, lancamentos)
+ */
+export async function invalidateAllRedis(motivo?: string): Promise<void> {
+  const client = getRedisClient();
+  if (!client || !isRedisConnected) return;
+
+  try {
+    const keys = await client.keys('caixas:*');
+    if (keys.length > 0) {
+      await client.del(...keys);
+    }
+    console.log(`🧹 [Redis] Todas as chaves de caixas limpas no Redis (${motivo || 'Limpeza completa'}).`);
+  } catch (err: any) {
+    console.warn('⚠️ [Redis] Erro ao limpar chaves no Redis:', err.message);
   }
 }

@@ -16,7 +16,9 @@ import {
   saveCaixasSnapshotToFirestore,
   loadCaixasSnapshotFromFirestore,
   carregarTodasCaixasFirestore,
-  carregarNovasCaixasFirestore
+  carregarNovasCaixasFirestore,
+  markCaixaDeletedInFirestore,
+  unmarkCaixaDeletedInFirestore
 } from './firebase';
 
 export interface ProdutoEstoque {
@@ -168,7 +170,11 @@ class Database {
     this.ensureDataDir();
     const local = this.loadLocalCache();
     this.data = local || generateInitialData();
-    // Preload do Firestore no boot REMOVIDO para consumo zero no startup do Render.
+  }
+
+  public async initialize(): Promise<boolean> {
+    console.log('🔄 [Database] Inicializando banco e carregando dados oficiais do Firestore...');
+    return this.initFirestoreSync(true);
   }
 
   private loadLocalCache(): DatabaseSchema | null {
@@ -187,7 +193,6 @@ class Database {
         if (parsed && typeof parsed === 'object') {
           let caixas: CaixaBase[] = Array.isArray(parsed.caixas_base) ? parsed.caixas_base : [];
 
-          // Se a base local estiver zerada no arquivo principal, tenta restaurar do backup
           if (caixas.length === 0) {
             const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
             if (fs.existsSync(backupPath)) {
@@ -196,7 +201,6 @@ class Database {
                 const bParsed = JSON.parse(bRaw);
                 if (Array.isArray(bParsed.caixas_base) && bParsed.caixas_base.length > 0) {
                   caixas = bParsed.caixas_base;
-                  console.log(`⚡ [Auto-Recuperação] Restauradas ${caixas.length} caixas do backup local com sucesso!`);
                 }
               } catch (bErr) {
                 console.warn('Notice reading backup:', bErr);
@@ -205,26 +209,12 @@ class Database {
           }
 
           let sups: Supervisor[] = Array.isArray(parsed.supervisores) && parsed.supervisores.length > 0 ? parsed.supervisores : [...INITIAL_SUPERVISORES];
-          // Remove contas criadas exclusivamente para teste
-          sups = sups.filter(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com' || (!s.email?.toLowerCase().includes('anapaula') && !s.email?.toLowerCase().includes('carlos@cdlog')));
-          // Assegura que a conta principal de Felipe Petra esteja sempre presente como Gestor Logístico com a senha oficial Oboti132
-          const felipeIndex = sups.findIndex(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com');
-          if (felipeIndex >= 0) {
-            sups[felipeIndex] = {
-              ...sups[felipeIndex],
-              id: 'sup_admin_felipe',
-              name: 'Felipe Petra',
-              email: 'petrafelipe28@gmail.com',
-              cargo: 'Gestor Logístico',
-              role: 'administrador',
-              passwordHash: INITIAL_SUPERVISORES[0].passwordHash,
-              passwordSalt: INITIAL_SUPERVISORES[0].passwordSalt
-            };
-          } else {
+          const hasFelipe = sups.some(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com');
+          if (!hasFelipe) {
             sups.unshift(INITIAL_SUPERVISORES[0]);
           }
 
-          console.log(`⚡ [Cache Local Ativo] Carregado do disco em 1ms: ${caixas.length} caixas, ${parsed.lancamentos?.length || 0} lançamentos, ${parsed.separadores?.length || 0} separadores (Economizou milhares de leituras no Firestore!).`);
+          console.log(`⚡ [Cache Local] Inicializado em memória: ${caixas.length} caixas, ${parsed.lancamentos?.length || 0} lançamentos, ${parsed.separadores?.length || 0} separadores, ${sups.length} supervisores.`);
           return {
             supervisores: sups,
             separadores: Array.isArray(parsed.separadores) ? parsed.separadores : [],
@@ -244,7 +234,6 @@ class Database {
   private cloudCaixasTotal: number = 0;
 
   public async carregarDadosIniciais(): Promise<void> {
-    console.log("🔒 [Carga Inicial] Auto-seed desativado: preservação estrita dos dados reais do CD.");
     return;
   }
 
@@ -277,166 +266,58 @@ class Database {
 
   public async initFirestoreSync(forceFull: boolean = false): Promise<boolean> {
     try {
-      // 1. Trava de Segurança no Startup: Verifica antes de qualquer seed se o banco já contém dados
-      await this.carregarDadosIniciais();
-
-      // 2. Consulta contagem nativa agregada no Firestore (1 leitura econômica)
-      let firestoreTotalCaixas = 0;
-      try {
-        const { getFirestoreAggregateStats } = await import('./firebase');
-        const stats = await getFirestoreAggregateStats();
-        if (stats.totalCaixas > 0) {
-          firestoreTotalCaixas = stats.totalCaixas;
-          this.cloudCaixasTotal = stats.totalCaixas;
-          console.log(`⚡ [Firestore Count Nativo] Total de caixas na nuvem: ${stats.totalCaixas}`);
-        }
-      } catch (err) {
-        console.warn('Notice: Could not fetch initial firestore aggregate count:', err);
-      }
-
-      // 3. Blindagem e Sincronização Automática:
-      // Se a base local estiver vazia OU o Firestore contiver mais caixas do que a memória local:
-      if (this.data.caixas_base.length === 0 || (firestoreTotalCaixas > 0 && firestoreTotalCaixas > this.data.caixas_base.length)) {
-        console.log(`⚡ [Sincronização Firestore] Base local tem ${this.data.caixas_base.length} caixas, Firestore tem ${firestoreTotalCaixas}. Sincronizando...`);
-        // Tenta primeiro snapshot particionado compacto (poucas leituras rápidas)
-        const snapshotCaixas = await loadCaixasSnapshotFromFirestore();
-        if (snapshotCaixas && snapshotCaixas.length > this.data.caixas_base.length) {
-          this.mergeCaixasWithMemory(snapshotCaixas);
-          this.persist();
-          console.log(`⚡ [Snapshot Boot] Base atualizada com ${snapshotCaixas.length} caixas via snapshot.`);
-        }
-
-        // Se ainda faltam dados ou não havia snapshot, carrega do Firestore
-        if (this.data.caixas_base.length === 0 || (firestoreTotalCaixas > 0 && this.data.caixas_base.length < firestoreTotalCaixas)) {
-          const cloudBoxes = await carregarTodasCaixasFirestore();
-          if (cloudBoxes && cloudBoxes.length > 0) {
-            this.mergeCaixasWithMemory(cloudBoxes);
-            this.persist();
-            saveCaixasSnapshotToFirestore(this.data.caixas_base).catch(() => {});
-            console.log(`⚡ [Full Sync Boot] Base atualizada com ${this.data.caixas_base.length} caixas do Firestore.`);
-          }
-        }
-      } else {
-        // Delta sync leve: busca caixas adicionadas/alteradas após o registro mais recente
-        try {
-          const newest = this.data.caixas_base[0]?.updatedAt || this.data.caixas_base[0]?.data_captacao;
-          if (newest) {
-            const newBoxes = await carregarNovasCaixasFirestore(newest);
-            if (newBoxes.length > 0) {
-              this.mergeCaixasWithMemory(newBoxes);
-              this.persist();
-              saveCaixasSnapshotToFirestore(this.data.caixas_base).catch(() => {});
-            }
-          }
-        } catch {
-          // ignore delta sync error
-        }
-        // Salva snapshot no Firestore caso ainda não exista
-        saveCaixasSnapshotToFirestore(this.data.caixas_base).catch(() => {});
-      }
-
-      const hasLocalCaixas = !forceFull && this.data.caixas_base.length > 0;
-      const hasLocalLancamentos = !forceFull && this.data.lancamentos.length > 0;
-
-      console.log(`🔥 [Firestore Sync Econômico] Conectando... (Pular caixas base: ${hasLocalCaixas}, Limitar lançamentos: ${hasLocalLancamentos})`);
-      
-      // 1. Obtém contagens agregadas nativas via getCountFromServer (apenas 1 leitura por coleção)
-      try {
-        const { getFirestoreAggregateStats } = await import('./firebase');
-        const stats = await getFirestoreAggregateStats();
-        if (stats.totalCaixas > 0) {
-          this.cloudCaixasTotal = stats.totalCaixas;
-          console.log(`⚡ [Firestore Count Nativo] Total de caixas na nuvem: ${stats.totalCaixas} (consumiu apenas 1 leitura de agregação)`);
-        }
-      } catch (err) {
-        console.warn('Notice: Could not fetch initial firestore aggregate count:', err);
-      }
-
-      const cloudData = await syncFromFirestore({
-        skipCaixasBaseIfHasLocal: hasLocalCaixas,
-        maxLancamentos: 50 // Estritamente no máximo 50 registros
-      });
+      console.log('🔥 [Firestore Sincronização Autoritativa] Consultando fonte oficial na nuvem...');
+      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: false });
 
       if (cloudData) {
+        // 1. Supervisores: a lista oficial vem do Firestore
         if (Array.isArray(cloudData.supervisores) && cloudData.supervisores.length > 0) {
           const map = new Map<string, Supervisor>();
           for (const s of cloudData.supervisores) {
             if (s && s.email) map.set(s.email.toLowerCase(), s);
           }
-          for (const s of this.data.supervisores) {
-            if (s && s.email && !map.has(s.email.toLowerCase())) {
-              map.set(s.email.toLowerCase(), s);
-            }
+          if (!map.has('petrafelipe28@gmail.com')) {
+            map.set('petrafelipe28@gmail.com', INITIAL_SUPERVISORES[0]);
           }
-          // Garante Felipe Petra sempre como Gestor Logístico com credenciais mestras
-          const felipe = map.get('petrafelipe28@gmail.com') || INITIAL_SUPERVISORES[0];
-          map.set('petrafelipe28@gmail.com', {
-            ...felipe,
-            id: 'sup_admin_felipe',
-            name: 'Felipe Petra',
-            email: 'petrafelipe28@gmail.com',
-            cargo: 'Gestor Logístico',
-            role: 'administrador',
-            passwordHash: felipe.passwordHash || INITIAL_SUPERVISORES[0].passwordHash,
-            passwordSalt: felipe.passwordSalt || INITIAL_SUPERVISORES[0].passwordSalt
-          });
           this.data.supervisores = Array.from(map.values());
+        } else {
+          this.data.supervisores = [...INITIAL_SUPERVISORES];
+          await saveDocumentToFirestore('supervisores', INITIAL_SUPERVISORES[0].id, INITIAL_SUPERVISORES[0]);
         }
-        if (Array.isArray(cloudData.separadores) && cloudData.separadores.length > 0) {
+
+        // 2. Separadores: a lista oficial vem do Firestore
+        if (Array.isArray(cloudData.separadores)) {
           this.data.separadores = cloudData.separadores;
         }
+
+        // 3. Caixas Base:
         if (Array.isArray(cloudData.caixas_base) && cloudData.caixas_base.length > 0) {
-          if (this.data.caixas_base.length === 0) {
-            this.data.caixas_base = cloudData.caixas_base;
-          } else {
-            // Mescla sem nunca perder registros: atualiza caixas existentes e adiciona novas no início
-            const codeMap = new Map(this.data.caixas_base.map(c => [c.caixa.toUpperCase(), c]));
-            const newFromCloud: CaixaBase[] = [];
-            for (const box of cloudData.caixas_base) {
-              const code = (box.caixa || '').toUpperCase();
-              if (codeMap.has(code)) {
-                const existing = codeMap.get(code)!;
-                Object.assign(existing, box);
-              } else {
-                newFromCloud.push(box);
-                codeMap.set(code, box);
-              }
-            }
-            if (newFromCloud.length > 0) {
-              this.data.caixas_base = [...newFromCloud, ...this.data.caixas_base];
-              console.log(`🔥 [Sincronização Firestore] ${newFromCloud.length} caixas adicionais integradas ao topo da Base Geral.`);
-            }
-          }
+          this.data.caixas_base = cloudData.caixas_base;
+          this.cloudCaixasTotal = this.data.caixas_base.length;
         }
+
+        // 4. Lançamentos:
         if (Array.isArray(cloudData.lancamentos)) {
-          if (hasLocalLancamentos) {
-            // Mescla sem perder registros mais antigos locais
-            const existingIds = new Set(this.data.lancamentos.map(l => l.id));
-            const newCloud = cloudData.lancamentos.filter(l => !existingIds.has(l.id));
-            if (newCloud.length > 0) {
-              this.data.lancamentos = [...newCloud, ...this.data.lancamentos];
-            }
-          } else {
-            this.data.lancamentos = cloudData.lancamentos;
-          }
+          this.data.lancamentos = cloudData.lancamentos;
         }
+
+        // 5. Tempos Ociosos:
         if (Array.isArray(cloudData.tempos_ociosos)) {
           this.data.tempos_ociosos = cloudData.tempos_ociosos;
         }
-        this.isCloudReady = true;
-        this.lastFirebaseSync = new Date().toISOString();
-        console.log(`🔥 [Firestore Primary Engine] Sucesso! Base sincronizada.`);
-        this.persist();
-        return true;
-      } else {
-        console.log('🔥 [Firestore Primary Engine] Conectado e operando normalmente.');
+
         this.isCloudReady = true;
         this.lastFirebaseSync = new Date().toISOString();
         this.persist();
+        console.log(`🔥 [Firestore Conectado com Sucesso] Total sincronizado: ${this.data.supervisores.length} supervisores, ${this.data.separadores.length} colaboradores, ${this.data.caixas_base.length} caixas, ${this.data.lancamentos.length} lançamentos.`);
         return true;
       }
+
+      this.isCloudReady = true;
+      this.lastFirebaseSync = new Date().toISOString();
+      return true;
     } catch (e) {
-      console.warn('Notice: Firestore primary sync note:', e);
+      console.error('Erro na sincronização inicial do Firestore:', e);
       return false;
     }
   }
@@ -469,14 +350,11 @@ class Database {
   }
 
   private persist() {
-    // Se REDIS_URL estiver configurado, desativa a escrita do cache em disco local para poupar I/O e evitar OOM
-    if (process.env.REDIS_URL) {
-      this.lastFirebaseSync = new Date().toISOString();
-      return;
-    }
-
     try {
-      fs.writeFileSync(LOCAL_CACHE_PATH, JSON.stringify(this.data, null, 2), 'utf-8');
+      const dataStr = JSON.stringify(this.data, null, 2);
+      fs.writeFileSync(LOCAL_CACHE_PATH, dataStr, 'utf-8');
+      const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
+      fs.writeFileSync(backupPath, dataStr, 'utf-8');
     } catch (e) {
       // Non-blocking
     }
@@ -647,7 +525,7 @@ class Database {
     return this.data.supervisores.find(s => s.email.toLowerCase() === email.toLowerCase());
   }
 
-  public updateSupervisorPassword(emailOrId: string, newPassword: string): Supervisor | null {
+  public async updateSupervisorPassword(emailOrId: string, newPassword: string): Promise<Supervisor | null> {
     const clean = emailOrId.toLowerCase().trim();
     const supIndex = this.data.supervisores.findIndex(
       s => s.id === emailOrId || s.email.toLowerCase() === clean
@@ -657,12 +535,14 @@ class Database {
     const { hash, salt } = hashPassword(newPassword);
     this.data.supervisores[supIndex].passwordHash = hash;
     this.data.supervisores[supIndex].passwordSalt = salt;
+    
+    // Confirma gravação permanente no Firestore
+    await saveDocumentToFirestore('supervisores', this.data.supervisores[supIndex].id, this.data.supervisores[supIndex]);
     this.persist();
-    saveDocumentToFirestore('supervisores', this.data.supervisores[supIndex].id, this.data.supervisores[supIndex]);
     return this.data.supervisores[supIndex];
   }
 
-  public addSupervisor(supervisor: Supervisor): Supervisor {
+  public async addSupervisor(supervisor: Supervisor): Promise<Supervisor> {
     const existingIndex = this.data.supervisores.findIndex(
       s => s.id === supervisor.id || s.email.toLowerCase() === supervisor.email.toLowerCase()
     );
@@ -671,17 +551,19 @@ class Database {
         ...this.data.supervisores[existingIndex],
         ...supervisor
       };
+      await saveDocumentToFirestore('supervisores', this.data.supervisores[existingIndex].id, this.data.supervisores[existingIndex]);
       this.persist();
-      saveDocumentToFirestore('supervisores', this.data.supervisores[existingIndex].id, this.data.supervisores[existingIndex]);
       return this.data.supervisores[existingIndex];
     }
+
+    // Grava primeiro no Firestore e aguarda confirmação oficial
+    await saveDocumentToFirestore('supervisores', supervisor.id, supervisor);
     this.data.supervisores.push(supervisor);
     this.persist();
-    saveDocumentToFirestore('supervisores', supervisor.id, supervisor);
     return supervisor;
   }
 
-  public updateSupervisor(id: string, updates: Partial<Supervisor>): Supervisor | null {
+  public async updateSupervisor(id: string, updates: Partial<Supervisor>): Promise<Supervisor | null> {
     const supIndex = this.data.supervisores.findIndex(s => s.id === id);
     if (supIndex === -1) return null;
 
@@ -692,9 +574,10 @@ class Database {
       id: existing.id // preserve ID
     };
 
+    // Grava no Firestore e aguarda confirmação oficial
+    await saveDocumentToFirestore('supervisores', updated.id, updated);
     this.data.supervisores[supIndex] = updated;
     this.persist();
-    saveDocumentToFirestore('supervisores', updated.id, updated);
     return updated;
   }
 
@@ -711,23 +594,18 @@ class Database {
       return { success: false, error: 'Supervisor não encontrado' };
     }
 
+    // Exclui do Firestore primeiro e aguarda confirmação oficial
+    await deleteDocumentFromFirestore('supervisores', id);
     this.data.supervisores.splice(supIndex, 1);
     this.persist();
-    await deleteDocumentFromFirestore('supervisores', id);
     return { success: true };
   }
 
   public async resetSupervisoresToOnlyFelipe(): Promise<Supervisor> {
     const felipe: Supervisor = INITIAL_SUPERVISORES[0];
     this.data.supervisores = [felipe];
+    await saveDocumentToFirestore('supervisores', felipe.id, felipe);
     this.persist();
-
-    try {
-      await saveDocumentToFirestore('supervisores', felipe.id, felipe);
-    } catch (err) {
-      console.error('Error saving Felipe to Firestore:', err);
-    }
-
     return felipe;
   }
 
@@ -752,8 +630,8 @@ class Database {
       if (!existing.ativo) {
         existing.ativo = true;
         existing.updatedAt = new Date().toISOString();
-        this.persist();
         await saveDocumentToFirestore('separadores', existing.id, existing);
+        this.persist();
       }
       return existing;
     }
@@ -766,13 +644,15 @@ class Database {
       createdAt: now,
       updatedAt: now
     };
+    
+    // Grava no Firestore e aguarda confirmação oficial
+    await saveDocumentToFirestore('separadores', newSep.id, newSep);
     this.data.separadores.push(newSep);
     this.persist();
-    await saveDocumentToFirestore('separadores', newSep.id, newSep);
     return newSep;
   }
 
-  public updateSeparador(id: string, updates: Partial<{ nome: string; ativo: boolean }>): Separador | null {
+  public async updateSeparador(id: string, updates: Partial<{ nome: string; ativo: boolean }>): Promise<Separador | null> {
     const sep = this.data.separadores.find(s => s.id === id);
     if (!sep) return null;
     const oldNome = sep.nome;
@@ -789,15 +669,18 @@ class Database {
     }
     if (updates.ativo !== undefined) sep.ativo = updates.ativo;
     sep.updatedAt = new Date().toISOString();
+
+    // Grava no Firestore e aguarda confirmação oficial
+    await saveDocumentToFirestore('separadores', sep.id, sep);
     this.persist();
-    saveDocumentToFirestore('separadores', sep.id, sep);
     return sep;
   }
 
-  public bulkUpsertSeparadores(rows: { id?: string; nome: string; ativo?: boolean }[]): { inserted: number; updated: number; total: number } {
+  public async bulkUpsertSeparadores(rows: { id?: string; nome: string; ativo?: boolean }[]): Promise<{ inserted: number; updated: number; total: number }> {
     let inserted = 0;
     let updated = 0;
     const now = new Date().toISOString();
+    const toSave: Separador[] = [];
 
     for (const row of rows) {
       if (!row.nome || !row.nome.trim()) continue;
@@ -805,10 +688,7 @@ class Database {
       const cleanId = row.id ? String(row.id).trim() : '';
       const isActive = row.ativo !== undefined ? Boolean(row.ativo) : true;
 
-      // First check if matching by ID
       let existing = cleanId ? this.data.separadores.find(s => s.id.toLowerCase() === cleanId.toLowerCase()) : undefined;
-
-      // If not matched by ID, check if matching by exact name (case-insensitive)
       if (!existing) {
         existing = this.data.separadores.find(s => s.nome.toLowerCase() === cleanName.toLowerCase());
       }
@@ -826,27 +706,30 @@ class Database {
             }
           }
         }
+        toSave.push(existing);
         updated++;
       } else {
         const newId = cleanId && !this.data.separadores.some(s => s.id === cleanId) 
           ? cleanId 
           : `sep_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
 
-        this.data.separadores.push({
+        const newSep: Separador = {
           id: newId,
           nome: cleanName,
           ativo: isActive,
           createdAt: now,
           updatedAt: now
-        });
+        };
+        this.data.separadores.push(newSep);
+        toSave.push(newSep);
         inserted++;
       }
     }
 
-    this.persist();
-    if (this.data.separadores.length > 0) {
-      batchSaveToFirestore('separadores', this.data.separadores);
+    if (toSave.length > 0) {
+      await batchSaveToFirestore('separadores', toSave);
     }
+    this.persist();
     return { inserted, updated, total: this.data.separadores.length };
   }
 
@@ -858,9 +741,12 @@ class Database {
       s.nome.trim().toLowerCase() === cleanId.toLowerCase()
     );
     if (index === -1) return false;
-    const removed = this.data.separadores.splice(index, 1)[0];
-    this.persist();
+    const removed = this.data.separadores[index];
+
+    // Exclui do Firestore e aguarda confirmação oficial
     await deleteDocumentFromFirestore('separadores', removed.id);
+    this.data.separadores.splice(index, 1);
+    this.persist();
     return true;
   }
 
@@ -1040,6 +926,9 @@ class Database {
     const now = new Date().toISOString();
     const existingIndex = this.data.caixas_base.findIndex(c => c.caixa.toUpperCase() === cleanCode);
 
+    let savedCaixa: CaixaBase;
+    let isNew = false;
+
     if (existingIndex >= 0) {
       const existing = this.data.caixas_base[existingIndex];
       existing.pedido = caixaData.pedido.trim();
@@ -1051,11 +940,8 @@ class Database {
       // Coloca no início da lista para aparecer imediatamente na Página 1
       this.data.caixas_base.splice(existingIndex, 1);
       this.data.caixas_base.unshift(existing);
-      this.persist();
-      await saveDocumentToFirestore('caixas_base', existing.id, existing).catch(err => {
-        console.error('Erro ao salvar caixa no Firestore:', err);
-      });
-      return { caixa: existing, isNew: false };
+      savedCaixa = existing;
+      isNew = false;
     } else {
       const permanentId = `cx_${cleanCode.replace(/[^A-Za-z0-9_-]/g, '_')}`;
       const newCaixa: CaixaBase = {
@@ -1070,12 +956,18 @@ class Database {
       };
       // Insere no topo da base para garantir visibilidade imediata na Página 1
       this.data.caixas_base.unshift(newCaixa);
-      this.persist();
-      await saveDocumentToFirestore('caixas_base', newCaixa.id, newCaixa).catch(err => {
-        console.error('Erro ao salvar nova caixa no Firestore:', err);
-      });
-      return { caixa: newCaixa, isNew: true };
+      savedCaixa = newCaixa;
+      isNew = true;
     }
+
+    this.persist();
+
+    // Persiste no Firestore e aguarda confirmação oficial da nuvem
+    await saveDocumentToFirestore('caixas_base', savedCaixa.id, savedCaixa);
+    // Remove da lista de exclusões permanentes caso tenha sido previamente deletada
+    await unmarkCaixaDeletedInFirestore(savedCaixa.id, cleanCode);
+
+    return { caixa: savedCaixa, isNew };
   }
 
   public async bulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number }> {
@@ -1152,11 +1044,14 @@ class Database {
   }
 
   public async deleteCaixa(id: string): Promise<boolean> {
-    const index = this.data.caixas_base.findIndex(c => c.id === id);
+    const cleanId = (id || '').trim();
+    const index = this.data.caixas_base.findIndex(c => c.id === cleanId || c.caixa.toUpperCase() === cleanId.toUpperCase());
     if (index === -1) return false;
+    const removed = this.data.caixas_base[index];
     this.data.caixas_base.splice(index, 1);
     this.persist();
-    await deleteDocumentFromFirestore('caixas_base', id);
+    await deleteDocumentFromFirestore('caixas_base', removed.id);
+    await markCaixaDeletedInFirestore(removed.id, removed.caixa);
     return true;
   }
 
@@ -1210,7 +1105,7 @@ class Database {
     });
   }
 
-  public addLancamento(entry: {
+  public async addLancamento(entry: {
     separador_id: string;
     caixa: string;
     pedido?: string;
@@ -1219,7 +1114,7 @@ class Database {
     autor_email: string;
     data?: string;
     observacoes?: string;
-  }): { lancamento: Lancamento; isDuplicateWarning: boolean; previousLaunchCount: number } {
+  }): Promise<{ lancamento: Lancamento; isDuplicateWarning: boolean; previousLaunchCount: number }> {
     const sep = this.getSeparadorById(entry.separador_id);
     const separador_nome = sep ? sep.nome : 'Separador Desconhecido';
     const cleanCaixa = entry.caixa.trim().toUpperCase();
@@ -1271,7 +1166,7 @@ class Database {
 
     this.data.lancamentos.push(newLancamento);
     this.persist();
-    saveDocumentToFirestore('lancamentos', newLancamento.id, newLancamento);
+    await saveDocumentToFirestore('lancamentos', newLancamento.id, newLancamento);
 
     return {
       lancamento: newLancamento,
@@ -1280,7 +1175,7 @@ class Database {
     };
   }
 
-  public bulkAddLancamentos(entries: {
+  public async bulkAddLancamentos(entries: {
     separador_id: string;
     caixa: string;
     pedido?: string;
@@ -1289,12 +1184,12 @@ class Database {
     autor_email: string;
     data?: string;
     observacoes?: string;
-  }[]): { 
+  }[]): Promise<{ 
     lancamentos: Lancamento[]; 
     totalInserted: number; 
     duplicatesCount: number;
     rejectedDuplicates: Array<{ caixa: string; pedido: string; motivo: string; originalId?: string }>;
-  } {
+  }> {
     const results: Lancamento[] = [];
     const rejectedDuplicates: Array<{ caixa: string; pedido: string; motivo: string; originalId?: string }> = [];
     let duplicatesCount = 0;
@@ -1390,7 +1285,7 @@ class Database {
 
     this.persist();
     if (results.length > 0) {
-      batchSaveToFirestore('lancamentos', results);
+      await batchSaveToFirestore('lancamentos', results);
     }
     return { 
       lancamentos: results, 
@@ -1400,7 +1295,7 @@ class Database {
     };
   }
 
-  public updateLancamento(id: string, updates: Partial<{ separador_id: string; caixa: string; pedido: string; itens: number; observacoes: string }>): Lancamento | null {
+  public async updateLancamento(id: string, updates: Partial<{ separador_id: string; caixa: string; pedido: string; itens: number; observacoes: string }>): Promise<Lancamento | null> {
     const item = this.data.lancamentos.find(l => l.id === id);
     if (!item) return null;
 
@@ -1416,7 +1311,7 @@ class Database {
     item.updatedAt = new Date().toISOString();
 
     this.persist();
-    saveDocumentToFirestore('lancamentos', item.id, item);
+    await saveDocumentToFirestore('lancamentos', item.id, item);
     return item;
   }
 
@@ -1448,7 +1343,7 @@ class Database {
     return { deletedCount: deletedIds.length, deletedIds };
   }
 
-  public bulkUpdateLancamentos(ids: string[], updates: { separador_id?: string; observacoes?: string; itens?: number }): { updatedCount: number; updated: Lancamento[] } {
+  public async bulkUpdateLancamentos(ids: string[], updates: { separador_id?: string; observacoes?: string; itens?: number }): Promise<{ updatedCount: number; updated: Lancamento[] }> {
     const idSet = new Set(ids);
     const updated: Lancamento[] = [];
     const now = new Date().toISOString();
@@ -1473,7 +1368,7 @@ class Database {
 
     if (updated.length > 0) {
       this.persist();
-      batchSaveToFirestore('lancamentos', updated);
+      await batchSaveToFirestore('lancamentos', updated);
     }
     return { updatedCount: updated.length, updated };
   }

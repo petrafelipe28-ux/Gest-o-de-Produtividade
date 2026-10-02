@@ -171,9 +171,9 @@ export async function verificarECarregarDadosIniciais(): Promise<boolean> {
 }
 
 /**
- * Salva snapshot compacto das caixas em documentos particionados (3.000 itens por doc).
- * Isso permite que um Cold Start no Render recupere todas as ~18.000 caixas em apenas ~6 leituras,
- * em vez de disparar 18.000 leituras individuais no Firestore.
+ * Salva snapshot compacto das caixas em documentos particionados (1.500 itens por doc).
+ * Isso permite que um Cold Start no Render recupere todas as ~20.000 caixas em apenas ~14 leituras,
+ * em vez de disparar 20.000 leituras individuais no Firestore.
  */
 export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void> {
   const db = getFirestoreDb();
@@ -182,6 +182,7 @@ export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void
   try {
     const CHUNK_SIZE = 1500;
     const totalParts = Math.ceil(caixas.length / CHUNK_SIZE);
+    const nowIso = new Date().toISOString();
     
     for (let i = 0; i < totalParts; i++) {
       const chunk = caixas.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
@@ -190,7 +191,7 @@ export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void
         partIndex: i,
         count: chunk.length,
         items: chunk,
-        updatedAt: new Date().toISOString()
+        updatedAt: nowIso
       });
     }
 
@@ -199,8 +200,17 @@ export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void
       totalItems: caixas.length,
       totalParts,
       chunkSize: CHUNK_SIZE,
-      updatedAt: new Date().toISOString()
+      updatedAt: nowIso
     });
+
+    // Quando geramos um novo snapshot compacto completo, limpamos a lista de exclusões pendentes
+    // pois o novo snapshot já reflete com fidelidade 100% o estado atual
+    try {
+      const delDocRef = doc(db, '_cache_snapshots', 'deleted_caixas');
+      await setDoc(delDocRef, { ids: [], updatedAt: nowIso });
+    } catch {
+      // non-blocking
+    }
 
     console.log(`⚡ [Firestore Snapshot] Snapshot salvo com sucesso: ${caixas.length} caixas divididas em ${totalParts} partes.`);
   } catch (err) {
@@ -209,10 +219,59 @@ export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void
 }
 
 /**
- * Carrega o snapshot particionado das caixas do Firestore.
- * Elimina picos de 3.000+ leituras no boot/cold start.
+ * Marca uma caixa na lista permanente de exclusões no Firestore para que
+ * nenhum snapshot anterior a ressuscite após um restart ou recarregamento.
  */
-export async function loadCaixasSnapshotFromFirestore(): Promise<any[] | null> {
+export async function markCaixaDeletedInFirestore(id: string, caixaCode?: string): Promise<void> {
+  const db = getFirestoreDb();
+  if (!db) return;
+  try {
+    const delDocRef = doc(db, '_cache_snapshots', 'deleted_caixas');
+    const snap = await getDoc(delDocRef);
+    let ids: string[] = [];
+    if (snap.exists()) {
+      const data = snap.data();
+      ids = Array.isArray(data?.ids) ? [...data.ids] : [];
+    }
+    const cleanId = (id || '').trim();
+    const cleanCode = (caixaCode || '').trim().toUpperCase();
+    if (cleanId && !ids.includes(cleanId)) ids.push(cleanId);
+    if (cleanCode && !ids.includes(cleanCode)) ids.push(cleanCode);
+    await setDoc(delDocRef, { ids, updatedAt: new Date().toISOString() });
+    console.log(`🔥 [Firestore] Caixa ${cleanCode || cleanId} marcada na lista de exclusão permanente.`);
+  } catch (err) {
+    console.warn('Notice marking caixa as deleted:', err);
+  }
+}
+
+/**
+ * Remove uma caixa da lista de exclusões se ela for recriada / adicionada novamente.
+ */
+export async function unmarkCaixaDeletedInFirestore(id: string, caixaCode?: string): Promise<void> {
+  const db = getFirestoreDb();
+  if (!db) return;
+  try {
+    const delDocRef = doc(db, '_cache_snapshots', 'deleted_caixas');
+    const snap = await getDoc(delDocRef);
+    if (!snap.exists()) return;
+    const data = snap.data();
+    let ids: string[] = Array.isArray(data?.ids) ? [...data.ids] : [];
+    const cleanId = (id || '').trim();
+    const cleanCode = (caixaCode || '').trim().toUpperCase();
+    const prevLen = ids.length;
+    ids = ids.filter(i => i !== cleanId && i !== cleanCode);
+    if (ids.length !== prevLen) {
+      await setDoc(delDocRef, { ids, updatedAt: new Date().toISOString() });
+    }
+  } catch (err) {
+    console.warn('Notice unmarking caixa as deleted:', err);
+  }
+}
+
+/**
+ * Carrega o snapshot particionado das caixas do Firestore junto com o timestamp do manifesto.
+ */
+export async function loadCaixasSnapshotFromFirestore(): Promise<{ items: any[]; updatedAt?: string } | null> {
   const db = getFirestoreDb();
   if (!db) return null;
 
@@ -241,7 +300,7 @@ export async function loadCaixasSnapshotFromFirestore(): Promise<any[] | null> {
 
     if (allCaixas.length > 0) {
       console.log(`⚡ [Blindagem Boot] Recuperadas ${allCaixas.length} caixas do Firestore em apenas ${totalParts + 1} leituras!`);
-      return allCaixas;
+      return { items: allCaixas, updatedAt: meta?.updatedAt };
     }
     return null;
   } catch (err) {
@@ -311,76 +370,164 @@ export async function carregarTodasCaixasFirestore(): Promise<any[]> {
   }
 }
 
+export async function carregarTodosSupervisoresFirestore(): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) return [];
+
+  try {
+    const colRef = collection(db, 'supervisores');
+    const snap = await getDocs(colRef);
+    return snap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+  } catch (err) {
+    console.error('🔥 [Firestore] Erro ao carregar supervisores:', err);
+    return [];
+  }
+}
+
+export async function carregarTodosSeparadoresFirestore(): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) return [];
+
+  try {
+    const colRef = collection(db, 'separadores');
+    const snap = await getDocs(colRef);
+    return snap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+  } catch (err) {
+    console.error('🔥 [Firestore] Erro ao carregar separadores:', err);
+    return [];
+  }
+}
+
+export async function carregarTodosLancamentosFirestore(maxCount: number = 2000): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) return [];
+
+  try {
+    const colRef = collection(db, 'lancamentos');
+    let snap;
+    try {
+      const q = query(colRef, orderBy('data', 'desc'), limit(maxCount));
+      snap = await getDocs(q);
+    } catch {
+      const qFallback = query(colRef, limit(maxCount));
+      snap = await getDocs(qFallback);
+    }
+    return snap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+  } catch (err) {
+    console.error('🔥 [Firestore] Erro ao carregar lançamentos:', err);
+    return [];
+  }
+}
+
+export async function carregarTodosTemposOciososFirestore(): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) return [];
+
+  try {
+    const colRef = collection(db, 'tempos_ociosos');
+    const snap = await getDocs(colRef);
+    return snap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+  } catch (err) {
+    console.error('🔥 [Firestore] Erro ao carregar tempos ociosos:', err);
+    return [];
+  }
+}
+
 export async function syncFromFirestore(options?: SyncOptions): Promise<any | null> {
   const db = getFirestoreDb();
   if (!db) return null;
 
   try {
     const result: Record<string, any[]> = {};
-    let totalDocs = 0;
 
-    // 1. Supervisores (limitado a 50)
-    const supRef = collection(db, 'supervisores');
-    const supQ = query(supRef, limit(50));
-    const supSnap = await getDocs(supQ);
-    result['supervisores'] = supSnap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-    totalDocs += supSnap.docs.length;
+    // 1. Supervisores (carrega todos os cadastros oficiais)
+    result['supervisores'] = await carregarTodosSupervisoresFirestore();
 
-    // 2. Separadores (limitado a 50)
-    const sepRef = collection(db, 'separadores');
-    const sepQ = query(sepRef, limit(50));
-    const sepSnap = await getDocs(sepQ);
-    result['separadores'] = sepSnap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-    totalDocs += sepSnap.docs.length;
+    // 2. Separadores (carrega todos os colaboradores oficiais)
+    result['separadores'] = await carregarTodosSeparadoresFirestore();
 
-    // 3. Tempos Ociosos (limitado a 50)
-    const toRef = collection(db, 'tempos_ociosos');
-    const toQ = query(toRef, limit(50));
-    const toSnap = await getDocs(toQ);
-    result['tempos_ociosos'] = toSnap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-    totalDocs += toSnap.docs.length;
+    // 3. Tempos Ociosos
+    result['tempos_ociosos'] = await carregarTodosTemposOciososFirestore();
 
     // 4. Caixas Base
-    // Se o sistema já possui cache local ou options.skipCaixasBaseIfHasLocal for true:
-    // PULA TOTALMENTE a busca de caixas para poupar milhares de leituras!
-    // Se precisar buscar, NUNCA busca sem limite: restringe estritamente a 50 itens.
     if (!options?.skipCaixasBaseIfHasLocal) {
-      const cxRef = collection(db, 'caixas_base');
-      const cxQ = query(cxRef, limit(50));
-      const cxSnap = await getDocs(cxQ);
-      result['caixas_base'] = cxSnap.docs
-        .filter(doc => !doc.id.startsWith('_'))
-        .map(doc => ({ id: doc.id, ...doc.data() }));
-      totalDocs += cxSnap.docs.length;
+      const snapResult = await loadCaixasSnapshotFromFirestore();
+      if (snapResult && snapResult.items.length > 0) {
+        const boxMap = new Map<string, any>();
+        for (const item of snapResult.items) {
+          if (item && item.caixa) {
+            boxMap.set(String(item.caixa).trim().toUpperCase(), item);
+          }
+        }
+        console.log(`⚡ [Firestore Sync] ${snapResult.items.length} caixas carregadas do snapshot particionado.`);
+
+        // Filtra exclusões permanentes para impedir que caixas deletadas voltem
+        try {
+          const delDocRef = doc(db, '_cache_snapshots', 'deleted_caixas');
+          const delSnap = await getDoc(delDocRef);
+          if (delSnap.exists()) {
+            const delData = delSnap.data();
+            const delIds = Array.isArray(delData?.ids) ? delData.ids : [];
+            let delCount = 0;
+            for (const d of delIds) {
+              const cleanD = String(d).trim().toUpperCase();
+              if (boxMap.has(cleanD)) {
+                boxMap.delete(cleanD);
+                delCount++;
+              }
+              // Também tenta deletar pelo ID caso seja cx_...
+              for (const [key, val] of boxMap.entries()) {
+                if (val && (val.id === d || val.caixa?.toUpperCase() === cleanD)) {
+                  boxMap.delete(key);
+                  delCount++;
+                }
+              }
+            }
+            if (delCount > 0) {
+              console.log(`🧹 [Firestore Sync] ${delCount} caixas deletadas expurgadas do snapshot.`);
+            }
+          }
+        } catch (delErr) {
+          console.warn('Notice checking deleted caixas in snapshot sync:', delErr);
+        }
+
+        // Aplica Delta Sync: busca qualquer caixa criada ou modificada após o snapshot
+        if (snapResult.updatedAt) {
+          try {
+            const deltaItems = await carregarNovasCaixasFirestore(snapResult.updatedAt);
+            if (deltaItems.length > 0) {
+              for (const d of deltaItems) {
+                if (d && d.caixa) {
+                  boxMap.set(String(d.caixa).trim().toUpperCase(), d);
+                }
+              }
+              console.log(`🔥 [Firestore Sync] Delta aplicado: ${deltaItems.length} caixas novas/atualizadas incorporadas.`);
+            }
+          } catch (deltaErr) {
+            console.warn('Notice applying delta sync:', deltaErr);
+          }
+        }
+
+        result['caixas_base'] = Array.from(boxMap.values());
+      } else {
+        result['caixas_base'] = await carregarTodasCaixasFirestore();
+      }
     } else {
       result['caixas_base'] = [];
-      console.log('⚡ [Economia Firestore] Caixas base mantidas do cache local - 0 leituras consumidas.');
     }
 
-    // 5. Lançamentos (Usa limite estrito de no máximo 50 itens na subida)
-    const maxLanc = Math.min(options?.maxLancamentos || 50, 50);
-    const lancRef = collection(db, 'lancamentos');
-    let lancSnap;
-    try {
-      const lancQ = query(lancRef, orderBy('data', 'desc'), limit(maxLanc));
-      lancSnap = await getDocs(lancQ);
-    } catch {
-      // Fallback sem ordenação caso o índice ainda não esteja gerado
-      const lancQFallback = query(lancRef, limit(maxLanc));
-      lancSnap = await getDocs(lancQFallback);
-    }
-    result['lancamentos'] = lancSnap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-    totalDocs += lancSnap.docs.length;
+    // 5. Lançamentos
+    result['lancamentos'] = await carregarTodosLancamentosFirestore(options?.maxLancamentos || 2000);
 
-    console.log(`⚡ [Economia Firestore] Inicialização concluída com apenas ${totalDocs} documentos lidos no total.`);
+    console.log(`⚡ [Firestore Sincronização Concluída] Supervisores: ${result['supervisores'].length}, Separadores: ${result['separadores'].length}, Caixas: ${result['caixas_base'].length}, Lançamentos: ${result['lancamentos'].length}.`);
     return result;
   } catch (error) {
     console.error('Error syncing from Firebase Firestore:', error);
@@ -400,29 +547,36 @@ function cleanForFirestore(obj: any): any {
   return cleaned;
 }
 
-export async function saveDocumentToFirestore(collectionName: string, docId: string, data: any) {
+export async function saveDocumentToFirestore(collectionName: string, docId: string, data: any): Promise<boolean> {
   const db = getFirestoreDb();
-  if (!db) return;
+  if (!db) {
+    throw new Error('Banco de dados Firestore não conectado.');
+  }
 
   try {
     const docRef = doc(db, collectionName, docId);
-    const { id, ...rest } = data;
-    const cleaned = cleanForFirestore(rest);
+    // Preserva o id permanentemente no documento
+    const dataWithId = { ...data, id: docId };
+    const cleaned = cleanForFirestore(dataWithId);
     await setDoc(docRef, cleaned, { merge: true });
-    console.log(`🔥 [Firestore] Saved document ${docId} to [${collectionName}]`);
-  } catch (error) {
-    console.error(`Error saving doc to ${collectionName}:`, error);
+    console.log(`🔥 [Firestore] Documento ${docId} persistido com sucesso em [${collectionName}]`);
+    return true;
+  } catch (error: any) {
+    console.error(`Erro ao salvar documento ${docId} em ${collectionName}:`, error);
+    throw new Error(`Falha na persistência do Firestore [${collectionName}]: ${error?.message || error}`);
   }
 }
 
 export async function deleteDocumentFromFirestore(collectionName: string, docId: string): Promise<boolean> {
   const db = getFirestoreDb();
-  if (!db) return false;
+  if (!db) {
+    throw new Error('Banco de dados Firestore não conectado.');
+  }
 
   try {
     const docRef = doc(db, collectionName, docId);
     await deleteDoc(docRef);
-    console.log(`🔥 [Firestore] Deleted document ${docId} from [${collectionName}]`);
+    console.log(`🔥 [Firestore] Documento ${docId} excluído permanentemente de [${collectionName}]`);
 
     // Para coleções de cadastro (separadores, supervisores), verifica se há registros remanescentes com esse id
     if (collectionName === 'separadores' || collectionName === 'supervisores') {
@@ -432,7 +586,7 @@ export async function deleteDocumentFromFirestore(collectionName: string, docId:
           const data = d.data();
           if (d.id === docId || data.id === docId) {
             await deleteDoc(d.ref);
-            console.log(`🔥 [Firestore] Cleaned up matching doc ${d.id} from [${collectionName}]`);
+            console.log(`🔥 [Firestore] Documento duplicado ${d.id} removido de [${collectionName}]`);
           }
         }
       } catch {
@@ -441,9 +595,9 @@ export async function deleteDocumentFromFirestore(collectionName: string, docId:
     }
 
     return true;
-  } catch (error) {
-    console.error(`Error deleting doc from ${collectionName}:`, error);
-    return false;
+  } catch (error: any) {
+    console.error(`Erro ao excluir documento ${docId} de ${collectionName}:`, error);
+    throw new Error(`Falha na exclusão do Firestore [${collectionName}]: ${error?.message || error}`);
   }
 }
 
