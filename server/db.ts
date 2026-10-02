@@ -267,7 +267,7 @@ class Database {
   public async initFirestoreSync(forceFull: boolean = false): Promise<boolean> {
     try {
       console.log('🔥 [Firestore Sincronização Autoritativa] Consultando fonte oficial na nuvem...');
-      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: false });
+      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: true });
 
       if (cloudData) {
         // 1. Supervisores: a lista oficial vem do Firestore
