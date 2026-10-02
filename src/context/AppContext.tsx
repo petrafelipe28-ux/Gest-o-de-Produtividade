@@ -15,7 +15,7 @@ export const FELIPE_PETRA_SUPERVISOR: Supervisor = {
   id: 'sup_admin_felipe',
   name: 'Felipe Petra',
   email: 'petrafelipe28@gmail.com',
-  cargo: 'Gestor Logístico',
+  cargo: 'Lider Logístico',
   turno: 'Manhã',
   avatarColor: '#6B1D2F',
   role: 'administrador',
