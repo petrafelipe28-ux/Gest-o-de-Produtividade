@@ -172,20 +172,14 @@ class Database {
     this.data = local || generateInitialData();
   }
 
-  public async initialize(): Promise<boolean> {
-    console.log('🔄 [Database] Inicializando banco e carregando dados oficiais do Firestore...');
-    return this.initFirestoreSync(true);
+public async initialize() {
+    console.log('⚡ [Database] Servidor iniciado sem download massivo.');
+    return true;
   }
 
   private loadLocalCache(): DatabaseSchema | null {
-    try {
-      let cacheToUse = LOCAL_CACHE_PATH;
-      if (!fs.existsSync(cacheToUse)) {
-        const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
-        if (fs.existsSync(backupPath)) {
-          cacheToUse = backupPath;
-        }
-      }
+    return null;
+  }
 
       if (fs.existsSync(cacheToUse)) {
         const raw = fs.readFileSync(cacheToUse, 'utf-8');
