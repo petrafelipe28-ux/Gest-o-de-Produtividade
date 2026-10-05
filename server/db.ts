@@ -180,51 +180,8 @@ public async initialize() {
   private loadLocalCache(): DatabaseSchema | null {
     return null;
   }
-}
-      if (fs.existsSync(cacheToUse)) {
-        const raw = fs.readFileSync(cacheToUse, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          let caixas: CaixaBase[] = Array.isArray(parsed.caixas_base) ? parsed.caixas_base : [];
 
-          if (caixas.length === 0) {
-            const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
-            if (fs.existsSync(backupPath)) {
-              try {
-                const bRaw = fs.readFileSync(backupPath, 'utf-8');
-                const bParsed = JSON.parse(bRaw);
-                if (Array.isArray(bParsed.caixas_base) && bParsed.caixas_base.length > 0) {
-                  caixas = bParsed.caixas_base;
-                }
-              } catch (bErr) {
-                console.warn('Notice reading backup:', bErr);
-              }
-            }
-          }
-
-          let sups: Supervisor[] = Array.isArray(parsed.supervisores) && parsed.supervisores.length > 0 ? parsed.supervisores : [...INITIAL_SUPERVISORES];
-          const hasFelipe = sups.some(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com');
-          if (!hasFelipe) {
-            sups.unshift(INITIAL_SUPERVISORES[0]);
-          }
-
-          console.log(`⚡ [Cache Local] Inicializado em memória: ${caixas.length} caixas, ${parsed.lancamentos?.length || 0} lançamentos, ${parsed.separadores?.length || 0} separadores, ${sups.length} supervisores.`);
-          return {
-            supervisores: sups,
-            separadores: Array.isArray(parsed.separadores) ? parsed.separadores : [],
-            caixas_base: caixas,
-            lancamentos: Array.isArray(parsed.lancamentos) ? parsed.lancamentos : [],
-            tempos_ociosos: Array.isArray(parsed.tempos_ociosos) ? parsed.tempos_ociosos : [],
-            produtos: Array.isArray(parsed.produtos) ? parsed.produtos : []
-          };
-        }
-      }
-    } catch (err) {
-      console.warn('Notice: Could not load local cache:', err);
-    }
-    return null;
-  }
-
+     
   private cloudCaixasTotal: number = 0;
 
   public async carregarDadosIniciais(): Promise<void> {
