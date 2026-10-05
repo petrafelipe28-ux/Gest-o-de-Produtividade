@@ -181,7 +181,7 @@ export const Header: React.FC<HeaderProps> = ({
                     : 'Reconectando...'}
                 </span>
                 <span className="text-[10px] text-[#D4C3B3] font-normal border-l border-[rgba(230,215,195,0.15)] pl-1.5 ml-0.5 max-w-[100px] truncate hidden sm:inline-block">
-                  {currentSupervisor.name.split(' ')[0]}
+                  {currentSupervisor?.name ? currentSupervisor.name.split(' ')[0] : 'Supervisor'}
                 </span>
               </button>
             ) : (
@@ -200,15 +200,15 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="supervisor-menu-dropdown absolute right-0 mt-2 w-72 rounded-xl shadow-2xl py-2 text-xs z-50 animate-in fade-in zoom-in-95 backdrop-blur-md bg-[#FAF6F0] dark:bg-[#1D101D] border border-[rgba(90,45,60,0.18)] dark:border-[rgba(230,215,195,0.18)]">
                 {/* Cabeçalho do Perfil Ativo */}
                 <div className="px-3.5 py-2.5 border-b border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.12)]">
-                  <p className="font-extrabold text-sm text-[#140C14] dark:text-[#F7EFE5] truncate">{currentSupervisor.name}</p>
+                  <p className="font-extrabold text-sm text-[#140C14] dark:text-[#F7EFE5] truncate">{currentSupervisor?.name || 'Supervisor'}</p>
                   <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#6B1D2F] dark:text-[#E08B2B] font-bold">
                     <Briefcase className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{currentSupervisor.cargo || 'Operações'}</span>
+                    <span className="truncate">{currentSupervisor?.cargo || 'Operações'}</span>
                   </div>
-                  <p className="text-[10px] text-[#23121E]/70 dark:text-[#D4C3B3] truncate mt-0.5 font-mono">{currentSupervisor.email}</p>
+                  <p className="text-[10px] text-[#23121E]/70 dark:text-[#D4C3B3] truncate mt-0.5 font-mono">{currentSupervisor?.email || ''}</p>
                   <div className="mt-1.5 flex items-center gap-1.5 text-[10px]">
                     <span className="px-2 py-0.5 rounded bg-[rgba(215,198,180,0.4)] dark:bg-[#1A0E1A] text-[#23121E] dark:text-[#F7EFE5] border border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.15)] font-semibold">
-                      Turno {currentSupervisor.turno}
+                      Turno {currentSupervisor?.turno || 'Geral'}
                     </span>
                     {currentSupervisor.role === 'administrador' ? (
                       <span className="px-2 py-0.5 rounded bg-[#E08B2B]/20 text-[#6B1D2F] dark:text-[#E08B2B] border border-[#E08B2B]/30 font-bold">

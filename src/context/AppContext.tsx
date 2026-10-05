@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { Supervisor, Separador, CaixaBase, Lancamento, RankingSummary, SSEMessage, PeriodoFiltro, TempoOcioso, TipoTempoOcioso, CaixasBaseStats, CaixasBasePageResponse } from '../types';
 import { getPeriodDates } from '../utils/dateUtils';
-import { safeFetchJson } from '../utils/apiUtils';
+import { safeFetchJson, CD_LAST_ACTIVITY_KEY, CD_SESSION_EXPIRED_KEY, INACTIVITY_TIMEOUT_MS, getLastActivityTimestamp } from '../utils/apiUtils';
 
 interface NotificationToast {
   id: string;
@@ -56,6 +56,11 @@ interface AppContextType {
   }) => Promise<void>;
   verifyAdminKey: (key: string) => Promise<boolean>;
   resetAccountsToOnlyFelipe: (adminKey?: string) => Promise<void>;
+  
+  // Inactivity & Session Management (20 min)
+  isSessionExpired: boolean;
+  unlockSession: (password: string) => Promise<void>;
+  recordActivity: () => void;
   
   // Real-time connection
   isConnected: boolean;
@@ -182,7 +187,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Sessão autenticada estritamente via senha informada
   const [currentSupervisor, setCurrentSupervisor] = useState<Supervisor | null>(() => {
     try {
-      const session = sessionStorage.getItem('cd_auth_session');
+      const session = sessionStorage.getItem('cd_auth_session') || localStorage.getItem('cd_current_supervisor');
       if (session) {
         const parsed = JSON.parse(session);
         if (parsed && parsed.email) {
@@ -194,6 +199,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     return null;
   });
+
+  // Estado de expiração de sessão por inatividade de 20 minutos
+  const [isSessionExpired, setIsSessionExpired] = useState<boolean>(() => {
+    try {
+      const session = sessionStorage.getItem('cd_auth_session') || localStorage.getItem('cd_current_supervisor');
+      if (!session) return false;
+      const lastActive = getLastActivityTimestamp();
+      if (!lastActive) return false;
+      const elapsed = Date.now() - lastActive;
+      const wasExpired = localStorage.getItem(CD_SESSION_EXPIRED_KEY) === 'true';
+      return elapsed >= INACTIVITY_TIMEOUT_MS || wasExpired;
+    } catch {
+      return false;
+    }
+  });
+
+  const lastActivityRef = useRef<number>(getLastActivityTimestamp());
+  const lastWriteTimeRef = useRef<number>(0);
+
+  // Registro de atividade em tempo real
+  const recordActivity = useCallback(() => {
+    const now = Date.now();
+    lastActivityRef.current = now;
+    // Throttle escritas no storage a cada 3s para desempenho máximo
+    if (now - lastWriteTimeRef.current > 3000) {
+      lastWriteTimeRef.current = now;
+      try {
+        localStorage.setItem(CD_LAST_ACTIVITY_KEY, String(now));
+        sessionStorage.setItem(CD_LAST_ACTIVITY_KEY, String(now));
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
 
   const [supervisores, setSupervisores] = useState<Supervisor[]>([]);
   const [onlineSupervisores, setOnlineSupervisores] = useState<{ name: string; email: string }[]>([]);
@@ -221,6 +260,80 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       localStorage.removeItem('cd_current_supervisor');
     }
   }, [currentSupervisor]);
+
+  // Monitor de inatividade de 20 minutos (executa levemente a cada 5 segundos)
+  useEffect(() => {
+    if (!currentSupervisor) return;
+
+    const checkInterval = setInterval(() => {
+      const now = Date.now();
+      const elapsed = now - lastActivityRef.current;
+      if (elapsed >= INACTIVITY_TIMEOUT_MS && !isSessionExpired) {
+        setIsSessionExpired(true);
+        try {
+          localStorage.setItem(CD_SESSION_EXPIRED_KEY, 'true');
+        } catch {
+          // ignore
+        }
+      }
+    }, 5000);
+
+    return () => clearInterval(checkInterval);
+  }, [currentSupervisor, isSessionExpired]);
+
+  // Captura de atividade do usuário e sincronização entre abas
+  useEffect(() => {
+    if (!currentSupervisor) return;
+
+    const handleUserActivity = () => {
+      if (!isSessionExpired) {
+        recordActivity();
+      }
+    };
+
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === CD_LAST_ACTIVITY_KEY && e.newValue) {
+        const val = Number(e.newValue);
+        if (!isNaN(val)) {
+          lastActivityRef.current = val;
+        }
+      }
+      if (e.key === CD_SESSION_EXPIRED_KEY) {
+        if (e.newValue === 'true') {
+          setIsSessionExpired(true);
+        } else if (e.newValue === null) {
+          setIsSessionExpired(false);
+        }
+      }
+    };
+
+    const handleSessionExpiredEvent = () => {
+      setIsSessionExpired(true);
+      try {
+        localStorage.setItem(CD_SESSION_EXPIRED_KEY, 'true');
+      } catch {
+        // ignore
+      }
+    };
+
+    window.addEventListener('mousemove', handleUserActivity, { passive: true });
+    window.addEventListener('mousedown', handleUserActivity, { passive: true });
+    window.addEventListener('keydown', handleUserActivity, { passive: true });
+    window.addEventListener('touchstart', handleUserActivity, { passive: true });
+    window.addEventListener('scroll', handleUserActivity, { passive: true });
+    window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('cd:session-expired', handleSessionExpiredEvent);
+
+    return () => {
+      window.removeEventListener('mousemove', handleUserActivity);
+      window.removeEventListener('mousedown', handleUserActivity);
+      window.removeEventListener('keydown', handleUserActivity);
+      window.removeEventListener('touchstart', handleUserActivity);
+      window.removeEventListener('scroll', handleUserActivity);
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('cd:session-expired', handleSessionExpiredEvent);
+    };
+  }, [currentSupervisor, isSessionExpired, recordActivity]);
 
   const addNotification = (message: string, sender: string = 'Sistema', type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
     const toast: NotificationToast = {
@@ -257,11 +370,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isFetchingRef.current = true;
 
     try {
-      // Todas as rotas de inicialização possuem limitação estrita de 50 registros
+      // Todas as rotas de inicialização possuem limitação segura
       const [lancRes, caixasRes, sepRes, supRes, tempoRes] = await Promise.all([
         fetch('/api/lancamentos?limit=50&page=1'),
         fetch('/api/caixas_base?limit=50&offset=0&page=1'),
-        fetch('/api/separadores?limit=50'),
+        fetch('/api/separadores?all=true'),
         fetch('/api/auth/supervisores?limit=50'),
         fetch('/api/tempo_ocioso?limit=50')
       ]);
@@ -685,13 +798,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentSupervisor(data.supervisor);
     sessionStorage.setItem('cd_auth_session', JSON.stringify(data.supervisor));
     localStorage.setItem('cd_current_supervisor', JSON.stringify(data.supervisor));
+
+    // Reinicia o ciclo de inatividade de 20 minutos
+    const now = Date.now();
+    lastActivityRef.current = now;
+    lastWriteTimeRef.current = now;
+    try {
+      localStorage.setItem(CD_LAST_ACTIVITY_KEY, String(now));
+      sessionStorage.setItem(CD_LAST_ACTIVITY_KEY, String(now));
+      localStorage.removeItem(CD_SESSION_EXPIRED_KEY);
+    } catch {
+      // ignore
+    }
+    setIsSessionExpired(false);
+
     await fetchData();
     return data.supervisor;
+  };
+
+  const unlockSession = async (password: string): Promise<void> => {
+    if (!currentSupervisor) {
+      throw new Error('Nenhuma conta ativa para desbloquear.');
+    }
+    const result = await safeFetchJson<{ success: boolean; supervisor: Supervisor; unlockedAt: number }>(
+      '/api/auth/unlock-session',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: currentSupervisor.email,
+          password
+        })
+      },
+      'Erro ao desbloquear sessão'
+    );
+
+    const updated = result.supervisor || currentSupervisor;
+    setCurrentSupervisor(updated);
+    sessionStorage.setItem('cd_auth_session', JSON.stringify(updated));
+    localStorage.setItem('cd_current_supervisor', JSON.stringify(updated));
+
+    // Reinicia o ciclo de inatividade de 20 minutos
+    const now = Date.now();
+    lastActivityRef.current = now;
+    lastWriteTimeRef.current = now;
+    try {
+      localStorage.setItem(CD_LAST_ACTIVITY_KEY, String(now));
+      sessionStorage.setItem(CD_LAST_ACTIVITY_KEY, String(now));
+      localStorage.removeItem(CD_SESSION_EXPIRED_KEY);
+    } catch {
+      // ignore
+    }
+    setIsSessionExpired(false);
+
+    addNotification('Sessão revalidada com sucesso! Você tem mais 20 minutos de atividade.', 'Segurança Operacional', 'success');
   };
 
   const logout = () => {
     sessionStorage.removeItem('cd_auth_session');
     localStorage.removeItem('cd_current_supervisor');
+    try {
+      localStorage.removeItem(CD_LAST_ACTIVITY_KEY);
+      sessionStorage.removeItem(CD_LAST_ACTIVITY_KEY);
+      localStorage.removeItem(CD_SESSION_EXPIRED_KEY);
+    } catch {
+      // ignore
+    }
+    setIsSessionExpired(false);
     setCurrentSupervisor(null);
   };
 
@@ -739,10 +912,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
       'Erro ao atualizar funcionário'
     );
-    setSupervisores(prev => prev.map(s => s.id === id ? updatedSup : s));
+    if (!updatedSup || !updatedSup.id) {
+      throw new Error('Servidor retornou resposta inválida ao atualizar funcionário.');
+    }
+    setSupervisores(prev => prev.map(s => s.id === id ? { ...s, ...updatedSup } : s));
     if (currentSupervisor?.id === id) {
-      setCurrentSupervisor(updatedSup);
-      sessionStorage.setItem('cd_auth_session', JSON.stringify(updatedSup));
+      const merged = { ...currentSupervisor, ...updatedSup };
+      setCurrentSupervisor(merged);
+      sessionStorage.setItem('cd_auth_session', JSON.stringify(merged));
     }
     return updatedSup;
   };
@@ -839,6 +1016,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     itens?: number;
     observacoes?: string;
   }) => {
+    if (isSessionExpired) {
+      throw new Error('Sessão expirada por inatividade de 20 minutos. Por favor, confirme sua senha.');
+    }
+    recordActivity();
     const supervisor = currentSupervisor || (supervisores.length > 0 ? supervisores[0] : FELIPE_PETRA_SUPERVISOR);
 
     const result = await safeFetchJson<{
@@ -875,6 +1056,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     itens?: number;
     observacoes?: string;
   }[]) => {
+    if (isSessionExpired) {
+      throw new Error('Sessão expirada por inatividade de 20 minutos. Por favor, confirme sua senha.');
+    }
+    recordActivity();
     const supervisor = currentSupervisor || (supervisores.length > 0 ? supervisores[0] : FELIPE_PETRA_SUPERVISOR);
 
     const result = await safeFetchJson<{
@@ -1121,6 +1306,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     data?: string;
   }): Promise<TempoOcioso> => {
     if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    if (isSessionExpired) {
+      throw new Error('Sessão expirada por inatividade de 20 minutos. Por favor, confirme sua senha.');
+    }
+    recordActivity();
     const record = await safeFetchJson<TempoOcioso>(
       '/api/tempo_ocioso/iniciar',
       {
@@ -1140,6 +1329,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const finalizarTempoOcioso = async (id: string, observacao?: string, hora_fim?: string): Promise<TempoOcioso> => {
     if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    if (isSessionExpired) {
+      throw new Error('Sessão expirada por inatividade de 20 minutos. Por favor, confirme sua senha.');
+    }
+    recordActivity();
     const updated = await safeFetchJson<TempoOcioso>(
       '/api/tempo_ocioso/finalizar',
       {
@@ -1168,6 +1361,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     observacao?: string;
   }): Promise<TempoOcioso> => {
     if (!currentSupervisor) throw new Error('Supervisor não autenticado');
+    if (isSessionExpired) {
+      throw new Error('Sessão expirada por inatividade de 20 minutos. Por favor, confirme sua senha.');
+    }
+    recordActivity();
     const record = await safeFetchJson<TempoOcioso>(
       '/api/tempo_ocioso/manual',
       {
@@ -1259,6 +1456,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resetPassword,
         verifyAdminKey,
         resetAccountsToOnlyFelipe,
+        isSessionExpired,
+        unlockSession,
+        recordActivity,
         isConnected,
         onlineSupervisores,
         notifications,

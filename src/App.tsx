@@ -9,6 +9,7 @@ import { TempoOciosoView } from './components/TempoOciosoView';
 import { ToastContainer } from './components/ToastContainer';
 import { AuthModal } from './components/AuthModal';
 import { SwitchAccountModal } from './components/SwitchAccountModal';
+import { SessionExpiredModal } from './components/SessionExpiredModal';
 import { FiscalTimingModal } from './components/FiscalTimingModal';
 import { NetworkStorageModal } from './components/NetworkStorageModal';
 import { SharePointSyncModal } from './components/SharePointSyncModal';
@@ -18,7 +19,7 @@ import { PetraLogo } from './components/PetraLogo';
 import { Loader2 } from 'lucide-react';
 
 const MainApp: React.FC = () => {
-  const { currentSupervisor, isLoading } = useApp();
+  const { currentSupervisor, isLoading, isSessionExpired, unlockSession, logout } = useApp();
   const [activeTab, setActiveTab] = useState<'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso'>('lancamentos');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<'login' | 'register' | 'manage'>('login');
@@ -27,19 +28,60 @@ const MainApp: React.FC = () => {
   const [isNetworkStorageOpen, setIsNetworkStorageOpen] = useState(false);
   const [isSharePointOpen, setIsSharePointOpen] = useState(false);
   const [isFirebaseOpen, setIsFirebaseOpen] = useState(false);
+  const [isUnlockModalOpen, setIsUnlockModalOpen] = useState(false);
 
   const handleOpenAuth = (tab: 'login' | 'register' | 'manage' | any = 'login') => {
     setAuthTab(tab === 'register' || tab === 'manage' ? tab : 'login');
     setIsAuthOpen(true);
   };
 
-  // Se o usuário não estiver autenticado, exibe automaticamente o modal de autenticação por e-mail e senha
+  // Se o usuário não estiver autenticado (e não for caso de sessão expirada aguardando senha), exibe login
   useEffect(() => {
-    if (!isLoading && !currentSupervisor) {
+    if (!isLoading && !currentSupervisor && !isSessionExpired) {
       setAuthTab('login');
       setIsAuthOpen(true);
     }
-  }, [isLoading, currentSupervisor]);
+  }, [isLoading, currentSupervisor, isSessionExpired]);
+
+  // Interceptador de 20 minutos de inatividade:
+  // Mantém a tela e os dados 100% visíveis, mas no próximo clique ou interação,
+  // bloqueia a ação e solicita a senha da conta ativa.
+  useEffect(() => {
+    if (!isSessionExpired) {
+      setIsUnlockModalOpen(false);
+      return;
+    }
+
+    const handleInterceptInteraction = (e: Event) => {
+      // Se a interação foi dentro do modal de desbloqueio, permite normalmente
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('[aria-modal="true"]')) {
+        return;
+      }
+
+      // Bloqueia qualquer ação ou clique na aplicação
+      e.preventDefault();
+      e.stopPropagation();
+      if ('stopImmediatePropagation' in e) {
+        (e as any).stopImmediatePropagation();
+      }
+
+      // Abre imediatamente o modal de senha da conta atual
+      setIsUnlockModalOpen(true);
+    };
+
+    window.addEventListener('click', handleInterceptInteraction, true);
+    window.addEventListener('mousedown', handleInterceptInteraction, true);
+    window.addEventListener('keydown', handleInterceptInteraction, true);
+    window.addEventListener('submit', handleInterceptInteraction, true);
+
+    return () => {
+      window.removeEventListener('click', handleInterceptInteraction, true);
+      window.removeEventListener('mousedown', handleInterceptInteraction, true);
+      window.removeEventListener('keydown', handleInterceptInteraction, true);
+      window.removeEventListener('submit', handleInterceptInteraction, true);
+    };
+  }, [isSessionExpired]);
 
   const handleOpenFiscalTiming = () => {
     setIsFiscalTimingOpen(true);
@@ -122,6 +164,21 @@ const MainApp: React.FC = () => {
         isOpen={isAuthOpen}
         onClose={() => setIsAuthOpen(false)}
         initialTab={authTab}
+      />
+
+      {/* Modal de Desbloqueio por Inatividade de 20 Minutos */}
+      <SessionExpiredModal
+        isOpen={isUnlockModalOpen}
+        supervisor={currentSupervisor}
+        onUnlock={async (password) => {
+          await unlockSession(password);
+          setIsUnlockModalOpen(false);
+        }}
+        onSwitchAccount={() => {
+          logout();
+          setIsUnlockModalOpen(false);
+          handleOpenAuth('login');
+        }}
       />
 
       {/* Switch Account Modal (Simple, dedicated account switcher) */}

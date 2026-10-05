@@ -1,4 +1,4 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import * as xlsx from 'xlsx';
 import { createServer as createViteServer } from 'vite';
@@ -356,6 +356,39 @@ app.get('/api/events', (req: Request, res: Response) => {
   });
 });
 
+// --- VALIDAÇÃO DE EXPIRAÇÃO DE SESSÃO POR INATIVIDADE (20 MINUTOS) NO BACKEND ---
+const SESSION_INACTIVITY_LIMIT_MS = 20 * 60 * 1000; // 20 minutos
+
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  // Não bloqueia rotas de autenticação, desbloqueio ou leituras GET
+  if (
+    req.path.startsWith('/auth/login') ||
+    req.path.startsWith('/auth/unlock-session') ||
+    req.path.startsWith('/auth/register') ||
+    req.path.startsWith('/auth/reset-password') ||
+    req.path.startsWith('/firebase') ||
+    req.method === 'GET'
+  ) {
+    return next();
+  }
+
+  const lastActiveHeader = req.headers['x-session-last-active'];
+  if (lastActiveHeader) {
+    const lastActive = Number(lastActiveHeader);
+    if (!isNaN(lastActive) && lastActive > 0) {
+      const elapsed = Date.now() - lastActive;
+      if (elapsed > SESSION_INACTIVITY_LIMIT_MS) {
+        return res.status(401).json({
+          error: 'Sessão expirada após 20 minutos de inatividade. Por favor, confirme sua senha.',
+          sessionExpired: true
+        });
+      }
+    }
+  }
+
+  next();
+});
+
 // --- AUTH & SUPERVISORES ---
 app.get('/api/auth/supervisores', (req: Request, res: Response) => {
   const list = db.getSupervisores();
@@ -436,6 +469,60 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   });
 });
 
+app.post('/api/auth/unlock-session', (req: Request, res: Response) => {
+  const { email, password } = req.body;
+  if (!email || typeof email !== 'string') {
+    return res.status(400).json({ error: 'E-mail do colaborador é obrigatório para validação da sessão.' });
+  }
+  if (!password || typeof password !== 'string' || !password.trim()) {
+    return res.status(400).json({ error: 'Digite a senha da conta para desbloquear a sessão.' });
+  }
+
+  const cleanEmail = email.toLowerCase().trim();
+  let supervisor = db.getSupervisorByEmail(cleanEmail);
+  if (!supervisor) {
+    return res.status(404).json({ error: 'Colaborador não encontrado no sistema.' });
+  }
+
+  const inputPass = password.trim();
+
+  // Regra 6: NÃO permitir a Master Key como substituta da senha da conta!
+  // Apenas a senha real cadastrada do colaborador é aceita.
+  const isFelipe = supervisor.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
+  let isValid = false;
+
+  if (isFelipe) {
+    if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+      isValid = true;
+    } else if (supervisor.passwordHash && supervisor.passwordSalt) {
+      isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
+    }
+  } else {
+    if (!supervisor.passwordHash) {
+      db.updateSupervisorPassword(supervisor.id, inputPass);
+      supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
+      isValid = true;
+    } else {
+      isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
+    }
+  }
+
+  if (!isValid) {
+    return res.status(401).json({ error: 'Senha incorreta para a conta atual. Digite a senha cadastrada para continuar.' });
+  }
+
+  const sanitized = sanitizeSupervisor(supervisor);
+  res.json({
+    success: true,
+    message: 'Sessão desbloqueada e renovada com sucesso!',
+    supervisor: {
+      ...sanitized,
+      online: true
+    },
+    unlockedAt: Date.now()
+  });
+});
+
 const pendingSupervisorRegisters = new Set<string>();
 
 app.post('/api/auth/register', async (req: Request, res: Response) => {
@@ -501,7 +588,7 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
 
   const { hash, salt } = hashPassword(password.trim());
 
-  const newSupervisor = db.addSupervisor({
+  const newSupervisor = await db.addSupervisor({
     id: isMaster ? 'sup_admin_felipe' : `sup_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
     name: name.trim(),
     email: cleanEmail,
@@ -522,7 +609,7 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
   }
 });
 
-app.put('/api/auth/supervisores/:id', (req: Request, res: Response) => {
+app.put('/api/auth/supervisores/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const { 
     name, 
@@ -609,7 +696,7 @@ app.put('/api/auth/supervisores/:id', (req: Request, res: Response) => {
   if (role !== undefined) updates.role = role;
   if (avatarColor !== undefined) updates.avatarColor = avatarColor;
 
-  const updated = db.updateSupervisor(id, updates);
+  const updated = await db.updateSupervisor(id, updates);
   if (!updated) {
     return res.status(404).json({ error: 'Erro ao atualizar dados do funcionário' });
   }
@@ -647,7 +734,7 @@ app.delete('/api/auth/supervisores/:id', async (req: Request, res: Response) => 
   res.json({ success: true, id, name: existing.name });
 });
 
-app.post('/api/auth/change-password', (req: Request, res: Response) => {
+app.post('/api/auth/change-password', async (req: Request, res: Response) => {
   const { 
     email, 
     currentPassword, 
@@ -693,7 +780,7 @@ app.post('/api/auth/change-password', (req: Request, res: Response) => {
     }
   }
 
-  const updated = db.updateSupervisorPassword(supervisor.id, newPassword.trim());
+  const updated = await db.updateSupervisorPassword(supervisor.id, newPassword.trim());
   if (!updated) {
     return res.status(500).json({ error: 'Falha ao atualizar a senha no banco de dados.' });
   }
@@ -701,7 +788,7 @@ app.post('/api/auth/change-password', (req: Request, res: Response) => {
   res.json({ success: true, message: 'Senha alterada com sucesso!' });
 });
 
-app.post('/api/auth/reset-password', (req: Request, res: Response) => {
+app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
   const { 
     email, 
     adminKey, 
@@ -734,7 +821,7 @@ app.post('/api/auth/reset-password', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'A confirmação da nova senha não confere.' });
   }
 
-  const updated = db.updateSupervisorPassword(supervisor.id, newPassword.trim());
+  const updated = await db.updateSupervisorPassword(supervisor.id, newPassword.trim());
   if (!updated) {
     return res.status(500).json({ error: 'Falha ao gravar nova senha no banco de dados.' });
   }
@@ -822,7 +909,7 @@ app.post('/api/lancamentos', async (req: Request, res: Response) => {
   }
 
   try {
-    const result = db.addLancamento({
+    const result = await db.addLancamento({
       separador_id,
       caixa,
       pedido,
@@ -891,7 +978,7 @@ app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
       autor_email: autor_email || 'supervisor@cdlog.com'
     }));
 
-    const result = db.bulkAddLancamentos(formattedEntries);
+    const result = await db.bulkAddLancamentos(formattedEntries);
 
     // Atualização cirúrgica em lote no Redis sem invalidar caixas:lista
     await updateRedisCaixasLote(result.lancamentos.map(l => ({
@@ -938,7 +1025,7 @@ app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
 
 app.put('/api/lancamentos/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
-  const updated = db.updateLancamento(id, req.body);
+  const updated = await db.updateLancamento(id, req.body);
   if (!updated) {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
@@ -973,7 +1060,7 @@ app.post('/api/lancamentos/bulk-update', async (req: Request, res: Response) => 
     return res.status(400).json({ error: 'Nenhum ID fornecido para atualização' });
   }
 
-  const result = db.bulkUpdateLancamentos(ids, updates || {});
+  const result = await db.bulkUpdateLancamentos(ids, updates || {});
   await updateRedisCaixasLote(result.updated || []);
   invalidateCache(`${result.updatedCount} lançamentos atualizados em lote`);
   
@@ -1339,7 +1426,7 @@ app.post('/api/separadores', async (req: Request, res: Response) => {
     if (existing) {
       if (!existing.ativo) {
         existing.ativo = true;
-        db.updateSeparador(existing.id, { ativo: true });
+        await db.updateSeparador(existing.id, { ativo: true });
         invalidateCache(`Colaborador ${cleanNome} reativado`);
         broadcastSSE('SEPARADOR_UPDATED', existing, autor || 'Supervisor');
         return res.status(200).json(existing);
@@ -1359,23 +1446,23 @@ app.post('/api/separadores', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/separadores/import', (req: Request, res: Response) => {
+app.post('/api/separadores/import', async (req: Request, res: Response) => {
   const { rows, autor } = req.body;
   if (!Array.isArray(rows) || rows.length === 0) {
     return res.status(400).json({ error: 'Nenhuma linha válida fornecida para importação de colaboradores' });
   }
 
-  const stats = db.bulkUpsertSeparadores(rows);
+  const stats = await db.bulkUpsertSeparadores(rows);
   invalidateCache(`Lote de separadores importado: ${rows.length} registros`);
   broadcastSSE('SEPARADORES_IMPORTED', { stats, count: rows.length }, autor || 'Supervisor');
   res.json({ success: true, ...stats });
 });
 
-app.put('/api/separadores/:id', (req: Request, res: Response) => {
+app.put('/api/separadores/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const { nome, ativo, autor } = req.body;
 
-  const updated = db.updateSeparador(id, { nome, ativo });
+  const updated = await db.updateSeparador(id, { nome, ativo });
   if (!updated) {
     return res.status(404).json({ error: 'Separador não encontrado' });
   }
@@ -1433,13 +1520,13 @@ app.get('/api/tempo_ocioso', (req: Request, res: Response) => {
   res.json(filtered);
 });
 
-app.post('/api/tempo_ocioso/iniciar', (req: Request, res: Response) => {
+app.post('/api/tempo_ocioso/iniciar', async (req: Request, res: Response) => {
   const { separador_id, tipo, observacao, autor_nome, autor_email, hora_inicio, data } = req.body;
   if (!separador_id) {
     return res.status(400).json({ error: 'Colaborador é obrigatório' });
   }
 
-  const record = db.iniciarTempoOcioso({
+  const record = await db.iniciarTempoOcioso({
     separador_id,
     tipo: tipo || 'Almoço',
     observacao,
@@ -1454,13 +1541,13 @@ app.post('/api/tempo_ocioso/iniciar', (req: Request, res: Response) => {
   res.status(201).json(record);
 });
 
-app.post('/api/tempo_ocioso/finalizar', (req: Request, res: Response) => {
+app.post('/api/tempo_ocioso/finalizar', async (req: Request, res: Response) => {
   const { id, observacao, hora_fim, autor_nome } = req.body;
   if (!id) {
     return res.status(400).json({ error: 'ID do registro de tempo ocioso é obrigatório' });
   }
 
-  const updated = db.finalizarTempoOcioso(id, observacao, hora_fim);
+  const updated = await db.finalizarTempoOcioso(id, observacao, hora_fim);
   if (!updated) {
     return res.status(404).json({ error: 'Registro de tempo ocioso não encontrado' });
   }
@@ -1502,13 +1589,13 @@ app.post('/api/tempo_ocioso/finalizar', (req: Request, res: Response) => {
   res.json(updated);
 });
 
-app.post('/api/tempo_ocioso/manual', (req: Request, res: Response) => {
+app.post('/api/tempo_ocioso/manual', async (req: Request, res: Response) => {
   const { separador_id, tipo, data, hora_inicio, hora_fim, duracao_minutos, observacao, autor_nome, autor_email } = req.body;
   if (!separador_id || !tipo || !hora_inicio) {
     return res.status(400).json({ error: 'Campos obrigatórios ausentes (colaborador, tipo, hora_inicio)' });
   }
 
-  const record = db.addTempoOciosoManual({
+  const record = await db.addTempoOciosoManual({
     separador_id,
     tipo,
     data,
@@ -1525,11 +1612,11 @@ app.post('/api/tempo_ocioso/manual', (req: Request, res: Response) => {
   res.status(201).json(record);
 });
 
-app.put('/api/tempo_ocioso/:id', (req: Request, res: Response) => {
+app.put('/api/tempo_ocioso/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const { autor_nome, ...updates } = req.body;
 
-  const updated = db.updateTempoOcioso(id, updates);
+  const updated = await db.updateTempoOcioso(id, updates);
   if (!updated) {
     return res.status(404).json({ error: 'Registro de tempo ocioso não encontrado' });
   }
@@ -1760,6 +1847,13 @@ app.post('/api/firebase/sync', async (req: Request, res: Response) => {
 
 // --- VITE INTEGRATION & STATIC SERVING ---
 async function startServer() {
+  try {
+    console.log('🚀 [Boot] Conectando ao Firebase Firestore e sincronizando estado oficial...');
+    await db.initialize();
+  } catch (initErr) {
+    console.error('⚠️ [Boot] Falha na sincronização inicial do Firestore:', initErr);
+  }
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },

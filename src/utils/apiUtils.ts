@@ -1,3 +1,16 @@
+export const CD_LAST_ACTIVITY_KEY = 'cd_last_activity_timestamp';
+export const CD_SESSION_EXPIRED_KEY = 'cd_session_expired';
+export const INACTIVITY_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutos
+
+export function getLastActivityTimestamp(): number {
+  try {
+    const val = localStorage.getItem(CD_LAST_ACTIVITY_KEY) || sessionStorage.getItem(CD_LAST_ACTIVITY_KEY);
+    return val ? Number(val) : Date.now();
+  } catch {
+    return Date.now();
+  }
+}
+
 /**
  * Utilitário seguro para chamadas de API do sistema de logística.
  * Evita o erro 'Unexpected token < in JSON at position 0' caso o backend
@@ -8,9 +21,27 @@ export async function safeFetchJson<T = any>(
   init?: RequestInit,
   defaultErrorMessage: string = 'Erro de comunicação com o servidor'
 ): Promise<T> {
+  const customHeaders: Record<string, string> = {};
+  try {
+    const lastActive = getLastActivityTimestamp();
+    if (lastActive) {
+      customHeaders['x-session-last-active'] = String(lastActive);
+    }
+  } catch {
+    // ignore
+  }
+
+  const modifiedInit: RequestInit = {
+    ...init,
+    headers: {
+      ...customHeaders,
+      ...(init?.headers || {})
+    }
+  };
+
   let response: Response;
   try {
-    response = await fetch(input, init);
+    response = await fetch(input, modifiedInit);
   } catch (networkErr: any) {
     throw new Error('Falha de conexão com o servidor local. Verifique sua rede.');
   }
@@ -22,6 +53,12 @@ export async function safeFetchJson<T = any>(
     if (isJson) {
       try {
         const errorData = await response.json();
+        if (response.status === 401 && errorData.sessionExpired) {
+          if (typeof window !== 'undefined') {
+            localStorage.setItem(CD_SESSION_EXPIRED_KEY, 'true');
+            window.dispatchEvent(new CustomEvent('cd:session-expired'));
+          }
+        }
         throw new Error(errorData.error || errorData.message || defaultErrorMessage);
       } catch (e: any) {
         if (e.message && !e.message.includes('JSON')) throw e;

@@ -1367,7 +1367,7 @@ class Database {
     return this.data.tempos_ociosos.find(t => t.id === id);
   }
 
-  public iniciarTempoOcioso(entry: {
+  public async iniciarTempoOcioso(entry: {
     separador_id: string;
     tipo: TipoTempoOcioso;
     observacao?: string;
@@ -1375,7 +1375,7 @@ class Database {
     autor_email?: string;
     hora_inicio?: string;
     data?: string;
-  }): TempoOcioso {
+  }): Promise<TempoOcioso> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
     const sep = this.getSeparadorById(entry.separador_id);
     const separador_nome = sep ? sep.nome : 'Separador';
@@ -1384,7 +1384,7 @@ class Database {
     // Check if there's already an active in-progress pause for this separator and close it
     const activePause = this.data.tempos_ociosos.find(t => t.separador_id === entry.separador_id && t.status === 'em_andamento');
     if (activePause) {
-      this.finalizarTempoOcioso(activePause.id, 'Fechado automaticamente ao iniciar nova pausa');
+      await this.finalizarTempoOcioso(activePause.id, 'Fechado automaticamente ao iniciar nova pausa');
     }
 
     const dataStr = entry.data || brNow.date;
@@ -1406,11 +1406,11 @@ class Database {
 
     this.data.tempos_ociosos.push(newRecord);
     this.persist();
-    saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
+    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     return newRecord;
   }
 
-  public finalizarTempoOcioso(id: string, observacao?: string, hora_fim?: string): TempoOcioso | null {
+  public async finalizarTempoOcioso(id: string, observacao?: string, hora_fim?: string): Promise<TempoOcioso | null> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
     const record = this.data.tempos_ociosos.find(t => t.id === id);
     if (!record) return null;
@@ -1439,11 +1439,11 @@ class Database {
 
     record.updatedAt = new Date().toISOString();
     this.persist();
-    saveDocumentToFirestore('tempos_ociosos', record.id, record);
+    await saveDocumentToFirestore('tempos_ociosos', record.id, record);
     return record;
   }
 
-  public addTempoOciosoManual(entry: {
+  public async addTempoOciosoManual(entry: {
     separador_id: string;
     tipo: TipoTempoOcioso;
     data: string;
@@ -1453,7 +1453,7 @@ class Database {
     observacao?: string;
     autor_nome?: string;
     autor_email?: string;
-  }): TempoOcioso {
+  }): Promise<TempoOcioso> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
     const sep = this.getSeparadorById(entry.separador_id);
     const separador_nome = sep ? sep.nome : 'Separador';
@@ -1494,11 +1494,11 @@ class Database {
 
     this.data.tempos_ociosos.push(newRecord);
     this.persist();
-    saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
+    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     return newRecord;
   }
 
-  public updateTempoOcioso(id: string, updates: Partial<TempoOcioso>): TempoOcioso | null {
+  public async updateTempoOcioso(id: string, updates: Partial<TempoOcioso>): Promise<TempoOcioso | null> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
     const record = this.data.tempos_ociosos.find(t => t.id === id);
     if (!record) return null;
@@ -1534,7 +1534,7 @@ class Database {
 
     record.updatedAt = new Date().toISOString();
     this.persist();
-    saveDocumentToFirestore('tempos_ociosos', record.id, record);
+    await saveDocumentToFirestore('tempos_ociosos', record.id, record);
     return record;
   }
 
