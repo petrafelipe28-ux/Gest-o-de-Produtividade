@@ -180,7 +180,7 @@ public async initialize() {
   private loadLocalCache(): DatabaseSchema | null {
     return null;
   }
-
+}
       if (fs.existsSync(cacheToUse)) {
         const raw = fs.readFileSync(cacheToUse, 'utf-8');
         const parsed = JSON.parse(raw);
