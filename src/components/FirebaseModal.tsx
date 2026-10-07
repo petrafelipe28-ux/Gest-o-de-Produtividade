@@ -33,6 +33,7 @@ interface FirebaseStatusData {
   redis?: {
     configured: boolean;
     connected: boolean;
+    isCloud?: boolean;
     provider: string;
     latency: string;
     strategy: string;
@@ -389,7 +390,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-emerald-900 dark:text-emerald-300">Status do Cache:</span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-800 dark:text-emerald-400">
-                        {status?.redis?.connected ? 'Upstash Redis Conectado' : 'Cache em Memória RAM Ativo (< 1ms)'}
+                        {status?.redis?.isCloud ? '⚡ Upstash Redis Cloud Conectado (Nuvem Oficial)' : (status?.redis?.connected ? 'Cache Ativo' : 'Conectando...')}
                       </span>
                     </div>
                     <p className="mt-1 text-[11px] text-[#23121E]/80 dark:text-[#D4C3B3]">

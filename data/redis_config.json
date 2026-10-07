@@ -1,0 +1,7 @@
+{
+  "redisUrl": "rediss://default:gQAAAAAABFOJAAIgcDE4OTQyMWY4NTViYWI0MmYyOTZhZDIxODhjZjM2YmNhNg@sensible-drake-283529.upstash.io:6379",
+  "provider": "Upstash Redis",
+  "host": "sensible-drake-283529.upstash.io",
+  "port": 6379,
+  "tls": true
+}

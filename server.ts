@@ -7,7 +7,7 @@ import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor } 
 import { calculateRanking } from './server/ranking';
 import { sharePointService } from './server/sharepoint';
 import { myCache, invalidateCache } from './server/cache';
-import { redis, redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvailable, updateRedisCaixa, updateRedisCaixasLote, removeRedisCaixa, DEFAULT_REDIS_TTL } from './server/redis';
+import { redis, redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvailable, isUpstashCloudActive, updateRedisCaixa, updateRedisCaixasLote, removeRedisCaixa, DEFAULT_REDIS_TTL } from './server/redis';
 import { SSEMessage, Supervisor } from './src/types';
 import { 
   ADMIN_MASTER_KEY, 
@@ -1146,8 +1146,8 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
       totalPendentes: stats.totalPendentes,
       data: list
     };
-    await redisSet(redisKey, result, 600);
-    myCache.set(cacheKey, result, 600);
+    await redisSet(redisKey, result, DEFAULT_REDIS_TTL);
+    myCache.set(cacheKey, result, DEFAULT_REDIS_TTL);
     return res.json(result);
   }
 
@@ -1157,9 +1157,9 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
     offset: off
   });
 
-  // 2. Salva no Redis com TTL 600s e em memória local
-  await redisSet(redisKey, result, 600);
-  myCache.set(cacheKey, result, 600);
+  // 2. Salva no Redis com TTL padrão de 40 minutos (2400s)
+  await redisSet(redisKey, result, DEFAULT_REDIS_TTL);
+  myCache.set(cacheKey, result, DEFAULT_REDIS_TTL);
   res.json(result);
 });
 
@@ -1830,13 +1830,15 @@ app.post('/api/sharepoint/sync-history', (req: Request, res: Response) => {
 app.get('/api/firebase/status', (req: Request, res: Response) => {
   try {
     const status = db.getFirebaseStatus();
+    const isCloud = isUpstashCloudActive();
     res.json({
       ...status,
       redis: {
-        configured: Boolean(process.env.REDIS_URL),
+        configured: true,
         connected: isRedisAvailable(),
-        provider: process.env.REDIS_URL ? 'Upstash Redis (Cluster Nuvem)' : 'Cache em Memória Local (Sub-milissegundo)',
-        latency: isRedisAvailable() ? '< 25ms' : '< 1ms',
+        isCloud,
+        provider: isCloud ? 'Upstash Redis Cloud (Cluster Ativo)' : 'Cache em Memória Local Persistente',
+        latency: isCloud ? '< 25ms' : '< 1ms',
         strategy: 'Camada de aceleração em memória: serve paginações e buscas repetidas sem consumir leituras do Firestore.'
       }
     });

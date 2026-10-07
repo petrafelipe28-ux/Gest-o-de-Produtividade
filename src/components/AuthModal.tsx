@@ -40,8 +40,7 @@ const ADMIN_MASTER_KEY = 'Vdaxis2018';
 
 // Funções Padrão disponíveis para qualquer colaborador
 const STANDARD_CARGOS = [
-  'Jovem Aprendiz',
-  'Colaborador',
+  'Líder Logístico',
   'Supervisor de Logística',
   'Supervisora de Expedição',
   'Líder Operacional de Logística',
@@ -50,11 +49,14 @@ const STANDARD_CARGOS = [
   'Gerente de Operações / CD',
   'Analista de Produtividade & WMS',
   'Encarregado de Recebimento e Separação',
+  'Colaborador',
+  'Jovem Aprendiz',
   'Outro...'
 ];
 
-// Funções de Nível Superior - Exclusivas do Gestor Logístico e Administrador Geral
+// Funções de Nível Superior - Exclusivas de Líder/Gestor Logístico e Administrador Geral
 const SUPERIOR_ROLES = [
+  'Líder Logístico',
   'Gestor Logístico',
   'Administrador Geral de Operações'
 ];
@@ -76,6 +78,10 @@ function getHierarchyLevel(cargo?: string, role?: string, email?: string): numbe
   if (!cargo) return 1;
   const c = cargo.toLowerCase().trim();
   if (
+    c === 'líder logístico' ||
+    c === 'lider logistico' ||
+    c.includes('lider log') ||
+    c.includes('líder log') ||
     c === 'gestor logístico' ||
     c === 'gestor logistico' ||
     c.includes('gestor log') ||
@@ -412,7 +418,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setEditingSup(sup);
     setEditName(sup.name);
     setEditEmail(sup.email);
-    setEditCargo(sup.cargo);
+    let normCargo = sup.cargo || 'Líder Logístico';
+    if (normCargo.toLowerCase().trim() === 'lider logistico') {
+      normCargo = 'Líder Logístico';
+    }
+    setEditCargo(normCargo);
     setEditTurno(sup.turno);
     setEditRole(sup.role || 'supervisor');
     setEditColor(sup.avatarColor || '#6B1D2F');
@@ -1323,20 +1333,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     onChange={e => setEditCargo(e.target.value)}
                     className="w-full px-3 py-2 bg-white dark:bg-[#231523] border border-[rgba(90,45,60,0.2)] dark:border-[rgba(230,215,195,0.2)] rounded-lg text-xs font-semibold text-[#140C14] dark:text-white"
                   >
-                    <optgroup label="Funções Padrão">
-                      {STANDARD_CARGOS.map(c => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                    </optgroup>
-                    
-                    {/* Funções de nível superior disponíveis apenas para usuários com permissão elevada */}
-                    {canViewSuperiorRoles && (
-                      <optgroup label="Funções de Nível Superior">
+                    {/* Se o cargo atual não constar na lista padrão nem na superior, injeta no início para nunca cair na primeira opção errada */}
+                    {editCargo && 
+                     !STANDARD_CARGOS.includes(editCargo) && 
+                     !SUPERIOR_ROLES.includes(editCargo) && (
+                      <option value={editCargo}>{editCargo}</option>
+                    )}
+
+                    {/* Funções de nível superior sempre visíveis quando o colaborador editado tem função superior ou há privilégio */}
+                    {(canViewSuperiorRoles || SUPERIOR_ROLES.includes(editCargo)) && (
+                      <optgroup label="Funções de Nível Superior (Gestão CD)">
                         {SUPERIOR_ROLES.map(sr => (
                           <option key={sr} value={sr}>★ {sr} (Nível Superior)</option>
                         ))}
                       </optgroup>
                     )}
+
+                    <optgroup label="Funções Padrão">
+                      {STANDARD_CARGOS.filter(c => c !== 'Líder Logístico').map(c => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
 

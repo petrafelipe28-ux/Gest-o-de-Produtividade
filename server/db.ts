@@ -20,6 +20,7 @@ import {
   markCaixaDeletedInFirestore,
   unmarkCaixaDeletedInFirestore
 } from './firebase';
+import { saveDatabaseStateToUpstash, loadDatabaseStateFromUpstash } from './redis';
 
 export interface ProdutoEstoque {
   id: string;
@@ -168,85 +169,44 @@ class Database {
 
   constructor() {
     this.ensureDataDir();
-    const local = this.loadLocalCache();
-    this.data = local || generateInitialData();
+    this.data = generateInitialData();
   }
 
   public async initialize(): Promise<boolean> {
-    console.log('🔄 [Database] Inicializando banco e verificando integridade...');
-    // Se a memória estiver vazia ou com menos de 1000 caixas, tenta carregar do cache local
-    if (!this.data.caixas_base || this.data.caixas_base.length < 1000) {
-      const local = this.loadLocalCache();
-      if (local && local.caixas_base && local.caixas_base.length > 0) {
-        this.data.caixas_base = local.caixas_base;
-        this.cloudCaixasTotal = local.caixas_base.length;
-      }
-    }
-
-    // Se já possuímos as caixas em cache local (18.104 caixas), NÃO fazemos download massivo do Firestore!
-    // Isso limita as leituras a < 25 leituras (apenas cadastros de supervisores, separadores e últimos lançamentos)
-    return this.initFirestoreSync(false);
-  }
-
-  private loadLocalCache(): DatabaseSchema | null {
+    console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
+    
+    // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
-      let cacheToUse = LOCAL_CACHE_PATH;
-      if (!fs.existsSync(cacheToUse)) {
-        const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
-        if (fs.existsSync(backupPath)) {
-          cacheToUse = backupPath;
+      const upstashState = await loadDatabaseStateFromUpstash();
+      if (upstashState && Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
+        this.data.caixas_base = upstashState.caixas_base;
+        this.cloudCaixasTotal = upstashState.caixas_base.length;
+        if (Array.isArray(upstashState.supervisores) && upstashState.supervisores.length > 0) {
+          this.data.supervisores = upstashState.supervisores;
         }
-      }
-
-      if (fs.existsSync(cacheToUse)) {
-        const raw = fs.readFileSync(cacheToUse, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          let caixas: CaixaBase[] = Array.isArray(parsed.caixas_base) ? parsed.caixas_base : [];
-
-          if (caixas.length === 0) {
-            const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
-            if (fs.existsSync(backupPath)) {
-              try {
-                const bRaw = fs.readFileSync(backupPath, 'utf-8');
-                const bParsed = JSON.parse(bRaw);
-                if (Array.isArray(bParsed.caixas_base) && bParsed.caixas_base.length > 0) {
-                  caixas = bParsed.caixas_base;
-                }
-              } catch (bErr) {
-                console.warn('Notice reading backup:', bErr);
-              }
-            }
-          }
-
-          let sups: Supervisor[] = Array.isArray(parsed.supervisores) && parsed.supervisores.length > 0 ? parsed.supervisores : [...INITIAL_SUPERVISORES];
-          // Assegura que Felipe Petra existe com o cargo oficial Líder Logístico
-          const felipeIndex = sups.findIndex(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com');
-          if (felipeIndex === -1) {
-            sups.unshift({ ...INITIAL_SUPERVISORES[0], cargo: 'Líder Logístico' });
-          } else {
-            sups[felipeIndex] = {
-              ...sups[felipeIndex],
-              cargo: 'Líder Logístico'
-            };
-          }
-
-          console.log(`⚡ [Cache Local] Inicializado em memória: ${caixas.length} caixas, ${parsed.lancamentos?.length || 0} lançamentos, ${parsed.separadores?.length || 0} separadores, ${sups.length} supervisores.`);
-          this.cloudCaixasTotal = caixas.length;
-          return {
-            supervisores: sups,
-            separadores: Array.isArray(parsed.separadores) && parsed.separadores.length > 0 ? parsed.separadores : [],
-            caixas_base: caixas,
-            lancamentos: Array.isArray(parsed.lancamentos) ? parsed.lancamentos : [],
-            tempos_ociosos: Array.isArray(parsed.tempos_ociosos) ? parsed.tempos_ociosos : [],
-            produtos: Array.isArray(parsed.produtos) ? parsed.produtos : []
-          };
+        if (Array.isArray(upstashState.separadores) && upstashState.separadores.length > 0) {
+          this.data.separadores = upstashState.separadores;
         }
+        if (Array.isArray(upstashState.lancamentos)) {
+          this.data.lancamentos = upstashState.lancamentos;
+        }
+        if (Array.isArray(upstashState.tempos_ociosos)) {
+          this.data.tempos_ociosos = upstashState.tempos_ociosos;
+        }
+        console.log(`⚡ [Upstash Redis] Base carregada da nuvem: ${this.data.caixas_base.length} caixas, ${this.data.separadores.length} separadores, ${this.data.supervisores.length} supervisores.`);
       }
-    } catch (err) {
-      console.warn('Notice: Could not load local cache:', err);
+    } catch (upErr) {
+      console.warn('Notice loading from Upstash Redis:', upErr);
     }
-    return null;
+
+    // 2. Sincroniza cadastros oficiais no Firebase Firestore
+    // Se o Upstash já forneceu as 18.104 caixas, skipCaixasBaseIfHasLocal: true protege contra leituras de caixas no Firestore!
+    const hasCaixas = this.data.caixas_base && this.data.caixas_base.length >= 10000;
+    const synced = await this.initFirestoreSync(!hasCaixas);
+
+    // 3. Salva o estado oficial consolidado no Upstash Redis
+    await saveDatabaseStateToUpstash(this.data);
+    return synced;
   }
 
   private cloudCaixasTotal: number = 0;
@@ -399,14 +359,10 @@ class Database {
   }
 
   private persist() {
-    try {
-      const dataStr = JSON.stringify(this.data, null, 2);
-      fs.writeFileSync(LOCAL_CACHE_PATH, dataStr, 'utf-8');
-      const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
-      fs.writeFileSync(backupPath, dataStr, 'utf-8');
-    } catch (e) {
-      // Non-blocking
-    }
+    // Salva o estado diretamente no Upstash Redis Cloud
+    saveDatabaseStateToUpstash(this.data).catch(err => {
+      console.warn('⚠️ [Upstash Redis] Erro ao persistir estado na nuvem:', err?.message);
+    });
     this.saveExcelWorkbookDirect(this.data);
     this.lastFirebaseSync = new Date().toISOString();
   }

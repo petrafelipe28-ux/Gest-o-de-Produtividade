@@ -27,6 +27,7 @@ export const STANDARD_CARGOS = [
 
 // Funções de Nível Superior (Estritamente restritas e exclusivas para Gestor / Master)
 export const SUPERIOR_CARGOS = [
+  'Líder Logístico',
   'Gestor Logístico',
   'Administrador Geral de Operações'
 ];
@@ -34,7 +35,7 @@ export const SUPERIOR_CARGOS = [
 export type HierarchyLevel = 1 | 2 | 3;
 // Nível 1: Operacional (Jovem Aprendiz, Colaborador, Analista, Encarregado, Outro) -> apenas visualização e lançamento
 // Nível 2: Liderança / Supervisão (Supervisor, Líder Operacional, Líder de Turno, Coordenador, Gerente) -> gestão operacional
-// Nível 3: Gestão Superior / Master (Gestor Logístico, Administrador Geral, Felipe Petra, ou autorização Master)
+// Nível 3: Gestão Superior / Master (Líder Logístico, Gestor Logístico, Administrador Geral, Felipe Petra, ou autorização Master)
 
 export function getHierarchyLevel(cargo?: string, role?: string, email?: string): HierarchyLevel {
   if (email && email.toLowerCase().trim() === MASTER_ADMIN_EMAIL) return 3;
@@ -43,6 +44,10 @@ export function getHierarchyLevel(cargo?: string, role?: string, email?: string)
 
   const c = cargo.toLowerCase().trim();
   if (
+    c === 'líder logístico' ||
+    c === 'lider logistico' ||
+    c.includes('lider log') ||
+    c.includes('líder log') ||
     c === 'gestor logístico' ||
     c === 'gestor logistico' ||
     c.includes('gestor log') ||
@@ -101,6 +106,10 @@ export function isSuperiorRole(cargo?: string, role?: string): boolean {
   if (!cargo) return false;
   const c = cargo.toLowerCase().trim();
   return (
+    c === 'líder logístico' ||
+    c === 'lider logistico' ||
+    c.includes('lider log') ||
+    c.includes('líder log') ||
     c === 'gestor logístico' ||
     c === 'gestor logistico' ||
     c.includes('gestor log') ||
