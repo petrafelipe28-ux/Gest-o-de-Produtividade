@@ -518,7 +518,8 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
 
         result['caixas_base'] = Array.from(boxMap.values());
       } else {
-        result['caixas_base'] = await carregarTodasCaixasFirestore();
+        console.warn('⚠️ [Firestore Sync] Snapshot de caixas indisponível na nuvem. Mantendo caixas locais para evitar pico de leitura.');
+        result['caixas_base'] = [];
       }
     } else {
       result['caixas_base'] = [];

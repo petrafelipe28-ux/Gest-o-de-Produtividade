@@ -77,7 +77,7 @@ const INITIAL_SUPERVISORES: Supervisor[] = [
     id: 'sup_admin_felipe',
     name: 'Felipe Petra',
     email: 'petrafelipe28@gmail.com',
-    cargo: 'Gestor Logístico',
+    cargo: 'Líder Logístico',
     turno: 'Manhã',
     avatarColor: '#6B1D2F',
     role: 'administrador',
@@ -172,16 +172,83 @@ class Database {
     this.data = local || generateInitialData();
   }
 
-public async initialize() {
-    console.log('⚡ [Database] Servidor iniciado sem download massivo.');
-    return true;
+  public async initialize(): Promise<boolean> {
+    console.log('🔄 [Database] Inicializando banco e verificando integridade...');
+    // Se a memória estiver vazia ou com menos de 1000 caixas, tenta carregar do cache local
+    if (!this.data.caixas_base || this.data.caixas_base.length < 1000) {
+      const local = this.loadLocalCache();
+      if (local && local.caixas_base && local.caixas_base.length > 0) {
+        this.data.caixas_base = local.caixas_base;
+        this.cloudCaixasTotal = local.caixas_base.length;
+      }
+    }
+
+    // Se já possuímos as caixas em cache local (18.104 caixas), NÃO fazemos download massivo do Firestore!
+    // Isso limita as leituras a < 25 leituras (apenas cadastros de supervisores, separadores e últimos lançamentos)
+    return this.initFirestoreSync(false);
   }
 
   private loadLocalCache(): DatabaseSchema | null {
+    try {
+      let cacheToUse = LOCAL_CACHE_PATH;
+      if (!fs.existsSync(cacheToUse)) {
+        const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
+        if (fs.existsSync(backupPath)) {
+          cacheToUse = backupPath;
+        }
+      }
+
+      if (fs.existsSync(cacheToUse)) {
+        const raw = fs.readFileSync(cacheToUse, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          let caixas: CaixaBase[] = Array.isArray(parsed.caixas_base) ? parsed.caixas_base : [];
+
+          if (caixas.length === 0) {
+            const backupPath = path.join(DATA_DIR, 'local_cache.backup.json');
+            if (fs.existsSync(backupPath)) {
+              try {
+                const bRaw = fs.readFileSync(backupPath, 'utf-8');
+                const bParsed = JSON.parse(bRaw);
+                if (Array.isArray(bParsed.caixas_base) && bParsed.caixas_base.length > 0) {
+                  caixas = bParsed.caixas_base;
+                }
+              } catch (bErr) {
+                console.warn('Notice reading backup:', bErr);
+              }
+            }
+          }
+
+          let sups: Supervisor[] = Array.isArray(parsed.supervisores) && parsed.supervisores.length > 0 ? parsed.supervisores : [...INITIAL_SUPERVISORES];
+          // Assegura que Felipe Petra existe com o cargo oficial Líder Logístico
+          const felipeIndex = sups.findIndex(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com');
+          if (felipeIndex === -1) {
+            sups.unshift({ ...INITIAL_SUPERVISORES[0], cargo: 'Líder Logístico' });
+          } else {
+            sups[felipeIndex] = {
+              ...sups[felipeIndex],
+              cargo: 'Líder Logístico'
+            };
+          }
+
+          console.log(`⚡ [Cache Local] Inicializado em memória: ${caixas.length} caixas, ${parsed.lancamentos?.length || 0} lançamentos, ${parsed.separadores?.length || 0} separadores, ${sups.length} supervisores.`);
+          this.cloudCaixasTotal = caixas.length;
+          return {
+            supervisores: sups,
+            separadores: Array.isArray(parsed.separadores) && parsed.separadores.length > 0 ? parsed.separadores : [],
+            caixas_base: caixas,
+            lancamentos: Array.isArray(parsed.lancamentos) ? parsed.lancamentos : [],
+            tempos_ociosos: Array.isArray(parsed.tempos_ociosos) ? parsed.tempos_ociosos : [],
+            produtos: Array.isArray(parsed.produtos) ? parsed.produtos : []
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('Notice: Could not load local cache:', err);
+    }
     return null;
   }
 
-     
   private cloudCaixasTotal: number = 0;
 
   public async carregarDadosIniciais(): Promise<void> {
@@ -217,58 +284,89 @@ public async initialize() {
 
   public async initFirestoreSync(forceFull: boolean = false): Promise<boolean> {
     try {
-      console.log('🔥 [Firestore Sincronização Autoritativa] Consultando fonte oficial na nuvem...');
-      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: false });
+      console.log('🔥 [Firestore Sincronização Autoritativa] Consultando cadastros oficiais na nuvem...');
+      const hasLocalCaixas = this.data.caixas_base && this.data.caixas_base.length >= 10000;
+      // BLINDAGEM TOTAL DE LEITURAS:
+      // Se já temos as caixas na memória/disco local (18.104 caixas), skipCaixasBaseIfHasLocal DEVE ser TRUE.
+      // Isso consome apenas leituras pontuais de supervisores (1-5), separadores (17) e lançamentos,
+      // evitando completamente ler os 20.800 documentos de caixas!
+      const skipCaixas = hasLocalCaixas && !forceFull;
+      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: skipCaixas });
 
       if (cloudData) {
-        // 1. Supervisores: a lista oficial vem do Firestore
+        // 1. Supervisores: preserva contas locais e combina com Firestore para NUNCA perder novas contas
         if (Array.isArray(cloudData.supervisores) && cloudData.supervisores.length > 0) {
           const map = new Map<string, Supervisor>();
-          for (const s of cloudData.supervisores) {
+          for (const s of this.data.supervisores) {
             if (s && s.email) map.set(s.email.toLowerCase(), s);
           }
+          for (const s of cloudData.supervisores) {
+            if (s && s.email) {
+              const lower = s.email.toLowerCase();
+              if (lower === 'petrafelipe28@gmail.com') {
+                map.set(lower, { ...s, cargo: 'Líder Logístico' });
+              } else {
+                map.set(lower, s);
+              }
+            }
+          }
           if (!map.has('petrafelipe28@gmail.com')) {
-            map.set('petrafelipe28@gmail.com', INITIAL_SUPERVISORES[0]);
+            map.set('petrafelipe28@gmail.com', { ...INITIAL_SUPERVISORES[0], cargo: 'Líder Logístico' });
           }
           this.data.supervisores = Array.from(map.values());
-        } else {
-          this.data.supervisores = [...INITIAL_SUPERVISORES];
-          await saveDocumentToFirestore('supervisores', INITIAL_SUPERVISORES[0].id, INITIAL_SUPERVISORES[0]);
         }
 
-        // 2. Separadores: a lista oficial vem do Firestore
-        if (Array.isArray(cloudData.separadores)) {
-          this.data.separadores = cloudData.separadores;
+        // 2. Separadores: preserva separadores locais e combina com Firestore para NUNCA perder novos
+        if (Array.isArray(cloudData.separadores) && cloudData.separadores.length > 0) {
+          const sepMap = new Map<string, Separador>();
+          for (const sep of this.data.separadores) {
+            if (sep && sep.id) sepMap.set(sep.id, sep);
+          }
+          for (const sep of cloudData.separadores) {
+            if (sep && sep.id) sepMap.set(sep.id, sep);
+          }
+          this.data.separadores = Array.from(sepMap.values());
         }
 
-        // 3. Caixas Base:
+        // 3. Caixas Base: se veio do snapshot do Firestore, atualiza
         if (Array.isArray(cloudData.caixas_base) && cloudData.caixas_base.length > 0) {
           this.data.caixas_base = cloudData.caixas_base;
           this.cloudCaixasTotal = this.data.caixas_base.length;
         }
 
         // 4. Lançamentos:
-        if (Array.isArray(cloudData.lancamentos)) {
-          this.data.lancamentos = cloudData.lancamentos;
+        if (Array.isArray(cloudData.lancamentos) && cloudData.lancamentos.length > 0) {
+          const lancMap = new Map<string, Lancamento>();
+          for (const l of this.data.lancamentos) {
+            if (l && l.id) lancMap.set(l.id, l);
+          }
+          for (const l of cloudData.lancamentos) {
+            if (l && l.id) lancMap.set(l.id, l);
+          }
+          this.data.lancamentos = Array.from(lancMap.values());
         }
 
         // 5. Tempos Ociosos:
-        if (Array.isArray(cloudData.tempos_ociosos)) {
-          this.data.tempos_ociosos = cloudData.tempos_ociosos;
+        if (Array.isArray(cloudData.tempos_ociosos) && cloudData.tempos_ociosos.length > 0) {
+          const toMap = new Map<string, TempoOcioso>();
+          for (const t of this.data.tempos_ociosos) {
+            if (t && t.id) toMap.set(t.id, t);
+          }
+          for (const t of cloudData.tempos_ociosos) {
+            if (t && t.id) toMap.set(t.id, t);
+          }
+          this.data.tempos_ociosos = Array.from(toMap.values());
         }
 
         this.isCloudReady = true;
         this.lastFirebaseSync = new Date().toISOString();
         this.persist();
-        console.log(`🔥 [Firestore Conectado com Sucesso] Total sincronizado: ${this.data.supervisores.length} supervisores, ${this.data.separadores.length} colaboradores, ${this.data.caixas_base.length} caixas, ${this.data.lancamentos.length} lançamentos.`);
+        console.log(`🔥 [Firestore Sincronização Concluída] Total: ${this.data.supervisores.length} supervisores, ${this.data.separadores.length} separadores, ${this.data.caixas_base.length} caixas base.`);
         return true;
       }
-
-      this.isCloudReady = true;
-      this.lastFirebaseSync = new Date().toISOString();
-      return true;
-    } catch (e) {
-      console.error('Erro na sincronização inicial do Firestore:', e);
+      return false;
+    } catch (err) {
+      console.warn('Notice syncing from Firestore:', err);
       return false;
     }
   }
@@ -287,7 +385,7 @@ public async initialize() {
       counts: {
         lancamentos: this.data.lancamentos.length,
         separadores: this.data.separadores.length,
-        caixas_base: this.data.caixas_base.length,
+        caixas_base: Math.max(this.data.caixas_base.length, this.cloudCaixasTotal),
         supervisores: this.data.supervisores.length,
         tempos_ociosos: this.data.tempos_ociosos.length
       }

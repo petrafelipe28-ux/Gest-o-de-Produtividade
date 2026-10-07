@@ -2,135 +2,136 @@
   "supervisores": [
     {
       "id": "sup_admin_felipe",
-      "avatarColor": "#6B1D2F",
-      "passwordHash": "d8b8b007f40a53198e2e337056f43488d927e65d7d30881880023736dd7cff2d06f4876f3b1ae9f4be46c8122fd164b91d1919eda655fa6959c7d646a2d1d46a",
-      "name": "Felipe Petra",
-      "createdAt": "2026-01-01T00:00:00.000Z",
       "turno": "Manhã",
-      "role": "administrador",
-      "cargo": "Administrador Geral de Operações",
+      "passwordHash": "dc748972e4e7b42730210fa659d4057b07dbd2df21de32f743f1940a5ea842d9958f85350f2c8acf50a385b26bb372ed5c275749b97667a5ece0ecda063dcbc8",
+      "passwordSalt": "0ffa00c9eabfb0d327d54aecd6458031",
       "email": "petrafelipe28@gmail.com",
-      "passwordSalt": "f87ccf89a65da8f04aaa7ce507f2bd0f"
+      "name": "Felipe Petra",
+      "updatedAt": "2026-10-07T13:17:55.436Z",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "cargo": "Líder Logístico",
+      "role": "administrador",
+      "avatarColor": "#6B1D2F"
     }
   ],
   "separadores": [
     {
       "id": "sep_1",
-      "updatedAt": "2026-10-01T13:21:10.979Z",
       "createdAt": "2026-09-09T18:25:06.449Z",
       "nome": "FLAVIA",
-      "ativo": true
+      "ativo": true,
+      "updatedAt": "2026-10-01T13:21:10.979Z"
     },
     {
       "id": "sep_10",
-      "nome": "LIGIA",
       "createdAt": "2026-09-09T18:25:06.449Z",
+      "ativo": true,
       "updatedAt": "2026-10-01T13:21:10.980Z",
-      "ativo": true
+      "nome": "LIGIA"
     },
     {
       "id": "sep_11",
-      "nome": "LEONARDO ROCHA",
       "ativo": true,
       "updatedAt": "2026-10-01T13:21:10.980Z",
-      "createdAt": "2026-09-09T18:25:06.449Z"
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "nome": "LEONARDO ROCHA"
     },
     {
       "id": "sep_12",
+      "updatedAt": "2026-10-01T13:21:10.980Z",
       "ativo": true,
-      "nome": "CAIO MEIRELES",
       "createdAt": "2026-09-09T18:25:06.449Z",
-      "updatedAt": "2026-10-01T13:21:10.980Z"
+      "nome": "CAIO MEIRELES"
     },
     {
       "id": "sep_13",
-      "ativo": true,
       "nome": "GABRIEL SOUZA",
-      "updatedAt": "2026-10-01T13:21:10.980Z",
-      "createdAt": "2026-09-09T18:25:06.449Z"
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z"
     },
     {
       "id": "sep_14",
       "nome": "DAIANE TEREZA",
+      "updatedAt": "2026-10-01T13:21:10.980Z",
       "ativo": true,
-      "createdAt": "2026-09-09T18:25:06.449Z",
-      "updatedAt": "2026-10-01T13:21:10.980Z"
+      "createdAt": "2026-09-09T18:25:06.449Z"
     },
     {
       "id": "sep_15",
       "nome": "GABRIEL BORGES",
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "ativo": true,
+      "updatedAt": "2026-10-01T13:21:10.980Z"
+    },
+    {
+      "id": "sep_16",
+      "nome": "CATIA BISPO",
       "updatedAt": "2026-10-01T13:21:10.980Z",
       "createdAt": "2026-09-09T18:25:06.449Z",
       "ativo": true
     },
     {
-      "id": "sep_16",
-      "ativo": true,
-      "createdAt": "2026-09-09T18:25:06.449Z",
-      "updatedAt": "2026-10-01T13:21:10.980Z",
-      "nome": "CATIA BISPO"
-    },
-    {
       "id": "sep_17",
+      "nome": "ITALLO",
       "createdAt": "2026-09-09T18:25:06.449Z",
       "updatedAt": "2026-10-01T13:21:10.980Z",
-      "nome": "ITALLO",
       "ativo": true
     },
     {
       "id": "sep_18",
       "ativo": true,
-      "nome": "LUCAS OLIVEIRA",
+      "updatedAt": "2026-10-01T13:21:10.980Z",
       "createdAt": "2026-09-09T18:25:06.449Z",
-      "updatedAt": "2026-10-01T13:21:10.980Z"
+      "nome": "LUCAS OLIVEIRA"
     },
     {
       "id": "sep_2",
+      "ativo": true,
       "createdAt": "2026-09-09T18:25:06.449Z",
       "updatedAt": "2026-10-01T13:21:10.980Z",
-      "ativo": true,
       "nome": "CLAUDIA VALERIA"
     },
     {
       "id": "sep_3",
       "ativo": true,
-      "nome": "GUSTAVO",
+      "updatedAt": "2026-10-01T13:21:10.980Z",
       "createdAt": "2026-09-09T18:25:06.449Z",
-      "updatedAt": "2026-10-01T13:21:10.980Z"
+      "nome": "GUSTAVO"
     },
     {
       "id": "sep_4",
-      "ativo": true,
-      "createdAt": "2026-09-09T18:25:06.449Z",
+      "nome": "BRUNO HENRIQUE",
       "updatedAt": "2026-10-01T13:21:10.980Z",
-      "nome": "BRUNO HENRIQUE"
+      "ativo": true,
+      "createdAt": "2026-09-09T18:25:06.449Z"
     },
     {
       "id": "sep_6",
-      "createdAt": "2026-09-09T18:25:06.449Z",
       "updatedAt": "2026-10-01T13:21:10.980Z",
       "ativo": true,
-      "nome": "DEISE"
+      "nome": "DEISE",
+      "createdAt": "2026-09-09T18:25:06.449Z"
     },
     {
       "id": "sep_7",
-      "createdAt": "2026-09-09T18:25:06.449Z",
       "updatedAt": "2026-10-01T13:21:10.980Z",
+      "ativo": true,
       "nome": "DANIEL ROCHA",
-      "ativo": true
+      "createdAt": "2026-09-09T18:25:06.449Z"
     },
     {
       "id": "sep_8",
-      "ativo": true,
       "createdAt": "2026-09-09T18:25:06.449Z",
+      "nome": "LIRIAN",
       "updatedAt": "2026-10-01T13:21:10.980Z",
-      "nome": "LIRIAN"
+      "ativo": true
     },
     {
       "id": "sep_9",
-      "updatedAt": "2026-10-01T13:21:10.980Z",
-      "createdAt": "2026-09-09T18:25:06.449Z",
       "nome": "EDUARDO",
+      "createdAt": "2026-09-09T18:25:06.449Z",
+      "updatedAt": "2026-10-01T13:21:10.980Z",
       "ativo": true
     }
   ],
@@ -144982,7 +144983,32 @@
       "rota": "ROTA_01"
     }
   ],
-  "lancamentos": [],
+  "lancamentos": [
+    {
+      "id": "lanc_1791234149327_6218",
+      "autor": "Felipe Petra",
+      "createdAt": "2026-10-05T21:02:29.326Z",
+      "autor_email": "petrafelipe28@gmail.com",
+      "separador_nome": "Gustavo",
+      "separador_id": "sep_1791234051960_1630",
+      "pedido": "531709871",
+      "itens": 10,
+      "caixa": "1616122781",
+      "data": "2026-10-05T21:02:29.326Z"
+    },
+    {
+      "id": "lanc_1791234098831_601356",
+      "data": "2026-10-05T21:01:38.831Z",
+      "separador_nome": "Bruno",
+      "caixa": "1616122773",
+      "itens": 7,
+      "pedido": "531707807",
+      "createdAt": "2026-10-05T21:01:38.831Z",
+      "separador_id": "sep_1791234051960_141",
+      "autor_email": "petrafelipe28@gmail.com",
+      "autor": "Felipe Petra"
+    }
+  ],
   "tempos_ociosos": [],
   "produtos": []
 }

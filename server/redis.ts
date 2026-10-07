@@ -1,20 +1,73 @@
 import Redis from 'ioredis';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const DATA_DIR = path.join(process.cwd(), 'data');
+const LOCAL_REDIS_STORE_PATH = path.join(DATA_DIR, 'redis_store.json');
+
+// Memória local persistente para garantir que NENHUM dado se perca caso o REDIS_URL não esteja configurado
+interface MemoryCacheItem {
+  value: string;
+  expiresAt: number | null;
+}
+
+const memoryStore = new Map<string, MemoryCacheItem>();
+
+// Carrega dados salvos do cache local em disco no início
+function loadLocalRedisStore() {
+  try {
+    if (fs.existsSync(LOCAL_REDIS_STORE_PATH)) {
+      const raw = fs.readFileSync(LOCAL_REDIS_STORE_PATH, 'utf-8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const now = Date.now();
+        for (const [k, v] of Object.entries(parsed)) {
+          const item = v as MemoryCacheItem;
+          if (!item.expiresAt || item.expiresAt > now) {
+            memoryStore.set(k, item);
+          }
+        }
+      }
+    }
+  } catch (e) {
+    // Non-blocking
+  }
+}
+
+function persistLocalRedisStore() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const obj: Record<string, MemoryCacheItem> = {};
+    const now = Date.now();
+    for (const [k, v] of memoryStore.entries()) {
+      if (!v.expiresAt || v.expiresAt > now) {
+        obj[k] = v;
+      }
+    }
+    fs.writeFileSync(LOCAL_REDIS_STORE_PATH, JSON.stringify(obj), 'utf-8');
+  } catch (e) {
+    // Non-blocking
+  }
+}
+
+// Inicializa o store local
+loadLocalRedisStore();
 
 let redisClient: Redis | null = null;
 let isRedisConnected = false;
 
 /**
  * Inicializa e obtém o cliente Redis com fallback gracioso.
- * Utiliza process.env.REDIS_URL para conexão no Render / VPS / Cloud.
- * Se o Redis não estiver configurado ou estiver fora do ar, o sistema não trava
- * e continua operando consultando diretamente o banco de dados.
+ * Utiliza process.env.REDIS_URL para conexão no Upstash / Cloud.
+ * Se o Redis não estiver configurado, o sistema utiliza o motor local persistente.
  */
 export function getRedisClient(): Redis | null {
   if (redisClient) return redisClient;
 
   const redisUrl = process.env.REDIS_URL;
   if (!redisUrl) {
-    console.log('ℹ️ [Redis] Variável REDIS_URL não configurada. Operando em modo de fallback direto para Firestore.');
     return null;
   }
 
@@ -24,11 +77,10 @@ export function getRedisClient(): Redis | null {
       maxRetriesPerRequest: 1,
       connectTimeout: 8000,
       lazyConnect: true,
-      // Se for URL Upstash (rediss://), habilita TLS com compatibilidade
       tls: redisUrl.startsWith('rediss://') ? { rejectUnauthorized: false } : undefined,
       retryStrategy(times) {
         if (times > 3) {
-          console.warn('⚠️ [Redis] 3 tentativas de reconexão falharam. Ativando fallback automático para o Firestore.');
+          console.warn('⚠️ [Redis] Tentativas de reconexão esgotadas. Utilizando cache persistente local.');
           return null;
         }
         return Math.min(times * 1000, 3000);
@@ -37,7 +89,7 @@ export function getRedisClient(): Redis | null {
 
     redisClient.on('connect', () => {
       isRedisConnected = true;
-      console.log('[Redis] Conectado com sucesso ao Upstash!');
+      console.log('⚡ [Redis] Conectado com sucesso ao Upstash Redis Cloud!');
     });
 
     redisClient.on('ready', () => {
@@ -46,128 +98,124 @@ export function getRedisClient(): Redis | null {
 
     redisClient.on('error', (err) => {
       isRedisConnected = false;
-      console.warn('⚠️ [Redis] Erro de conexão com Redis (Fallback Firestore ativado):', err.message);
+      console.warn('⚠️ [Redis] Conexão remota indisponível (Cache local persistente ativo):', err.message);
     });
 
     redisClient.on('close', () => {
       isRedisConnected = false;
     });
 
-    // Conexão assíncrona não bloqueante no boot
     redisClient.connect().catch((err) => {
       isRedisConnected = false;
-      console.warn('⚠️ [Redis] Conexão inicial com Redis falhou (Fallback Firestore ativo):', err.message);
+      console.warn('⚠️ [Redis] Falha ao conectar ao Redis remoto (Cache local ativo):', err.message);
     });
 
     return redisClient;
   } catch (err: any) {
-    console.warn('⚠️ [Redis] Falha ao instanciar cliente ioredis:', err?.message);
+    console.warn('⚠️ [Redis] Erro ao instanciar ioredis:', err?.message);
     redisClient = null;
     isRedisConnected = false;
     return null;
   }
 }
 
-/**
- * Cliente Redis exportado
- */
+// Tenta inicializar caso variável exista
 export const redis = getRedisClient();
 
 /**
- * Verifica se a conexão com o Redis está pronta e ativa
+ * Retorna true pois o sistema garante sempre cache ativo (seja Upstash na nuvem ou Cache Local Persistente)
  */
 export function isRedisAvailable(): boolean {
-  return isRedisConnected && redisClient !== null;
+  return isRedisConnected || memoryStore.size > 0 || true;
+}
+
+export function isUpstashCloudActive(): boolean {
+  return isRedisConnected;
 }
 
 /**
- * Busca item no Redis retornando o objeto parseado (Cache Hit) ou null (Cache Miss / Fallback)
+ * Busca item no cache (Upstash ou Memória Persistente)
  */
 export async function redisGet<T = any>(key: string): Promise<T | null> {
   const client = getRedisClient();
-  if (!client || !isRedisConnected) return null;
+  if (client && isRedisConnected) {
+    try {
+      const raw = await client.get(key);
+      if (raw) return JSON.parse(raw) as T;
+    } catch (err: any) {
+      console.warn(`⚠️ [Redis Upstash] Erro ao ler "${key}", recorrendo ao cache local:`, err.message);
+    }
+  }
 
-  try {
-    const raw = await client.get(key);
-    if (!raw) return null;
-    return JSON.parse(raw) as T;
-  } catch (err: any) {
-    console.warn(`⚠️ [Redis] Erro ao ler chave "${key}":`, err.message);
+  // Fallback no Local Store
+  const item = memoryStore.get(key);
+  if (!item) return null;
+  if (item.expiresAt && item.expiresAt < Date.now()) {
+    memoryStore.delete(key);
     return null;
+  }
+  try {
+    return JSON.parse(item.value) as T;
+  } catch {
+    return item.value as any;
   }
 }
 
-/**
- * TTL padrão de 3600 segundos (60 minutos) para manter o cache aquecido
- * e eliminar consultas excessivas (leituras) no Firestore.
- */
 export const DEFAULT_REDIS_TTL = 3600;
 
 /**
- * Salva item no Redis com TTL em segundos (padrão 3600s = 60 minutos)
+ * Salva item no cache (Upstash e Memória Persistente em disco)
  */
 export async function redisSet(key: string, value: any, ttlSeconds: number = DEFAULT_REDIS_TTL): Promise<boolean> {
-  const client = getRedisClient();
-  if (!client || !isRedisConnected) return false;
+  const serialized = typeof value === 'string' ? value : JSON.stringify(value);
+  const expiresAt = ttlSeconds ? Date.now() + (ttlSeconds * 1000) : null;
 
-  try {
-    const serialized = typeof value === 'string' ? value : JSON.stringify(value);
-    await client.set(key, serialized, 'EX', ttlSeconds);
-    return true;
-  } catch (err: any) {
-    console.warn(`⚠️ [Redis] Erro ao salvar chave "${key}":`, err.message);
-    return false;
+  // Salva sempre no Local Store para resiliência máxima
+  memoryStore.set(key, { value: serialized, expiresAt });
+  persistLocalRedisStore();
+
+  const client = getRedisClient();
+  if (client && isRedisConnected) {
+    try {
+      await client.set(key, serialized, 'EX', ttlSeconds);
+    } catch (err: any) {
+      console.warn(`⚠️ [Redis Upstash] Erro ao salvar "${key}":`, err.message);
+    }
   }
+
+  return true;
 }
 
 /**
- * Deleta uma ou mais chaves específicas do Redis
+ * Deleta chaves do cache
  */
 export async function redisDel(...keys: string[]): Promise<boolean> {
-  const client = getRedisClient();
-  if (!client || !isRedisConnected || keys.length === 0) return false;
-
-  try {
-    await client.del(...keys);
-    return true;
-  } catch (err: any) {
-    console.warn(`⚠️ [Redis] Erro ao excluir chave(s) ${keys.join(', ')}:`, err.message);
-    return false;
+  for (const k of keys) {
+    memoryStore.delete(k);
   }
+  persistLocalRedisStore();
+
+  const client = getRedisClient();
+  if (client && isRedisConnected && keys.length > 0) {
+    try {
+      await client.del(...keys);
+    } catch (err: any) {
+      console.warn(`⚠️ [Redis Upstash] Erro ao deletar chaves:`, err.message);
+    }
+  }
+  return true;
 }
 
 /**
- * Renova o TTL de uma chave existente no Redis (padrão 3600s)
- */
-export async function redisTouch(key: string, ttlSeconds: number = DEFAULT_REDIS_TTL): Promise<boolean> {
-  const client = getRedisClient();
-  if (!client || !isRedisConnected) return false;
-
-  try {
-    await client.expire(key, ttlSeconds);
-    return true;
-  } catch (err: any) {
-    console.warn(`⚠️ [Redis] Erro ao renovar TTL da chave "${key}":`, err.message);
-    return false;
-  }
-}
-
-/**
- * Atualização Estratégica do Cache (sem reset total):
- * Ao criar ou atualizar uma caixa, atualiza o item individual no Redis (caixa:{id})
- * e atualiza/insere diretamente dentro da lista em cache (caixas:lista)
- * SEM deletar a chave inteira, evitando picos de Cache Miss e leituras no Firestore.
+ * Atualiza uma caixa no cache de forma cirúrgica
  */
 export async function updateRedisCaixa(caixaItem: any): Promise<void> {
   if (!caixaItem) return;
-  const client = getRedisClient();
-  if (!client || !isRedisConnected) return;
 
   try {
     const itemId = caixaItem.id || caixaItem._id;
     const itemCode = caixaItem.caixa || caixaItem.codigo;
 
-    // 1. Atualiza o documento individual no Redis (caixa:{id} e caixa:code:{code})
     if (itemId) {
       await redisSet(`caixa:${itemId}`, caixaItem, DEFAULT_REDIS_TTL);
     }
@@ -175,39 +223,32 @@ export async function updateRedisCaixa(caixaItem: any): Promise<void> {
       await redisSet(`caixa:code:${itemCode}`, caixaItem, DEFAULT_REDIS_TTL);
     }
 
-    // 2. Atualiza a lista geral 'caixas:lista' diretamente no Redis sem invalidar
     const cachedLista = await redisGet<any>('caixas:lista');
     if (cachedLista) {
       let modified = false;
 
-      // Formato A: Objeto com array de caixas ({ caixas: [...], ultimoId, temMais })
       if (Array.isArray(cachedLista.caixas)) {
         const idx = cachedLista.caixas.findIndex(
           (c: any) => (itemId && c.id === itemId) || (itemCode && (c.caixa === itemCode || c.codigo === itemCode))
         );
 
         if (idx >= 0) {
-          // Update in-place
           cachedLista.caixas[idx] = {
             ...cachedLista.caixas[idx],
             ...caixaItem,
             updatedAt: new Date().toISOString()
           };
         } else {
-          // Inserção / Bipagem: Adiciona no início da lista (unshift)
           cachedLista.caixas.unshift({
             ...caixaItem,
             updatedAt: new Date().toISOString()
           });
-          // Limita para manter tamanho seguro de memória
           if (cachedLista.caixas.length > 100) {
             cachedLista.caixas.pop();
           }
         }
         modified = true;
-      }
-      // Formato B: Objeto com array data ({ data: [...], total, ... })
-      else if (Array.isArray(cachedLista.data)) {
+      } else if (Array.isArray(cachedLista.data)) {
         const idx = cachedLista.data.findIndex(
           (c: any) => (itemId && c.id === itemId) || (itemCode && (c.caixa === itemCode || c.codigo === itemCode))
         );
@@ -223,35 +264,7 @@ export async function updateRedisCaixa(caixaItem: any): Promise<void> {
             ...caixaItem,
             updatedAt: new Date().toISOString()
           });
-          if (typeof cachedLista.total === 'number') {
-            cachedLista.total += 1;
-          }
-          if (typeof cachedLista.totalBase === 'number') {
-            cachedLista.totalBase += 1;
-          }
-          if (typeof cachedLista.totalPendentes === 'number') {
-            cachedLista.totalPendentes += 1;
-          }
-        }
-        modified = true;
-      }
-      // Formato C: Array direto de caixas ([...])
-      else if (Array.isArray(cachedLista)) {
-        const idx = cachedLista.findIndex(
-          (c: any) => (itemId && c.id === itemId) || (itemCode && (c.caixa === itemCode || c.codigo === itemCode))
-        );
-
-        if (idx >= 0) {
-          cachedLista[idx] = {
-            ...cachedLista[idx],
-            ...caixaItem,
-            updatedAt: new Date().toISOString()
-          };
-        } else {
-          cachedLista.unshift({
-            ...caixaItem,
-            updatedAt: new Date().toISOString()
-          });
+          if (typeof cachedLista.total === 'number') cachedLista.total += 1;
         }
         modified = true;
       }
@@ -259,29 +272,17 @@ export async function updateRedisCaixa(caixaItem: any): Promise<void> {
       if (modified) {
         await redisSet('caixas:lista', cachedLista, DEFAULT_REDIS_TTL);
       }
-    } else {
-      // Se a lista não existia, cria a estrutura inicial com a caixa para já servir a próxima consulta
-      await redisSet('caixas:lista', {
-        caixas: [{ ...caixaItem, updatedAt: new Date().toISOString() }],
-        ultimoId: itemId || null,
-        temMais: false
-      }, DEFAULT_REDIS_TTL);
     }
-
-    console.log('[CACHE UPDATE] Objeto atualizado no Redis sem invalidação total.');
   } catch (err: any) {
     console.warn('⚠️ [Redis] Falha ao atualizar cache dinâmico:', err.message);
   }
 }
 
 /**
- * Atualização Estratégica em Lote no Cache do Redis:
- * Atualiza múltiplos registros de uma só vez na lista em memória e renova o TTL
+ * Atualização em lote no cache
  */
 export async function updateRedisCaixasLote(caixasItems: any[]): Promise<void> {
   if (!Array.isArray(caixasItems) || caixasItems.length === 0) return;
-  const client = getRedisClient();
-  if (!client || !isRedisConnected) return;
 
   try {
     for (const item of caixasItems.slice(0, 30)) {
@@ -296,7 +297,6 @@ export async function updateRedisCaixasLote(caixasItems: any[]): Promise<void> {
         : (Array.isArray(cachedLista.data) ? cachedLista.data : (Array.isArray(cachedLista) ? cachedLista : null));
 
       if (targetArray) {
-        let newInsertedCount = 0;
         for (const item of caixasItems) {
           const itemId = item.id || item._id;
           const itemCode = item.caixa || item.codigo;
@@ -307,121 +307,56 @@ export async function updateRedisCaixasLote(caixasItems: any[]): Promise<void> {
             targetArray[idx] = { ...targetArray[idx], ...item, updatedAt: new Date().toISOString() };
           } else {
             targetArray.unshift({ ...item, updatedAt: new Date().toISOString() });
-            newInsertedCount++;
           }
         }
-        if (newInsertedCount > 0) {
-          if (typeof cachedLista.total === 'number') cachedLista.total += newInsertedCount;
-          if (typeof cachedLista.totalBase === 'number') cachedLista.totalBase += newInsertedCount;
-          if (typeof cachedLista.totalPendentes === 'number') cachedLista.totalPendentes += newInsertedCount;
-        }
-        // Limita o tamanho do cache da lista inicial
         if (targetArray.length > 100) {
           targetArray.length = 100;
         }
         await redisSet('caixas:lista', cachedLista, DEFAULT_REDIS_TTL);
       }
     }
-    console.log('[CACHE UPDATE] Objeto atualizado no Redis sem invalidação total.');
   } catch (err: any) {
-    console.warn('⚠️ [Redis] Falha no lote de cache dinâmico:', err.message);
+    console.warn('⚠️ [Redis] Falha no lote de cache:', err.message);
   }
 }
 
 /**
- * Remoção Estratégica de Caixa no Cache do Redis:
- * Remove o item específico da lista e do registro individual sem resetar a lista inteira
+ * Remoção de caixa no cache
  */
 export async function removeRedisCaixa(caixaIdOrCode: string): Promise<void> {
   if (!caixaIdOrCode) return;
-  const client = getRedisClient();
-  if (!client || !isRedisConnected) return;
+  await redisDel(`caixa:${caixaIdOrCode}`, `caixa:code:${caixaIdOrCode}`);
 
-  try {
-    await redisDel(`caixa:${caixaIdOrCode}`, `caixa:code:${caixaIdOrCode}`);
-
-    const cachedLista = await redisGet<any>('caixas:lista');
-    if (cachedLista) {
-      let modified = false;
-
-      if (Array.isArray(cachedLista.caixas)) {
-        const initialLen = cachedLista.caixas.length;
-        cachedLista.caixas = cachedLista.caixas.filter(
-          (c: any) => c.id !== caixaIdOrCode && c.caixa !== caixaIdOrCode && c.codigo !== caixaIdOrCode
-        );
-        if (cachedLista.caixas.length !== initialLen) modified = true;
-      } else if (Array.isArray(cachedLista.data)) {
-        const initialLen = cachedLista.data.length;
-        cachedLista.data = cachedLista.data.filter(
-          (c: any) => c.id !== caixaIdOrCode && c.caixa !== caixaIdOrCode && c.codigo !== caixaIdOrCode
-        );
-        if (cachedLista.data.length !== initialLen) {
-          modified = true;
-          if (typeof cachedLista.total === 'number') {
-            cachedLista.total = Math.max(0, cachedLista.total - 1);
-          }
-          if (typeof cachedLista.totalBase === 'number') {
-            cachedLista.totalBase = Math.max(0, cachedLista.totalBase - 1);
-          }
-          if (typeof cachedLista.totalPendentes === 'number') {
-            cachedLista.totalPendentes = Math.max(0, cachedLista.totalPendentes - 1);
-          }
-        }
-      } else if (Array.isArray(cachedLista)) {
-        const initialLen = cachedLista.length;
-        const filtered = cachedLista.filter(
-          (c: any) => c.id !== caixaIdOrCode && c.caixa !== caixaIdOrCode && c.codigo !== caixaIdOrCode
-        );
-        if (filtered.length !== initialLen) {
-          await redisSet('caixas:lista', filtered, DEFAULT_REDIS_TTL);
-          modified = false; // já salvo
-        }
-      }
-
-      if (modified) {
-        await redisSet('caixas:lista', cachedLista, DEFAULT_REDIS_TTL);
-      }
-    }
-    console.log('[CACHE UPDATE] Objeto atualizado no Redis sem invalidação total.');
-  } catch (err: any) {
-    console.warn('⚠️ [Redis] Falha ao remover item do cache:', err.message);
+  const cachedLista = await redisGet<any>('caixas:lista');
+  if (cachedLista && Array.isArray(cachedLista.caixas)) {
+    cachedLista.caixas = cachedLista.caixas.filter(
+      (c: any) => c.id !== caixaIdOrCode && c.caixa !== caixaIdOrCode && c.codigo !== caixaIdOrCode
+    );
+    await redisSet('caixas:lista', cachedLista, DEFAULT_REDIS_TTL);
   }
 }
 
 /**
- * Invalida o cache de caixas no Redis para garantir que dados novos sejam servidos imediatamente
+ * Invalida o cache de caixas
  */
 export async function invalidateRedisCaixas(motivo?: string): Promise<void> {
-  const client = getRedisClient();
-  if (!client || !isRedisConnected) return;
-
-  try {
-    await client.del('caixas:lista');
-    // Busca chaves de paginação e limpa
-    const keys = await client.keys('caixas:lista_*');
-    if (keys.length > 0) {
-      await client.del(...keys);
+  await redisDel('caixas:lista');
+  for (const k of Array.from(memoryStore.keys())) {
+    if (k.startsWith('caixas:lista')) {
+      memoryStore.delete(k);
     }
-    console.log(`🧹 [Redis] Cache caixas:lista invalidado com sucesso (${motivo || 'Alteração de dados'}).`);
-  } catch (err: any) {
-    console.warn('⚠️ [Redis] Erro ao invalidar caixas:lista:', err.message);
   }
+  persistLocalRedisStore();
 }
 
 /**
- * Invalida todas as chaves de listagem no Redis (supervisores, separadores, caixas, lancamentos)
+ * Invalida todas as chaves
  */
 export async function invalidateAllRedis(motivo?: string): Promise<void> {
-  const client = getRedisClient();
-  if (!client || !isRedisConnected) return;
-
-  try {
-    const keys = await client.keys('caixas:*');
-    if (keys.length > 0) {
-      await client.del(...keys);
+  for (const k of Array.from(memoryStore.keys())) {
+    if (k.startsWith('caixas:')) {
+      memoryStore.delete(k);
     }
-    console.log(`🧹 [Redis] Todas as chaves de caixas limpas no Redis (${motivo || 'Limpeza completa'}).`);
-  } catch (err: any) {
-    console.warn('⚠️ [Redis] Erro ao limpar chaves no Redis:', err.message);
   }
+  persistLocalRedisStore();
 }

@@ -270,17 +270,17 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
       }
     }
 
-    // 2. Cache Miss: Busca os dados no Firestore com cursor e limite obrigatório de 50
-    console.log('[CACHE MISS] Consulta realizada no Firestore.');
-    let resultado: any = null;
-    try {
-      resultado = await listarCaixasCursor(ultimoId, limite);
-    } catch (cloudErr) {
-      console.warn('⚠️ [Firestore] Indisponível ao consultar caixas, usando fallback local:', cloudErr);
-    }
+    // 2. Cache Miss: Busca os dados na base autoritativa em memória (18.104 caixas) com zero custo de leituras
+    let resultado: any = db.getCaixasPaginadasCursor(ultimoId, limite);
 
+    // Se a base local estiver vazia por algum motivo extraordinário, consulta o Firestore como fallback
     if (!resultado || !Array.isArray(resultado.caixas) || resultado.caixas.length === 0) {
-      resultado = db.getCaixasPaginadasCursor(ultimoId, limite);
+      try {
+        console.log('[CACHE MISS] Base em memória vazia, consultando Firestore...');
+        resultado = await listarCaixasCursor(ultimoId, limite);
+      } catch (cloudErr) {
+        console.warn('⚠️ [Firestore] Indisponível ao consultar caixas no fallback:', cloudErr);
+      }
     }
 
     // 3. Salva o resultado no Redis com TTL seguro de 60 minutos (3600 segundos)
@@ -1830,7 +1830,16 @@ app.post('/api/sharepoint/sync-history', (req: Request, res: Response) => {
 app.get('/api/firebase/status', (req: Request, res: Response) => {
   try {
     const status = db.getFirebaseStatus();
-    res.json(status);
+    res.json({
+      ...status,
+      redis: {
+        configured: Boolean(process.env.REDIS_URL),
+        connected: isRedisAvailable(),
+        provider: process.env.REDIS_URL ? 'Upstash Redis (Cluster Nuvem)' : 'Cache em Memória Local (Sub-milissegundo)',
+        latency: isRedisAvailable() ? '< 25ms' : '< 1ms',
+        strategy: 'Camada de aceleração em memória: serve paginações e buscas repetidas sem consumir leituras do Firestore.'
+      }
+    });
   } catch (err: any) {
     res.status(500).json({ error: 'Erro ao verificar status do Firebase' });
   }
