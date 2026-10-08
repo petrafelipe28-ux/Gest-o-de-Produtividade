@@ -311,63 +311,19 @@ export async function loadCaixasSnapshotFromFirestore(): Promise<{ items: any[];
 
 /**
  * Carrega caixas novas ou atualizadas no Firestore após uma data de referência (Delta Sync).
+ * Blindado: desativado para garantir zero leituras em caixas_base no Firestore.
  */
 export async function carregarNovasCaixasFirestore(afterDate: string): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db || !afterDate) return [];
-
-  try {
-    const cxRef = collection(db, 'caixas_base');
-    const q = query(cxRef, where('updatedAt', '>', afterDate), limit(2000));
-    const snap = await getDocs(q);
-    const newItems = snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-
-    if (newItems.length > 0) {
-      console.log(`🔥 [Firestore Delta Sync] Encontradas ${newItems.length} caixas novas/atualizadas no Firestore após ${afterDate}.`);
-    }
-    return newItems;
-  } catch (err) {
-    console.warn('Notice: Could not perform delta sync on caixas_base:', err);
-    return [];
-  }
+  // Blindado: as caixas são gerenciadas na nuvem via Upstash Redis
+  return [];
 }
 
 /**
- * Fallback para carregar todas as caixas da coleção caixas_base caso o snapshot ainda não exista.
- * Utiliza paginação por cursor em lotes para recuperar toda a base sem perdas.
+ * Fallback desativado para evitar qualquer leitura massiva na coleção caixas_base.
  */
 export async function carregarTodasCaixasFirestore(): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const cxRef = collection(db, 'caixas_base');
-    let lastDoc: any = null;
-    const all: any[] = [];
-    const BATCH = 2000;
-
-    while (true) {
-      const q = lastDoc ? query(cxRef, startAfter(lastDoc), limit(BATCH)) : query(cxRef, limit(BATCH));
-      const snap = await getDocs(q);
-      if (snap.empty) break;
-
-      for (const d of snap.docs) {
-        if (!d.id.startsWith('_')) {
-          all.push({ id: d.id, ...d.data() });
-        }
-      }
-      lastDoc = snap.docs[snap.docs.length - 1];
-      if (snap.size < BATCH) break;
-    }
-
-    console.log(`🔥 [Firestore Full Sync] Carregadas todas as ${all.length} caixas da coleção caixas_base.`);
-    return all;
-  } catch (err) {
-    console.error('Erro ao listar caixas do Firestore:', err);
-    return [];
-  }
+  console.log('🔒 [Blindagem Firestore] Varredura massiva em caixas_base bloqueada permanentemente.');
+  return [];
 }
 
 export async function carregarTodosSupervisoresFirestore(): Promise<any[]> {
@@ -497,23 +453,6 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
           }
         } catch (delErr) {
           console.warn('Notice checking deleted caixas in snapshot sync:', delErr);
-        }
-
-        // Aplica Delta Sync: busca qualquer caixa criada ou modificada após o snapshot
-        if (snapResult.updatedAt) {
-          try {
-            const deltaItems = await carregarNovasCaixasFirestore(snapResult.updatedAt);
-            if (deltaItems.length > 0) {
-              for (const d of deltaItems) {
-                if (d && d.caixa) {
-                  boxMap.set(String(d.caixa).trim().toUpperCase(), d);
-                }
-              }
-              console.log(`🔥 [Firestore Sync] Delta aplicado: ${deltaItems.length} caixas novas/atualizadas incorporadas.`);
-            }
-          } catch (deltaErr) {
-            console.warn('Notice applying delta sync:', deltaErr);
-          }
         }
 
         result['caixas_base'] = Array.from(boxMap.values());
