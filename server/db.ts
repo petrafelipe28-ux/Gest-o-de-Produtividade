@@ -20,7 +20,14 @@ import {
   markCaixaDeletedInFirestore,
   unmarkCaixaDeletedInFirestore
 } from './firebase';
-import { saveDatabaseStateToUpstash, loadDatabaseStateFromUpstash } from './redis';
+import { 
+  saveDatabaseStateToUpstash, 
+  loadDatabaseStateFromUpstash,
+  saveSeparadoresToUpstash,
+  saveSupervisoresToUpstash,
+  saveLancamentosToUpstash,
+  saveTemposOciososToUpstash
+} from './redis';
 
 export interface ProdutoEstoque {
   id: string;
@@ -358,12 +365,23 @@ class Database {
     }
   }
 
+  private excelDebounceTimer: NodeJS.Timeout | null = null;
+
+  public scheduleExcelWorkbookUpdate() {
+    if (this.excelDebounceTimer) return;
+    this.excelDebounceTimer = setTimeout(() => {
+      this.excelDebounceTimer = null;
+      try {
+        this.saveExcelWorkbookDirect(this.data);
+      } catch (err) {
+        console.warn('Notice saving Excel workbook in background:', err);
+      }
+    }, 10000); // 10s debounce não bloqueante em segundo plano
+  }
+
   private persist() {
-    // Salva o estado diretamente no Upstash Redis Cloud
-    saveDatabaseStateToUpstash(this.data).catch(err => {
-      console.warn('⚠️ [Upstash Redis] Erro ao persistir estado na nuvem:', err?.message);
-    });
-    this.saveExcelWorkbookDirect(this.data);
+    // Não bloqueia a resposta do usuário: o Excel é gerado em segundo plano
+    this.scheduleExcelWorkbookUpdate();
     this.lastFirebaseSync = new Date().toISOString();
   }
 
@@ -650,9 +668,15 @@ class Database {
       updatedAt: now
     };
     
-    // Grava no Firestore e aguarda confirmação oficial
-    await saveDocumentToFirestore('separadores', newSep.id, newSep);
+    // Atualiza imediatamente na memória local
     this.data.separadores.push(newSep);
+    
+    // Grava de forma assíncrona/concorrente no Firestore e Upstash sem travar o usuário
+    Promise.all([
+      saveDocumentToFirestore('separadores', newSep.id, newSep),
+      saveSeparadoresToUpstash(this.data.separadores)
+    ]).catch(err => console.warn('Aviso ao sincronizar separador:', err));
+
     this.persist();
     return newSep;
   }
@@ -663,7 +687,6 @@ class Database {
     const oldNome = sep.nome;
     if (updates.nome !== undefined) {
       sep.nome = updates.nome.trim();
-      // Also update name in existing launches if renamed
       if (oldNome !== sep.nome) {
         for (const l of this.data.lancamentos) {
           if (l.separador_id === id) {
@@ -675,8 +698,12 @@ class Database {
     if (updates.ativo !== undefined) sep.ativo = updates.ativo;
     sep.updatedAt = new Date().toISOString();
 
-    // Grava no Firestore e aguarda confirmação oficial
-    await saveDocumentToFirestore('separadores', sep.id, sep);
+    // Grava de forma rápida no Firestore e Upstash
+    Promise.all([
+      saveDocumentToFirestore('separadores', sep.id, sep),
+      saveSeparadoresToUpstash(this.data.separadores)
+    ]).catch(err => console.warn('Aviso ao atualizar separador:', err));
+
     this.persist();
     return sep;
   }
@@ -1170,8 +1197,14 @@ class Database {
     };
 
     this.data.lancamentos.push(newLancamento);
+    
+    // Grava de forma assíncrona/concorrente no Firestore e no Upstash sem atrasar o retorno da bipagem
+    Promise.all([
+      saveDocumentToFirestore('lancamentos', newLancamento.id, newLancamento),
+      saveLancamentosToUpstash(this.data.lancamentos)
+    ]).catch(err => console.warn('Aviso salvando lançamento na nuvem:', err));
+
     this.persist();
-    await saveDocumentToFirestore('lancamentos', newLancamento.id, newLancamento);
 
     return {
       lancamento: newLancamento,

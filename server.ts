@@ -1680,6 +1680,7 @@ app.get('/api/cache/status', (_req: Request, res: Response) => {
 
 app.post('/api/cache/flush', (_req: Request, res: Response) => {
   invalidateCache('Solicitação manual de limpeza de cache');
+  broadcastSSE('FULL_SYNC', { action: 'cache_flushed' }, 'Sistema');
   res.json({ success: true, message: 'Cache em memória limpo com sucesso' });
 });
 

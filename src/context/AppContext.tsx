@@ -1238,22 +1238,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Separadores Actions
   const addSeparador = async (nome: string) => {
     if (!currentSupervisor) throw new Error('Supervisor não autenticado');
-    const newSep = await safeFetchJson<Separador>(
-      '/api/separadores',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ nome, autor: currentSupervisor.name })
-      },
-      'Erro ao cadastrar separador'
-    );
+    const cleanNome = nome.trim();
+    const tempId = `temp_${Date.now()}`;
+    const optimisticSep: Separador = {
+      id: tempId,
+      nome: cleanNome,
+      ativo: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    // Atualização otimista imediata na interface (0ms)
     setSeparadores(prev => {
-      if (!newSep || !newSep.id) return prev;
-      if (prev.some(s => s.id === newSep.id || s.nome.trim().toLowerCase() === newSep.nome.trim().toLowerCase())) {
+      if (prev.some(s => s.nome.trim().toLowerCase() === cleanNome.toLowerCase())) {
         return prev;
       }
-      return [...prev, newSep];
+      return [...prev, optimisticSep];
     });
+
+    try {
+      const newSep = await safeFetchJson<Separador>(
+        '/api/separadores',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nome: cleanNome, autor: currentSupervisor.name })
+        },
+        'Erro ao cadastrar separador'
+      );
+      setSeparadores(prev => {
+        if (!newSep || !newSep.id) return prev;
+        return prev.map(s => s.id === tempId ? newSep : s);
+      });
+    } catch (err) {
+      // Reverte em caso de erro na rede
+      setSeparadores(prev => prev.filter(s => s.id !== tempId));
+      throw err;
+    }
   };
 
   const updateSeparador = async (id: string, updates: { nome?: string; ativo?: boolean }) => {

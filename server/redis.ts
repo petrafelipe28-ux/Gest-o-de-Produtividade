@@ -178,6 +178,58 @@ export async function saveDatabaseStateToUpstash(state: {
 }
 
 /**
+ * Salva apenas os separadores no Upstash em milissegundos sem reprocessar caixas
+ */
+export async function saveSeparadoresToUpstash(separadores: any[]): Promise<void> {
+  const client = getRedisClient();
+  if (!client) return;
+  try {
+    await client.set('upstash:separadores', JSON.stringify(separadores), 'EX', DEFAULT_REDIS_TTL);
+  } catch (err: any) {
+    console.warn('⚠️ [Upstash Redis] Erro ao salvar separadores:', err.message);
+  }
+}
+
+/**
+ * Salva apenas os supervisores no Upstash em milissegundos
+ */
+export async function saveSupervisoresToUpstash(supervisores: any[]): Promise<void> {
+  const client = getRedisClient();
+  if (!client) return;
+  try {
+    await client.set('upstash:supervisores', JSON.stringify(supervisores), 'EX', DEFAULT_REDIS_TTL);
+  } catch (err: any) {
+    console.warn('⚠️ [Upstash Redis] Erro ao salvar supervisores:', err.message);
+  }
+}
+
+/**
+ * Salva apenas os lançamentos no Upstash em milissegundos
+ */
+export async function saveLancamentosToUpstash(lancamentos: any[]): Promise<void> {
+  const client = getRedisClient();
+  if (!client) return;
+  try {
+    await client.set('upstash:lancamentos', JSON.stringify(lancamentos), 'EX', DEFAULT_REDIS_TTL);
+  } catch (err: any) {
+    console.warn('⚠️ [Upstash Redis] Erro ao salvar lançamentos:', err.message);
+  }
+}
+
+/**
+ * Salva apenas os tempos ociosos no Upstash em milissegundos
+ */
+export async function saveTemposOciososToUpstash(tempos: any[]): Promise<void> {
+  const client = getRedisClient();
+  if (!client) return;
+  try {
+    await client.set('upstash:tempos_ociosos', JSON.stringify(tempos), 'EX', DEFAULT_REDIS_TTL);
+  } catch (err: any) {
+    console.warn('⚠️ [Upstash Redis] Erro ao salvar tempos ociosos:', err.message);
+  }
+}
+
+/**
  * Carrega o estado da base de dados salvo no Upstash Redis
  */
 export async function loadDatabaseStateFromUpstash(): Promise<{
