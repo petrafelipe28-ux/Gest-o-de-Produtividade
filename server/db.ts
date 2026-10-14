@@ -1,7 +1,21 @@
 import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
-import { Supervisor, Separador, CaixaBase, Lancamento, TempoOcioso, TipoTempoOcioso } from '../src/types';
+import { 
+  Supervisor, 
+  Separador, 
+  CaixaBase, 
+  Lancamento, 
+  TempoOcioso, 
+  TipoTempoOcioso,
+  TempoOperacao,
+  MetricasProdutividadeOperador,
+  ConfigTemposOperacao,
+  DetalheIntervaloBipe,
+  ResumoHistoricoBipesSeparador,
+  RelatorioHistoricoBipesResponse,
+  PeriodoHistoricoBipes
+} from '../src/types';
 import { hashPassword, FELIPE_DEFAULT_PASSWORD, ADMIN_MASTER_KEY } from './authSecurity';
 import { 
   syncFromFirestore, 
@@ -26,7 +40,11 @@ import {
   saveSeparadoresToUpstash,
   saveSupervisoresToUpstash,
   saveLancamentosToUpstash,
-  saveTemposOciososToUpstash
+  saveTemposOciososToUpstash,
+  setOperadorUltimoBip,
+  getOperadorUltimoBip,
+  saveTemposOperacaoToUpstash,
+  saveConfigTemposOperacaoToUpstash
 } from './redis';
 
 export interface ProdutoEstoque {
@@ -44,6 +62,8 @@ interface DatabaseSchema {
   caixas_base: CaixaBase[];
   lancamentos: Lancamento[];
   tempos_ociosos: TempoOcioso[];
+  tempos_operacao: TempoOperacao[];
+  config_tempos_operacao: ConfigTemposOperacao;
   produtos: ProdutoEstoque[];
 }
 
@@ -102,6 +122,8 @@ function generateInitialData(): DatabaseSchema {
     caixas_base: [],
     lancamentos: [],
     tempos_ociosos: [],
+    tempos_operacao: [],
+    config_tempos_operacao: { limiarPausaProlongadaMinutos: 60 },
     produtos: []
   };
 }
@@ -200,7 +222,13 @@ class Database {
         if (Array.isArray(upstashState.tempos_ociosos)) {
           this.data.tempos_ociosos = upstashState.tempos_ociosos;
         }
-        console.log(`⚡ [Upstash Redis] Base carregada da nuvem: ${this.data.caixas_base.length} caixas, ${this.data.separadores.length} separadores, ${this.data.supervisores.length} supervisores.`);
+        if (Array.isArray(upstashState.tempos_operacao)) {
+          this.data.tempos_operacao = upstashState.tempos_operacao;
+        }
+        if (upstashState.config_tempos_operacao && typeof upstashState.config_tempos_operacao.limiarPausaProlongadaMinutos === 'number') {
+          this.data.config_tempos_operacao = upstashState.config_tempos_operacao;
+        }
+        console.log(`⚡ [Upstash Redis] Base carregada da nuvem: ${this.data.caixas_base.length} caixas, ${this.data.separadores.length} separadores, ${this.data.supervisores.length} supervisores, ${this.data.tempos_operacao.length} tempos de operação.`);
       }
     } catch (upErr) {
       console.warn('Notice loading from Upstash Redis:', upErr);
@@ -323,6 +351,18 @@ class Database {
             if (t && t.id) toMap.set(t.id, t);
           }
           this.data.tempos_ociosos = Array.from(toMap.values());
+        }
+
+        // 6. Tempos de Operação (Intervalo entre lotes):
+        if (Array.isArray(cloudData.tempos_operacao) && cloudData.tempos_operacao.length > 0) {
+          const topMap = new Map<string, TempoOperacao>();
+          for (const t of this.data.tempos_operacao) {
+            if (t && t.id) topMap.set(t.id, t);
+          }
+          for (const t of cloudData.tempos_operacao) {
+            if (t && t.id) topMap.set(t.id, t);
+          }
+          this.data.tempos_operacao = Array.from(topMap.values());
         }
 
         this.isCloudReady = true;
@@ -1204,6 +1244,14 @@ class Database {
       saveLancamentosToUpstash(this.data.lancamentos)
     ]).catch(err => console.warn('Aviso salvando lançamento na nuvem:', err));
 
+    // Registra tempo ocioso e intervalo entre lotes confirmados
+    this.registrarConfirmacaoLote({
+      operadorId: entry.separador_id,
+      nomeOperador: separador_nome,
+      loteId: cleanCaixa,
+      customTimestamp: entryDate
+    }).catch(err => console.warn('Aviso ao registrar intervalo entre lotes:', err));
+
     this.persist();
 
     return {
@@ -1324,6 +1372,16 @@ class Database {
     this.persist();
     if (results.length > 0) {
       await batchSaveToFirestore('lancamentos', results);
+
+      // Registra intervalo entre confirmações de lotes para cada bip realizado
+      for (const resItem of results) {
+        this.registrarConfirmacaoLote({
+          operadorId: resItem.separador_id,
+          nomeOperador: resItem.separador_nome,
+          loteId: resItem.caixa,
+          customTimestamp: resItem.data
+        }).catch(err => console.warn('Aviso ao registrar intervalo no lote bulk:', err));
+      }
     }
     return { 
       lancamentos: results, 
@@ -1513,14 +1571,14 @@ class Database {
       record.observacao = record.observacao ? `${record.observacao} | ${observacao}` : observacao;
     }
 
-    // Calculate duration in minutes
+    // Calculate duration in minutes with seconds precision
     try {
-      const [hIni, mIni] = record.hora_inicio.split(':').map(Number);
-      const [hFim, mFim] = horaFimStr.split(':').map(Number);
+      const [hIni, mIni, sIni] = record.hora_inicio.split(':').map(Number);
+      const [hFim, mFim, sFim] = horaFimStr.split(':').map(Number);
       if (!isNaN(hIni) && !isNaN(mIni) && !isNaN(hFim) && !isNaN(mFim)) {
-        let diffMinutes = (hFim * 60 + mFim) - (hIni * 60 + mIni);
-        if (diffMinutes < 0) diffMinutes += 24 * 60; // Next day wrap
-        record.duracao_minutos = Math.max(0, diffMinutes);
+        let diffSecs = (hFim * 3600 + mFim * 60 + (sFim || 0)) - (hIni * 3600 + mIni * 60 + (sIni || 0));
+        if (diffSecs < 0) diffSecs += 24 * 3600; // Next day wrap
+        record.duracao_minutos = Math.max(0, Math.round(diffSecs / 60));
       }
     } catch {
       // Fallback
@@ -1551,12 +1609,12 @@ class Database {
     let duracao = entry.duracao_minutos;
     if (duracao === undefined && entry.hora_inicio && entry.hora_fim) {
       try {
-        const [hIni, mIni] = entry.hora_inicio.split(':').map(Number);
-        const [hFim, mFim] = entry.hora_fim.split(':').map(Number);
+        const [hIni, mIni, sIni] = entry.hora_inicio.split(':').map(Number);
+        const [hFim, mFim, sFim] = entry.hora_fim.split(':').map(Number);
         if (!isNaN(hIni) && !isNaN(mIni) && !isNaN(hFim) && !isNaN(mFim)) {
-          let diff = (hFim * 60 + mFim) - (hIni * 60 + mIni);
-          if (diff < 0) diff += 24 * 60;
-          duracao = Math.max(0, diff);
+          let diffSecs = (hFim * 3600 + mFim * 60 + (sFim || 0)) - (hIni * 3600 + mIni * 60 + (sIni || 0));
+          if (diffSecs < 0) diffSecs += 24 * 3600;
+          duracao = Math.max(0, Math.round(diffSecs / 60));
         }
       } catch {
         duracao = 0;
@@ -1607,12 +1665,12 @@ class Database {
     // Recalculate duration if both start and end exist
     if (record.hora_inicio && record.hora_fim) {
       try {
-        const [hIni, mIni] = record.hora_inicio.split(':').map(Number);
-        const [hFim, mFim] = record.hora_fim.split(':').map(Number);
+        const [hIni, mIni, sIni] = record.hora_inicio.split(':').map(Number);
+        const [hFim, mFim, sFim] = record.hora_fim.split(':').map(Number);
         if (!isNaN(hIni) && !isNaN(mIni) && !isNaN(hFim) && !isNaN(mFim)) {
-          let diff = (hFim * 60 + mFim) - (hIni * 60 + mIni);
-          if (diff < 0) diff += 24 * 60;
-          record.duracao_minutos = Math.max(0, diff);
+          let diffSecs = (hFim * 3600 + mFim * 60 + (sFim || 0)) - (hIni * 3600 + mIni * 60 + (sIni || 0));
+          if (diffSecs < 0) diffSecs += 24 * 3600;
+          record.duracao_minutos = Math.max(0, Math.round(diffSecs / 60));
         }
       } catch {
         // keep old
@@ -1635,6 +1693,460 @@ class Database {
     this.persist();
     await deleteDocumentFromFirestore('tempos_ociosos', id);
     return true;
+  }
+
+  // --- TEMPOS DE OPERAÇÃO E INTERVALO ENTRE LOTES BIPADOS ---
+
+  public getConfigTemposOperacao(): ConfigTemposOperacao {
+    if (!this.data.config_tempos_operacao) {
+      this.data.config_tempos_operacao = { limiarPausaProlongadaMinutos: 60 };
+    }
+    return this.data.config_tempos_operacao;
+  }
+
+  public async updateConfigTemposOperacao(updates: Partial<ConfigTemposOperacao>, autor?: string): Promise<ConfigTemposOperacao> {
+    if (!this.data.config_tempos_operacao) {
+      this.data.config_tempos_operacao = { limiarPausaProlongadaMinutos: 60 };
+    }
+    if (typeof updates.limiarPausaProlongadaMinutos === 'number' && updates.limiarPausaProlongadaMinutos >= 5) {
+      this.data.config_tempos_operacao.limiarPausaProlongadaMinutos = updates.limiarPausaProlongadaMinutos;
+    }
+    this.data.config_tempos_operacao.updatedAt = new Date().toISOString();
+    this.data.config_tempos_operacao.updatedBy = autor || 'Admin';
+
+    saveConfigTemposOperacaoToUpstash(this.data.config_tempos_operacao).catch(console.warn);
+    saveDocumentToFirestore('config', 'tempos_operacao', this.data.config_tempos_operacao).catch(console.warn);
+
+    return this.data.config_tempos_operacao;
+  }
+
+  public async registrarConfirmacaoLote(params: {
+    operadorId: string;
+    nomeOperador: string;
+    loteId: string;
+    customTimestamp?: string;
+  }): Promise<TempoOperacao> {
+    if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
+    
+    const nowMs = params.customTimestamp ? new Date(params.customTimestamp).getTime() : Date.now();
+    const config = this.getConfigTemposOperacao();
+    const limiarMs = (config.limiarPausaProlongadaMinutos || 60) * 60 * 1000;
+
+    // 1. Busca último bipe registrado no Redis individual para este operador
+    let prevRecord = await getOperadorUltimoBip(params.operadorId);
+    
+    // Se não encontrou no Redis, busca no histórico em memória daquele operador hoje
+    if (!prevRecord) {
+      const todayStr = new Date(nowMs).toISOString().split('T')[0];
+      const recent = this.data.tempos_operacao.find(t => 
+        t.operadorId === params.operadorId && 
+        t.timestampConfirmacao.startsWith(todayStr)
+      );
+      if (recent) {
+        prevRecord = { timestamp: new Date(recent.timestampConfirmacao).getTime(), loteId: recent.loteId };
+      }
+    }
+
+    let diffMs = 0;
+    let pausaDetectada = false;
+
+    if (prevRecord && prevRecord.timestamp > 0) {
+      const rawDiff = nowMs - prevRecord.timestamp;
+      // Valida se o bipe anterior ocorreu nas últimas 24 horas para evitar calcular dias inteiros de folga
+      if (rawDiff > 0 && rawDiff <= 24 * 60 * 60 * 1000) {
+        diffMs = rawDiff;
+        if (diffMs > limiarMs) {
+          pausaDetectada = true; // Intervalo > 60 min: pausa prolongada entre lotes
+        }
+      }
+    }
+
+    // 2. Atualiza timestamp do último bipe no Redis para a próxima confirmação
+    setOperadorUltimoBip(params.operadorId, nowMs, params.loteId).catch(console.warn);
+
+    // 3. Cria registro de tempo de operação
+    const prevTimestampIso = (prevRecord && prevRecord.timestamp > 0) ? new Date(prevRecord.timestamp).toISOString() : null;
+    const record: TempoOperacao = {
+      id: `top_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+      operadorId: params.operadorId,
+      nomeOperador: params.nomeOperador,
+      loteId: params.loteId,
+      loteAnteriorId: prevRecord?.loteId || null,
+      tempoOciosoMs: diffMs,
+      timestampConfirmacao: new Date(nowMs).toISOString(),
+      timestampBipeAnterior: prevTimestampIso,
+      pausaDetectada,
+      createdAt: new Date().toISOString()
+    };
+
+    this.data.tempos_operacao.unshift(record);
+
+    // Salva de forma não-bloqueante no Upstash e Firestore
+    Promise.all([
+      saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000)),
+      saveDocumentToFirestore('tempos_operacao', record.id, record)
+    ]).catch(err => console.warn('Aviso salvando tempo de operação:', err));
+
+    return record;
+  }
+
+  public getTemposOperacao(filtro?: { operadorId?: string; data?: string; limite?: number }): TempoOperacao[] {
+    if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
+    let list = this.data.tempos_operacao;
+
+    if (filtro?.operadorId && filtro.operadorId !== 'todos') {
+      list = list.filter(t => t.operadorId === filtro.operadorId);
+    }
+    if (filtro?.data) {
+      list = list.filter(t => t.timestampConfirmacao.startsWith(filtro.data!));
+    }
+    if (filtro?.limite && filtro.limite > 0) {
+      list = list.slice(0, filtro.limite);
+    }
+    return list;
+  }
+
+  public getMetricasProdutividadeOperadores(dataReferencia?: string): MetricasProdutividadeOperador[] {
+    if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
+    const brNow = getBrazilLocalTime();
+    const targetDate = dataReferencia || brNow.date;
+    
+    // Filtra registros do dia considerando fuso horário de São Paulo
+    const recordsToday = this.data.tempos_operacao.filter(t => {
+      if (!t.timestampConfirmacao) return false;
+      const tBr = getBrazilLocalTime(new Date(t.timestampConfirmacao));
+      return tBr.date === targetDate;
+    });
+
+    // Agrupa por operadorId
+    const opMap = new Map<string, TempoOperacao[]>();
+    for (const r of recordsToday) {
+      const arr = opMap.get(r.operadorId) || [];
+      arr.push(r);
+      opMap.set(r.operadorId, arr);
+    }
+
+    const formatIntervalo = (minutos: number) => {
+      if (minutos <= 0) return '0 min';
+      const m = Math.floor(minutos);
+      const s = Math.round((minutos - m) * 60);
+      if (m === 0) return `${s}s`;
+      return s > 0 ? `${m}m ${s}s` : `${m}m`;
+    };
+
+    const activeSeparadores = this.data.separadores.filter(s => s.ativo);
+    const result: MetricasProdutividadeOperador[] = [];
+
+    for (const sep of activeSeparadores) {
+      const ops = opMap.get(sep.id) || [];
+      const totalLotes = ops.length;
+      
+      // Filtra intervalos válidos: devem ter tempoOciosoMs > 0 e NÃO serem pausa prolongada (> 60 min)
+      const validIntervals = ops.filter(o => o.tempoOciosoMs > 0 && !o.pausaDetectada);
+      const intervalosConsiderados = validIntervals.length;
+
+      let mediaIntervaloMinutos = 0;
+      if (intervalosConsiderados > 0) {
+        const sumMs = validIntervals.reduce((acc, curr) => acc + curr.tempoOciosoMs, 0);
+        mediaIntervaloMinutos = Number(((sumMs / intervalosConsiderados) / 60000).toFixed(1));
+      }
+
+      const pausasProlongadasHoje = ops.filter(o => o.pausaDetectada).length;
+
+      // Minutos ociosos acumulados que ultrapassaram a média individual de cada operador
+      let minutosOciososHoje = 0;
+      if (mediaIntervaloMinutos > 0) {
+        for (const curr of ops) {
+          if (curr.tempoOciosoMs > 0) {
+            const currMin = curr.tempoOciosoMs / 60000;
+            if (currMin > mediaIntervaloMinutos) {
+              minutosOciososHoje += (currMin - mediaIntervaloMinutos);
+            }
+          }
+        }
+      }
+      minutosOciososHoje = Number(minutosOciososHoje.toFixed(1));
+
+      let ultimoBipTimestamp: string | null = null;
+      if (ops.length > 0) {
+        const sorted = [...ops].sort((a, b) => new Date(b.timestampConfirmacao).getTime() - new Date(a.timestampConfirmacao).getTime());
+        ultimoBipTimestamp = sorted[0].timestampConfirmacao;
+      }
+
+      result.push({
+        operadorId: sep.id,
+        nomeOperador: sep.nome,
+        totalLotesHoje: totalLotes,
+        intervalosConsiderados,
+        mediaIntervaloMinutos,
+        mediaIntervaloFormatada: intervalosConsiderados > 0 ? formatIntervalo(mediaIntervaloMinutos) : 'Sem intervalos válidos',
+        minutosOciososHoje,
+        minutosOciososFormatado: minutosOciososHoje > 0 ? formatIntervalo(minutosOciososHoje) : '0 min',
+        pausasProlongadasHoje,
+        ultimoBipTimestamp
+      });
+    }
+
+    return result.sort((a, b) => b.totalLotesHoje - a.totalLotesHoje);
+  }
+
+  public getRelatorioHistoricoBipes(params: {
+    periodo?: PeriodoHistoricoBipes;
+    dataInicio: string;
+    dataFim: string;
+    operadorId?: string;
+    limiarMinutos?: number;
+  }): RelatorioHistoricoBipesResponse {
+    const limiar = params.limiarMinutos && params.limiarMinutos >= 5
+      ? params.limiarMinutos
+      : (this.getConfigTemposOperacao().limiarPausaProlongadaMinutos || 60);
+
+    const startDate = params.dataInicio;
+    const endDate = params.dataFim;
+
+    const formatDur = (minutos: number | undefined | null): string => {
+      if (minutos === undefined || minutos === null || isNaN(minutos) || minutos < 0) {
+        return 'Sem dados para calcular';
+      }
+      if (minutos === 0) return '0 min';
+      const totalSec = Math.round(minutos * 60);
+      if (totalSec < 60) return `${totalSec} s`;
+      const totalMin = Math.floor(totalSec / 60);
+      const sec = totalSec % 60;
+      const h = Math.floor(totalMin / 60);
+      const m = totalMin % 60;
+      if (h > 0) {
+        if (m === 0) return sec > 0 ? `${h} h ${sec} s` : `${h} h`;
+        return sec > 0 ? `${h} h ${m} min ${sec} s` : `${h} h ${m} min`;
+      }
+      return sec > 0 ? `${m} min ${sec} s` : `${m} min`;
+    };
+
+    // Filtra separadores a incluir
+    let targetSeparadores = this.data.separadores;
+    if (params.operadorId && params.operadorId !== 'todos') {
+      targetSeparadores = targetSeparadores.filter(s => s.id === params.operadorId);
+    }
+
+    const separadoresResumo: ResumoHistoricoBipesSeparador[] = [];
+
+    let totalLotesGeral = 0;
+    let totalIntervalosValidosGeral = 0;
+    let somaMsValidosGeral = 0;
+    let somaOciosoGeralMinutos = 0;
+
+    for (const sep of targetSeparadores) {
+      // 1. Coleta todos os bipes do separador no período a partir de lancamentos e tempos_operacao
+      interface RawBipe {
+        id: string;
+        loteId: string;
+        timestamp: number;
+        dateStr: string; // YYYY-MM-DD em SP
+        timeStr: string; // HH:mm:ss em SP
+      }
+
+      const bipesMap = new Map<string, RawBipe>();
+
+      // A. Coleta dos lançamentos
+      if (Array.isArray(this.data.lancamentos)) {
+        for (const lanc of this.data.lancamentos) {
+          if (lanc.separador_id !== sep.id || !lanc.data) continue;
+          const dt = getBrazilLocalTime(new Date(lanc.data));
+          if (dt.date >= startDate && dt.date <= endDate) {
+            const ts = new Date(lanc.data).getTime();
+            if (!isNaN(ts) && ts > 0) {
+              const key = `${lanc.caixa || lanc.pedido}_${Math.floor(ts / 2000)}`;
+              bipesMap.set(key, {
+                id: lanc.id,
+                loteId: lanc.caixa || lanc.pedido || 'Lote',
+                timestamp: ts,
+                dateStr: dt.date,
+                timeStr: dt.time
+              });
+            }
+          }
+        }
+      }
+
+      // B. Coleta de tempos_operacao
+      if (Array.isArray(this.data.tempos_operacao)) {
+        for (const top of this.data.tempos_operacao) {
+          if (top.operadorId !== sep.id || !top.timestampConfirmacao) continue;
+          const dt = getBrazilLocalTime(new Date(top.timestampConfirmacao));
+          if (dt.date >= startDate && dt.date <= endDate) {
+            const ts = new Date(top.timestampConfirmacao).getTime();
+            if (!isNaN(ts) && ts > 0) {
+              const key = `${top.loteId}_${Math.floor(ts / 2000)}`;
+              if (!bipesMap.has(key)) {
+                bipesMap.set(key, {
+                  id: top.id,
+                  loteId: top.loteId || 'Lote',
+                  timestamp: ts,
+                  dateStr: dt.date,
+                  timeStr: dt.time
+                });
+              }
+            }
+          }
+        }
+      }
+
+      const allBipes = Array.from(bipesMap.values()).sort((a, b) => a.timestamp - b.timestamp);
+      const totalLotes = allBipes.length;
+      totalLotesGeral += totalLotes;
+
+      // Agrupa bipes por dia para nunca cruzar a virada do dia ou períodos fora da jornada
+      const bipesPorDia = new Map<string, RawBipe[]>();
+      for (const b of allBipes) {
+        const arr = bipesPorDia.get(b.dateStr) || [];
+        arr.push(b);
+        bipesPorDia.set(b.dateStr, arr);
+      }
+
+      const diasComAtividade = bipesPorDia.size;
+
+      // 2. Constrói intervalos entre bipes consecutivos para cada dia
+      const intervalos: DetalheIntervaloBipe[] = [];
+      const limiarMs = limiar * 60 * 1000;
+
+      for (const [dayStr, dayBipes] of bipesPorDia.entries()) {
+        if (dayBipes.length < 2) continue;
+        for (let i = 1; i < dayBipes.length; i++) {
+          const prev = dayBipes[i - 1];
+          const curr = dayBipes[i];
+          const rawDiffMs = curr.timestamp - prev.timestamp;
+          if (rawDiffMs <= 0) continue;
+
+          const isProlonged = rawDiffMs > limiarMs;
+          const intervalMin = Number((rawDiffMs / 60000).toFixed(2));
+
+          intervalos.push({
+            id: `int_${dayStr}_${prev.id}_${curr.id}`,
+            data: dayStr,
+            operadorId: sep.id,
+            nomeOperador: sep.nome,
+            loteId: curr.loteId,
+            loteAnteriorId: prev.loteId,
+            horarioBipeAnterior: prev.timeStr,
+            horarioBipeSeguinte: curr.timeStr,
+            intervaloMs: rawDiffMs,
+            intervaloMinutos: intervalMin,
+            intervaloFormatado: formatDur(intervalMin),
+            tempoOciosoAtribuidoMinutos: 0, // calculado após definir a média
+            tempoOciosoAtribuidoFormatado: '0 min',
+            classificacao: isProlonged ? 'pausa_prolongada' : 'valido',
+            classificacaoLabel: isProlonged ? `Pausa prolongada (> ${limiar} min)` : 'Válido para a média',
+            entraNaMedia: !isProlonged,
+            entraNoOcioso: !isProlonged,
+            motivoClassificacao: isProlonged
+              ? `Desconsiderado da média por exceder o limiar de ${limiar} min`
+              : 'Intervalo padrão de produção'
+          });
+        }
+      }
+
+      // 3. Calcula a média dos intervalos válidos do período (sem média de médias!)
+      const validIntervals = intervalos.filter(it => it.classificacao === 'valido');
+      const totalIntervalosValidos = validIntervals.length;
+      totalIntervalosValidosGeral += totalIntervalosValidos;
+
+      let mediaIntervaloMinutos = 0;
+      if (totalIntervalosValidos > 0) {
+        const sumValidMs = validIntervals.reduce((acc, curr) => acc + curr.intervaloMs, 0);
+        somaMsValidosGeral += sumValidMs;
+        mediaIntervaloMinutos = Number(((sumValidMs / totalIntervalosValidos) / 60000).toFixed(2));
+      }
+
+      // 4. Calcula o tempo ocioso de cada intervalo válido que exceder a média individual
+      let tempoOciosoTotalMinutos = 0;
+      if (mediaIntervaloMinutos > 0) {
+        for (const it of intervalos) {
+          if (it.classificacao === 'valido') {
+            if (it.intervaloMinutos > mediaIntervaloMinutos) {
+              const excedente = Number((it.intervaloMinutos - mediaIntervaloMinutos).toFixed(2));
+              it.tempoOciosoAtribuidoMinutos = excedente;
+              it.tempoOciosoAtribuidoFormatado = formatDur(excedente);
+              tempoOciosoTotalMinutos += excedente;
+            } else {
+              it.tempoOciosoAtribuidoMinutos = 0;
+              it.tempoOciosoAtribuidoFormatado = '0 min';
+            }
+          } else {
+            it.tempoOciosoAtribuidoMinutos = 0;
+            it.tempoOciosoAtribuidoFormatado = 'Não aplicável (pausa)';
+          }
+        }
+      }
+
+      tempoOciosoTotalMinutos = Number(tempoOciosoTotalMinutos.toFixed(1));
+      somaOciosoGeralMinutos += tempoOciosoTotalMinutos;
+
+      let temDados = true;
+      let motivoSemDados: string | undefined;
+
+      if (totalLotes === 0) {
+        temDados = false;
+        motivoSemDados = 'Sem bipes no período';
+      } else if (totalLotes === 1) {
+        temDados = false;
+        motivoSemDados = 'Dados insuficientes';
+      } else if (totalIntervalosValidos === 0) {
+        temDados = false;
+        motivoSemDados = `Sem intervalos válidos (< ${limiar} min)`;
+      }
+
+      separadoresResumo.push({
+        operadorId: sep.id,
+        nomeOperador: sep.nome,
+        totalLotes,
+        totalIntervalosValidos,
+        mediaIntervaloMinutos,
+        mediaIntervaloFormatada: temDados && mediaIntervaloMinutos > 0 ? formatDur(mediaIntervaloMinutos) : (motivoSemDados || 'Dados insuficientes'),
+        tempoOciosoTotalMinutos,
+        tempoOciosoTotalFormatado: temDados ? formatDur(tempoOciosoTotalMinutos) : 'Sem dados para calcular',
+        temDados,
+        motivoSemDados,
+        diasComAtividade,
+        intervalos: intervalos.reverse() // mais recentes primeiro
+      });
+    }
+
+    // Ordena separadores: primeiro os que mais biparam, depois por ociosidade
+    separadoresResumo.sort((a, b) => {
+      if (b.totalLotes !== a.totalLotes) return b.totalLotes - a.totalLotes;
+      return b.tempoOciosoTotalMinutos - a.tempoOciosoTotalMinutos;
+    });
+
+    let mediaGeralMinutos = 0;
+    if (totalIntervalosValidosGeral > 0) {
+      mediaGeralMinutos = Number(((somaMsValidosGeral / totalIntervalosValidosGeral) / 60000).toFixed(2));
+    }
+
+    const periodoLabels: Record<string, string> = {
+      hoje: 'Hoje',
+      ontem: 'Ontem',
+      esta_semana: 'Esta Semana',
+      semana_anterior: 'Semana Anterior',
+      este_mes: 'Este Mês',
+      mes_anterior: 'Mês Anterior',
+      data_especifica: `Data Específica (${startDate})`,
+      personalizado: `Período Personalizado (${startDate} a ${endDate})`
+    };
+
+    return {
+      periodo: params.periodo || 'hoje',
+      periodoLabel: periodoLabels[params.periodo || 'hoje'] || 'Período',
+      dataInicio: startDate,
+      dataFim: endDate,
+      limiarMinutos: limiar,
+      totalLotesGeral,
+      totalIntervalosValidosGeral,
+      mediaGeralMinutos,
+      mediaGeralFormatada: totalIntervalosValidosGeral > 0 ? formatDur(mediaGeralMinutos) : 'Sem intervalos válidos',
+      tempoOciosoTotalGeralMinutos: Number(somaOciosoGeralMinutos.toFixed(1)),
+      tempoOciosoTotalGeralFormatado: formatDur(somaOciosoGeralMinutos),
+      separadores: separadoresResumo
+    };
   }
 
   public getStorageInfo() {
@@ -1749,7 +2261,9 @@ class Database {
       caixas_base: Array.isArray(imported.caixas_base) ? imported.caixas_base : this.data.caixas_base,
       lancamentos: Array.isArray(imported.lancamentos) ? imported.lancamentos : this.data.lancamentos,
       tempos_ociosos: Array.isArray(imported.tempos_ociosos) ? imported.tempos_ociosos : (this.data.tempos_ociosos || []),
-      produtos: Array.isArray(imported.produtos) ? imported.produtos : (this.data.produtos || [])
+      produtos: Array.isArray(imported.produtos) ? imported.produtos : (this.data.produtos || []),
+      tempos_operacao: Array.isArray(imported.tempos_operacao) ? imported.tempos_operacao : (this.data.tempos_operacao || []),
+      config_tempos_operacao: imported.config_tempos_operacao || this.data.config_tempos_operacao || { limiarPausaProlongadaMinutos: 60 }
     };
 
     this.data = newData;

@@ -166,6 +166,102 @@ export interface TempoOcioso {
   updatedAt?: string;
 }
 
+// Medição de Produtividade e Tempo Ocioso entre Lotes Bipados
+export interface TempoOperacao {
+  id: string;
+  operadorId: string;
+  nomeOperador: string;
+  loteId: string;
+  loteAnteriorId?: string | null;
+  tempoOciosoMs: number; // Intervalo desde a confirmação anterior (0 se for o primeiro do dia)
+  timestampConfirmacao: string; // ISO string da confirmação
+  timestampBipeAnterior?: string | null;
+  pausaDetectada: boolean; // true se o intervalo exceder o limite (padrão > 60 min)
+  tempoProcessamentoMs?: number; // Opcional, quando medido
+  createdAt: string;
+}
+
+export type PeriodoHistoricoBipes =
+  | 'hoje'
+  | 'ontem'
+  | 'esta_semana'
+  | 'semana_anterior'
+  | 'este_mes'
+  | 'mes_anterior'
+  | 'data_especifica'
+  | 'personalizado';
+
+export interface DetalheIntervaloBipe {
+  id: string;
+  data: string; // YYYY-MM-DD
+  operadorId: string;
+  nomeOperador: string;
+  loteId: string;
+  loteAnteriorId?: string;
+  horarioBipeAnterior: string; // HH:mm:ss
+  horarioBipeSeguinte: string; // HH:mm:ss
+  intervaloMs: number;
+  intervaloMinutos: number;
+  intervaloFormatado: string;
+  tempoOciosoAtribuidoMinutos: number;
+  tempoOciosoAtribuidoFormatado: string;
+  classificacao: 'valido' | 'pausa_prolongada';
+  classificacaoLabel: string;
+  entraNaMedia: boolean;
+  entraNoOcioso: boolean;
+  motivoClassificacao?: string;
+}
+
+export interface ResumoHistoricoBipesSeparador {
+  operadorId: string;
+  nomeOperador: string;
+  totalLotes: number;
+  totalIntervalosValidos: number;
+  mediaIntervaloMinutos: number;
+  mediaIntervaloFormatada: string;
+  tempoOciosoTotalMinutos: number;
+  tempoOciosoTotalFormatado: string;
+  temDados: boolean;
+  motivoSemDados?: string;
+  diasComAtividade: number;
+  intervalos: DetalheIntervaloBipe[];
+}
+
+export interface RelatorioHistoricoBipesResponse {
+  periodo: PeriodoHistoricoBipes;
+  periodoLabel: string;
+  dataInicio: string;
+  dataFim: string;
+  limiarMinutos: number;
+  totalLotesGeral: number;
+  totalIntervalosValidosGeral: number;
+  mediaGeralMinutos: number;
+  mediaGeralFormatada: string;
+  tempoOciosoTotalGeralMinutos: number;
+  tempoOciosoTotalGeralFormatado: string;
+  separadores: ResumoHistoricoBipesSeparador[];
+}
+
+export interface MetricasProdutividadeOperador {
+  operadorId: string;
+  nomeOperador: string;
+  totalLotesHoje: number;
+  intervalosConsiderados: number; // Total de intervalos válidos (<= 60 min)
+  mediaIntervaloMinutos: number; // Média em minutos desconsiderando pausas prolongadas
+  mediaIntervaloFormatada: string;
+  minutosOciososHoje: number; // Minutos acumulados que ultrapassaram a média individual do operador
+  minutosOciososFormatado: string;
+  pausasProlongadasHoje: number; // Quantidade de intervalos > limiar (pausa prolongada entre lotes)
+  ultimoBipTimestamp: string | null;
+  mediaTempoProcessamentoMinutos?: number | null;
+}
+
+export interface ConfigTemposOperacao {
+  limiarPausaProlongadaMinutos: number; // Limite em minutos para pausar prolonged (padrão 60)
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface SSEMessage {
   type:
     | 'LANCAMENTO_CREATED'
@@ -190,6 +286,8 @@ export interface SSEMessage {
     | 'TEMPO_OCIOSO_CREATED'
     | 'TEMPO_OCIOSO_UPDATED'
     | 'TEMPO_OCIOSO_DELETED'
+    | 'TEMPO_OPERACAO_RECORDED'
+    | 'CONFIG_TEMPOS_OPERACAO_UPDATED'
     | 'NETWORK_SYNCED'
     | 'FULL_SYNC';
   payload: any;

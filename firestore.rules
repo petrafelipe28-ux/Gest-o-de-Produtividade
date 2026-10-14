@@ -79,6 +79,17 @@ service cloud.firestore {
       );
     }
 
+    // Validação para Tempo Operação / Produtividade entre Lotes
+    function isValidTempoOperacao(data) {
+      return (
+        'operadorId' in data && isValidString(data.operadorId, 1, 100) &&
+        'loteId' in data && isValidString(data.loteId, 1, 100) &&
+        'timestampConfirmacao' in data && isValidString(data.timestampConfirmacao, 5, 50) &&
+        'tempoOciosoMs' in data && (data.tempoOciosoMs is int || data.tempoOciosoMs is float) &&
+        'pausaDetectada' in data && data.pausaDetectada is bool
+      );
+    }
+
     // Validação para Produto
     function isValidProduto(data) {
       return (
@@ -123,6 +134,14 @@ service cloud.firestore {
       allow read: if true;
       allow create, update: if isValidTempoOcioso(request.resource.data);
       allow delete: if true;
+    }
+
+    match /tempos_operacao/{tempoOperacaoId} {
+      allow read, write: if true;
+    }
+
+    match /config/{configId} {
+      allow read, write: if true;
     }
 
     match /produtos/{produtoId} {

@@ -157,6 +157,8 @@ export async function saveDatabaseStateToUpstash(state: {
   separadores: any[];
   lancamentos: any[];
   tempos_ociosos: any[];
+  tempos_operacao?: any[];
+  config_tempos_operacao?: any;
 }): Promise<boolean> {
   const client = getRedisClient();
   if (!client) return false;
@@ -168,6 +170,12 @@ export async function saveDatabaseStateToUpstash(state: {
     await client.set('upstash:separadores', JSON.stringify(state.separadores), 'EX', DEFAULT_REDIS_TTL);
     await client.set('upstash:lancamentos', JSON.stringify(state.lancamentos), 'EX', DEFAULT_REDIS_TTL);
     await client.set('upstash:tempos_ociosos', JSON.stringify(state.tempos_ociosos), 'EX', DEFAULT_REDIS_TTL);
+    if (Array.isArray(state.tempos_operacao)) {
+      await client.set('upstash:tempos_operacao', JSON.stringify(state.tempos_operacao.slice(0, 1000)), 'EX', DEFAULT_REDIS_TTL);
+    }
+    if (state.config_tempos_operacao) {
+      await client.set('upstash:config_tempos_operacao', JSON.stringify(state.config_tempos_operacao), 'EX', DEFAULT_REDIS_TTL);
+    }
     await client.set('upstash:last_sync', new Date().toISOString(), 'EX', DEFAULT_REDIS_TTL);
     console.log('✅ [Upstash Redis] Estado salvo com sucesso no cluster Upstash!');
     return true;
@@ -230,6 +238,63 @@ export async function saveTemposOciososToUpstash(tempos: any[]): Promise<void> {
 }
 
 /**
+ * Registra o timestamp da última confirmação/bipe de lote de um operador individual no Redis
+ */
+export async function setOperadorUltimoBip(operadorId: string, timestamp: number, loteId?: string): Promise<void> {
+  const client = getRedisClient();
+  if (!client || !operadorId) return;
+  try {
+    const payload = JSON.stringify({ timestamp, loteId: loteId || '' });
+    // Mantém por 24 horas (86400s) para rastreamento de turno
+    await client.set(`operador:last_bip:${operadorId}`, payload, 'EX', 86400);
+  } catch (err: any) {
+    console.warn(`⚠️ [Upstash Redis] Erro ao registrar último bipe do operador ${operadorId}:`, err.message);
+  }
+}
+
+/**
+ * Recupera o timestamp da confirmação anterior do operador no Redis
+ */
+export async function getOperadorUltimoBip(operadorId: string): Promise<{ timestamp: number; loteId?: string } | null> {
+  const client = getRedisClient();
+  if (!client || !operadorId) return null;
+  try {
+    const raw = await client.get(`operador:last_bip:${operadorId}`);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch (err: any) {
+    console.warn(`⚠️ [Upstash Redis] Erro ao ler último bipe do operador ${operadorId}:`, err.message);
+    return null;
+  }
+}
+
+/**
+ * Salva o histórico de tempos de operação (intervalos entre lotes) no Upstash
+ */
+export async function saveTemposOperacaoToUpstash(tempos: any[]): Promise<void> {
+  const client = getRedisClient();
+  if (!client) return;
+  try {
+    await client.set('upstash:tempos_operacao', JSON.stringify(tempos), 'EX', DEFAULT_REDIS_TTL);
+  } catch (err: any) {
+    console.warn('⚠️ [Upstash Redis] Erro ao salvar tempos de operação:', err.message);
+  }
+}
+
+/**
+ * Salva a configuração de limiar de pausa prolongada no Upstash
+ */
+export async function saveConfigTemposOperacaoToUpstash(config: any): Promise<void> {
+  const client = getRedisClient();
+  if (!client) return;
+  try {
+    await client.set('upstash:config_tempos_operacao', JSON.stringify(config), 'EX', DEFAULT_REDIS_TTL);
+  } catch (err: any) {
+    console.warn('⚠️ [Upstash Redis] Erro ao salvar config de tempos de operação:', err.message);
+  }
+}
+
+/**
  * Carrega o estado da base de dados salvo no Upstash Redis
  */
 export async function loadDatabaseStateFromUpstash(): Promise<{
@@ -238,6 +303,8 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
   separadores?: any[];
   lancamentos?: any[];
   tempos_ociosos?: any[];
+  tempos_operacao?: any[];
+  config_tempos_operacao?: any;
   last_sync?: string;
 } | null> {
   const client = getRedisClient();
@@ -247,11 +314,13 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
     const rawCaixas = await client.get('upstash:caixas_base');
     if (!rawCaixas) return null;
 
-    const [rawSups, rawSeps, rawLancs, rawTempos, rawSync] = await Promise.all([
+    const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawSync] = await Promise.all([
       client.get('upstash:supervisores'),
       client.get('upstash:separadores'),
       client.get('upstash:lancamentos'),
       client.get('upstash:tempos_ociosos'),
+      client.get('upstash:tempos_operacao'),
+      client.get('upstash:config_tempos_operacao'),
       client.get('upstash:last_sync')
     ]);
 
@@ -260,14 +329,18 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
     const separadores = rawSeps ? JSON.parse(rawSeps) : [];
     const lancamentos = rawLancs ? JSON.parse(rawLancs) : [];
     const tempos_ociosos = rawTempos ? JSON.parse(rawTempos) : [];
+    const tempos_operacao = rawOperacao ? JSON.parse(rawOperacao) : [];
+    const config_tempos_operacao = rawConfig ? JSON.parse(rawConfig) : null;
 
-    console.log(`⚡ [Upstash Redis] Estado recuperado da nuvem: ${caixas.length} caixas, ${separadores.length} separadores, ${supervisores.length} supervisores.`);
+    console.log(`⚡ [Upstash Redis] Estado recuperado da nuvem: ${caixas.length} caixas, ${separadores.length} separadores, ${supervisores.length} supervisores, ${tempos_operacao.length} tempos de operação.`);
     return {
       caixas_base: caixas,
       supervisores,
       separadores,
       lancamentos,
       tempos_ociosos,
+      tempos_operacao,
+      config_tempos_operacao,
       last_sync: rawSync || undefined
     };
   } catch (err: any) {

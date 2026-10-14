@@ -22,6 +22,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { getSaoPauloNow, formatTimeSP } from '../utils/dateUtils';
 
 const TIPOS_PAUSA: { tipo: TipoTempoOcioso; label: string; icon: any; color: string; bg: string; border: string; padraoMinutos?: number }[] = [
   { tipo: 'Almoço', label: 'Almoço / Refeição', icon: Utensils, color: 'text-[#E08B2B]', bg: 'bg-[#E08B2B]/15', border: 'border-[#E08B2B]/30', padraoMinutos: 60 },
@@ -69,11 +70,12 @@ interface TempoOciosoModalsProps {
 const formatDurationPreview = (hIni?: string, hFim?: string) => {
   if (!hIni || !hFim) return null;
   try {
-    const [h1, m1] = hIni.split(':').map(Number);
-    const [h2, m2] = hFim.split(':').map(Number);
+    const [h1, m1, s1] = hIni.split(':').map(Number);
+    const [h2, m2, s2] = hFim.split(':').map(Number);
     if (isNaN(h1) || isNaN(m1) || isNaN(h2) || isNaN(m2)) return null;
-    let diff = (h2 * 60 + m2) - (h1 * 60 + m1);
-    if (diff < 0) diff += 24 * 60;
+    let diffSecs = (h2 * 3600 + m2 * 60 + (s2 || 0)) - (h1 * 3600 + m1 * 60 + (s1 || 0));
+    if (diffSecs < 0) diffSecs += 24 * 3600;
+    const diff = Math.round(diffSecs / 60);
     
     if (diff === 0) return '0 minutos';
     if (diff === 1) return '1 minuto';
@@ -111,13 +113,14 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
   const [isDeletingSubmitting, setIsDeletingSubmitting] = useState(false);
 
   // Manual State
-  const todayStr = new Date().toISOString().split('T')[0];
+  const brNow = getSaoPauloNow();
+  const todayStr = brNow.dateStr;
   const [manualData, setManualData] = useState({
     separador_id: '',
     tipo: 'Almoço' as TipoTempoOcioso,
     data: todayStr,
-    hora_inicio: '12:00',
-    hora_fim: '13:00',
+    hora_inicio: brNow.timeShortStr || '12:00',
+    hora_fim: '',
     observacao: ''
   });
   const [isManualSubmitting, setIsManualSubmitting] = useState(false);
@@ -136,11 +139,8 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
   // Sync finishing time when opening modal
   React.useEffect(() => {
     if (finishingRecord) {
-      const now = new Date();
-      const h = String(now.getHours()).padStart(2, '0');
-      const m = String(now.getMinutes()).padStart(2, '0');
-      const s = String(now.getSeconds()).padStart(2, '0');
-      setFinishingHora(`${h}:${m}:${s}`);
+      const sp = getSaoPauloNow();
+      setFinishingHora(sp.timeStr);
       setFinishingObs('');
     }
   }, [finishingRecord]);
@@ -180,7 +180,9 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
               </div>
               <div className="flex justify-between">
                 <span className="text-[#D4C3B3]">Hora Início:</span>
-                <span className="font-mono text-[#F7EFE5]">{finishingRecord.hora_inicio}</span>
+                <span className="font-mono text-[#F7EFE5]">
+                  {finishingRecord.hora_inicio ? (finishingRecord.hora_inicio.includes('T') ? formatTimeSP(finishingRecord.hora_inicio) : finishingRecord.hora_inicio) : '—'}
+                </span>
               </div>
             </div>
 

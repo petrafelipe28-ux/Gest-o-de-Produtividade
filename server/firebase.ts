@@ -397,6 +397,23 @@ export async function carregarTodosTemposOciososFirestore(): Promise<any[]> {
   }
 }
 
+export async function carregarTodosTemposOperacaoFirestore(maxRecords: number = 1000): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) return [];
+
+  try {
+    const colRef = collection(db, 'tempos_operacao');
+    const q = query(colRef, limit(maxRecords));
+    const snap = await getDocs(q);
+    return snap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+  } catch (err) {
+    console.warn('🔥 [Firestore] Aviso ao carregar tempos de operação:', err);
+    return [];
+  }
+}
+
 export async function syncFromFirestore(options?: SyncOptions): Promise<any | null> {
   const db = getFirestoreDb();
   if (!db) return null;
@@ -412,6 +429,9 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
 
     // 3. Tempos Ociosos
     result['tempos_ociosos'] = await carregarTodosTemposOciososFirestore();
+
+    // 3.5 Tempos de Operação (Intervalo entre lotes bipados)
+    result['tempos_operacao'] = await carregarTodosTemposOperacaoFirestore(1000);
 
     // 4. Caixas Base
     if (!options?.skipCaixasBaseIfHasLocal) {

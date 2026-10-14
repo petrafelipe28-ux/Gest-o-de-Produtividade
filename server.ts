@@ -1638,6 +1638,107 @@ app.delete('/api/tempo_ocioso/:id', async (req: Request, res: Response) => {
   res.json({ success: true, id });
 });
 
+// --- MEDIÇÃO DE TEMPO OCIOSO E INTERVALO ENTRE LOTES BIPADOS ---
+app.get('/api/tempos-operacao/metricas', (req: Request, res: Response) => {
+  const { data, user_email, adminKey } = req.query;
+  const email = (user_email as string) || (req.headers['x-user-email'] as string);
+  const key = (adminKey as string) || (req.headers['x-admin-key'] as string);
+
+  const requester = email ? db.getSupervisorByEmail(email) : null;
+  const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+  const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
+
+  // Usuários de nível hierárquico superior (>= 2: Líder, Supervisor, Gestor, Admin, Felipe) ou chave master
+  const canViewTeamMetrics = isMaster || reqLevel >= 2;
+
+  const metricas = db.getMetricasProdutividadeOperadores(data as string);
+
+  if (!canViewTeamMetrics) {
+    const sepId = req.query.operador_id as string;
+    if (sepId) {
+      const own = metricas.filter(m => m.operadorId === sepId);
+      return res.json(own);
+    }
+    return res.status(403).json({
+      error: 'Acesso restrito. Apenas líderes, supervisores e gestores autorizados podem consultar o detalhamento individual de produtividade dos colaboradores.',
+      requiresElevation: true
+    });
+  }
+
+  res.json(metricas);
+});
+
+app.get('/api/tempos-operacao/historico', (req: Request, res: Response) => {
+  const { operador_id, data, limite, user_email, adminKey } = req.query;
+  const email = (user_email as string) || (req.headers['x-user-email'] as string);
+  const key = (adminKey as string) || (req.headers['x-admin-key'] as string);
+
+  const requester = email ? db.getSupervisorByEmail(email) : null;
+  const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+  const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
+
+  if (!isMaster && reqLevel < 2) {
+    return res.status(403).json({
+      error: 'Acesso restrito à liderança para auditoria de histórico de tempos entre lotes.',
+      requiresElevation: true
+    });
+  }
+
+  const historico = db.getTemposOperacao({
+    operadorId: operador_id as string,
+    data: data as string,
+    limite: limite ? parseInt(limite as string, 10) : 100
+  });
+
+  res.json(historico);
+});
+
+// Relatório Consolidado de Histórico de Bipes por Período e Detalhamento de Intervalos
+app.get('/api/tempos-operacao/historico-bipes', (req: Request, res: Response) => {
+  const { periodo, dataInicio, dataFim, operador_id, limiarMinutos } = req.query;
+  const todayStr = new Date().toISOString().split('T')[0];
+  const start = (dataInicio as string) || todayStr;
+  const end = (dataFim as string) || start;
+
+  const relatorio = db.getRelatorioHistoricoBipes({
+    periodo: (periodo as any) || 'hoje',
+    dataInicio: start,
+    dataFim: end,
+    operadorId: (operador_id as string) || 'todos',
+    limiarMinutos: limiarMinutos ? Number(limiarMinutos) : undefined
+  });
+
+  res.json(relatorio);
+});
+
+app.get('/api/tempos-operacao/config', (_req: Request, res: Response) => {
+  res.json(db.getConfigTemposOperacao());
+});
+
+app.post('/api/tempos-operacao/config', async (req: Request, res: Response) => {
+  const { limiarPausaProlongadaMinutos, adminKey, user_email } = req.body;
+  const email = user_email || (req.headers['x-user-email'] as string);
+  const key = adminKey || (req.headers['x-admin-key'] as string);
+
+  const requester = email ? db.getSupervisorByEmail(email) : null;
+  const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+  const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
+
+  // Apenas usuários de nível hierárquico superior (Supervisor, Líder, Gestor, Admin) ou chave Master podem alterar o parâmetro
+  if (!isMaster && reqLevel < 2) {
+    return res.status(403).json({
+      error: 'Permissão negada. Apenas usuários de nível hierárquico superior (Líderes, Supervisores e Gestores) podem alterar configurações e regras de cálculo de pausas prolongadas.'
+    });
+  }
+
+  const updatedConfig = await db.updateConfigTemposOperacao({
+    limiarPausaProlongadaMinutos: Number(limiarPausaProlongadaMinutos)
+  }, requester?.name || 'Administrador');
+
+  broadcastSSE('CONFIG_TEMPOS_OPERACAO_UPDATED', updatedConfig, requester?.name || 'Sistema');
+  res.json(updatedConfig);
+});
+
 // --- RANKING ---
 app.get('/api/ranking', (req: Request, res: Response) => {
   const isRefresh = req.query.refresh === 'true';

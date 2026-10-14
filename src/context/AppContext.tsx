@@ -1,5 +1,22 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { Supervisor, Separador, CaixaBase, Lancamento, RankingSummary, SSEMessage, PeriodoFiltro, TempoOcioso, TipoTempoOcioso, CaixasBaseStats, CaixasBasePageResponse } from '../types';
+import { 
+  Supervisor, 
+  Separador, 
+  CaixaBase, 
+  Lancamento, 
+  RankingSummary, 
+  SSEMessage, 
+  PeriodoFiltro, 
+  TempoOcioso, 
+  TipoTempoOcioso, 
+  CaixasBaseStats, 
+  CaixasBasePageResponse,
+  MetricasProdutividadeOperador,
+  ConfigTemposOperacao,
+  TempoOperacao,
+  RelatorioHistoricoBipesResponse,
+  PeriodoHistoricoBipes
+} from '../types';
 import { getPeriodDates } from '../utils/dateUtils';
 import { safeFetchJson, CD_LAST_ACTIVITY_KEY, CD_SESSION_EXPIRED_KEY, INACTIVITY_TIMEOUT_MS, getLastActivityTimestamp } from '../utils/apiUtils';
 
@@ -137,6 +154,18 @@ interface AppContextType {
   updateTempoOcioso: (id: string, updates: Partial<TempoOcioso>) => Promise<TempoOcioso>;
   deleteTempoOcioso: (id: string) => Promise<void>;
   
+  // Metricas de Produtividade e Intervalos entre Lotes (Ao Vivo)
+  metricasProdutividade: MetricasProdutividadeOperador[];
+  configTemposOperacao: ConfigTemposOperacao;
+  fetchMetricasProdutividade: (data?: string) => Promise<void>;
+  updateConfigTemposOperacao: (limiarMinutos: number) => Promise<void>;
+  fetchHistoricoBipes: (params: {
+    periodo?: PeriodoHistoricoBipes;
+    dataInicio?: string;
+    dataFim?: string;
+    operadorId?: string;
+  }) => Promise<RelatorioHistoricoBipesResponse | null>;
+
   // Ranking calculation
   getRanking: (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive?: boolean) => Promise<RankingSummary>;
 
@@ -249,6 +278,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [separadores, setSeparadores] = useState<Separador[]>([]);
   const [temposOciosos, setTemposOciosos] = useState<TempoOcioso[]>([]);
+  const [metricasProdutividade, setMetricasProdutividade] = useState<MetricasProdutividadeOperador[]>([]);
+  const [configTemposOperacao, setConfigTemposOperacao] = useState<ConfigTemposOperacao>({
+    limiarPausaProlongadaMinutos: 60
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [isCaixasLoading, setIsCaixasLoading] = useState(false);
 
@@ -361,6 +394,60 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isFetchingRef = useRef(false);
 
+  // Consulta das métricas de produtividade e intervalos entre lotes
+  const fetchMetricasProdutividade = useCallback(async (data?: string) => {
+    try {
+      const emailParam = currentSupervisor?.email ? `&user_email=${encodeURIComponent(currentSupervisor.email)}` : '';
+      const dateParam = data ? `?data=${encodeURIComponent(data)}` : '?data=' + new Date().toISOString().split('T')[0];
+      const res = await fetch(`/api/tempos-operacao/metricas${dateParam}${emailParam}`);
+      if (res.ok) {
+        const json = await res.json();
+        setMetricasProdutividade(Array.isArray(json) ? json : []);
+      }
+    } catch (err) {
+      console.warn('Notice fetching metricas produtividade:', err);
+    }
+  }, [currentSupervisor?.email]);
+
+  const updateConfigTemposOperacao = async (limiarMinutos: number) => {
+    const res = await safeFetchJson<ConfigTemposOperacao>('/api/tempos-operacao/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        limiarPausaProlongadaMinutos: limiarMinutos,
+        user_email: currentSupervisor?.email
+      })
+    }, 'Erro ao salvar configuração de pausas prolongadas');
+    if (res) {
+      setConfigTemposOperacao(res);
+    }
+  };
+
+  const fetchHistoricoBipes = useCallback(async (params: {
+    periodo?: PeriodoHistoricoBipes;
+    dataInicio?: string;
+    dataFim?: string;
+    operadorId?: string;
+  }): Promise<RelatorioHistoricoBipesResponse | null> => {
+    try {
+      const q = new URLSearchParams();
+      if (params.periodo) q.set('periodo', params.periodo);
+      if (params.dataInicio) q.set('dataInicio', params.dataInicio);
+      if (params.dataFim) q.set('dataFim', params.dataFim);
+      if (params.operadorId) q.set('operador_id', params.operadorId);
+      if (currentSupervisor?.email) q.set('user_email', currentSupervisor.email);
+
+      const res = await fetch(`/api/tempos-operacao/historico-bipes?${q.toString()}`);
+      if (res.ok) {
+        const json = await res.json();
+        return json as RelatorioHistoricoBipesResponse;
+      }
+    } catch (err) {
+      console.warn('Erro ao consultar histórico consolidado de bipes:', err);
+    }
+    return null;
+  }, [currentSupervisor?.email]);
+
   // Fetch all initial data
   const fetchData = useCallback(async () => {
     if (isFetchingRef.current) {
@@ -371,12 +458,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       // Todas as rotas de inicialização possuem limitação segura
-      const [lancRes, caixasRes, sepRes, supRes, tempoRes] = await Promise.all([
+      const [lancRes, caixasRes, sepRes, supRes, tempoRes, cfgRes] = await Promise.all([
         fetch('/api/lancamentos?limit=50&page=1'),
         fetch('/api/caixas_base?limit=50&offset=0&page=1'),
         fetch('/api/separadores?all=true'),
         fetch('/api/auth/supervisores?limit=50'),
-        fetch('/api/tempo_ocioso?limit=50')
+        fetch('/api/tempo_ocioso?limit=50'),
+        fetch('/api/tempos-operacao/config')
       ]);
 
       if (lancRes.ok) {
@@ -414,6 +502,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const data = await tempoRes.json();
         setTemposOciosos(Array.isArray(data) ? data : (data.data || []));
       }
+      if (cfgRes.ok) {
+        const cfgData = await cfgRes.json();
+        if (cfgData && typeof cfgData.limiarPausaProlongadaMinutos === 'number') {
+          setConfigTemposOperacao(cfgData);
+        }
+      }
+
+      // Carrega métricas de produtividade iniciais
+      fetchMetricasProdutividade();
     } catch (err) {
       console.error('Error loading data:', err);
     } finally {
@@ -491,6 +588,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   if (exists) return prev;
                   return [lancamento, ...prev];
                 });
+                fetchMetricasProdutividade();
 
                 if (sse.sender !== currentSupervisor.name) {
                   addNotification(
@@ -511,6 +609,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     return [...toAdd, ...prev];
                   });
                 }
+                fetchMetricasProdutividade();
                 if (sse.sender !== currentSupervisor.name) {
                   addNotification(
                     `Lançou lote com ${count || newItems?.length || 'vários'} picklists`,
@@ -749,6 +848,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               case 'TEMPO_OCIOSO_DELETED': {
                 const { id } = sse.payload;
                 setTemposOciosos(prev => prev.filter(t => t.id !== id));
+                break;
+              }
+
+              case 'TEMPO_OPERACAO_RECORDED': {
+                fetchMetricasProdutividade();
+                break;
+              }
+
+              case 'CONFIG_TEMPOS_OPERACAO_UPDATED': {
+                if (sse.payload && typeof sse.payload.limiarPausaProlongadaMinutos === 'number') {
+                  setConfigTemposOperacao(sse.payload);
+                }
                 break;
               }
 
@@ -1515,6 +1626,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addTempoOciosoManual,
         updateTempoOcioso,
         deleteTempoOcioso,
+        metricasProdutividade,
+        configTemposOperacao,
+        fetchMetricasProdutividade,
+        updateConfigTemposOperacao,
+        fetchHistoricoBipes,
         getRanking,
         theme,
         toggleTheme,
