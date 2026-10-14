@@ -909,10 +909,7 @@ export const TempoOciosoView: React.FC = () => {
                                           <span className="text-[#D4C3B3] font-semibold block text-[10px] uppercase">Média entre bipes:</span>
                                           <strong className="text-[#E08B2B] font-mono font-black text-xs">{metrica.mediaIntervaloFormatada}</strong>
                                         </div>
-                                        <div>
-                                          <span className="text-[#D4C3B3] font-semibold block text-[10px] uppercase">Intervalos válidos:</span>
-                                          <span className="text-[#F7EFE5] font-mono font-bold text-xs">{metrica.intervalosConsiderados}</span>
-                                        </div>
+                                        
                                         <div>
                                           <span className="text-rose-400 font-extrabold block text-[10px] uppercase">Quantidade de Minutos Ociosos:</span>
                                           <span className={`font-mono font-black text-xs px-1.5 py-0.5 rounded-[4px] inline-block mt-0.5 ${idleInfo.totalMinutosOciosos > 0 ? 'bg-rose-500/20 text-rose-300 font-extrabold border border-rose-500/35' : 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/35'}`}>
@@ -1220,9 +1217,7 @@ export const TempoOciosoView: React.FC = () => {
                             <span className="font-mono font-bold text-xs text-[#E08B2B]">
                               {m.mediaIntervaloFormatada}
                             </span>
-                            <span className="text-[10px] text-[#B8A898] block">
-                              {m.intervalosConsiderados} {m.intervalosConsiderados === 1 ? 'intervalo válido' : 'intervalos válidos'}
-                            </span>
+                        
                           </div>
                         )}
                       </td>
