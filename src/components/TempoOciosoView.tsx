@@ -199,54 +199,111 @@ export const TempoOciosoView: React.FC = () => {
   }, [configTemposOperacao?.limiarPausaProlongadaMinutos]);
 
   // Helper para calcular o tempo ocioso acumulado e ao vivo do operador baseado na sua média
-  const getOperadorIdleStatus = (metrica?: MetricasProdutividadeOperador, isPaused: boolean = false) => {
-    if (!metrica) {
-      return {
-        mediaMin: 0,
-        acumuladoPassadoMin: 0,
-        liveExceededMin: 0,
-        isLiveRunning: false,
-        elapsedSinceLastBipMin: 0,
-        totalMinutosOciosos: 0,
-        totalFormatado: '0 min',
-        liveExceededFormatado: '0 min'
-      };
+const getOperadorIdleStatus = (
+  metrica?: MetricasProdutividadeOperador,
+  isPaused: boolean = false
+) => {
+  // Desconta a sobreposição com 13h–14h em Brasília (UTC−3).
+  const descontarAlmocoMs = (inicioMs: number, fimMs: number) => {
+    if (!Number.isFinite(inicioMs) ||
+        !Number.isFinite(fimMs) ||
+        fimMs <= inicioMs) {
+      return 0;
     }
 
-    const mediaMin = metrica.mediaIntervaloMinutos || 0;
-    const acumuladoPassadoMin = metrica.minutosOciososHoje || 0;
+    const DIA_MS = 24 * 60 * 60 * 1000;
+    const OFFSET_MS = 3 * 60 * 60 * 1000;
 
-    let liveExceededMin = 0;
-    let isLiveRunning = false;
-    let elapsedSinceLastBipMin = 0;
+    const inicioLocal = new Date(inicioMs - OFFSET_MS);
+    const fimLocal = new Date(fimMs - OFFSET_MS);
 
-    if (metrica.ultimoBipTimestamp && !isPaused) {
-      const lastBipMs = new Date(metrica.ultimoBipTimestamp).getTime();
-      if (lastBipMs > 0) {
-        const elapsedMs = Math.max(0, nowTime - lastBipMs);
-        elapsedSinceLastBipMin = Number((elapsedMs / 60000).toFixed(1));
+    let dia = Date.UTC(
+      inicioLocal.getUTCFullYear(),
+      inicioLocal.getUTCMonth(),
+      inicioLocal.getUTCDate()
+    );
 
-        // Regra do usuário: "se ela demora 20 minutos de média, quando passar de 20 minutos de média da pessoa, já começa o tempo ocioso a correr"
-        if (mediaMin > 0 && elapsedSinceLastBipMin > mediaMin) {
-          liveExceededMin = Number((elapsedSinceLastBipMin - mediaMin).toFixed(2));
-          isLiveRunning = true;
-        }
+    const ultimoDia = Date.UTC(
+      fimLocal.getUTCFullYear(),
+      fimLocal.getUTCMonth(),
+      fimLocal.getUTCDate()
+    );
+
+    let almocoMs = 0;
+
+    for (; dia <= ultimoDia; dia += DIA_MS) {
+      // 13h e 14h de Brasília correspondem a 16h e 17h UTC.
+      const inicioAlmoco = dia + 16 * 60 * 60 * 1000;
+      const fimAlmoco = dia + 17 * 60 * 60 * 1000;
+
+      almocoMs += Math.max(
+        0,
+        Math.min(fimMs, fimAlmoco) -
+          Math.max(inicioMs, inicioAlmoco)
+      );
+    }
+
+    return Math.max(0, fimMs - inicioMs - almocoMs);
+  };
+
+  if (!metrica) {
+    return {
+      mediaMin: 0,
+      acumuladoPassadoMin: 0,
+      liveExceededMin: 0,
+      isLiveRunning: false,
+      elapsedSinceLastBipMin: 0,
+      totalMinutosOciosos: 0,
+      totalFormatado: '0 min',
+      liveExceededFormatado: '0 min'
+    };
+  }
+
+  const mediaMin = metrica.mediaIntervaloMinutos || 0;
+  const acumuladoPassadoMin = metrica.minutosOciososHoje || 0;
+
+  let liveExceededMin = 0;
+  let isLiveRunning = false;
+  let elapsedSinceLastBipMin = 0;
+
+  if (metrica.ultimoBipTimestamp && !isPaused) {
+    const lastBipMs = new Date(metrica.ultimoBipTimestamp).getTime();
+
+    if (Number.isFinite(lastBipMs) && lastBipMs > 0) {
+      const elapsedMs = descontarAlmocoMs(lastBipMs, nowTime);
+      const elapsedMin = elapsedMs / 60000;
+
+      elapsedSinceLastBipMin = Number(elapsedMin.toFixed(1));
+
+      if (mediaMin > 0 && elapsedMin > mediaMin) {
+        liveExceededMin = Number(
+          (elapsedMin - mediaMin).toFixed(2)
+        );
+
+        const horaBrasilia = new Date(
+          nowTime - 3 * 60 * 60 * 1000
+        ).getUTCHours();
+
+        isLiveRunning = horaBrasilia !== 13;
       }
     }
+  }
 
-    const totalMinutosOciosos = Number((acumuladoPassadoMin + liveExceededMin).toFixed(1));
+  const totalMinutosOciosos = Number(
+    (acumuladoPassadoMin + liveExceededMin).toFixed(1)
+  );
 
-    return {
-      mediaMin,
-      acumuladoPassadoMin,
-      liveExceededMin,
-      isLiveRunning,
-      elapsedSinceLastBipMin,
-      totalMinutosOciosos,
-      totalFormatado: formatMinutosOciosos(totalMinutosOciosos),
-      liveExceededFormatado: formatMinutosOciosos(liveExceededMin)
-    };
+  return {
+    mediaMin,
+    acumuladoPassadoMin,
+    liveExceededMin,
+    isLiveRunning,
+    elapsedSinceLastBipMin,
+    totalMinutosOciosos,
+    totalFormatado: formatMinutosOciosos(totalMinutosOciosos),
+    liveExceededFormatado: formatMinutosOciosos(liveExceededMin)
   };
+};
 
   // Currently active pauses (status === 'em_andamento')
   const ativasHoje = useMemo(() => {
