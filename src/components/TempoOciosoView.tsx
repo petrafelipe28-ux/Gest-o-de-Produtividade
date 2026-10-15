@@ -1186,15 +1186,7 @@ export const TempoOciosoView: React.FC = () => {
 
           {/* Quick Actions */}
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportMediaBipesExcel}
-              className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Exportar planilha Excel dos indicadores de bipes e ociosidade"
-            >
-              <Download className="w-3.5 h-3.5 text-[#E08B2B]" />
-              <span>Exportar Excel</span>
-            </button>
+            
 
             <button
               type="button"
@@ -1224,33 +1216,6 @@ export const TempoOciosoView: React.FC = () => {
           </div>
         </div>
 
-        {/* Resumo de Indicadores Consolidados */}
-        <div className="px-4 py-2.5 bg-[#1A0E1A] border-b border-[rgba(230,215,195,0.12)] flex flex-wrap items-center gap-3 text-xs">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
-            <span className="text-[11px] text-[#D4C3B3]">Lotes Bipados Hoje:</span>
-            <span className="font-mono font-bold text-xs text-[#F7EFE5]">
-              {productivitySummary.totalLotes}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
-            <span className="text-[11px] text-[#D4C3B3]">Média Geral entre Bipes:</span>
-            <span className="font-mono font-bold text-xs text-[#E08B2B]">
-              {productivitySummary.mediaGeralFormatada}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
-            <span className="text-[11px] text-[#D4C3B3]">Tempo Ocioso Acumulado:</span>
-            <span className={`font-mono font-bold text-xs px-2 py-0.5 rounded-[4px] border ${
-              productivitySummary.totalMinutosOciosos > 0
-                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-            }`}>
-              {productivitySummary.totalOciosoFormatado}
-            </span>
-          </div>
-        </div>
 
         {/* Filters Bar */}
         <div className="p-3.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] flex flex-wrap items-center gap-2.5 text-xs">
@@ -1524,22 +1489,7 @@ export const TempoOciosoView: React.FC = () => {
           </table>
         </div>
 
-        {/* Table Footer */}
-        <div className="p-3.5 bg-[#1D101D] border-t border-[rgba(230,215,195,0.15)] flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs text-[#D4C3B3]">
-          <div className="flex items-center gap-3">
-            <span>
-              Total de separadores listados: <strong className="text-[#F7EFE5] font-mono">{filteredMediaBipesList.length}</strong>
-            </span>
-            <span>•</span>
-            <span>
-              Lotes bipados hoje: <strong className="text-[#F7EFE5] font-mono">{productivitySummary.totalLotes}</strong>
-            </span>
-            <span>•</span>
-            <span>
-              Média geral do turno: <strong className="text-[#E08B2B] font-mono font-bold">{productivitySummary.mediaGeralFormatada}</strong>
-            </span>
-          </div>
-        </div>
+
       </div>
 
       {/* History & Detailed Records: 2 Abas (Pausas e Saídas vs Histórico de Bipes) */}
@@ -1915,7 +1865,6 @@ export const TempoOciosoView: React.FC = () => {
                     { id: 'este_mes', label: 'Este Mês' },
                     { id: 'mes_anterior', label: 'Mês Anterior' },
                     { id: 'data_especifica', label: 'Data Específica' },
-                    { id: 'personalizado', label: 'Período Personalizado' }
                   ] as const
                 ).map((p) => (
                   <button
@@ -2272,21 +2221,7 @@ export const TempoOciosoView: React.FC = () => {
               )}
             </div>
 
-            {/* Footer Informativo de Histórico de Bipes */}
-            {relatorioBipes && (
-              <div className="p-3.5 bg-[#1D101D] border-t border-[rgba(230,215,195,0.15)] flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs text-[#D4C3B3]">
-                <div className="flex items-center gap-2">
-                  <span>Consulta de Bipes: <strong className="text-[#F7EFE5] font-mono">{filteredSeparadoresBipes.length}</strong> separadores listados</span>
-                  <span>•</span>
-                  <span>Total de lotes: <strong className="text-[#F7EFE5] font-mono">{relatorioBipes.totalLotesGeral}</strong></span>
-                  <span>•</span>
-                  <span>Ociosidade acumulada no período: <strong className="text-rose-300 font-mono font-bold">{relatorioBipes.tempoOciosoTotalGeralFormatado}</strong></span>
-                </div>
-                <div className="text-[11px] text-[#B8A898] italic">
-                  * Registros gerados automaticamente através dos bipes. Limiar de corte atual: {relatorioBipes.limiarMinutos} minutos.
-                </div>
-              </div>
-            )}
+            
           </div>
         )}
       </div>
