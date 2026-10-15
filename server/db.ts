@@ -14,7 +14,8 @@ import {
   DetalheIntervaloBipe,
   ResumoHistoricoBipesSeparador,
   RelatorioHistoricoBipesResponse,
-  PeriodoHistoricoBipes
+  PeriodoHistoricoBipes,
+  EstadoAtividadeOperador
 } from '../src/types';
 import { hashPassword, FELIPE_DEFAULT_PASSWORD, ADMIN_MASTER_KEY } from './authSecurity';
 import { 
@@ -44,7 +45,9 @@ import {
   setOperadorUltimoBip,
   getOperadorUltimoBip,
   saveTemposOperacaoToUpstash,
-  saveConfigTemposOperacaoToUpstash
+  saveConfigTemposOperacaoToUpstash,
+  setOperadorEstadoAtividade,
+  getOperadorEstadoAtividade
 } from './redis';
 
 export interface ProdutoEstoque {
@@ -64,6 +67,7 @@ interface DatabaseSchema {
   tempos_ociosos: TempoOcioso[];
   tempos_operacao: TempoOperacao[];
   config_tempos_operacao: ConfigTemposOperacao;
+  estados_atividade?: EstadoAtividadeOperador[];
   produtos: ProdutoEstoque[];
 }
 
@@ -124,6 +128,7 @@ function generateInitialData(): DatabaseSchema {
     tempos_ociosos: [],
     tempos_operacao: [],
     config_tempos_operacao: { limiarPausaProlongadaMinutos: 60 },
+    estados_atividade: [],
     produtos: []
   };
 }
@@ -149,6 +154,39 @@ function getBrazilLocalTime(date: Date = new Date()) {
     time: timeFormatter.format(date),
     date: dateFormatter.format(date)
   };
+}
+
+/**
+ * Calcula o desconto do intervalo de almoço das 13:00 às 14:00 no fuso de São Paulo (America/Sao_Paulo)
+ * entre startMs e endMs. Garante não descontar duas vezes e não exceder o intervalo.
+ */
+export function calcularDescontoAlmocoMs(startMs: number, endMs: number): number {
+  if (!startMs || !endMs || startMs >= endMs) return 0;
+
+  let totalDescontoMs = 0;
+  const cur = new Date(startMs);
+  let iterations = 0;
+
+  while (cur.getTime() <= endMs && iterations < 35) {
+    iterations++;
+    const spDt = getBrazilLocalTime(cur);
+
+    // Janela de almoço das 13:00 às 14:00 em America/Sao_Paulo (UTC-3 fixo)
+    const lunchStartMs = new Date(`${spDt.date}T13:00:00-03:00`).getTime();
+    const lunchEndMs = new Date(`${spDt.date}T14:00:00-03:00`).getTime();
+
+    const overlapStart = Math.max(startMs, lunchStartMs);
+    const overlapEnd = Math.min(endMs, lunchEndMs);
+
+    if (overlapEnd > overlapStart) {
+      totalDescontoMs += (overlapEnd - overlapStart);
+    }
+
+    cur.setDate(cur.getDate() + 1);
+    cur.setHours(0, 0, 0, 0);
+  }
+
+  return Math.min(totalDescontoMs, endMs - startMs);
 }
 
 function normalizeClean(val: string | undefined | null): string {
@@ -1732,11 +1770,24 @@ class Database {
     const config = this.getConfigTemposOperacao();
     const limiarMs = (config.limiarPausaProlongadaMinutos || 60) * 60 * 1000;
 
-    // 1. Busca último bipe registrado no Redis individual para este operador
-    let prevRecord = await getOperadorUltimoBip(params.operadorId);
+    // 1. Verifica se a atividade do operador estava encerrada
+    const estadoAtividade = this.getEstadoAtividadeOperador(params.operadorId);
+    const estavaEncerrado = Boolean(estadoAtividade && estadoAtividade.status === 'encerrado');
+
+    if (estavaEncerrado) {
+      // Reabre automaticamente a atividade com status ativo
+      await this.reabrirAtividadeOperador(params.operadorId, params.nomeOperador);
+      // Conforme regra operacional solicitada:
+      // "No próximo bipe, reabra automaticamente a atividade e inicie um novo intervalo.
+      // O período entre o encerramento e esse novo bipe não deve entrar na média nem na ociosidade."
+      // Portanto, o novo bipe inicia um novo turno/intervalo e não mede ociosidade contra o encerramento.
+    }
+
+    // 2. Busca último bipe registrado no Redis individual para este operador
+    let prevRecord = estavaEncerrado ? null : await getOperadorUltimoBip(params.operadorId);
     
-    // Se não encontrou no Redis, busca no histórico em memória daquele operador hoje
-    if (!prevRecord) {
+    // Se não encontrou no Redis e não estava encerrado, busca no histórico em memória daquele operador hoje
+    if (!prevRecord && !estavaEncerrado) {
       const todayStr = new Date(nowMs).toISOString().split('T')[0];
       const recent = this.data.tempos_operacao.find(t => 
         t.operadorId === params.operadorId && 
@@ -1754,17 +1805,20 @@ class Database {
       const rawDiff = nowMs - prevRecord.timestamp;
       // Valida se o bipe anterior ocorreu nas últimas 24 horas para evitar calcular dias inteiros de folga
       if (rawDiff > 0 && rawDiff <= 24 * 60 * 60 * 1000) {
-        diffMs = rawDiff;
+        // Desconto automático do almoço (13h às 14h em America/Sao_Paulo):
+        const lunchDiscountMs = calcularDescontoAlmocoMs(prevRecord.timestamp, nowMs);
+        const netDiff = Math.max(0, rawDiff - lunchDiscountMs);
+        diffMs = netDiff;
         if (diffMs > limiarMs) {
-          pausaDetectada = true; // Intervalo > 60 min: pausa prolongada entre lotes
+          pausaDetectada = true; // Intervalo líquido > 60 min: pausa prolongada entre lotes
         }
       }
     }
 
-    // 2. Atualiza timestamp do último bipe no Redis para a próxima confirmação
+    // 3. Atualiza timestamp do último bipe no Redis para a próxima confirmação
     setOperadorUltimoBip(params.operadorId, nowMs, params.loteId).catch(console.warn);
 
-    // 3. Cria registro de tempo de operação
+    // 4. Cria registro de tempo de operação
     const prevTimestampIso = (prevRecord && prevRecord.timestamp > 0) ? new Date(prevRecord.timestamp).toISOString() : null;
     const record: TempoOperacao = {
       id: `top_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
@@ -1865,6 +1919,22 @@ class Database {
           }
         }
       }
+
+      // Verifica estado de encerramento da atividade do operador
+      const estadoAtividade = this.getEstadoAtividadeOperador(sep.id);
+      const isEncerradoHoje = Boolean(
+        estadoAtividade && 
+        estadoAtividade.status === 'encerrado' &&
+        estadoAtividade.encerradoEm &&
+        getBrazilLocalTime(new Date(estadoAtividade.encerradoEm)).date === targetDate
+      );
+
+      let ociosidadeConsolidadaEncerramentoMinutos = 0;
+      if (isEncerradoHoje && estadoAtividade) {
+        ociosidadeConsolidadaEncerramentoMinutos = estadoAtividade.ociosidadeAdicionalConsolidadaMinutos || 0;
+        minutosOciososHoje += ociosidadeConsolidadaEncerramentoMinutos;
+      }
+
       minutosOciososHoje = Number(minutosOciososHoje.toFixed(1));
 
       let ultimoBipTimestamp: string | null = null;
@@ -1883,11 +1953,138 @@ class Database {
         minutosOciososHoje,
         minutosOciososFormatado: minutosOciososHoje > 0 ? formatIntervalo(minutosOciososHoje) : '0 min',
         pausasProlongadasHoje,
-        ultimoBipTimestamp
+        ultimoBipTimestamp,
+        atividadeEncerrada: isEncerradoHoje,
+        atividadeEncerradaEm: isEncerradoHoje ? estadoAtividade?.encerradoEm || null : null,
+        atividadeEncerradaPor: isEncerradoHoje ? estadoAtividade?.encerradoPor || null : null,
+        ociosidadeConsolidadaEncerramentoMinutos
       });
     }
 
     return result.sort((a, b) => b.totalLotesHoje - a.totalLotesHoje);
+  }
+
+  public getEstadoAtividadeOperador(operadorId: string): EstadoAtividadeOperador | null {
+    if (!this.data.estados_atividade) this.data.estados_atividade = [];
+    return this.data.estados_atividade.find(e => e.operadorId === operadorId) || null;
+  }
+
+  public getTodosEstadosAtividade(): EstadoAtividadeOperador[] {
+    if (!this.data.estados_atividade) this.data.estados_atividade = [];
+    return this.data.estados_atividade;
+  }
+
+  public async encerrarAtividadeOperador(params: {
+    operadorId: string;
+    usuarioResponsavel: string;
+    horario?: string;
+    observacao?: string;
+  }): Promise<{ success: boolean; jaEncerrado?: boolean; estado: EstadoAtividadeOperador }> {
+    if (!this.data.estados_atividade) this.data.estados_atividade = [];
+
+    const now = params.horario ? new Date(params.horario) : new Date();
+    const nowIso = now.toISOString();
+    const nowMs = now.getTime();
+
+    // 1. Busca estado atual do operador
+    const estadoAtual = this.getEstadoAtividadeOperador(params.operadorId);
+
+    // Proteção contra cliques repetidos / encerramento duplicado:
+    // Se já estiver encerrado hoje, não calcula nem duplica nada!
+    if (estadoAtual && estadoAtual.status === 'encerrado') {
+      return {
+        success: true,
+        jaEncerrado: true,
+        estado: estadoAtual
+      };
+    }
+
+    // 2. Busca métrica atual do operador hoje para obter último bipe e média
+    const separador = this.data.separadores.find(s => s.id === params.operadorId);
+    const nomeOperador = separador?.nome || estadoAtual?.nomeOperador || 'Operador';
+    
+    // Obtém métricas atuais sem o encerramento
+    const metricas = this.getMetricasProdutividadeOperadores();
+    const metrica = metricas.find(m => m.operadorId === params.operadorId);
+
+    let ociosidadeAdicionalConsolidadaMinutos = 0;
+    const lastBipStr = metrica?.ultimoBipTimestamp || null;
+
+    if (lastBipStr) {
+      const lastBipMs = new Date(lastBipStr).getTime();
+      if (!isNaN(lastBipMs) && nowMs > lastBipMs) {
+        const rawDiffMs = nowMs - lastBipMs;
+        // Desconto do almoço (13h às 14h em America/Sao_Paulo) no intervalo entre último bipe e encerramento:
+        const lunchDiscountMs = calcularDescontoAlmocoMs(lastBipMs, nowMs);
+        const netDiffMs = Math.max(0, rawDiffMs - lunchDiscountMs);
+        const netDiffMin = netDiffMs / 60000;
+
+        const mediaMin = metrica?.mediaIntervaloMinutos || 0;
+        // Regra operacional: se passou da média individual, a diferença vira ociosidade consolidada
+        if (mediaMin > 0 && netDiffMin > mediaMin) {
+          ociosidadeAdicionalConsolidadaMinutos = Number((netDiffMin - mediaMin).toFixed(1));
+        }
+      }
+    }
+
+    const novoEstado: EstadoAtividadeOperador = {
+      operadorId: params.operadorId,
+      nomeOperador,
+      status: 'encerrado',
+      encerradoEm: nowIso,
+      encerradoPor: params.usuarioResponsavel || 'Supervisor',
+      ultimoBipeTimestamp: lastBipStr,
+      ociosidadeAdicionalConsolidadaMinutos,
+      observacao: params.observacao,
+      updatedAt: nowIso
+    };
+
+    // Atualiza na base de dados
+    const existingIdx = this.data.estados_atividade.findIndex(e => e.operadorId === params.operadorId);
+    if (existingIdx >= 0) {
+      this.data.estados_atividade[existingIdx] = novoEstado;
+    } else {
+      this.data.estados_atividade.push(novoEstado);
+    }
+
+    // Persiste no Redis Upstash
+    setOperadorEstadoAtividade(novoEstado).catch(console.warn);
+
+    // Persiste no Firestore
+    saveDocumentToFirestore('estados_atividade', novoEstado.operadorId, novoEstado).catch(console.warn);
+
+    return {
+      success: true,
+      estado: novoEstado
+    };
+  }
+
+  public async reabrirAtividadeOperador(operadorId: string, nomeOperador?: string): Promise<EstadoAtividadeOperador> {
+    if (!this.data.estados_atividade) this.data.estados_atividade = [];
+
+    const nowIso = new Date().toISOString();
+    const estado: EstadoAtividadeOperador = {
+      operadorId,
+      nomeOperador: nomeOperador || 'Operador',
+      status: 'ativo',
+      encerradoEm: null,
+      encerradoPor: null,
+      ultimoBipeTimestamp: nowIso,
+      ociosidadeAdicionalConsolidadaMinutos: 0,
+      updatedAt: nowIso
+    };
+
+    const existingIdx = this.data.estados_atividade.findIndex(e => e.operadorId === operadorId);
+    if (existingIdx >= 0) {
+      this.data.estados_atividade[existingIdx] = estado;
+    } else {
+      this.data.estados_atividade.push(estado);
+    }
+
+    setOperadorEstadoAtividade(estado).catch(console.warn);
+    saveDocumentToFirestore('estados_atividade', estado.operadorId, estado).catch(console.warn);
+
+    return estado;
   }
 
   public getRelatorioHistoricoBipes(params: {
@@ -2017,8 +2214,12 @@ class Database {
           const rawDiffMs = curr.timestamp - prev.timestamp;
           if (rawDiffMs <= 0) continue;
 
-          const isProlonged = rawDiffMs > limiarMs;
-          const intervalMin = Number((rawDiffMs / 60000).toFixed(2));
+          // Desconto automático do almoço (13h às 14h em America/Sao_Paulo)
+          const lunchDiscountMs = calcularDescontoAlmocoMs(prev.timestamp, curr.timestamp);
+          const netDiffMs = Math.max(0, rawDiffMs - lunchDiscountMs);
+
+          const isProlonged = netDiffMs > limiarMs;
+          const intervalMin = Number((netDiffMs / 60000).toFixed(2));
 
           intervalos.push({
             id: `int_${dayStr}_${prev.id}_${curr.id}`,
@@ -2029,7 +2230,7 @@ class Database {
             loteAnteriorId: prev.loteId,
             horarioBipeAnterior: prev.timeStr,
             horarioBipeSeguinte: curr.timeStr,
-            intervaloMs: rawDiffMs,
+            intervaloMs: netDiffMs,
             intervaloMinutos: intervalMin,
             intervaloFormatado: formatDur(intervalMin),
             tempoOciosoAtribuidoMinutos: 0, // calculado após definir a média
@@ -2040,7 +2241,9 @@ class Database {
             entraNoOcioso: !isProlonged,
             motivoClassificacao: isProlonged
               ? `Desconsiderado da média por exceder o limiar de ${limiar} min`
-              : 'Intervalo padrão de produção'
+              : lunchDiscountMs > 0
+                ? `Intervalo com almoço descontado (${Math.round(lunchDiscountMs / 60000)} min)`
+                : 'Intervalo padrão de produção'
           });
         }
       }

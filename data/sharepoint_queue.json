@@ -1,1 +1,13 @@
-[]
+[
+  {
+    "tipo_evento": "LANCAMENTO_EXPEDICAO",
+    "data": "2026-10-15",
+    "hora": "13:45:23",
+    "colaborador": "FLAVIA",
+    "caixa": "CX-TESTE-REOPEN-1",
+    "pedido": "PED_999901",
+    "itens": 15,
+    "supervisor": "Supervisor",
+    "timestamp": "2026-10-15T13:45:22.941Z"
+  }
+]

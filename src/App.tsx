@@ -147,17 +147,6 @@ const MainApp: React.FC = () => {
         </ErrorBoundary>
       </main>
 
-      {/* Footer */}
-      <footer className="border-t border-[rgba(230,215,195,0.15)] bg-[#140C14] py-4 px-4 sm:px-8 text-center text-xs text-[#D4C3B3]">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span className="font-medium">
-            CD LOGÍSTICA • Grupo Petra — Sistema de Produtividade em Tempo Real
-          </span>
-          <span className="font-mono text-[11px] text-[#D4C3B3]/60">
-            Identidade Grupo Petra • Alto Contraste
-          </span>
-        </div>
-      </footer>
 
       {/* Supervisor Auth / Admin Modal */}
       <AuthModal

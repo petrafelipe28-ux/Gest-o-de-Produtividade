@@ -165,6 +165,7 @@ interface AppContextType {
     dataFim?: string;
     operadorId?: string;
   }) => Promise<RelatorioHistoricoBipesResponse | null>;
+  encerrarAtividade: (operadorId: string, observacao?: string) => Promise<{ success: boolean; message?: string }>;
 
   // Ranking calculation
   getRanking: (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive?: boolean) => Promise<RankingSummary>;
@@ -447,6 +448,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     return null;
   }, [currentSupervisor?.email]);
+
+  const encerrarAtividade = useCallback(async (operadorId: string, observacao?: string): Promise<{ success: boolean; message?: string }> => {
+    try {
+      const res = await safeFetchJson<{
+        success: boolean;
+        jaEncerrado?: boolean;
+        estado?: any;
+        metricas?: MetricasProdutividadeOperador[];
+        error?: string;
+      }>(
+        '/api/tempos-operacao/encerrar-atividade',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            operadorId,
+            observacao,
+            user_email: currentSupervisor?.email
+          })
+        },
+        'Erro ao encerrar atividade do separador'
+      );
+
+      if (res && res.success) {
+        if (Array.isArray(res.metricas)) {
+          setMetricasProdutividade(res.metricas);
+        } else {
+          fetchMetricasProdutividade();
+        }
+        return {
+          success: true,
+          message: res.jaEncerrado
+            ? 'Atividade deste colaborador já estava encerrada hoje.'
+            : 'Atividade encerrada com sucesso! O tempo ocioso foi congelado.'
+        };
+      }
+      return {
+        success: false,
+        message: res?.error || 'Não foi possível encerrar a atividade do colaborador.'
+      };
+    } catch (err: any) {
+      console.error('Erro em encerrarAtividade:', err);
+      return {
+        success: false,
+        message: err?.message || 'Falha de conexão ao salvar encerramento de atividade.'
+      };
+    }
+  }, [currentSupervisor?.email, fetchMetricasProdutividade]);
 
   // Fetch all initial data
   const fetchData = useCallback(async () => {
@@ -851,7 +900,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 break;
               }
 
-              case 'TEMPO_OPERACAO_RECORDED': {
+              case 'TEMPO_OPERACAO_RECORDED':
+              case 'ATIVIDADE_OPERADOR_ENCERRADA':
+              case 'ATIVIDADE_OPERADOR_REABERTA': {
                 fetchMetricasProdutividade();
                 break;
               }
@@ -1631,6 +1682,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchMetricasProdutividade,
         updateConfigTemposOperacao,
         fetchHistoricoBipes,
+        encerrarAtividade,
         getRanking,
         theme,
         toggleTheme,

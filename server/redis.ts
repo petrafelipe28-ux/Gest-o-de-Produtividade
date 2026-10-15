@@ -268,6 +268,49 @@ export async function getOperadorUltimoBip(operadorId: string): Promise<{ timest
   }
 }
 
+export interface EstadoAtividadeRedis {
+  operadorId: string;
+  nomeOperador: string;
+  status: 'ativo' | 'encerrado';
+  encerradoEm?: string | null;
+  encerradoPor?: string | null;
+  ultimoBipeTimestamp?: string | null;
+  ociosidadeAdicionalConsolidadaMinutos: number;
+  observacao?: string;
+  updatedAt: string;
+}
+
+/**
+ * Salva o estado de atividade do operador (ativo ou encerrado com ociosidade consolidada) no Redis
+ */
+export async function setOperadorEstadoAtividade(estado: EstadoAtividadeRedis): Promise<void> {
+  const client = getRedisClient();
+  if (!client || !estado.operadorId) return;
+  try {
+    const payload = JSON.stringify(estado);
+    // Persiste por 48 horas (172800s) para garantir preservação mesmo se o servidor reiniciar
+    await client.set(`operador:estado_atividade:${estado.operadorId}`, payload, 'EX', 172800);
+  } catch (err: any) {
+    console.warn(`⚠️ [Upstash Redis] Erro ao registrar estado de atividade do operador ${estado.operadorId}:`, err.message);
+  }
+}
+
+/**
+ * Recupera o estado de atividade do operador no Redis
+ */
+export async function getOperadorEstadoAtividade(operadorId: string): Promise<EstadoAtividadeRedis | null> {
+  const client = getRedisClient();
+  if (!client || !operadorId) return null;
+  try {
+    const raw = await client.get(`operador:estado_atividade:${operadorId}`);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch (err: any) {
+    console.warn(`⚠️ [Upstash Redis] Erro ao ler estado de atividade do operador ${operadorId}:`, err.message);
+    return null;
+  }
+}
+
 /**
  * Salva o histórico de tempos de operação (intervalos entre lotes) no Upstash
  */

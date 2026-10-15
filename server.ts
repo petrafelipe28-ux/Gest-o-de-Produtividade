@@ -1739,6 +1739,54 @@ app.post('/api/tempos-operacao/config', async (req: Request, res: Response) => {
   res.json(updatedConfig);
 });
 
+// Encerramento de atividade por separador
+app.post('/api/tempos-operacao/encerrar-atividade', async (req: Request, res: Response) => {
+  try {
+    const { operadorId, observacao, adminKey, user_email } = req.body;
+    const email = user_email || (req.headers['x-user-email'] as string);
+    const key = adminKey || (req.headers['x-admin-key'] as string);
+
+    if (!operadorId) {
+      return res.status(400).json({ error: 'ID do separador é obrigatório para encerrar a atividade.' });
+    }
+
+    const requester = email ? db.getSupervisorByEmail(email) : null;
+    const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+    const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
+
+    // Apenas usuários de nível hierárquico superior (Líderes, Supervisores e Gestores) ou chave Master
+    if (!isMaster && reqLevel < 2) {
+      return res.status(403).json({
+        error: 'Permissão negada. Apenas líderes, supervisores e gestores autorizados podem encerrar a atividade de colaboradores.',
+        requiresElevation: true
+      });
+    }
+
+    const resultado = await db.encerrarAtividadeOperador({
+      operadorId,
+      usuarioResponsavel: requester?.name || 'Supervisor',
+      observacao
+    });
+
+    broadcastSSE('ATIVIDADE_OPERADOR_ENCERRADA', resultado.estado, requester?.name || 'Sistema');
+
+    const metricas = db.getMetricasProdutividadeOperadores();
+    return res.json({
+      success: true,
+      jaEncerrado: resultado.jaEncerrado,
+      estado: resultado.estado,
+      metricas
+    });
+  } catch (err: any) {
+    console.error('Erro ao encerrar atividade do separador:', err);
+    return res.status(500).json({ error: 'Erro interno ao encerrar atividade do separador.' });
+  }
+});
+
+app.get('/api/tempos-operacao/estados-atividade', (_req: Request, res: Response) => {
+  res.json(db.getTodosEstadosAtividade());
+});
+
 // --- RANKING ---
 app.get('/api/ranking', (req: Request, res: Response) => {
   const isRefresh = req.query.refresh === 'true';

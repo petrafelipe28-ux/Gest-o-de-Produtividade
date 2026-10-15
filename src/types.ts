@@ -242,6 +242,18 @@ export interface RelatorioHistoricoBipesResponse {
   separadores: ResumoHistoricoBipesSeparador[];
 }
 
+export interface EstadoAtividadeOperador {
+  operadorId: string;
+  nomeOperador: string;
+  status: 'ativo' | 'encerrado';
+  encerradoEm?: string | null;
+  encerradoPor?: string | null;
+  ultimoBipeTimestamp?: string | null;
+  ociosidadeAdicionalConsolidadaMinutos: number;
+  observacao?: string;
+  updatedAt: string;
+}
+
 export interface MetricasProdutividadeOperador {
   operadorId: string;
   nomeOperador: string;
@@ -254,6 +266,10 @@ export interface MetricasProdutividadeOperador {
   pausasProlongadasHoje: number; // Quantidade de intervalos > limiar (pausa prolongada entre lotes)
   ultimoBipTimestamp: string | null;
   mediaTempoProcessamentoMinutos?: number | null;
+  atividadeEncerrada?: boolean;
+  atividadeEncerradaEm?: string | null;
+  atividadeEncerradaPor?: string | null;
+  ociosidadeConsolidadaEncerramentoMinutos?: number;
 }
 
 export interface ConfigTemposOperacao {
@@ -288,6 +304,8 @@ export interface SSEMessage {
     | 'TEMPO_OCIOSO_DELETED'
     | 'TEMPO_OPERACAO_RECORDED'
     | 'CONFIG_TEMPOS_OPERACAO_UPDATED'
+    | 'ATIVIDADE_OPERADOR_ENCERRADA'
+    | 'ATIVIDADE_OPERADOR_REABERTA'
     | 'NETWORK_SYNCED'
     | 'FULL_SYNC';
   payload: any;

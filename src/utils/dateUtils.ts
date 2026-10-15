@@ -381,3 +381,46 @@ export function getPeriodoHistoricoBipesDates(
       };
   }
 }
+
+/**
+ * Calcula o tempo de sobreposição (em milissegundos) entre um intervalo [startMs, endMs]
+ * e a janela automática de almoço das 13:00 às 14:00 no fuso de São Paulo (America/Sao_Paulo).
+ * Garante que o almoço não seja descontado duas vezes nem exceda a duração real do intervalo.
+ */
+export function calcularDescontoAlmocoMs(startMs: number, endMs: number): number {
+  if (!startMs || !endMs || startMs >= endMs) return 0;
+
+  let totalDescontoMs = 0;
+  const cur = new Date(startMs);
+  let iterations = 0;
+
+  // Itera dia a dia cobrindo todo o intervalo
+  while (cur.getTime() <= endMs && iterations < 35) {
+    iterations++;
+    const dateFormatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: SAO_PAULO_TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    });
+    const curDateStr = dateFormatter.format(cur);
+
+    // Janela de almoço das 13:00 às 14:00 no fuso de São Paulo (UTC-3 fixo)
+    const lunchStartMs = new Date(`${curDateStr}T13:00:00-03:00`).getTime();
+    const lunchEndMs = new Date(`${curDateStr}T14:00:00-03:00`).getTime();
+
+    const overlapStart = Math.max(startMs, lunchStartMs);
+    const overlapEnd = Math.min(endMs, lunchEndMs);
+
+    if (overlapEnd > overlapStart) {
+      totalDescontoMs += (overlapEnd - overlapStart);
+    }
+
+    // Avança 1 dia
+    cur.setDate(cur.getDate() + 1);
+    cur.setHours(0, 0, 0, 0);
+  }
+
+  // O desconto total não pode ultrapassar o intervalo bruto
+  return Math.min(totalDescontoMs, endMs - startMs);
+}

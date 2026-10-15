@@ -38,7 +38,8 @@ import {
   AlertCircle,
   BarChart2,
   Layers,
-  RefreshCw
+  RefreshCw,
+  PowerOff
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { TempoOciosoModals } from './TempoOciosoModals';
@@ -53,7 +54,8 @@ import {
   formatRelativeSP,
   formatNormalName,
   formatDurationStandard,
-  getPeriodoHistoricoBipesDates
+  getPeriodoHistoricoBipesDates,
+  calcularDescontoAlmocoMs
 } from '../utils/dateUtils';
 
 export const TIPOS_PAUSA: {
@@ -139,8 +141,15 @@ export const TempoOciosoView: React.FC = () => {
     metricasProdutividade,
     configTemposOperacao,
     fetchMetricasProdutividade,
-    updateConfigTemposOperacao
+    updateConfigTemposOperacao,
+    fetchHistoricoBipes,
+    encerrarAtividade
   } = useApp();
+
+  // Estados para encerramento de atividade de separadores
+  const [closingSeparador, setClosingSeparador] = useState<MetricasProdutividadeOperador | null>(null);
+  const [isSubmittingEncerramento, setIsSubmittingEncerramento] = useState<boolean>(false);
+  const [encerramentoFeedback, setEncerramentoFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   // Permissões Hierárquicas Oficiais
   const userLevel = currentSupervisor ? getHierarchyLevel(currentSupervisor.cargo, currentSupervisor.role, currentSupervisor.email) : 1;
@@ -199,111 +208,68 @@ export const TempoOciosoView: React.FC = () => {
   }, [configTemposOperacao?.limiarPausaProlongadaMinutos]);
 
   // Helper para calcular o tempo ocioso acumulado e ao vivo do operador baseado na sua média
-const getOperadorIdleStatus = (
-  metrica?: MetricasProdutividadeOperador,
-  isPaused: boolean = false
-) => {
-  // Desconta a sobreposição com 13h–14h em Brasília (UTC−3).
-  const descontarAlmocoMs = (inicioMs: number, fimMs: number) => {
-    if (!Number.isFinite(inicioMs) ||
-        !Number.isFinite(fimMs) ||
-        fimMs <= inicioMs) {
-      return 0;
+  const getOperadorIdleStatus = (metrica?: MetricasProdutividadeOperador, isPaused: boolean = false) => {
+    if (!metrica) {
+      return {
+        mediaMin: 0,
+        acumuladoPassadoMin: 0,
+        liveExceededMin: 0,
+        isLiveRunning: false,
+        elapsedSinceLastBipMin: 0,
+        totalMinutosOciosos: 0,
+        totalFormatado: '0 min',
+        liveExceededFormatado: '0 min'
+      };
     }
 
-    const DIA_MS = 24 * 60 * 60 * 1000;
-    const OFFSET_MS = 3 * 60 * 60 * 1000;
+    const mediaMin = metrica.mediaIntervaloMinutos || 0;
+    const acumuladoPassadoMin = metrica.minutosOciososHoje || 0;
+    const isEncerrado = metrica.atividadeEncerrada === true;
 
-    const inicioLocal = new Date(inicioMs - OFFSET_MS);
-    const fimLocal = new Date(fimMs - OFFSET_MS);
+    let liveExceededMin = 0;
+    let isLiveRunning = false;
+    let elapsedSinceLastBipMin = 0;
 
-    let dia = Date.UTC(
-      inicioLocal.getUTCFullYear(),
-      inicioLocal.getUTCMonth(),
-      inicioLocal.getUTCDate()
-    );
+    if (metrica.ultimoBipTimestamp && !isPaused && !isEncerrado) {
+      const lastBipMs = new Date(metrica.ultimoBipTimestamp).getTime();
+      if (lastBipMs > 0) {
+        const rawElapsedMs = Math.max(0, nowTime - lastBipMs);
+        // Desconto automático do almoço (13h às 14h em America/Sao_Paulo):
+        const lunchDiscountMs = calcularDescontoAlmocoMs(lastBipMs, nowTime);
+        const netElapsedMs = Math.max(0, rawElapsedMs - lunchDiscountMs);
+        elapsedSinceLastBipMin = Number((netElapsedMs / 60000).toFixed(1));
 
-    const ultimoDia = Date.UTC(
-      fimLocal.getUTCFullYear(),
-      fimLocal.getUTCMonth(),
-      fimLocal.getUTCDate()
-    );
-
-    let almocoMs = 0;
-
-    for (; dia <= ultimoDia; dia += DIA_MS) {
-      // 13h e 14h de Brasília correspondem a 16h e 17h UTC.
-      const inicioAlmoco = dia + 16 * 60 * 60 * 1000;
-      const fimAlmoco = dia + 17 * 60 * 60 * 1000;
-
-      almocoMs += Math.max(
-        0,
-        Math.min(fimMs, fimAlmoco) -
-          Math.max(inicioMs, inicioAlmoco)
-      );
-    }
-
-    return Math.max(0, fimMs - inicioMs - almocoMs);
-  };
-
-  if (!metrica) {
-    return {
-      mediaMin: 0,
-      acumuladoPassadoMin: 0,
-      liveExceededMin: 0,
-      isLiveRunning: false,
-      elapsedSinceLastBipMin: 0,
-      totalMinutosOciosos: 0,
-      totalFormatado: '0 min',
-      liveExceededFormatado: '0 min'
-    };
-  }
-
-  const mediaMin = metrica.mediaIntervaloMinutos || 0;
-  const acumuladoPassadoMin = metrica.minutosOciososHoje || 0;
-
-  let liveExceededMin = 0;
-  let isLiveRunning = false;
-  let elapsedSinceLastBipMin = 0;
-
-  if (metrica.ultimoBipTimestamp && !isPaused) {
-    const lastBipMs = new Date(metrica.ultimoBipTimestamp).getTime();
-
-    if (Number.isFinite(lastBipMs) && lastBipMs > 0) {
-      const elapsedMs = descontarAlmocoMs(lastBipMs, nowTime);
-      const elapsedMin = elapsedMs / 60000;
-
-      elapsedSinceLastBipMin = Number(elapsedMin.toFixed(1));
-
-      if (mediaMin > 0 && elapsedMin > mediaMin) {
-        liveExceededMin = Number(
-          (elapsedMin - mediaMin).toFixed(2)
-        );
-
-        const horaBrasilia = new Date(
-          nowTime - 3 * 60 * 60 * 1000
-        ).getUTCHours();
-
-        isLiveRunning = horaBrasilia !== 13;
+        // Regra do usuário: "quando passar da média da pessoa, o tempo ocioso começa a correr"
+        if (mediaMin > 0 && elapsedSinceLastBipMin > mediaMin) {
+          liveExceededMin = Number((elapsedSinceLastBipMin - mediaMin).toFixed(2));
+          isLiveRunning = true;
+        }
+      }
+    } else if (metrica.ultimoBipTimestamp && isEncerrado) {
+      // Se a atividade está encerrada, o tempo decorrido até o encerramento foi consolidado no servidor
+      const lastBipMs = new Date(metrica.ultimoBipTimestamp).getTime();
+      const encMs = metrica.atividadeEncerradaEm ? new Date(metrica.atividadeEncerradaEm).getTime() : nowTime;
+      if (lastBipMs > 0 && encMs > lastBipMs) {
+        const rawElapsedMs = Math.max(0, encMs - lastBipMs);
+        const lunchDiscountMs = calcularDescontoAlmocoMs(lastBipMs, encMs);
+        const netElapsedMs = Math.max(0, rawElapsedMs - lunchDiscountMs);
+        elapsedSinceLastBipMin = Number((netElapsedMs / 60000).toFixed(1));
       }
     }
-  }
 
-  const totalMinutosOciosos = Number(
-    (acumuladoPassadoMin + liveExceededMin).toFixed(1)
-  );
+    const totalMinutosOciosos = Number((acumuladoPassadoMin + liveExceededMin).toFixed(1));
 
-  return {
-    mediaMin,
-    acumuladoPassadoMin,
-    liveExceededMin,
-    isLiveRunning,
-    elapsedSinceLastBipMin,
-    totalMinutosOciosos,
-    totalFormatado: formatMinutosOciosos(totalMinutosOciosos),
-    liveExceededFormatado: formatMinutosOciosos(liveExceededMin)
+    return {
+      mediaMin,
+      acumuladoPassadoMin,
+      liveExceededMin,
+      isLiveRunning,
+      elapsedSinceLastBipMin,
+      totalMinutosOciosos,
+      totalFormatado: formatMinutosOciosos(totalMinutosOciosos),
+      liveExceededFormatado: formatMinutosOciosos(liveExceededMin)
+    };
   };
-};
 
   // Currently active pauses (status === 'em_andamento')
   const ativasHoje = useMemo(() => {
@@ -416,6 +382,68 @@ const getOperadorIdleStatus = (
   const [filtroStatus, setFiltroStatus] = useState<'todos' | 'em_andamento' | 'finalizado'>('todos');
   const [searchTerm, setSearchTerm] = useState<string>('');
 
+  // Navegação de Abas do Histórico
+  const [activeTabHistorico, setActiveTabHistorico] = useState<'pausas' | 'bipes'>('pausas');
+
+  // Estados exclusivos da consulta de "Histórico de Bipes"
+  const [periodoBipes, setPeriodoBipes] = useState<PeriodoHistoricoBipes>('hoje');
+  const [customDataBipes, setCustomDataBipes] = useState<string>(todayStr);
+  const [customInicioBipes, setCustomInicioBipes] = useState<string>(todayStr);
+  const [customFimBipes, setCustomFimBipes] = useState<string>(todayStr);
+  const [filtroSeparadorBipes, setFiltroSeparadorBipes] = useState<string>('todos');
+  const [searchBipes, setSearchBipes] = useState<string>('');
+  const [relatorioBipes, setRelatorioBipes] = useState<RelatorioHistoricoBipesResponse | null>(null);
+  const [isLoadingBipes, setIsLoadingBipes] = useState<boolean>(false);
+  const [expandedSeparadorBipesIds, setExpandedSeparadorBipesIds] = useState<Set<string>>(new Set());
+
+  const toggleExpandSeparadorBipes = (id: string) => {
+    setExpandedSeparadorBipesIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const loadHistoricoBipes = useCallback(async () => {
+    setIsLoadingBipes(true);
+    try {
+      const dates = getPeriodoHistoricoBipesDates(periodoBipes, customDataBipes, customInicioBipes, customFimBipes);
+      const res = await fetchHistoricoBipes({
+        periodo: periodoBipes,
+        dataInicio: dates.dataInicio,
+        dataFim: dates.dataFim,
+        operadorId: filtroSeparadorBipes !== 'todos' ? filtroSeparadorBipes : undefined
+      });
+      if (res) {
+        setRelatorioBipes(res);
+      }
+    } catch (err) {
+      console.warn('Erro ao carregar histórico consolidado de bipes:', err);
+    } finally {
+      setIsLoadingBipes(false);
+    }
+  }, [periodoBipes, customDataBipes, customInicioBipes, customFimBipes, filtroSeparadorBipes, fetchHistoricoBipes]);
+
+  useEffect(() => {
+    if (activeTabHistorico === 'bipes') {
+      loadHistoricoBipes();
+    }
+  }, [activeTabHistorico, loadHistoricoBipes]);
+
+  const filteredSeparadoresBipes = useMemo(() => {
+    if (!relatorioBipes?.separadores) return [];
+    let list = relatorioBipes.separadores;
+    if (searchBipes.trim()) {
+      const q = searchBipes.toLowerCase();
+      list = list.filter(s => s.nomeOperador.toLowerCase().includes(q));
+    }
+    return list;
+  }, [relatorioBipes, searchBipes]);
+
   // Quick list of active separators
   const activeSeparadores = useMemo(() => {
     return separadores.filter(s => s.ativo).sort((a, b) => a.nome.localeCompare(b.nome));
@@ -515,6 +543,31 @@ const getOperadorIdleStatus = (
     }
   };
 
+  // Confirmar encerramento de atividade do separador
+  const handleConfirmEncerramento = async () => {
+    if (!closingSeparador || isSubmittingEncerramento) return;
+    setIsSubmittingEncerramento(true);
+    setEncerramentoFeedback(null);
+
+    try {
+      const res = await encerrarAtividade(closingSeparador.operadorId);
+      if (res.success) {
+        setEncerramentoFeedback({ type: 'success', message: res.message || 'Atividade encerrada com sucesso!' });
+        setTimeout(() => {
+          setClosingSeparador(null);
+          setIsSubmittingEncerramento(false);
+          setEncerramentoFeedback(null);
+        }, 850);
+      } else {
+        setEncerramentoFeedback({ type: 'error', message: res.message || 'Erro ao encerrar atividade.' });
+        setIsSubmittingEncerramento(false);
+      }
+    } catch (err: any) {
+      setEncerramentoFeedback({ type: 'error', message: err?.message || 'Falha de comunicação ao encerrar.' });
+      setIsSubmittingEncerramento(false);
+    }
+  };
+
   // Export filtered table to Excel
   const handleExportExcel = () => {
     const rows = filteredRecords.map((t, idx) => {
@@ -550,16 +603,32 @@ const getOperadorIdleStatus = (
       const pauseRecord = ativasHoje.find(t => t.separador_id === m.operadorId);
       const idleInfo = getOperadorIdleStatus(m, isPaused);
 
+      let situacaoAtual = 'Sem bipes no período';
+      if (m.atividadeEncerrada) {
+        situacaoAtual = `Atividade encerrada às ${m.atividadeEncerradaEm ? formatTimeSP(m.atividadeEncerradaEm) : ''} (${m.atividadeEncerradaPor || 'Supervisor'})`;
+      } else if (isPaused) {
+        situacaoAtual = `Em Pausa (${pauseRecord?.tipo || 'Intervalo'})`;
+      } else if (m.totalLotesHoje === 0) {
+        situacaoAtual = 'Sem bipes no período';
+      } else if (m.totalLotesHoje === 1) {
+        situacaoAtual = '1º lote registrado';
+      } else if (idleInfo.isLiveRunning) {
+        situacaoAtual = `Acima da média (+${formatDurationStandard(idleInfo.liveExceededMin)} ao vivo)`;
+      } else {
+        situacaoAtual = `No ritmo (${idleInfo.elapsedSinceLastBipMin} min decorridos)`;
+      }
+
       return {
         'Nº': idx + 1,
-        'Separador': m.nomeOperador,
-        'Status Atual': isPaused ? `Em Pausa (${pauseRecord?.tipo || 'Intervalo'})` : 'Operando / Em Atividade',
-        'Lotes Bipados (Hoje)': m.totalLotesHoje || 0,
-        'Média entre Bipes': m.mediaIntervaloFormatada,
-        'Intervalos Considerados': m.intervalosConsiderados || 0,
-        'Tempo Ocioso Acumulado': idleInfo.totalFormatado,
-        'Minutos Ociosos (numérico)': idleInfo.totalMinutosOciosos,
-        'Último Bipe (Horário SP)': m.ultimoBipTimestamp ? formatTimeDisplay(m.ultimoBipTimestamp) : 'Sem bipes hoje'
+        'Separador': formatNormalName(m.nomeOperador),
+        'Lotes Bipados': m.totalLotesHoje || 0,
+        'Média entre Bipes': m.totalLotesHoje === 0 ? 'Sem bipes no período' : m.totalLotesHoje === 1 ? 'Dados insuficientes' : formatDurationStandard(m.mediaIntervaloMinutos),
+        'Intervalos Válidos': m.intervalosConsiderados || 0,
+        'Tempo Ocioso Total': m.totalLotesHoje === 0 ? 'Sem dados para calcular' : formatDurationStandard(idleInfo.totalMinutosOciosos),
+        'Situação Atual': situacaoAtual,
+        'Estado da Atividade': m.atividadeEncerrada ? 'Encerrada' : 'Ativo',
+        'Último Bipe (Horário SP)': m.ultimoBipTimestamp ? formatTimeDisplay(m.ultimoBipTimestamp) : 'Nenhum bipe hoje',
+        'Tempo Desde o Último Bipe': m.ultimoBipTimestamp ? formatRelativeSP(m.ultimoBipTimestamp) : '—'
       };
     });
 
@@ -567,6 +636,62 @@ const getOperadorIdleStatus = (
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Media Bipes e Ociosidade');
     XLSX.writeFile(wb, `MEDIA_BIPES_OCIOSIDADE_${todayStr}.xlsx`);
+  };
+
+  // Exportar Histórico de Bipes (Resumo e Detalhamento de Intervalos) para Excel
+  const handleExportHistoricoBipesExcel = () => {
+    if (!relatorioBipes || !filteredSeparadoresBipes.length) {
+      alert('Nenhum dado de bipes disponível para exportação.');
+      return;
+    }
+
+    const resumoRows = filteredSeparadoresBipes.map((s, idx) => ({
+      'Nº': idx + 1,
+      'Separador': formatNormalName(s.nomeOperador),
+      'Lotes Bipados': s.totalLotes,
+      'Intervalos Válidos': s.totalIntervalosValidos,
+      'Média entre Bipes': s.mediaIntervaloFormatada,
+      'Tempo Ocioso Total': s.tempoOciosoTotalFormatado,
+      'Minutos Ociosos (numérico)': s.tempoOciosoTotalMinutos,
+      'Dias com Atividade': s.diasComAtividade,
+      'Período Consultado': relatorioBipes.periodoLabel,
+      'Data Início': relatorioBipes.dataInicio,
+      'Data Fim': relatorioBipes.dataFim,
+      'Limite Pausa Prolongada': `${relatorioBipes.limiarMinutos} min`
+    }));
+
+    const detalheRows: any[] = [];
+    let detIdx = 1;
+    for (const s of filteredSeparadoresBipes) {
+      for (const it of s.intervalos) {
+        detalheRows.push({
+          'Nº': detIdx++,
+          'Data': it.data,
+          'Separador': formatNormalName(s.nomeOperador),
+          'Lote / Caixa Anterior': it.loteAnteriorId || '—',
+          'Horário Bipe Anterior': it.horarioBipeAnterior,
+          'Lote / Caixa Bipado': it.loteId || '—',
+          'Horário Bipe Seguinte': it.horarioBipeSeguinte,
+          'Tempo do Intervalo': it.intervaloFormatado,
+          'Tempo Ocioso Atribuído': it.tempoOciosoAtribuidoFormatado,
+          'Classificação': it.classificacaoLabel,
+          'Entra na Média': it.entraNaMedia ? 'SIM' : 'NÃO (Pausa prolongada)',
+          'Entra no Tempo Ocioso': it.entraNoOcioso ? 'SIM' : 'NÃO (Pausa prolongada desconsiderada)',
+          'Motivo': it.motivoClassificacao
+        });
+      }
+    }
+
+    const wb = XLSX.utils.book_new();
+    const wsResumo = XLSX.utils.json_to_sheet(resumoRows);
+    XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo por Separador');
+
+    if (detalheRows.length > 0) {
+      const wsDetalhe = XLSX.utils.json_to_sheet(detalheRows);
+      XLSX.utils.book_append_sheet(wb, wsDetalhe, 'Detalhamento de Intervalos');
+    }
+
+    XLSX.writeFile(wb, `HISTORICO_BIPES_${relatorioBipes.periodo || 'CONSULTA'}_${todayStr}.xlsx`);
   };
 
   // Calculate elapsed time info for active pauses
@@ -966,7 +1091,10 @@ const getOperadorIdleStatus = (
                                           <span className="text-[#D4C3B3] font-semibold block text-[10px] uppercase">Média entre bipes:</span>
                                           <strong className="text-[#E08B2B] font-mono font-black text-xs">{metrica.mediaIntervaloFormatada}</strong>
                                         </div>
-                                        
+                                        <div>
+                                          <span className="text-[#D4C3B3] font-semibold block text-[10px] uppercase">Intervalos válidos:</span>
+                                          <span className="text-[#F7EFE5] font-mono font-bold text-xs">{metrica.intervalosConsiderados}</span>
+                                        </div>
                                         <div>
                                           <span className="text-rose-400 font-extrabold block text-[10px] uppercase">Quantidade de Minutos Ociosos:</span>
                                           <span className={`font-mono font-black text-xs px-1.5 py-0.5 rounded-[4px] inline-block mt-0.5 ${idleInfo.totalMinutosOciosos > 0 ? 'bg-rose-500/20 text-rose-300 font-extrabold border border-rose-500/35' : 'bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/35'}`}>
@@ -1199,22 +1327,24 @@ const getOperadorIdleStatus = (
           </div>
         </div>
 
-        {/* Records Table: 5 Columns */}
-        <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] uppercase tracking-wider text-[10px] backdrop-blur-md shadow-sm">
+        {/* Records Table: 7 Columns */}
+        <div className="overflow-x-auto max-h-[620px] overflow-y-auto">
+          <table className="w-full text-left text-sm border-collapse">
+            <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-xs uppercase tracking-wider backdrop-blur-md shadow-sm">
               <tr>
-                <th className="px-4 py-3">Separador</th>
-                <th className="px-4 py-3">Lotes Bipados</th>
-                <th className="px-4 py-3">Média entre Bipes</th>
-                <th className="px-4 py-3">Tempo Ocioso Acumulado</th>
-                <th className="px-4 py-3">Último Bipe</th>
+                <th className="px-5 py-3.5">Separador</th>
+                <th className="px-5 py-3.5">Lotes Bipados</th>
+                <th className="px-5 py-3.5">Média entre Bipes</th>
+                <th className="px-5 py-3.5">Tempo Ocioso Total</th>
+                <th className="px-5 py-3.5">Situação Atual</th>
+                <th className="px-5 py-3.5">Último Bipe</th>
+                <th className="px-5 py-3.5 text-right">Ações</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[rgba(230,215,195,0.08)] font-medium">
+            <tbody className="divide-y divide-[rgba(230,215,195,0.06)] font-normal text-sm">
               {filteredMediaBipesList.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-10 text-center text-[#D4C3B3]">
+                  <td colSpan={7} className="py-12 text-center text-[#D4C3B3] text-sm">
                     Nenhum separador encontrado para os filtros selecionados.
                   </td>
                 </tr>
@@ -1224,98 +1354,166 @@ const getOperadorIdleStatus = (
                   const pauseRecord = ativasHoje.find(t => t.separador_id === m.operadorId);
                   const idleInfo = getOperadorIdleStatus(m, isPaused);
 
+                  const temBipes = (m.totalLotesHoje || 0) > 0;
+                  const temMultiplosBipes = (m.totalLotesHoje || 0) > 1;
+
                   return (
-                    <tr key={m.operadorId} className="hover:bg-[#2C192C] transition-colors">
-                      {/* 1. Separador */}
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-7 h-7 rounded-[6px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0">
+                    <tr key={m.operadorId} className="hover:bg-[#2C192C]/70 transition-colors">
+                      {/* 1. Separador (Nome em escrita normal, sem ID) */}
+                      <td className="px-5 py-3.5 whitespace-nowrap">
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-[8px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
                             {m.nomeOperador.charAt(0).toUpperCase()}
                           </div>
                           <div>
-                            <span className="font-bold text-[#F7EFE5] text-xs leading-tight block">
-                              {m.nomeOperador}
+                            <span className="font-semibold text-[#F7EFE5] text-sm leading-tight block">
+                              {formatNormalName(m.nomeOperador)}
                             </span>
-                            <div className="mt-0.5">
-                              {isPaused ? (
-                                <span className="inline-flex items-center gap-1 text-[10px] text-amber-400 font-semibold">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                                  Em Pausa ({pauseRecord?.tipo || 'Intervalo'})
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400 font-semibold">
-                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                                  Operando
-                                </span>
-                              )}
-                            </div>
                           </div>
                         </div>
                       </td>
 
-                      {/* 2. Lotes Bipados */}
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono font-black text-xs text-[#F7EFE5] px-2.5 py-0.5 rounded-[4px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] shadow-inner">
-                            {m.totalLotesHoje}
+                      {/* 2. Lotes Bipados (Número direto, sem caixas) */}
+                      <td className="px-5 py-3.5 whitespace-nowrap">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="font-mono font-bold text-base text-[#F7EFE5]">
+                            {m.totalLotesHoje || 0}
                           </span>
-                          <span className="text-[11px] text-[#D4C3B3]">
+                          <span className="text-xs text-[#D4C3B3]">
                             {m.totalLotesHoje === 1 ? 'lote' : 'lotes'}
                           </span>
                         </div>
                       </td>
 
-                      {/* 3. Média entre Bipes */}
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        {m.totalLotesHoje === 0 ? (
-                          <span className="text-[#B8A898] italic text-[11px]">Sem bipes hoje</span>
+                      {/* 3. Média entre Bipes (Padronizada) */}
+                      <td className="px-5 py-3.5 whitespace-nowrap">
+                        {!temBipes ? (
+                          <span className="text-xs text-[#B8A898] italic">Sem bipes no período</span>
+                        ) : !temMultiplosBipes || m.intervalosConsiderados === 0 ? (
+                          <span className="text-xs text-[#B8A898] italic">Dados insuficientes</span>
                         ) : (
                           <div>
-                            <span className="font-mono font-bold text-xs text-[#E08B2B]">
-                              {m.mediaIntervaloFormatada}
+                            <span className="font-mono font-bold text-sm text-[#E08B2B]">
+                              {formatDurationStandard(m.mediaIntervaloMinutos)}
                             </span>
-                        
+                            <span className="text-xs text-[#B8A898] block mt-0.5">
+                              {m.intervalosConsiderados} {m.intervalosConsiderados === 1 ? 'intervalo válido' : 'intervalos válidos'}
+                            </span>
                           </div>
                         )}
                       </td>
 
-                      {/* 4. Tempo Ocioso Acumulado */}
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          <span className={`font-mono font-bold text-xs px-2 py-0.5 rounded-[4px] border ${
-                            idleInfo.totalMinutosOciosos > 0
-                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30 font-black'
-                              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                          }`}>
-                            {idleInfo.totalFormatado}
-                          </span>
-                          {idleInfo.isLiveRunning && (
-                            <span className="inline-flex items-center gap-1 text-[10px] text-rose-400 font-bold px-1.5 py-0.5 rounded bg-rose-500/10 border border-rose-500/20 animate-pulse">
-                              <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                              +{idleInfo.liveExceededFormatado} ao vivo
+                      {/* 4. Tempo Ocioso Total (Separado da situação atual) */}
+                      <td className="px-5 py-3.5 whitespace-nowrap">
+                        {!temBipes ? (
+                          <span className="text-xs text-[#B8A898] italic">Sem dados para calcular</span>
+                        ) : idleInfo.totalMinutosOciosos === 0 ? (
+                          <span className="font-mono font-medium text-sm text-[#D4C3B3]">0 min</span>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-sm text-[#F7EFE5]">
+                              {formatDurationStandard(idleInfo.totalMinutosOciosos)}
                             </span>
-                          )}
-                        </div>
-                        {idleInfo.mediaMin > 0 && !idleInfo.isLiveRunning && !isPaused && (
-                          <span className="text-[10px] text-[#B8A898] block mt-0.5">
-                            No ritmo ({idleInfo.elapsedSinceLastBipMin}m decorridos)
-                          </span>
+                            {idleInfo.isLiveRunning && (
+                              <span className="inline-flex items-center gap-1 text-xs text-rose-300 font-semibold px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30">
+                                +{formatDurationStandard(idleInfo.liveExceededMin)} ao vivo
+                              </span>
+                            )}
+                          </div>
                         )}
                       </td>
 
-                      {/* 5. Último Bipe */}
-                      <td className="px-4 py-3 whitespace-nowrap font-mono text-xs">
+                      {/* 5. Situação Atual */}
+                      <td className="px-5 py-3.5 whitespace-nowrap">
+                        {m.atividadeEncerrada ? (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-slate-500/15 border border-slate-500/30 text-slate-300 text-xs font-semibold">
+                              <span className="w-2 h-2 rounded-full bg-slate-400" />
+                              Atividade encerrada
+                            </span>
+                            <span className="text-[11px] text-[#B8A898]">
+                              {m.atividadeEncerradaEm ? `Às ${formatTimeSP(m.atividadeEncerradaEm)}` : ''}
+                              {m.atividadeEncerradaPor ? ` por ${m.atividadeEncerradaPor}` : ''}
+                            </span>
+                          </div>
+                        ) : isPaused ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-semibold">
+                            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+                            Em Pausa ({pauseRecord?.tipo || 'Intervalo'})
+                          </span>
+                        ) : !temBipes ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.12)] text-[#B8A898] text-xs">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#B8A898]/40" />
+                            Sem bipes no período
+                          </span>
+                        ) : !temMultiplosBipes ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-sky-500/15 border border-sky-500/30 text-sky-300 text-xs font-medium">
+                            <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                            1º lote registrado
+                          </span>
+                        ) : idleInfo.isLiveRunning ? (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold">
+                              <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                              Acima da média
+                            </span>
+                            <span className="text-[11px] text-[#B8A898]">
+                              {idleInfo.elapsedSinceLastBipMin} min desde o último bipe
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+                              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                              No ritmo
+                            </span>
+                            <span className="text-[11px] text-[#B8A898]">
+                              {idleInfo.elapsedSinceLastBipMin} min desde o bipe
+                            </span>
+                          </div>
+                        )}
+                      </td>
+
+                      {/* 6. Último Bipe */}
+                      <td className="px-5 py-3.5 whitespace-nowrap font-mono text-sm">
                         {m.ultimoBipTimestamp ? (
                           <div>
                             <span className="font-bold text-[#F7EFE5]">
                               {formatTimeDisplay(m.ultimoBipTimestamp)}
                             </span>
-                            <span className="text-[10px] text-[#E08B2B] block font-sans font-medium">
+                            <span className="text-xs text-[#D4C3B3] block font-sans mt-0.5">
                               {formatRelativeSP(m.ultimoBipTimestamp)}
                             </span>
                           </div>
                         ) : (
-                          <span className="text-[#B8A898] italic text-[11px] font-sans">Nenhum bipe hoje</span>
+                          <span className="text-xs text-[#B8A898] italic font-sans">Nenhum bipe hoje</span>
+                        )}
+                      </td>
+
+                      {/* 7. Ações (Encerrar Atividade) */}
+                      <td className="px-5 py-3.5 whitespace-nowrap text-right">
+                        {m.atividadeEncerrada ? (
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-[#B8A898] text-xs font-semibold"
+                            title="Atividade deste colaborador já está encerrada hoje. A ociosidade está congelada e será reaberta no próximo bipe."
+                          >
+                            <Lock className="w-3 h-3 text-[#B8A898]" />
+                            <span>Encerrada</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              requireAdminAuth(() => {
+                                setClosingSeparador(m);
+                              }, 'Apenas líderes e supervisores podem encerrar a atividade de separadores.');
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-rose-500/20 text-[#D4C3B3] hover:text-rose-300 border border-[rgba(230,215,195,0.2)] hover:border-rose-500/35 text-xs font-semibold transition-all cursor-pointer shadow-sm active:scale-95"
+                            title="Encerrar atividade do separador para impedir aumento da ociosidade"
+                          >
+                            <PowerOff className="w-3.5 h-3.5 text-rose-400" />
+                            <span>Encerrar atividade</span>
+                          </button>
                         )}
                       </td>
                     </tr>
@@ -1327,7 +1525,7 @@ const getOperadorIdleStatus = (
         </div>
 
         {/* Table Footer */}
-        <div className="p-3 bg-[#1D101D] border-t border-[rgba(230,215,195,0.15)] flex flex-wrap items-center justify-between text-[11px] text-[#D4C3B3]">
+        <div className="p-3.5 bg-[#1D101D] border-t border-[rgba(230,215,195,0.15)] flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs text-[#D4C3B3]">
           <div className="flex items-center gap-3">
             <span>
               Total de separadores listados: <strong className="text-[#F7EFE5] font-mono">{filteredMediaBipesList.length}</strong>
@@ -1336,307 +1534,761 @@ const getOperadorIdleStatus = (
             <span>
               Lotes bipados hoje: <strong className="text-[#F7EFE5] font-mono">{productivitySummary.totalLotes}</strong>
             </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span>Média geral do turno: <strong className="text-[#E08B2B] font-mono font-bold">{productivitySummary.mediaGeralFormatada}</strong></span>
+            <span>•</span>
+            <span>
+              Média geral do turno: <strong className="text-[#E08B2B] font-mono font-bold">{productivitySummary.mediaGeralFormatada}</strong>
+            </span>
           </div>
         </div>
       </div>
 
-      {/* History & Detailed Records Table */}
+      {/* History & Detailed Records: 2 Abas (Pausas e Saídas vs Histórico de Bipes) */}
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] shadow-xl overflow-hidden">
-        {/* Table Header & Controls */}
-        <div className="p-4 border-b border-[rgba(230,215,195,0.15)] flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-bold text-[#F7EFE5] flex items-center gap-2">
-              <History className="w-4 h-4 text-[#E08B2B]" />
-              <span>Histórico de Pausas e Tempo Ocioso</span>
-            </h3>
-            <p className="text-xs text-[#D4C3B3] mt-0.5">
-              Visualização de saídas e intervalos com tolerâncias aplicadas (apenas excedentes geram ociosidade)
-            </p>
-          </div>
-
-          {/* Quick Actions */}
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Navigation Tabs Header */}
+        <div className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] px-4 pt-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-1.5 overflow-x-auto">
             <button
-              onClick={handleExportExcel}
-              className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-              title="Exportar planilha Excel do Tempo Ocioso"
+              type="button"
+              onClick={() => setActiveTabHistorico('pausas')}
+              className={`px-4 py-2.5 rounded-t-[8px] font-bold text-xs flex items-center gap-2 border-t border-x transition-all cursor-pointer ${
+                activeTabHistorico === 'pausas'
+                  ? 'bg-[#231523] text-[#E08B2B] border-[rgba(230,215,195,0.2)] border-b-transparent shadow-sm'
+                  : 'bg-transparent text-[#D4C3B3] hover:text-[#F7EFE5] border-transparent'
+              }`}
             >
-              <Download className="w-3.5 h-3.5 text-[#E08B2B]" />
-              <span>Exportar Excel</span>
+              <History className="w-4 h-4" />
+              <span>Pausas e Saídas</span>
+              <span className="px-1.5 py-0.5 rounded-full bg-[#1A0E1A] text-[#D4C3B3] text-[10px] font-mono">
+                {filteredRecords.length}
+              </span>
             </button>
 
             <button
-              onClick={() => {
-                requireAdminAuth(() => {
-                  setShowManualModal(true);
-                }, 'Apenas administradores e autorizados podem criar registros manuais de tempo ocioso.');
-              }}
-              className="px-3 py-1.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] text-[#140C14] text-xs font-bold flex items-center gap-1.5 shadow-md shadow-[#E08B2B]/20 transition-colors cursor-pointer"
+              type="button"
+              onClick={() => setActiveTabHistorico('bipes')}
+              className={`px-4 py-2.5 rounded-t-[8px] font-bold text-xs flex items-center gap-2 border-t border-x transition-all cursor-pointer ${
+                activeTabHistorico === 'bipes'
+                  ? 'bg-[#231523] text-[#E08B2B] border-[rgba(230,215,195,0.2)] border-b-transparent shadow-sm'
+                  : 'bg-transparent text-[#D4C3B3] hover:text-[#F7EFE5] border-transparent'
+              }`}
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Novo Registro</span>
-              {!hasFullAdminPrivilege && (
-                <span title="Requer permissão de administrador">
-                  <Lock className="w-3 h-3 text-[#140C14] ml-0.5" />
+              <Activity className="w-4 h-4" />
+              <span>Histórico de Bipes</span>
+              {relatorioBipes?.totalLotesGeral !== undefined && relatorioBipes.totalLotesGeral > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#E08B2B]/20 text-[#E08B2B] text-[10px] font-mono font-bold">
+                  {relatorioBipes.totalLotesGeral} lotes
                 </span>
               )}
             </button>
           </div>
-        </div>
 
-        {/* Filters Bar */}
-        <div className="p-3.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] flex flex-wrap items-center gap-2.5 text-xs">
-          {/* Filter Data Selector */}
-          <div className="flex items-center gap-1 bg-[#1A0E1A] p-1 rounded-[6px] border border-[rgba(230,215,195,0.15)]">
-            <button
-              onClick={() => setFiltroData('hoje')}
-              className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
-                filtroData === 'hoje'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-bold'
-                  : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
-              }`}
-            >
-              Hoje
-            </button>
-            <button
-              onClick={() => setFiltroData('todos')}
-              className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
-                filtroData === 'todos'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-bold'
-                  : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
-              }`}
-            >
-              Todos os Dias
-            </button>
-            <button
-              onClick={() => setFiltroData('custom')}
-              className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
-                filtroData === 'custom'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-bold'
-                  : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
-              }`}
-            >
-              Data Específica
-            </button>
-          </div>
+          {/* Quick Actions Right Side */}
+          {activeTabHistorico === 'pausas' ? (
+            <div className="flex items-center gap-2 pb-2">
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Exportar planilha Excel do Tempo Ocioso de Pausas"
+              >
+                <Download className="w-3.5 h-3.5 text-[#E08B2B]" />
+                <span>Exportar Excel</span>
+              </button>
 
-          {filtroData === 'custom' && (
-            <input
-              type="date"
-              value={customDataInicio}
-              onChange={(e) => setCustomDataInicio(e.target.value)}
-              className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5] font-mono"
-            />
+              <button
+                type="button"
+                onClick={() => {
+                  requireAdminAuth(() => {
+                    setShowManualModal(true);
+                  }, 'Apenas administradores e autorizados podem criar registros manuais de tempo ocioso.');
+                }}
+                className="px-3 py-1.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] text-[#140C14] text-xs font-bold flex items-center gap-1.5 shadow-md shadow-[#E08B2B]/20 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Novo Registro</span>
+                {!hasFullAdminPrivilege && (
+                  <span title="Requer permissão de administrador">
+                    <Lock className="w-3 h-3 text-[#140C14] ml-0.5" />
+                  </span>
+                )}
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 pb-2">
+              <button
+                type="button"
+                onClick={loadHistoricoBipes}
+                disabled={isLoadingBipes}
+                className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                title="Atualizar dados de bipes e intervalos"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-[#E08B2B] ${isLoadingBipes ? 'animate-spin' : ''}`} />
+                <span>{isLoadingBipes ? 'Atualizando...' : 'Atualizar'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportHistoricoBipesExcel}
+                className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+                title="Exportar planilha Excel completa com resumo e detalhamento de intervalos"
+              >
+                <Download className="w-3.5 h-3.5 text-[#E08B2B]" />
+                <span>Exportar Excel</span>
+              </button>
+            </div>
           )}
-
-          {/* Filter Separador */}
-          <select
-            value={filtroSeparador}
-            onChange={(e) => setFiltroSeparador(e.target.value)}
-            className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
-          >
-            <option value="todos">Todos Colaboradores</option>
-            {activeSeparadores.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nome}
-              </option>
-            ))}
-          </select>
-
-          {/* Filter Tipo */}
-          <select
-            value={filtroTipo}
-            onChange={(e) => setFiltroTipo(e.target.value)}
-            className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
-          >
-            <option value="todos">Todos os Motivos</option>
-            {TIPOS_PAUSA.map((t) => (
-              <option key={t.tipo} value={t.tipo}>
-                {t.tipo} ({t.toleranciaMinutos}m)
-              </option>
-            ))}
-          </select>
-
-          {/* Filter Status */}
-          <select
-            value={filtroStatus}
-            onChange={(e) => setFiltroStatus(e.target.value as any)}
-            className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
-          >
-            <option value="todos">Status: Todos</option>
-            <option value="em_andamento">Em Andamento</option>
-            <option value="finalizado">Finalizados</option>
-          </select>
-
-          {/* Search Input */}
-          <div className="relative flex-1 min-w-[180px]">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#D4C3B3]" />
-            <input
-              type="text"
-              placeholder="Buscar por colaborador ou motivo..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] pl-8 pr-3 py-1 text-xs text-[#F7EFE5] placeholder:text-[#B8A898]"
-            />
-          </div>
         </div>
 
-        {/* Records Table */}
-        <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] uppercase tracking-wider text-[10px] backdrop-blur-md shadow-sm">
-              <tr>
-                <th className="px-3.5 py-2.5">Data</th>
-                <th className="px-3.5 py-2.5">Colaborador</th>
-                <th className="px-3.5 py-2.5">Motivo / Tipo</th>
-                <th className="px-3.5 py-2.5">Início</th>
-                <th className="px-3.5 py-2.5">Retorno / Fim</th>
-                <th className="px-3.5 py-2.5">Duração Real</th>
-                <th className="px-3.5 py-2.5">Tolerância</th>
-                <th className="px-3.5 py-2.5">Ociosidade (Excedente)</th>
-                <th className="px-3.5 py-2.5">Status</th>
-                <th className="px-3.5 py-2.5 text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[rgba(230,215,195,0.08)] font-medium">
-              {filteredRecords.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="py-10 text-center text-[#D4C3B3]">
-                    Nenhum registro encontrado para os filtros selecionados.
-                  </td>
-                </tr>
-              ) : (
-                filteredRecords.map((t) => {
-                  const tipoConf = TIPOS_PAUSA.find(p => p.tipo === t.tipo) || TIPOS_PAUSA[0];
-                  const Icon = tipoConf.icon;
-                  const tol = getToleranciaMinutos(t.tipo);
-                  const duracao = t.duracao_minutos !== undefined ? t.duracao_minutos : null;
-                  const ocioso = getMinutosOciososEfetivos(t);
-                  const stats = tempoAcumuladoPorSeparador.get(t.separador_id);
+        {/* Conteúdo da Aba 1: Pausas e Saídas */}
+        {activeTabHistorico === 'pausas' && (
+          <div>
+            {/* Filters Bar */}
+            <div className="p-3.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] flex flex-wrap items-center gap-2.5 text-xs">
+              {/* Filter Data Selector */}
+              <div className="flex items-center gap-1 bg-[#1A0E1A] p-1 rounded-[6px] border border-[rgba(230,215,195,0.15)]">
+                <button
+                  type="button"
+                  onClick={() => setFiltroData('hoje')}
+                  className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
+                    filtroData === 'hoje'
+                      ? 'bg-[#E08B2B] text-[#140C14] font-bold'
+                      : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
+                  }`}
+                >
+                  Hoje
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFiltroData('todos')}
+                  className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
+                    filtroData === 'todos'
+                      ? 'bg-[#E08B2B] text-[#140C14] font-bold'
+                      : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
+                  }`}
+                >
+                  Todos os Dias
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFiltroData('custom')}
+                  className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
+                    filtroData === 'custom'
+                      ? 'bg-[#E08B2B] text-[#140C14] font-bold'
+                      : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
+                  }`}
+                >
+                  Data Específica
+                </button>
+              </div>
 
-                  return (
-                    <tr key={t.id} className="hover:bg-[#2C192C] transition-colors">
-                      <td className="px-3.5 py-2.5 font-mono text-[#D4C3B3] whitespace-nowrap">
-                        {t.data}
-                      </td>
-                      <td className="px-3.5 py-2.5 font-bold text-[#F7EFE5] whitespace-nowrap">
-                        <div className="flex flex-col">
-                          <span>{t.separador_nome}</span>
-                          <span className="text-[10px] text-[#D4C3B3] font-normal">
-                            {stats?.minutosOciososEfetivos ? (
-                              <span className="text-[#E08B2B] font-mono font-semibold">
-                                Total excedente: {formatDurationFriendly(stats.minutosOciososEfetivos)}
-                              </span>
-                            ) : (
-                              'Sem ociosidade excedente'
-                            )}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-3.5 py-2.5 whitespace-nowrap">
-                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] text-[11px] font-semibold ${tipoConf.bg} ${tipoConf.color} border ${tipoConf.border}`}>
-                          <Icon className="w-3 h-3" />
-                          <span>{t.tipo}</span>
-                        </span>
-                      </td>
-                      <td className="px-3.5 py-2.5 font-mono text-[#F7EFE5] whitespace-nowrap">
-                        {formatTimeDisplay(t.hora_inicio)}
-                      </td>
-                      <td className="px-3.5 py-2.5 font-mono text-[#F7EFE5] whitespace-nowrap">
-                        {t.hora_fim ? (
-                          formatTimeDisplay(t.hora_fim)
-                        ) : (
-                          <span className="text-[#E08B2B] font-semibold italic">Em curso</span>
-                        )}
-                      </td>
-                      <td className="px-3.5 py-2.5 font-mono font-bold whitespace-nowrap">
-                        {duracao !== null ? (
-                          <span className={`${duracao > tol ? 'text-rose-400' : 'text-[#F7EFE5]'}`}>
-                            {formatDurationFriendly(duracao)}
-                          </span>
-                        ) : (
-                          <span className="text-[#E08B2B]">Calculando...</span>
-                        )}
-                      </td>
-                      <td className="px-3.5 py-2.5 font-mono text-[#D4C3B3] whitespace-nowrap">
-                        {tol} min
-                      </td>
-                      <td className="px-3.5 py-2.5 font-mono font-bold whitespace-nowrap">
-                        {duracao !== null ? (
-                          ocioso === 0 ? (
-                            <span className="text-emerald-400 font-semibold text-[11px]">
-                              0 min (Dentro da tolerância)
-                            </span>
-                          ) : (
-                            <span className="text-rose-400 font-bold text-[11px]">
-                              +{ocioso} min excedente
-                            </span>
-                          )
-                        ) : (
-                          <span className="text-[#B8A898]">—</span>
-                        )}
-                      </td>
-                      <td className="px-3.5 py-2.5 whitespace-nowrap">
-                        {t.status === 'em_andamento' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-[#E08B2B]/15 text-[#E08B2B] border border-[#E08B2B]/35 text-[10px] font-bold">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#E08B2B] animate-ping" />
-                            EM PAUSA
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-semibold">
-                            <CheckCircle2 className="w-3 h-3" />
-                            FINALIZADO
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {t.status === 'em_andamento' && (
-                            <button
-                              type="button"
-                              onClick={() => setFinishingRecord(t)}
-                              className="p-1 rounded-[6px] bg-[#E08B2B]/20 hover:bg-[#E08B2B] text-[#E08B2B] hover:text-[#140C14] transition-colors cursor-pointer"
-                              title="Registrar Retorno"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              requireAdminAuth(() => {
-                                setEditingRecord(t);
-                              }, 'Apenas administradores e autorizados podem editar horários e dados de tempo ocioso.');
-                            }}
-                            className="p-1 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-sky-400 border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
-                            title="Editar Registro (Requer autorização)"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              requireAdminAuth(() => {
-                                setDeletingRecord(t);
-                              }, 'Apenas administradores e autorizados podem excluir registros de tempo ocioso.');
-                            }}
-                            className="p-1 rounded-[6px] bg-[#2E1C2E] hover:bg-rose-500/20 text-[#D4C3B3] hover:text-rose-400 border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
-                            title="Excluir Registro (Requer autorização)"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+              {filtroData === 'custom' && (
+                <input
+                  type="date"
+                  value={customDataInicio}
+                  onChange={(e) => setCustomDataInicio(e.target.value)}
+                  className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5] font-mono"
+                />
+              )}
+
+              {/* Filter Separador */}
+              <select
+                value={filtroSeparador}
+                onChange={(e) => setFiltroSeparador(e.target.value)}
+                className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
+              >
+                <option value="todos">Todos Colaboradores</option>
+                {activeSeparadores.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {formatNormalName(s.nome)}
+                  </option>
+                ))}
+              </select>
+
+              {/* Filter Tipo */}
+              <select
+                value={filtroTipo}
+                onChange={(e) => setFiltroTipo(e.target.value)}
+                className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
+              >
+                <option value="todos">Todos os Motivos</option>
+                {TIPOS_PAUSA.map((t) => (
+                  <option key={t.tipo} value={t.tipo}>
+                    {t.tipo} ({t.toleranciaMinutos}m)
+                  </option>
+                ))}
+              </select>
+
+              {/* Filter Status */}
+              <select
+                value={filtroStatus}
+                onChange={(e) => setFiltroStatus(e.target.value as any)}
+                className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
+              >
+                <option value="todos">Status: Todos</option>
+                <option value="em_andamento">Em Andamento</option>
+                <option value="finalizado">Finalizados</option>
+              </select>
+
+              {/* Search Input */}
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#D4C3B3]" />
+                <input
+                  type="text"
+                  placeholder="Buscar por colaborador ou motivo..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] pl-8 pr-3 py-1 text-xs text-[#F7EFE5] placeholder:text-[#B8A898]"
+                />
+              </div>
+            </div>
+
+            {/* Records Table */}
+            <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] uppercase tracking-wider text-[10px] backdrop-blur-md shadow-sm">
+                  <tr>
+                    <th className="px-3.5 py-2.5">Data</th>
+                    <th className="px-3.5 py-2.5">Colaborador</th>
+                    <th className="px-3.5 py-2.5">Motivo / Tipo</th>
+                    <th className="px-3.5 py-2.5">Início</th>
+                    <th className="px-3.5 py-2.5">Retorno / Fim</th>
+                    <th className="px-3.5 py-2.5">Duração Real</th>
+                    <th className="px-3.5 py-2.5">Tolerância</th>
+                    <th className="px-3.5 py-2.5">Ociosidade (Excedente)</th>
+                    <th className="px-3.5 py-2.5">Status</th>
+                    <th className="px-3.5 py-2.5 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[rgba(230,215,195,0.08)] font-medium">
+                  {filteredRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-10 text-center text-[#D4C3B3]">
+                        Nenhum registro encontrado para os filtros selecionados.
                       </td>
                     </tr>
-                  );
-                })
+                  ) : (
+                    filteredRecords.map((t) => {
+                      const tipoConf = TIPOS_PAUSA.find(p => p.tipo === t.tipo) || TIPOS_PAUSA[0];
+                      const Icon = tipoConf.icon;
+                      const tol = getToleranciaMinutos(t.tipo);
+                      const duracao = t.duracao_minutos !== undefined ? t.duracao_minutos : null;
+                      const ocioso = getMinutosOciososEfetivos(t);
+                      const stats = tempoAcumuladoPorSeparador.get(t.separador_id);
+
+                      return (
+                        <tr key={t.id} className="hover:bg-[#2C192C] transition-colors">
+                          <td className="px-3.5 py-2.5 font-mono text-[#D4C3B3] whitespace-nowrap">
+                            {t.data}
+                          </td>
+                          <td className="px-3.5 py-2.5 font-bold text-[#F7EFE5] whitespace-nowrap">
+                            <div className="flex flex-col">
+                              <span>{formatNormalName(t.separador_nome)}</span>
+                              <span className="text-[10px] text-[#D4C3B3] font-normal">
+                                {stats?.minutosOciososEfetivos ? (
+                                  <span className="text-[#E08B2B] font-mono font-semibold">
+                                    Total excedente: {formatDurationFriendly(stats.minutosOciososEfetivos)}
+                                  </span>
+                                ) : (
+                                  'Sem ociosidade excedente'
+                                )}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-3.5 py-2.5 whitespace-nowrap">
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] text-[11px] font-semibold ${tipoConf.bg} ${tipoConf.color} border ${tipoConf.border}`}>
+                              <Icon className="w-3 h-3" />
+                              <span>{t.tipo}</span>
+                            </span>
+                          </td>
+                          <td className="px-3.5 py-2.5 font-mono text-[#F7EFE5] whitespace-nowrap">
+                            {formatTimeDisplay(t.hora_inicio)}
+                          </td>
+                          <td className="px-3.5 py-2.5 font-mono text-[#F7EFE5] whitespace-nowrap">
+                            {t.hora_fim ? (
+                              formatTimeDisplay(t.hora_fim)
+                            ) : (
+                              <span className="text-[#E08B2B] font-semibold italic">Em curso</span>
+                            )}
+                          </td>
+                          <td className="px-3.5 py-2.5 font-mono font-bold whitespace-nowrap">
+                            {duracao !== null ? (
+                              <span className={`${duracao > tol ? 'text-rose-400' : 'text-[#F7EFE5]'}`}>
+                                {formatDurationFriendly(duracao)}
+                              </span>
+                            ) : (
+                              <span className="text-[#E08B2B]">Calculando...</span>
+                            )}
+                          </td>
+                          <td className="px-3.5 py-2.5 font-mono text-[#D4C3B3] whitespace-nowrap">
+                            {tol} min
+                          </td>
+                          <td className="px-3.5 py-2.5 font-mono font-bold whitespace-nowrap">
+                            {duracao !== null ? (
+                              ocioso === 0 ? (
+                                <span className="text-emerald-400 font-semibold text-[11px]">
+                                  0 min (Dentro da tolerância)
+                                </span>
+                              ) : (
+                                <span className="text-rose-400 font-bold text-[11px]">
+                                  +{ocioso} min excedente
+                                </span>
+                              )
+                            ) : (
+                              <span className="text-[#B8A898]">—</span>
+                            )}
+                          </td>
+                          <td className="px-3.5 py-2.5 whitespace-nowrap">
+                            {t.status === 'em_andamento' ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-[#E08B2B]/15 text-[#E08B2B] border border-[#E08B2B]/35 text-[10px] font-bold">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#E08B2B] animate-ping" />
+                                EM PAUSA
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-semibold">
+                                <CheckCircle2 className="w-3 h-3" />
+                                FINALIZADO
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3.5 py-2.5 text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {t.status === 'em_andamento' && (
+                                <button
+                                  type="button"
+                                  onClick={() => setFinishingRecord(t)}
+                                  className="p-1 rounded-[6px] bg-[#E08B2B]/20 hover:bg-[#E08B2B] text-[#E08B2B] hover:text-[#140C14] transition-colors cursor-pointer"
+                                  title="Registrar Retorno"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  requireAdminAuth(() => {
+                                    setEditingRecord(t);
+                                  }, 'Apenas administradores e autorizados podem editar horários e dados de tempo ocioso.');
+                                }}
+                                className="p-1 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-sky-400 border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
+                                title="Editar Registro (Requer autorização)"
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  requireAdminAuth(() => {
+                                    setDeletingRecord(t);
+                                  }, 'Apenas administradores e autorizados podem excluir registros de tempo ocioso.');
+                                }}
+                                className="p-1 rounded-[6px] bg-[#2E1C2E] hover:bg-rose-500/20 text-[#D4C3B3] hover:text-rose-400 border border-[rgba(230,215,195,0.15)] transition-colors cursor-pointer"
+                                title="Excluir Registro (Requer autorização)"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Conteúdo da Aba 2: Histórico de Bipes (Média entre bipes e tempo ocioso por período) */}
+        {activeTabHistorico === 'bipes' && (
+          <div>
+            {/* Filters Bar Exclusivo do Histórico de Bipes */}
+            <div className="p-3.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] space-y-2.5 text-xs">
+              {/* Seletores de Período Pré-definidos */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-[#D4C3B3] font-semibold mr-1">Período:</span>
+                {(
+                  [
+                    { id: 'hoje', label: 'Hoje' },
+                    { id: 'ontem', label: 'Ontem' },
+                    { id: 'esta_semana', label: 'Esta Semana' },
+                    { id: 'semana_anterior', label: 'Semana Anterior' },
+                    { id: 'este_mes', label: 'Este Mês' },
+                    { id: 'mes_anterior', label: 'Mês Anterior' },
+                    { id: 'data_especifica', label: 'Data Específica' },
+                    { id: 'personalizado', label: 'Período Personalizado' }
+                  ] as const
+                ).map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setPeriodoBipes(p.id)}
+                    className={`px-2.5 py-1 rounded-[5px] font-semibold transition-all cursor-pointer ${
+                      periodoBipes === p.id
+                        ? 'bg-[#E08B2B] text-[#140C14] font-bold shadow-sm'
+                        : 'bg-[#1A0E1A] text-[#D4C3B3] hover:text-[#F7EFE5] border border-[rgba(230,215,195,0.12)]'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Controles de Datas Customizadas e Filtros de Separador */}
+              <div className="flex flex-wrap items-center gap-2.5 pt-1 border-t border-[rgba(230,215,195,0.08)]">
+                {periodoBipes === 'data_especifica' && (
+                  <div className="flex items-center gap-1.5 bg-[#1A0E1A] px-2.5 py-1 rounded-[6px] border border-[rgba(230,215,195,0.2)]">
+                    <Calendar className="w-3.5 h-3.5 text-[#E08B2B]" />
+                    <span className="text-[11px] text-[#D4C3B3]">Data:</span>
+                    <input
+                      type="date"
+                      value={customDataBipes}
+                      onChange={(e) => setCustomDataBipes(e.target.value)}
+                      className="bg-transparent text-xs text-[#F7EFE5] font-mono focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {periodoBipes === 'personalizado' && (
+                  <div className="flex items-center gap-2 bg-[#1A0E1A] px-2.5 py-1 rounded-[6px] border border-[rgba(230,215,195,0.2)]">
+                    <Calendar className="w-3.5 h-3.5 text-[#E08B2B]" />
+                    <span className="text-[11px] text-[#D4C3B3]">De:</span>
+                    <input
+                      type="date"
+                      value={customInicioBipes}
+                      onChange={(e) => setCustomInicioBipes(e.target.value)}
+                      className="bg-transparent text-xs text-[#F7EFE5] font-mono focus:outline-none"
+                    />
+                    <span className="text-[11px] text-[#D4C3B3]">até:</span>
+                    <input
+                      type="date"
+                      value={customFimBipes}
+                      onChange={(e) => setCustomFimBipes(e.target.value)}
+                      className="bg-transparent text-xs text-[#F7EFE5] font-mono focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                {/* Filtro Separador */}
+                <select
+                  value={filtroSeparadorBipes}
+                  onChange={(e) => setFiltroSeparadorBipes(e.target.value)}
+                  className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
+                >
+                  <option value="todos">Todos os Separadores</option>
+                  {activeSeparadores.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {formatNormalName(s.nome)}
+                    </option>
+                  ))}
+                </select>
+
+                {/* Busca por Nome */}
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#D4C3B3]" />
+                  <input
+                    type="text"
+                    placeholder="Buscar separador no histórico..."
+                    value={searchBipes}
+                    onChange={(e) => setSearchBipes(e.target.value)}
+                    className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] pl-8 pr-3 py-1 text-xs text-[#F7EFE5] placeholder:text-[#B8A898]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Resumo Consolidado do Período */}
+            {relatorioBipes && (
+              <div className="px-4 py-2.5 bg-[#1A0E1A] border-b border-[rgba(230,215,195,0.12)] flex flex-wrap items-center gap-3 text-xs">
+                <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
+                  <span className="text-[11px] text-[#D4C3B3]">Período Ativo:</span>
+                  <span className="font-semibold text-xs text-[#E08B2B]">
+                    {relatorioBipes.periodoLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
+                  <span className="text-[11px] text-[#D4C3B3]">Lotes Bipados no Período:</span>
+                  <span className="font-mono font-bold text-xs text-[#F7EFE5]">
+                    {relatorioBipes.totalLotesGeral}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
+                  <span className="text-[11px] text-[#D4C3B3]">Intervalos Válidos:</span>
+                  <span className="font-mono font-bold text-xs text-[#F7EFE5]">
+                    {relatorioBipes.totalIntervalosValidosGeral}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
+                  <span className="text-[11px] text-[#D4C3B3]">Média Geral Ponderada:</span>
+                  <span className="font-mono font-bold text-xs text-[#E08B2B]">
+                    {relatorioBipes.mediaGeralFormatada}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
+                  <span className="text-[11px] text-[#D4C3B3]">Tempo Ocioso Total:</span>
+                  <span className="font-mono font-bold text-xs text-rose-300">
+                    {relatorioBipes.tempoOciosoTotalGeralFormatado}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Tabela do Resumo por Separador com Detalhamento de Intervalos */}
+            <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
+              {isLoadingBipes ? (
+                <div className="py-16 text-center text-[#D4C3B3] flex flex-col items-center justify-center gap-3">
+                  <RefreshCw className="w-6 h-6 text-[#E08B2B] animate-spin" />
+                  <span className="text-sm">Consultando histórico de bipes e calculando intervalos...</span>
+                </div>
+              ) : filteredSeparadoresBipes.length === 0 ? (
+                <div className="py-12 text-center text-[#D4C3B3]">
+                  <p className="text-sm">Nenhum registro de bipes encontrado para os filtros selecionados.</p>
+                  <p className="text-xs text-[#B8A898] mt-1">
+                    Os bipes são registrados automaticamente a cada confirmação de lote pelos separadores.
+                  </p>
+                </div>
+              ) : (
+                <table className="w-full text-left text-sm border-collapse">
+                  <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-xs uppercase tracking-wider backdrop-blur-md shadow-sm">
+                    <tr>
+                      <th className="px-5 py-3.5">Separador</th>
+                      <th className="px-5 py-3.5">Lotes Bipados</th>
+                      <th className="px-5 py-3.5">Intervalos Válidos</th>
+                      <th className="px-5 py-3.5">Média entre Bipes</th>
+                      <th className="px-5 py-3.5">Tempo Ocioso Total</th>
+                      <th className="px-5 py-3.5 text-right">Detalhamento</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[rgba(230,215,195,0.06)] font-normal text-sm">
+                    {filteredSeparadoresBipes.map((sep) => {
+                      const isExpanded = expandedSeparadorBipesIds.has(sep.operadorId);
+                      const totalIntervalos = sep.intervalos.length;
+
+                      return (
+                        <React.Fragment key={sep.operadorId}>
+                          {/* Linha Principal de Resumo do Separador */}
+                          <tr className={`transition-colors ${isExpanded ? 'bg-[#2A182A]' : 'hover:bg-[#2C192C]/70'}`}>
+                            {/* 1. Separador */}
+                            <td className="px-5 py-3.5 whitespace-nowrap">
+                              <div className="flex items-center gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandSeparadorBipes(sep.operadorId)}
+                                  className="p-1 rounded-[6px] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#E08B2B] transition-colors cursor-pointer"
+                                  title={isExpanded ? 'Recolher intervalos' : 'Expandir detalhamento de intervalos'}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-4 h-4 text-[#E08B2B]" />
+                                  ) : (
+                                    <ChevronRight className="w-4 h-4" />
+                                  )}
+                                </button>
+                                <div className="w-8 h-8 rounded-[8px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
+                                  {sep.nomeOperador.charAt(0).toUpperCase()}
+                                </div>
+                                <div>
+                                  <span className="font-semibold text-[#F7EFE5] text-sm leading-tight block">
+                                    {formatNormalName(sep.nomeOperador)}
+                                  </span>
+                                  <span className="text-xs text-[#B8A898] block mt-0.5">
+                                    {sep.diasComAtividade} {sep.diasComAtividade === 1 ? 'dia ativo' : 'dias ativos'} no período
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* 2. Lotes Bipados */}
+                            <td className="px-5 py-3.5 whitespace-nowrap">
+                              <div className="flex items-baseline gap-1.5">
+                                <span className="font-mono font-bold text-base text-[#F7EFE5]">
+                                  {sep.totalLotes}
+                                </span>
+                                <span className="text-xs text-[#D4C3B3]">
+                                  {sep.totalLotes === 1 ? 'lote' : 'lotes'}
+                                </span>
+                              </div>
+                            </td>
+
+                            {/* 3. Intervalos Válidos */}
+                            <td className="px-5 py-3.5 whitespace-nowrap">
+                              <div className="flex items-baseline gap-1.5">
+                                <span className="font-mono font-bold text-sm text-[#F7EFE5]">
+                                  {sep.totalIntervalosValidos}
+                                </span>
+                                <span className="text-xs text-[#D4C3B3]">
+                                  {sep.totalIntervalosValidos === 1 ? 'intervalo' : 'intervalos'}
+                                </span>
+                              </div>
+                            </td>
+
+                            {/* 4. Média entre Bipes no Período */}
+                            <td className="px-5 py-3.5 whitespace-nowrap">
+                              {sep.totalLotes === 0 ? (
+                                <span className="text-xs text-[#B8A898] italic">Sem bipes no período</span>
+                              ) : sep.totalLotes === 1 || sep.totalIntervalosValidos === 0 ? (
+                                <span className="text-xs text-[#B8A898] italic">Dados insuficientes</span>
+                              ) : (
+                                <span className="font-mono font-bold text-sm text-[#E08B2B]">
+                                  {sep.mediaIntervaloFormatada}
+                                </span>
+                              )}
+                            </td>
+
+                            {/* 5. Tempo Ocioso Total no Período */}
+                            <td className="px-5 py-3.5 whitespace-nowrap">
+                              {sep.totalLotes === 0 ? (
+                                <span className="text-xs text-[#B8A898] italic">Sem dados para calcular</span>
+                              ) : sep.tempoOciosoTotalMinutos === 0 ? (
+                                <span className="font-mono font-medium text-sm text-[#D4C3B3]">0 min</span>
+                              ) : (
+                                <span className="font-mono font-bold text-sm text-rose-300">
+                                  {sep.tempoOciosoTotalFormatado}
+                                </span>
+                              )}
+                            </td>
+
+                            {/* 6. Ação: Detalhamento */}
+                            <td className="px-5 py-3.5 whitespace-nowrap text-right">
+                              <button
+                                type="button"
+                                onClick={() => toggleExpandSeparadorBipes(sep.operadorId)}
+                                className="px-3 py-1 rounded-[6px] bg-[#1A0E1A] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <span>{isExpanded ? 'Recolher' : `Ver ${totalIntervalos} intervalos`}</span>
+                                {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                              </button>
+                            </td>
+                          </tr>
+
+                          {/* Detalhamento Expandido dos Intervalos do Separador */}
+                          {isExpanded && (
+                            <tr>
+                              <td colSpan={6} className="p-0 bg-[#1A0E1A]/95 border-b border-[rgba(230,215,195,0.15)]">
+                                <div className="p-4 pl-10 space-y-3">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-bold text-[#E08B2B]">
+                                        Detalhamento de Intervalos: {formatNormalName(sep.nomeOperador)}
+                                      </span>
+                                      <span className="text-[#B8A898]">
+                                        ({sep.intervalos.length} intervalos registrados no período)
+                                      </span>
+                                    </div>
+                                    <span className="text-[11px] text-[#B8A898] italic">
+                                      * Pausas prolongadas acima do limite ({relatorioBipes?.limiarMinutos || 60}m) são preservadas no histórico e excluídas da média de produtividade.
+                                    </span>
+                                  </div>
+
+                                  {sep.intervalos.length === 0 ? (
+                                    <div className="p-4 text-center text-xs text-[#B8A898] bg-[#231523] rounded-[8px] border border-[rgba(230,215,195,0.1)]">
+                                      Nenhum intervalo consecutivo encontrado para este separador no período (necessário ao menos 2 bipes no mesmo dia).
+                                    </div>
+                                  ) : (
+                                    <div className="rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-hidden">
+                                      <table className="w-full text-left text-xs bg-[#231523]">
+                                        <thead className="bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.1)] text-[11px] uppercase tracking-wider">
+                                          <tr>
+                                            <th className="px-3.5 py-2">Data</th>
+                                            <th className="px-3.5 py-2">Separador</th>
+                                            <th className="px-3.5 py-2">Bipe Anterior → Bipe Seguinte</th>
+                                            <th className="px-3.5 py-2">Tempo do Intervalo</th>
+                                            <th className="px-3.5 py-2">Tempo Ocioso Atribuído</th>
+                                            <th className="px-3.5 py-2">Classificação</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-[rgba(230,215,195,0.06)] font-medium">
+                                          {sep.intervalos.map((it) => (
+                                            <tr key={it.id} className="hover:bg-[#2C192C]/50 transition-colors">
+                                              <td className="px-3.5 py-2 font-mono text-[#D4C3B3] whitespace-nowrap">
+                                                {it.data}
+                                              </td>
+                                              <td className="px-3.5 py-2 font-semibold text-[#F7EFE5] whitespace-nowrap">
+                                                {formatNormalName(sep.nomeOperador)}
+                                              </td>
+                                              <td className="px-3.5 py-2 whitespace-nowrap font-mono text-xs">
+                                                <div className="flex items-center gap-1.5">
+                                                  <span className="text-[#D4C3B3]">{it.horarioBipeAnterior}</span>
+                                                  <span className="text-[#E08B2B]">→</span>
+                                                  <span className="font-bold text-[#F7EFE5]">{it.horarioBipeSeguinte}</span>
+                                                  {it.loteId && (
+                                                    <span className="ml-1 text-[10px] text-[#B8A898] font-sans">
+                                                      ({it.loteAnteriorId || 'Início'} → {it.loteId})
+                                                    </span>
+                                                  )}
+                                                </div>
+                                              </td>
+                                              <td className="px-3.5 py-2 font-mono font-bold text-sm text-[#F7EFE5] whitespace-nowrap">
+                                                {it.intervaloFormatado}
+                                              </td>
+                                              <td className="px-3.5 py-2 font-mono whitespace-nowrap">
+                                                {it.tempoOciosoAtribuidoMinutos > 0 ? (
+                                                  <span className="text-rose-300 font-bold text-xs">
+                                                    +{it.tempoOciosoAtribuidoFormatado}
+                                                  </span>
+                                                ) : it.classificacao === 'pausa_prolongada' ? (
+                                                  <span className="text-[#B8A898] text-[11px] italic">
+                                                    Não aplicável (pausa prolongada)
+                                                  </span>
+                                                ) : (
+                                                  <span className="text-emerald-400 font-semibold text-xs">
+                                                    0 min (No ritmo)
+                                                  </span>
+                                                )}
+                                              </td>
+                                              <td className="px-3.5 py-2 whitespace-nowrap">
+                                                {it.classificacao === 'valido' ? (
+                                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold">
+                                                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                                                    Válido para a média
+                                                  </span>
+                                                ) : (
+                                                  <span
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-semibold"
+                                                    title={it.motivoClassificacao}
+                                                  >
+                                                    <AlertCircle className="w-3 h-3 text-amber-400" />
+                                                    {it.classificacaoLabel}
+                                                  </span>
+                                                )}
+                                              </td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
               )}
-            </tbody>
-          </table>
-        </div>
+            </div>
+
+            {/* Footer Informativo de Histórico de Bipes */}
+            {relatorioBipes && (
+              <div className="p-3.5 bg-[#1D101D] border-t border-[rgba(230,215,195,0.15)] flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs text-[#D4C3B3]">
+                <div className="flex items-center gap-2">
+                  <span>Consulta de Bipes: <strong className="text-[#F7EFE5] font-mono">{filteredSeparadoresBipes.length}</strong> separadores listados</span>
+                  <span>•</span>
+                  <span>Total de lotes: <strong className="text-[#F7EFE5] font-mono">{relatorioBipes.totalLotesGeral}</strong></span>
+                  <span>•</span>
+                  <span>Ociosidade acumulada no período: <strong className="text-rose-300 font-mono font-bold">{relatorioBipes.tempoOciosoTotalGeralFormatado}</strong></span>
+                </div>
+                <div className="text-[11px] text-[#B8A898] italic">
+                  * Registros gerados automaticamente através dos bipes. Limiar de corte atual: {relatorioBipes.limiarMinutos} minutos.
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Admin Authorization Prompt Modal */}
@@ -1767,6 +2419,99 @@ const getOperadorIdleStatus = (
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Modal de Confirmação de Encerramento de Atividade */}
+      {closingSeparador && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[12px] shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="p-4 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between">
+              <div className="flex items-center gap-2 text-[#F7EFE5] font-bold text-sm">
+                <PowerOff className="w-4 h-4 text-rose-400" />
+                <span>Encerrar Atividade do Separador</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isSubmittingEncerramento && setClosingSeparador(null)}
+                disabled={isSubmittingEncerramento}
+                className="text-[#D4C3B3] hover:text-[#F7EFE5] text-xs cursor-pointer p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs text-[#D4C3B3]">
+              <p className="text-sm text-[#F7EFE5]">
+                Deseja confirmar o encerramento da jornada de{' '}
+                <strong className="text-[#E08B2B] font-semibold">{formatNormalName(closingSeparador.nomeOperador)}</strong>?
+              </p>
+
+              <div className="bg-[#1A0E1A] p-3.5 rounded-[8px] border border-[rgba(230,215,195,0.1)] space-y-2 text-[11px]">
+                <div className="flex justify-between items-center">
+                  <span className="text-[#B8A898]">Horário do encerramento:</span>
+                  <span className="font-mono font-bold text-[#F7EFE5]">{getSaoPauloNow().timeShortStr} (Hoje)</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-[#B8A898]">Supervisor responsável:</span>
+                  <span className="font-semibold text-[#F7EFE5]">{currentSupervisor?.name || 'Supervisor'}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-[#B8A898]">Último bipe registrado:</span>
+                  <span className="font-mono text-[#F7EFE5]">
+                    {closingSeparador.ultimoBipTimestamp ? formatTimeDisplay(closingSeparador.ultimoBipTimestamp) : 'Nenhum bipe hoje'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center border-t border-[rgba(230,215,195,0.08)] pt-2">
+                  <span className="text-[#B8A898]">Ociosidade ao vivo a consolidar:</span>
+                  <span className="font-mono font-bold text-[#E08B2B]">
+                    {(() => {
+                      const idle = getOperadorIdleStatus(closingSeparador);
+                      return idle.liveExceededMin > 0 ? `+${formatDurationStandard(idle.liveExceededMin)}` : '0 min';
+                    })()}
+                  </span>
+                </div>
+              </div>
+
+              <div className="bg-amber-500/10 border border-amber-500/20 p-3 rounded-[8px] text-[11px] text-amber-200/90 leading-relaxed">
+                Ao encerrar, a ociosidade deste colaborador é congelada neste horário exato. O total acumulado e a média são preservados. No próximo bipe do colaborador, a atividade será reaberta automaticamente sem computar o período em que esteve fechada.
+              </div>
+
+              {encerramentoFeedback && (
+                <div className={`p-3 rounded-[8px] text-xs font-semibold ${encerramentoFeedback.type === 'success' ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300' : 'bg-rose-500/15 border border-rose-500/30 text-rose-300'}`}>
+                  {encerramentoFeedback.message}
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setClosingSeparador(null)}
+                disabled={isSubmittingEncerramento}
+                className="px-3.5 py-2 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#F7EFE5] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmEncerramento}
+                disabled={isSubmittingEncerramento}
+                className="px-4 py-2 rounded-[6px] bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {isSubmittingEncerramento ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <>
+                    <PowerOff className="w-3.5 h-3.5" />
+                    <span>Confirmar Encerramento</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}
