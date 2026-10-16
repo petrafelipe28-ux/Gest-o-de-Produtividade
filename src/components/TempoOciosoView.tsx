@@ -794,7 +794,7 @@ export const TempoOciosoView: React.FC = () => {
       {/* Main Grid: Left = Iniciar Pausa / Saída (Compact Clean) | Right = Active Pauses Live Monitor */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Quick Start Form - Compact, Clean & Minimalist */}
-        <div className="lg:col-span-5 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] p-5 shadow-xl flex flex-col justify-between">
+        <div className="lg:col-span-6 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] p-5 shadow-xl flex flex-col justify-between">
           <div>
             {/* Header */}
             <div className="flex items-center justify-between pb-2.5 border-b border-[rgba(230,215,195,0.1)] mb-3.5">
@@ -803,7 +803,7 @@ export const TempoOciosoView: React.FC = () => {
                   <Play className="w-3.5 h-3.5 fill-[#E08B2B]/40" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-[#F7EFE5] text-sm. tracking-tight">Iniciar Pausa / Saída</h3>
+                  <h3 className="font-bold text-[#F7EFE5] text-sm tracking-tight">Iniciar Pausa / Saída</h3>
                   <p className="text-xs text-[#D4C3B3]">Controle instantâneo em tempo real</p>
                 </div>
               </div>
@@ -967,8 +967,8 @@ export const TempoOciosoView: React.FC = () => {
         </div>
 
         {/* Right: Active Live Pauses Monitor */}
-        <div className="lg:col-span-7 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] p-5 shadow-xl flex flex-col justify-between">
-          <div>
+        <div className="lg:col-span-6 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] p-5 shadow-xl flex flex-col justify-between">
+          <div className="flex flex-col flex-1 min-h-0">
             <div className="flex items-center justify-between pb-2.5 border-b border-[rgba(230,215,195,0.1)] mb-3 flex-wrap gap-2">
               <div className="flex items-center gap-2">
                 <div className="w-7 h-7 rounded-[6px] bg-[#E08B2B]/15 text-[#E08B2B] flex items-center justify-center border border-[#E08B2B]/30">
@@ -997,17 +997,19 @@ export const TempoOciosoView: React.FC = () => {
 
             {/* Pausas em Andamento */}
             {ativasHoje.length === 0 ? (
-                  <div className="py-10 flex flex-col items-center justify-center text-center">
-                    <div className="w-10 h-10 rounded-[8px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] flex items-center justify-center text-emerald-400 mb-2">
-                      <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                    </div>
-                    <h3 className="text-xs font-bold text-[#F7EFE5]">
-                      Nenhum colaborador em pausa no momento
-                    </h3>
-                    <p className="text-[11px] text-[#D4C3B3] max-w-sm mt-0.5">
-                      Todos os colaboradores ativos estão disponíveis e operando.
-                    </p>
-                  </div>
+                  <div className="flex flex-1 min-h-[280px] flex-col items-center justify-center text-center px-4 py-10">
+  <div className="w-16 h-16 rounded-[12px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] flex items-center justify-center mb-4">
+    <CheckCircle2 className="w-8 h-8 text-emerald-400" />
+  </div>
+
+  <h3 className="text-base font-bold text-[#F7EFE5] leading-snug">
+    Nenhum colaborador em pausa no momento
+  </h3>
+
+  <p className="text-sm text-[#D4C3B3] max-w-md mt-2 leading-relaxed">
+    Todos os colaboradores ativos estão disponíveis e operando.
+  </p>
+</div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[360px] overflow-y-auto pr-1">
                     {ativasHoje.map((item) => {
@@ -1325,7 +1327,7 @@ export const TempoOciosoView: React.FC = () => {
                   return (
                     <tr key={m.operadorId} className="hover:bg-[#2C192C]/70 transition-colors">
                       {/* 1. Separador (Nome em escrita normal, sem ID) */}
-                      <td className="px-5 py-3.5 whitespace-nowrap">
+                      <td className="px-4 py-2 whitespace-nowrap">
                         <div className="flex items-center gap-3">
                           <div className="w-8 h-8 rounded-[8px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
                             {m.nomeOperador.charAt(0).toUpperCase()}
@@ -1339,7 +1341,7 @@ export const TempoOciosoView: React.FC = () => {
                       </td>
 
                       {/* 2. Lotes Bipados (Número direto, sem caixas) */}
-                      <td className="px-5 py-3.5 whitespace-nowrap">
+                      <td className="px-4 py-2 whitespace-nowrap">
                         <div className="flex items-baseline gap-1.5">
                           <span className="font-mono font-bold text-base text-[#F7EFE5]">
                             {m.totalLotesHoje || 0}
@@ -1351,9 +1353,9 @@ export const TempoOciosoView: React.FC = () => {
                       </td>
 
                       {/* 3. Média entre Bipes (Padronizada) */}
-                      <td className="px-5 py-3.5 whitespace-nowrap">
+                      <td className="px-4 py-2 whitespace-nowrap">
                         {!temBipes ? (
-                          <span className="text-xs text-[#B8A898] italic">Sem bipes no período</span>
+                          <span className="text-sm text-[#B8A898]">—</span>
                         ) : !temMultiplosBipes || m.intervalosConsiderados === 0 ? (
                           <span className="text-xs text-[#B8A898] italic">Dados insuficientes</span>
                         ) : (
@@ -1369,9 +1371,9 @@ export const TempoOciosoView: React.FC = () => {
                       </td>
 
                       {/* 4. Tempo Ocioso Total (Separado da situação atual) */}
-                      <td className="px-5 py-3.5 whitespace-nowrap">
-                        {!temBipes ? (
-                          <span className="text-xs text-[#B8A898] italic">Sem dados para calcular</span>
+                      <td className="px-4 py-2 whitespace-nowrap">
+                        {!temBipes ? (<span className="text-xs text-[#B8A898] italic">Sem dados para calcular</span>
+                          
                         ) : idleInfo.totalMinutosOciosos === 0 ? (
                           <span className="font-mono font-medium text-sm text-[#D4C3B3]">0 min</span>
                         ) : (
@@ -1389,7 +1391,7 @@ export const TempoOciosoView: React.FC = () => {
                       </td>
 
                       {/* 5. Situação Atual */}
-                      <td className="px-5 py-3.5 whitespace-nowrap">
+                      <td className="px-4 py-2 whitespace-nowrap">
                         {m.atividadeEncerrada ? (
                           <div className="flex flex-col gap-0.5">
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-slate-500/15 border border-slate-500/30 text-slate-300 text-xs font-semibold">
@@ -1440,7 +1442,7 @@ export const TempoOciosoView: React.FC = () => {
                       </td>
 
                       {/* 6. Último Bipe */}
-                      <td className="px-5 py-3.5 whitespace-nowrap font-mono text-sm">
+                      <td className="px-4 py-2 whitespace-nowrap font-mono text-sm">
                         {m.ultimoBipTimestamp ? (
                           <div>
                             <span className="font-bold text-[#F7EFE5]">
@@ -1456,7 +1458,7 @@ export const TempoOciosoView: React.FC = () => {
                       </td>
 
                       {/* 7. Ações (Encerrar Atividade) */}
-                      <td className="px-5 py-3.5 whitespace-nowrap text-right">
+                      <td className="px-4 py-2 whitespace-nowrap text-right">
                         {m.atividadeEncerrada ? (
                           <span
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-[#B8A898] text-xs font-semibold"
@@ -2021,7 +2023,7 @@ export const TempoOciosoView: React.FC = () => {
                           {/* Linha Principal de Resumo do Separador */}
                           <tr className={`transition-colors ${isExpanded ? 'bg-[#2A182A]' : 'hover:bg-[#2C192C]/70'}`}>
                             {/* 1. Separador */}
-                            <td className="px-5 py-3.5 whitespace-nowrap">
+                            <td className="px-4 py-2 whitespace-nowrap">
                               <div className="flex items-center gap-3">
                                 <button
                                   type="button"
@@ -2050,7 +2052,7 @@ export const TempoOciosoView: React.FC = () => {
                             </td>
 
                             {/* 2. Lotes Bipados */}
-                            <td className="px-5 py-3.5 whitespace-nowrap">
+                            <td className="px-4 py-2 whitespace-nowrap">
                               <div className="flex items-baseline gap-1.5">
                                 <span className="font-mono font-bold text-base text-[#F7EFE5]">
                                   {sep.totalLotes}
@@ -2062,7 +2064,7 @@ export const TempoOciosoView: React.FC = () => {
                             </td>
 
                             {/* 3. Intervalos Válidos */}
-                            <td className="px-5 py-3.5 whitespace-nowrap">
+                            <td className="px-4 py-2 whitespace-nowrap">
                               <div className="flex items-baseline gap-1.5">
                                 <span className="font-mono font-bold text-sm text-[#F7EFE5]">
                                   {sep.totalIntervalosValidos}
@@ -2074,9 +2076,9 @@ export const TempoOciosoView: React.FC = () => {
                             </td>
 
                             {/* 4. Média entre Bipes no Período */}
-                            <td className="px-5 py-3.5 whitespace-nowrap">
+                            <td className="px-4 py-2 whitespace-nowrap">
                               {sep.totalLotes === 0 ? (
-                                <span className="text-xs text-[#B8A898] italic">Sem bipes no período</span>
+                               <span className="text-sm text-[#B8A898]">—</span>
                               ) : sep.totalLotes === 1 || sep.totalIntervalosValidos === 0 ? (
                                 <span className="text-xs text-[#B8A898] italic">Dados insuficientes</span>
                               ) : (
@@ -2087,9 +2089,9 @@ export const TempoOciosoView: React.FC = () => {
                             </td>
 
                             {/* 5. Tempo Ocioso Total no Período */}
-                            <td className="px-5 py-3.5 whitespace-nowrap">
+                            <td className="px-4 py-2 whitespace-nowrap">
                               {sep.totalLotes === 0 ? (
-                                <span className="text-xs text-[#B8A898] italic">Sem dados para calcular</span>
+                              <span className="text-sm text-[#B8A898]">—</span>
                               ) : sep.tempoOciosoTotalMinutos === 0 ? (
                                 <span className="font-mono font-medium text-sm text-[#D4C3B3]">0 min</span>
                               ) : (
@@ -2100,7 +2102,7 @@ export const TempoOciosoView: React.FC = () => {
                             </td>
 
                             {/* 6. Ação: Detalhamento */}
-                            <td className="px-5 py-3.5 whitespace-nowrap text-right">
+                            <td className="px-4 py-2 whitespace-nowrap text-right">
                               <button
                                 type="button"
                                 onClick={() => toggleExpandSeparadorBipes(sep.operadorId)}
