@@ -1372,7 +1372,7 @@ export const TempoOciosoView: React.FC = () => {
 
                       {/* 4. Tempo Ocioso Total (Separado da situação atual) */}
                       <td className="px-4 py-2 whitespace-nowrap">
-                        {!temBipes ? (<span className="text-xs text-[#B8A898] italic">Sem dados para calcular</span>
+                        {!temBipes ? (<span className="text-sm text-[#B8A898]">-</span>
                           
                         ) : idleInfo.totalMinutosOciosos === 0 ? (
                           <span className="font-mono font-medium text-sm text-[#D4C3B3]">0 min</span>
