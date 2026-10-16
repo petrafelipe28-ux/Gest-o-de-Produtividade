@@ -1220,79 +1220,58 @@ export const TempoOciosoView: React.FC = () => {
 
 
         {/* Filters Bar */}
-        <div className="p-3.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] flex flex-wrap items-center gap-2.5 text-xs">
-          {/* Status Selector */}
-          <div className="flex flex-wrap items-center gap-1 bg-[#1A0E1A] p-1 rounded-[6px] border border-[rgba(230,215,195,0.15)] w-full xl:w-auto">
-            <button
-              type="button"
-              onClick={() => setFiltroMediaBipesStatus('todos')}
-              className={`px-3 py-2 rounded-[4px] whitespace-nowrap transition-all cursor-pointer ${
-                filtroMediaBipesStatus === 'todos'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-bold'
-                  : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
-              }`}
-            >
-              Todos ({metricasProdutividade.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFiltroMediaBipesStatus('operando')}
-              className={`px-3 py-1 rounded-[4px] whitespace-nowrap transition-all cursor-pointer ${
-                filtroMediaBipesStatus === 'operando'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-bold'
-                  : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
-              }`}
-            >
-              Operando
-            </button>
-            <button
-              type="button"
-              onClick={() => setFiltroMediaBipesStatus('em_pausa')}
-              className={`px-3 py-2 rounded-[4px] whitespace-nowrap transition-all cursor-pointer ${
-                filtroMediaBipesStatus === 'em_pausa'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-bold'
-                  : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
-              }`}
-            >
-              Em Pausa ({ativasHoje.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFiltroMediaBipesStatus('com_ociosidade')}
-              className={`px-3 py-2 rounded-[4px] whitespace-nowrap transition-all cursor-pointer ${
-                filtroMediaBipesStatus === 'com_ociosidade'
-                  ? 'bg-[#E08B2B] text-[#140C14] font-bold'
-                  : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
-              }`}
-            >
-              Com Tempo Ocioso
-            </button>
-          </div>
+<div className="flex flex-wrap items-center gap-3 px-4 py-2 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] text-xs">
+  <div className="flex flex-wrap items-center gap-1">
+    {([
+      { id: 'todos', label: `Todos (${metricasProdutividade.length})` },
+      { id: 'operando', label: 'Operando' },
+      { id: 'em_pausa', label: `Em Pausa (${ativasHoje.length})` },
+      { id: 'com_ociosidade', label: 'Com Tempo Ocioso' }
+    ] as const).map((filtro) => (
+      <button
+        key={filtro.id}
+        type="button"
+        onClick={() => setFiltroMediaBipesStatus(filtro.id)}
+        className={`min-h-[34px] px-3 py-2 rounded-[6px] whitespace-nowrap font-semibold transition-colors cursor-pointer ${
+          filtroMediaBipesStatus === filtro.id
+            ? 'bg-[#E08B2B] text-[#140C14]'
+            : 'text-[#D4C3B3] hover:bg-[#1A0E1A] hover:text-[#F7EFE5]'
+        }`}
+      >
+        {filtro.label}
+      </button>
+    ))}
+  </div>
 
-          {/* Sort Selector */}
-          <select
-            value={sortMediaBipes}
-            onChange={(e) => setSortMediaBipes(e.target.value as any)}
-            className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-3 py-2 text-xs text-[#F7EFE5]"
-          >
-            <option value="ociosidade">Ordenar por: Maior Tempo Ocioso</option>
-            <option value="lotes">Ordenar por: Mais Lotes Bipados</option>
-            <option value="media">Ordenar por: Menor Média (Mais Rápido)</option>
-            <option value="nome">Ordenar por: Nome (A-Z)</option>
-          </select>
+  <div
+    aria-hidden="true"
+    className="hidden xl:block h-6 border-l border-[rgba(230,215,195,0.2)]"
+  />
 
-          {/* Search Input */}
-          <div className="relative flex-1 min-w-[180px]">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#D4C3B3]" />
-            <input
-              type="text"
-              placeholder="Buscar separador por nome..."
-              value={searchMediaBipes}
-              onChange={(e) => setSearchMediaBipes(e.target.value)}
-              className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] pl-8 pr-3 py-2 text-xs text-[#F7EFE5] placeholder:text-[#B8A898]"
-            />
-          </div>
-        </div>
+  <select
+    aria-label="Ordenar colaboradores"
+    value={sortMediaBipes}
+    onChange={(e) => setSortMediaBipes(e.target.value as any)}
+    className="w-full sm:w-auto min-h-[34px] min-w-0 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-3 py-2 text-xs text-[#F7EFE5]"
+  >
+    <option value="ociosidade">Ordenar por: Maior Tempo Ocioso</option>
+    <option value="lotes">Ordenar por: Mais Lotes Bipados</option>
+    <option value="media">Ordenar por: Menor Média (Mais Rápido)</option>
+    <option value="nome">Ordenar por: Nome (A-Z)</option>
+  </select>
+
+  <div className="relative flex-1 min-w-[200px]">
+    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#D4C3B3] pointer-events-none" />
+    <input
+      type="text"
+      aria-label="Buscar separador por nome"
+      placeholder="Buscar separador por nome..."
+      value={searchMediaBipes}
+      onChange={(e) => setSearchMediaBipes(e.target.value)}
+      className="w-full min-h-[34px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] pl-9 pr-3 py-2 text-xs text-[#F7EFE5] placeholder:text-[#B8A898]"
+    />
+  </div>
+</div>
 
         {/* Records Table: 7 Columns */}
         <div className="overflow-x-auto max-h-[620px] overflow-y-auto">
