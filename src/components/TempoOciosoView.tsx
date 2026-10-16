@@ -1199,22 +1199,7 @@ export const TempoOciosoView: React.FC = () => {
               <Activity className="w-3.5 h-3.5 text-[#E08B2B]" />
               <span>Atualizar Bipes</span>
             </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                requireAdminAuth(() => {
-                  setLimiarMinutosInput(configTemposOperacao?.limiarPausaProlongadaMinutos || 60);
-                  setShowConfigModal(true);
-                }, 'Apenas usuários de nível hierárquico superior devidamente autorizados podem configurar o limiar de pausas prolongadas.');
-              }}
-              className="px-3 py-1.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] text-[#140C14] text-xs font-bold flex items-center gap-1.5 shadow-md shadow-[#E08B2B]/20 transition-colors cursor-pointer"
-              title="Configurar limiar de corte para desconsiderar intervalos excessivos da média"
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              <span>Limite Pausa: {configTemposOperacao?.limiarPausaProlongadaMinutos || 60}m</span>
-              {!hasSuperiorPrivilege && <Lock className="w-3 h-3 text-[#140C14] ml-0.5" />}
-            </button>
+          
           </div>
         </div>
 
@@ -2250,183 +2235,121 @@ className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E
         activeSeparadores={activeSeparadores}
       />
 
-      {/* Modal de Configuração Administrativa do Limiar de Pausas Prolongadas */}
-      {showConfigModal && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[12px] max-w-md w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-[rgba(230,215,195,0.1)] mb-4">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-[6px] bg-[#E08B2B]/15 text-[#E08B2B] flex items-center justify-center border border-[#E08B2B]/30">
-                  <Wrench className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-[#F7EFE5] text-sm">Configuração de Pausas Prolongadas</h3>
-                  <p className="text-[11px] text-[#D4C3B3]">Parâmetro de produtividade entre lotes</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowConfigModal(false)}
-                className="text-[#D4C3B3] hover:text-[#F7EFE5] p-1 rounded-[6px] hover:bg-[#2E1C2E] transition-colors"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setIsSavingConfig(true);
-                try {
-                  await updateConfigTemposOperacao(limiarMinutosInput);
-                  setShowConfigModal(false);
-                } catch (err: any) {
-                  alert(err.message || 'Erro ao salvar configuração');
-                } finally {
-                  setIsSavingConfig(false);
-                }
-              }}
-              className="space-y-4"
-            >
-              <div>
-                <label className="block text-xs font-semibold text-[#D4C3B3] mb-1">
-                  Limite para Pausa Prolongada (Minutos):
-                </label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    min={5}
-                    max={300}
-                    value={limiarMinutosInput}
-                    onChange={(e) => setLimiarMinutosInput(Math.max(5, Number(e.target.value)))}
-                    required
-                    className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-3 py-2 text-sm text-[#F7EFE5] font-mono"
-                  />
-                  <span className="absolute right-3 top-2.5 text-xs text-[#B8A898]">minutos</span>
-                </div>
-                <p className="text-[11px] text-[#B8A898] mt-1.5 leading-relaxed">
-                  Quando o intervalo entre confirmações de lotes de um operador ultrapassar este limite (padrão: 60 min), ele é classificado como <strong>pausa prolongada</strong> e <strong>não é incluído</strong> na média de ociosidade produtiva entre lotes.
-                </p>
-              </div>
-
-              <div className="bg-[#1A0E1A] p-3 rounded-[6px] border border-[rgba(230,215,195,0.1)] text-[11px] text-[#D4C3B3] space-y-1">
-                <p className="flex items-center gap-1.5 text-amber-400 font-semibold">
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Regra de Acesso e Persistência:</span>
-                </p>
-                <p>
-                  Apenas usuários de nível hierárquico superior (Líderes, Supervisores e Gestores) ou chave Master podem alterar este parâmetro. A alteração é salva no Upstash Redis e Firestore permanentemente.
-                </p>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[rgba(230,215,195,0.1)]">
-                <button
-                  type="button"
-                  onClick={() => setShowConfigModal(false)}
-                  className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] text-xs font-medium transition-colors cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingConfig}
-                  className="px-4 py-1.5 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] text-[#140C14] text-xs font-bold transition-all shadow-md shadow-[#E08B2B]/20 flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                >
-                  {isSavingConfig ? 'Salvando...' : 'Salvar Limiar'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
       {/* Modal de Confirmação de Encerramento de Atividade */}
       {closingSeparador && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[12px] shadow-2xl max-w-md w-full overflow-hidden">
-            <div className="p-4 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between">
-              <div className="flex items-center gap-2 text-[#F7EFE5] font-bold text-sm">
-                <PowerOff className="w-4 h-4 text-rose-400" />
-                <span>Encerrar Atividade do Separador</span>
-              </div>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="encerramento-titulo"
+            className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[12px] shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto"
+          >
+            <div className="p-5 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between gap-3">
+              <h3
+                id="encerramento-titulo"
+                className="flex items-center gap-2 text-[#F7EFE5] font-bold text-base"
+              >
+                <PowerOff className="w-5 h-5 shrink-0 text-rose-400" />
+                Encerrar Atividade do Separador
+              </h3>
+
               <button
                 type="button"
-                onClick={() => !isSubmittingEncerramento && setClosingSeparador(null)}
+                aria-label="Fechar janela"
                 disabled={isSubmittingEncerramento}
-                className="text-[#D4C3B3] hover:text-[#F7EFE5] text-xs cursor-pointer p-1"
+                onClick={() => setClosingSeparador(null)}
+                className="w-9 h-9 shrink-0 rounded-[6px] text-[#F7EFE5] hover:bg-[#2E1C2E] cursor-pointer disabled:opacity-50"
               >
                 ✕
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs text-[#D4C3B3]">
-              <p className="text-sm text-[#F7EFE5]">
+            <div className="p-5 space-y-5 text-sm text-[#F7EFE5]">
+              <p className="leading-relaxed">
                 Deseja confirmar o encerramento da jornada de{' '}
-                <strong className="text-[#E08B2B] font-semibold">{formatNormalName(closingSeparador.nomeOperador)}</strong>?
+                <strong className="text-[#E08B2B]">
+                  {formatNormalName(closingSeparador.nomeOperador)}
+                </strong>?
               </p>
 
-              <div className="bg-[#1A0E1A] p-3.5 rounded-[8px] border border-[rgba(230,215,195,0.1)] space-y-2 text-[11px]">
-                <div className="flex justify-between items-center">
-                  <span className="text-[#B8A898]">Horário do encerramento:</span>
-                  <span className="font-mono font-bold text-[#F7EFE5]">{getSaoPauloNow().timeShortStr} (Hoje)</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-[#B8A898]">Supervisor responsável:</span>
-                  <span className="font-semibold text-[#F7EFE5]">{currentSupervisor?.name || 'Supervisor'}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-[#B8A898]">Último bipe registrado:</span>
-                  <span className="font-mono text-[#F7EFE5]">
-                    {closingSeparador.ultimoBipTimestamp ? formatTimeDisplay(closingSeparador.ultimoBipTimestamp) : 'Nenhum bipe hoje'}
+              <div className="bg-[#1A0E1A] p-4 rounded-[8px] border border-[rgba(230,215,195,0.15)] space-y-4">
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <span>Horário do encerramento:</span>
+                  <span className="font-mono font-semibold">
+                    {getSaoPauloNow().timeShortStr} (Hoje)
                   </span>
                 </div>
-                <div className="flex justify-between items-center border-t border-[rgba(230,215,195,0.08)] pt-2">
-                  <span className="text-[#B8A898]">Ociosidade ao vivo a consolidar:</span>
+
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <span>Supervisor responsável:</span>
+                  <span className="font-semibold">
+                    {currentSupervisor?.name || 'Supervisor'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <span>Último bipe registrado:</span>
+                  <span className="font-mono">
+                    {closingSeparador.ultimoBipTimestamp
+                      ? formatTimeDisplay(closingSeparador.ultimoBipTimestamp)
+                      : 'Nenhum bipe hoje'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap justify-between items-center gap-2 border-t border-[rgba(230,215,195,0.15)] pt-4">
+                  <span>Ociosidade ao vivo a consolidar:</span>
                   <span className="font-mono font-bold text-[#E08B2B]">
                     {(() => {
                       const idle = getOperadorIdleStatus(closingSeparador);
-                      return idle.liveExceededMin > 0 ? `+${formatDurationStandard(idle.liveExceededMin)}` : '0 min';
+                      return idle.liveExceededMin > 0
+                        ? `+${formatDurationStandard(idle.liveExceededMin)}`
+                        : '0 min';
                     })()}
                   </span>
                 </div>
               </div>
 
-              <div className="bg-amber-500/10 border border-amber-500/20 p-3 rounded-[8px] text-[11px] text-amber-200/90 leading-relaxed">
-                Ao encerrar, a ociosidade deste colaborador é congelada neste horário exato. O total acumulado e a média são preservados. No próximo bipe do colaborador, a atividade será reaberta automaticamente sem computar o período em que esteve fechada.
+              <div className="bg-[#E08B2B]/10 border border-[#E08B2B]/30 p-4 rounded-[8px] text-sm text-[#F7EFE5] leading-relaxed">
+                Ao encerrar, a ociosidade deste colaborador fica congelada
+                neste horário. O total acumulado e a média são preservados.
+                No próximo bipe, a atividade será reaberta automaticamente,
+                sem contar o período em que esteve encerrada.
               </div>
 
               {encerramentoFeedback && (
-                <div className={`p-3 rounded-[8px] text-xs font-semibold ${encerramentoFeedback.type === 'success' ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300' : 'bg-rose-500/15 border border-rose-500/30 text-rose-300'}`}>
+                <div
+                  role="status"
+                  className="p-4 rounded-[8px] border border-[rgba(230,215,195,0.2)] bg-[#1A0E1A] text-sm font-semibold leading-relaxed"
+                >
                   {encerramentoFeedback.message}
                 </div>
               )}
             </div>
 
-            <div className="p-4 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-end gap-2.5">
+            <div className="p-5 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-end gap-3">
               <button
                 type="button"
                 onClick={() => setClosingSeparador(null)}
                 disabled={isSubmittingEncerramento}
-                className="px-3.5 py-2 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#F7EFE5] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                className="px-4 py-2.5 rounded-[6px] bg-[#2E1C2E] text-[#F7EFE5] text-sm font-semibold cursor-pointer disabled:opacity-50"
               >
                 Cancelar
               </button>
+
               <button
                 type="button"
                 onClick={handleConfirmEncerramento}
                 disabled={isSubmittingEncerramento}
-                className="px-4 py-2 rounded-[6px] bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-all shadow-md flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                className="px-4 py-2.5 rounded-[6px] bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 {isSubmittingEncerramento ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>Salvando...</span>
-                  </>
+                  <RefreshCw className="w-4 h-4 animate-spin" />
                 ) : (
-                  <>
-                    <PowerOff className="w-3.5 h-3.5" />
-                    <span>Confirmar Encerramento</span>
-                  </>
+                  <PowerOff className="w-4 h-4" />
                 )}
+                {isSubmittingEncerramento
+                  ? 'Salvando...'
+                  : 'Confirmar Encerramento'}
               </button>
             </div>
           </div>
