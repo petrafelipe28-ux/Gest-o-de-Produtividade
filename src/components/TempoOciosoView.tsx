@@ -1222,11 +1222,11 @@ export const TempoOciosoView: React.FC = () => {
         {/* Filters Bar */}
         <div className="p-3.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] flex flex-wrap items-center gap-2.5 text-xs">
           {/* Status Selector */}
-          <div className="flex items-center gap-1 bg-[#1A0E1A] p-1 rounded-[6px] border border-[rgba(230,215,195,0.15)]">
+          <div className="flex flex-wrap items-center gap-1 bg-[#1A0E1A] p-1 rounded-[6px] border border-[rgba(230,215,195,0.15)] w-full xl:w-auto">
             <button
               type="button"
               onClick={() => setFiltroMediaBipesStatus('todos')}
-              className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
+              className={`px-3 py-2 rounded-[4px] whitespace-nowrap transition-all cursor-pointer ${
                 filtroMediaBipesStatus === 'todos'
                   ? 'bg-[#E08B2B] text-[#140C14] font-bold'
                   : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
@@ -1237,7 +1237,7 @@ export const TempoOciosoView: React.FC = () => {
             <button
               type="button"
               onClick={() => setFiltroMediaBipesStatus('operando')}
-              className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
+              className={`px-3 py-1 rounded-[4px] whitespace-nowrap transition-all cursor-pointer ${
                 filtroMediaBipesStatus === 'operando'
                   ? 'bg-[#E08B2B] text-[#140C14] font-bold'
                   : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
@@ -1248,7 +1248,7 @@ export const TempoOciosoView: React.FC = () => {
             <button
               type="button"
               onClick={() => setFiltroMediaBipesStatus('em_pausa')}
-              className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
+              className={`px-3 py-2 rounded-[4px] whitespace-nowrap transition-all cursor-pointer ${
                 filtroMediaBipesStatus === 'em_pausa'
                   ? 'bg-[#E08B2B] text-[#140C14] font-bold'
                   : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
@@ -1259,7 +1259,7 @@ export const TempoOciosoView: React.FC = () => {
             <button
               type="button"
               onClick={() => setFiltroMediaBipesStatus('com_ociosidade')}
-              className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
+              className={`px-3 py-2 rounded-[4px] whitespace-nowrap transition-all cursor-pointer ${
                 filtroMediaBipesStatus === 'com_ociosidade'
                   ? 'bg-[#E08B2B] text-[#140C14] font-bold'
                   : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
@@ -1273,7 +1273,7 @@ export const TempoOciosoView: React.FC = () => {
           <select
             value={sortMediaBipes}
             onChange={(e) => setSortMediaBipes(e.target.value as any)}
-            className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-2.5 py-1 text-xs text-[#F7EFE5]"
+            className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-3 py-2 text-xs text-[#F7EFE5]"
           >
             <option value="ociosidade">Ordenar por: Maior Tempo Ocioso</option>
             <option value="lotes">Ordenar por: Mais Lotes Bipados</option>
@@ -1289,7 +1289,7 @@ export const TempoOciosoView: React.FC = () => {
               placeholder="Buscar separador por nome..."
               value={searchMediaBipes}
               onChange={(e) => setSearchMediaBipes(e.target.value)}
-              className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] pl-8 pr-3 py-1 text-xs text-[#F7EFE5] placeholder:text-[#B8A898]"
+              className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] pl-8 pr-3 py-2 text-xs text-[#F7EFE5] placeholder:text-[#B8A898]"
             />
           </div>
         </div>
@@ -1299,13 +1299,13 @@ export const TempoOciosoView: React.FC = () => {
           <table className="w-full text-left text-sm border-collapse">
             <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-xs uppercase tracking-wider backdrop-blur-md shadow-sm">
               <tr>
-                <th className="px-5 py-3.5">Separador</th>
-                <th className="px-5 py-3.5">Lotes Bipados</th>
-                <th className="px-5 py-3.5">Média entre Bipes</th>
-                <th className="px-5 py-3.5">Tempo Ocioso Total</th>
-                <th className="px-5 py-3.5">Situação Atual</th>
-                <th className="px-5 py-3.5">Último Bipe</th>
-                <th className="px-5 py-3.5 text-right">Ações</th>
+                <th className="px-4 py-3">Separador</th>
+                <th className="px-4 py-3">Lotes Bipados</th>
+                <th className="px-4 py-3">Média entre Bipes</th>
+                <th className="px-4 py-3">Tempo Ocioso Total</th>
+                <th className="px-4 py-3">Situação Atual</th>
+                <th className="px-4 py-3">Último Bipe</th>
+                <th className="px-4 py-3 text-right">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[rgba(230,215,195,0.06)] font-normal text-sm">
@@ -1597,7 +1597,7 @@ export const TempoOciosoView: React.FC = () => {
             {/* Filters Bar */}
             <div className="p-3.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] flex flex-wrap items-center gap-2.5 text-xs">
               {/* Filter Data Selector */}
-              <div className="flex items-center gap-1 bg-[#1A0E1A] p-1 rounded-[6px] border border-[rgba(230,215,195,0.15)]">
+              <div className="flex flex-wrap items-center gap-1 bg-[#1A0E1A] p-1 rounded-[6px] border border-[rgba(230,215,195,0.15)] w-full xl:w-auto">
                 <button
                   type="button"
                   onClick={() => setFiltroData('hoje')}
