@@ -1454,12 +1454,13 @@ export const TempoOciosoView: React.FC = () => {
                                 setClosingSeparador(m);
                               }, 'Apenas líderes e supervisores podem encerrar a atividade de separadores.');
                             }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-rose-500/20 text-[#D4C3B3] hover:text-rose-300 border border-[rgba(230,215,195,0.2)] hover:border-rose-500/35 text-xs font-semibold transition-all cursor-pointer shadow-sm active:scale-95"
-                            title="Encerrar atividade do separador para impedir aumento da ociosidade"
-                          >
-                            <PowerOff className="w-3.5 h-3.5 text-rose-400" />
-                            <span>Encerrar atividade</span>
-                          </button>
+aria-label="Encerrar atividade do separador"
+title="Encerrar atividade do separador para impedir aumento da ociosidade"
+className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E1C2E] hover:bg-rose-500/20 text-[#D4C3B3] border border-[rgba(230,215,195,0.2)] hover:border-rose-500/35 transition-colors cursor-pointer"
+>
+  <PowerOff className="w-3.5 h-3.5 text-rose-400" />
+</button>
+                        
                         )}
                       </td>
                     </tr>
