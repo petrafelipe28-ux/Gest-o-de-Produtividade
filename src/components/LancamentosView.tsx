@@ -1177,48 +1177,32 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       {/* BARRA DE INDICADORES OPERACIONAIS COMPACTA (GRUPO PETRA) */}
       <div className="flex flex-wrap items-center justify-between gap-y-1.5 gap-x-4 py-2 px-4 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl text-xs text-[#D4C3B3] shadow-md">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <div
-            onClick={() => {
-              setTempPendentes(pedidosPendentes);
-              setTempMeta(metaPorColaborador);
-              setIsEditingOperationalConfig(true);
-            }}
-            className="flex items-center gap-1.5 cursor-pointer hover:text-[#F7EFE5] transition-colors"
-            title="Clique para alterar Pedidos Pendentes"
-          >
-            <span className="text-[#D4C3B3]">Pedidos:</span>
-            <span className="font-mono font-bold text-[#F7EFE5]">{pedidosPendentes.toLocaleString('pt-BR')}</span>
-          </div>
+          
+  
+  <div className="flex items-center gap-1.5">
+  <span className="text-[#D4C3B3]">Pedidos:</span>
+  <span className="font-mono font-bold text-[#F7EFE5]">
+    {pedidosPendentes.toLocaleString('pt-BR')}
+  </span>
+</div>
 
-          <span className="text-[#D4C3B3]/30 select-none">|</span>
+<span className="text-[#D4C3B3]/30 select-none">|</span>
 
-          <div
-            onClick={() => {
-              setTempPendentes(pedidosPendentes);
-              setTempMeta(metaPorColaborador);
-              setIsEditingOperationalConfig(true);
-            }}
-            className="flex items-center gap-1.5 cursor-pointer hover:text-[#F7EFE5] transition-colors"
-            title="Clique para alterar Pedidos por Colaborador"
-          >
-            <span className="text-[#D4C3B3]">Ped/Colab:</span>
-            <span className="font-mono font-bold text-[#F7EFE5]">{metaPorColaborador}</span>
-          </div>
+<div className="flex items-center gap-1.5">
+  <span className="text-[#D4C3B3]">Ped/Colab:</span>
+  <span className="font-mono font-bold text-[#F7EFE5]">
+    {metaPorColaborador}
+  </span>
+</div>
 
-          <span className="text-[#D4C3B3]/30 select-none">|</span>
+<span className="text-[#D4C3B3]/30 select-none">|</span>
 
-          <div
-            onClick={() => {
-              setTempPendentes(pedidosPendentes);
-              setTempMeta(metaPorColaborador);
-              setIsEditingOperationalConfig(true);
-            }}
-            className="flex items-center gap-1.5 cursor-pointer hover:text-[#F7EFE5] transition-colors"
-            title={`Colaboradores Necessários: ${colaboradoresNecessarios} (${pedidosPendentes} pedidos / ${metaPorColaborador} ped/colab)`}
-          >
-            <span className="text-[#D4C3B3]">Colaboradores Necessários:</span>
-            <span className="font-mono font-bold text-[#E08B2B]">{colaboradoresNecessarios}</span>
-          </div>
+<div className="flex items-center gap-1.5">
+  <span className="text-[#D4C3B3]">Colaboradores Necessários:</span>
+  <span className="font-mono font-bold text-[#E08B2B]">
+    {colaboradoresNecessarios}
+  </span>
+</div>
         </div>
 
         <button
