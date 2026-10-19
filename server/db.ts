@@ -1,14 +1,8 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
-  import type { RegistroZeragemMetricas } from '../src/types';
-import {
-  carregarZeragensMetricas,
-  salvarZeragemMetricas
-} from './firebase';
- import {
-Supervisor, 
+import { 
+  Supervisor, 
   Separador, 
   CaixaBase, 
   Lancamento, 
@@ -21,8 +15,16 @@ Supervisor,
   ResumoHistoricoBipesSeparador,
   RelatorioHistoricoBipesResponse,
   PeriodoHistoricoBipes,
-  EstadoAtividadeOperador
+  EstadoAtividadeOperador,
+  RegistroReinicioProdutividade
 } from '../src/types';
+import {
+  calcularTempoAtivoIntervalo,
+  calcularStatusOperadorAoVivo,
+  getSaoPauloDayBoundaries,
+  getSaoPauloDateStr,
+  getSaoPauloWeekBoundaries
+} from '../src/utils/dateUtils';
 import { hashPassword, FELIPE_DEFAULT_PASSWORD, ADMIN_MASTER_KEY } from './authSecurity';
 import { 
   syncFromFirestore, 
@@ -50,6 +52,9 @@ import {
   saveTemposOciososToUpstash,
   setOperadorUltimoBip,
   getOperadorUltimoBip,
+  clearOperadorUltimoBip,
+  saveReiniciosToUpstash,
+  loadReiniciosFromUpstash,
   saveTemposOperacaoToUpstash,
   saveConfigTemposOperacaoToUpstash,
   setOperadorEstadoAtividade,
@@ -74,7 +79,9 @@ interface DatabaseSchema {
   tempos_operacao: TempoOperacao[];
   config_tempos_operacao: ConfigTemposOperacao;
   estados_atividade?: EstadoAtividadeOperador[];
+  deleted_separadores?: string[];
   produtos: ProdutoEstoque[];
+  reinicios_produtividade?: RegistroReinicioProdutividade[];
 }
 
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -135,7 +142,9 @@ function generateInitialData(): DatabaseSchema {
     tempos_operacao: [],
     config_tempos_operacao: { limiarPausaProlongadaMinutos: 60 },
     estados_atividade: [],
-    produtos: []
+    deleted_separadores: ['flavia', 'flávia'],
+    produtos: [],
+    reinicios_produtividade: []
   };
 }
 
@@ -234,106 +243,11 @@ export function areCodesMatching(codeA: string | undefined | null, codeB: string
 }
 
 class Database {
-    private zeragensMetricas: RegistroZeragemMetricas[] = [];
-  private zeragensMetricasCarregadas = false;
   private data: DatabaseSchema;
   private isWriting = false;
   private writeQueue: (() => void)[] = [];
   private lastFirebaseSync: string = new Date().toISOString();
   private isCloudReady: boolean = false;
-      private obterCorteZeragem(
-    operadorId: string,
-    dataReferencia: string
-  ): number {
-    if (!this.zeragensMetricasCarregadas) {
-      throw new Error(
-        'Não foi possível verificar as zeragens. Atualize após restabelecer a conexão.'
-      );
-    }
-
-    let corte = 0;
-
-    for (const registro of this.zeragensMetricas) {
-      if (
-        registro.operadorIds.includes(operadorId) &&
-        dataReferencia >= registro.dataInicio &&
-        dataReferencia <= registro.dataFim
-      ) {
-        const timestamp = Date.parse(registro.zeradoEm);
-
-        if (Number.isFinite(timestamp)) {
-          corte = Math.max(corte, timestamp);
-        }
-      }
-    }
-
-    return corte;
-  }
-  public async registrarZeragemMetricas(params: {
-    periodo: 'hoje' | 'esta_semana';
-    operadorId: string;
-    administradorId: string;
-  }): Promise<RegistroZeragemMetricas> {
-    if (!this.zeragensMetricasCarregadas) {
-      throw new Error(
-        'As zeragens anteriores não foram carregadas. Tente novamente após restabelecer a conexão.'
-      );
-    }
-
-    const administrador = this.data.supervisores.find(
-      pessoa => pessoa.id === params.administradorId
-    );
-
-    if (!administrador || administrador.role !== 'administrador') {
-      throw new Error('Somente administradores podem zerar métricas.');
-    }
-
-    if (
-      params.periodo !== 'hoje' &&
-      params.periodo !== 'esta_semana'
-    ) {
-      throw new Error('Período de zeragem inválido.');
-    }
-
-    const operadorIds = params.operadorId === 'todos'
-      ? this.data.separadores.map(pessoa => pessoa.id)
-      : this.data.separadores
-          .filter(pessoa => pessoa.id === params.operadorId)
-          .map(pessoa => pessoa.id);
-
-    if (operadorIds.length === 0) {
-      throw new Error('Nenhum colaborador encontrado para zerar.');
-    }
-
-    const agora = new Date();
-    const hoje = getBrazilLocalTime(agora).date;
-    let dataInicio = hoje;
-
-    if (params.periodo === 'esta_semana') {
-      const calendario = new Date(`${hoje}T12:00:00Z`);
-      const diasDesdeSegunda = (calendario.getUTCDay() + 6) % 7;
-      calendario.setUTCDate(
-        calendario.getUTCDate() - diasDesdeSegunda
-      );
-      dataInicio = calendario.toISOString().slice(0, 10);
-    }
-
-    const registro: RegistroZeragemMetricas = {
-    id: randomUUID(),
-      periodo: params.periodo,
-      operadorIds,
-      dataInicio,
-      dataFim: hoje,
-      zeradoEm: agora.toISOString(),
-      administradorId: administrador.id,
-      administradorNome: administrador.name
-    };
-
-    await salvarZeragemMetricas(registro);
-    this.zeragensMetricas.push(registro);
-
-    return registro;
-  }
 
   constructor() {
     this.ensureDataDir();
@@ -342,13 +256,6 @@ class Database {
 
   public async initialize(): Promise<boolean> {
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
-        try {
-      this.zeragensMetricas = await carregarZeragensMetricas();
-      this.zeragensMetricasCarregadas = true;
-    } catch (erro) {
-      this.zeragensMetricasCarregadas = false;
-      console.error('Não foi possível carregar as zeragens de métricas:', erro);
-    }
     
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
@@ -360,7 +267,13 @@ class Database {
           this.data.supervisores = upstashState.supervisores;
         }
         if (Array.isArray(upstashState.separadores) && upstashState.separadores.length > 0) {
-          this.data.separadores = upstashState.separadores;
+          const tombstones = this.data.deleted_separadores || ['flavia', 'flávia'];
+          this.data.separadores = upstashState.separadores.filter(s => {
+            if (!s || !s.nome) return false;
+            const n = s.nome.trim().toLowerCase();
+            const id = (s.id || '').trim().toLowerCase();
+            return !tombstones.includes(n) && !tombstones.includes(id) && !/flavia|flávia/i.test(n);
+          });
         }
         if (Array.isArray(upstashState.lancamentos)) {
           this.data.lancamentos = upstashState.lancamentos;
@@ -371,10 +284,13 @@ class Database {
         if (Array.isArray(upstashState.tempos_operacao)) {
           this.data.tempos_operacao = upstashState.tempos_operacao;
         }
+        if (Array.isArray(upstashState.reinicios_produtividade)) {
+          this.data.reinicios_produtividade = upstashState.reinicios_produtividade;
+        }
         if (upstashState.config_tempos_operacao && typeof upstashState.config_tempos_operacao.limiarPausaProlongadaMinutos === 'number') {
           this.data.config_tempos_operacao = upstashState.config_tempos_operacao;
         }
-        console.log(`⚡ [Upstash Redis] Base carregada da nuvem: ${this.data.caixas_base.length} caixas, ${this.data.separadores.length} separadores, ${this.data.supervisores.length} supervisores, ${this.data.tempos_operacao.length} tempos de operação.`);
+        console.log(`⚡ [Upstash Redis] Base carregada da nuvem: ${this.data.caixas_base.length} caixas, ${this.data.separadores.length} separadores, ${this.data.supervisores.length} supervisores, ${this.data.tempos_operacao.length} tempos de operação, ${(this.data.reinicios_produtividade || []).length} reinícios.`);
       }
     } catch (upErr) {
       console.warn('Notice loading from Upstash Redis:', upErr);
@@ -459,12 +375,25 @@ class Database {
 
         // 2. Separadores: preserva separadores locais e combina com Firestore para NUNCA perder novos
         if (Array.isArray(cloudData.separadores) && cloudData.separadores.length > 0) {
+          const tombstones = this.data.deleted_separadores || ['flavia', 'flávia'];
           const sepMap = new Map<string, Separador>();
           for (const sep of this.data.separadores) {
-            if (sep && sep.id) sepMap.set(sep.id, sep);
+            if (sep && sep.id) {
+              const n = (sep.nome || '').trim().toLowerCase();
+              const id = (sep.id || '').trim().toLowerCase();
+              if (!tombstones.includes(n) && !tombstones.includes(id) && !/flavia|flávia/i.test(n)) {
+                sepMap.set(sep.id, sep);
+              }
+            }
           }
           for (const sep of cloudData.separadores) {
-            if (sep && sep.id) sepMap.set(sep.id, sep);
+            if (sep && sep.id) {
+              const n = (sep.nome || '').trim().toLowerCase();
+              const id = (sep.id || '').trim().toLowerCase();
+              if (!tombstones.includes(n) && !tombstones.includes(id) && !/flavia|flávia/i.test(n)) {
+                sepMap.set(sep.id, sep);
+              }
+            }
           }
           this.data.separadores = Array.from(sepMap.values());
         }
@@ -509,6 +438,20 @@ class Database {
             if (t && t.id) topMap.set(t.id, t);
           }
           this.data.tempos_operacao = Array.from(topMap.values());
+        }
+
+        // 7. Reinícios de Produtividade (Persistência permanente de zeragens):
+        if (Array.isArray(cloudData.reinicios_produtividade) && cloudData.reinicios_produtividade.length > 0) {
+          const rMap = new Map<string, RegistroReinicioProdutividade>();
+          if (Array.isArray(this.data.reinicios_produtividade)) {
+            for (const r of this.data.reinicios_produtividade) {
+              if (r && r.id) rMap.set(r.id, r);
+            }
+          }
+          for (const r of cloudData.reinicios_produtividade) {
+            if (r && r.id) rMap.set(r.id, r);
+          }
+          this.data.reinicios_produtividade = Array.from(rMap.values()).sort((a, b) => b.timestampReinicioMs - a.timestampReinicioMs);
         }
 
         this.isCloudReady = true;
@@ -953,17 +896,47 @@ class Database {
 
   public async deleteSeparador(id: string): Promise<boolean> {
     const cleanId = (id || '').trim();
-    const index = this.data.separadores.findIndex(s => 
+    if (!cleanId) return false;
+
+    if (!this.data.deleted_separadores) {
+      this.data.deleted_separadores = ['flavia', 'flávia'];
+    }
+
+    const removedList = this.data.separadores.filter(s => 
       s.id === cleanId || 
       s.id.toLowerCase() === cleanId.toLowerCase() || 
       s.nome.trim().toLowerCase() === cleanId.toLowerCase()
     );
-    if (index === -1) return false;
-    const removed = this.data.separadores[index];
 
-    // Exclui do Firestore e aguarda confirmação oficial
-    await deleteDocumentFromFirestore('separadores', removed.id);
-    this.data.separadores.splice(index, 1);
+    // Registra tombstone para NUNCA recarregar do Firestore ou Upstash
+    for (const rem of removedList) {
+      if (rem.id && !this.data.deleted_separadores.includes(rem.id.toLowerCase())) {
+        this.data.deleted_separadores.push(rem.id.toLowerCase());
+      }
+      if (rem.nome && !this.data.deleted_separadores.includes(rem.nome.trim().toLowerCase())) {
+        this.data.deleted_separadores.push(rem.nome.trim().toLowerCase());
+      }
+    }
+
+    if (!this.data.deleted_separadores.includes(cleanId.toLowerCase())) {
+      this.data.deleted_separadores.push(cleanId.toLowerCase());
+    }
+
+    // Remove da lista em memória
+    this.data.separadores = this.data.separadores.filter(s => 
+      s.id !== cleanId && 
+      s.id.toLowerCase() !== cleanId.toLowerCase() && 
+      s.nome.trim().toLowerCase() !== cleanId.toLowerCase()
+    );
+
+    // Persiste imediatamente no Upstash Redis
+    await saveSeparadoresToUpstash(this.data.separadores).catch(console.warn);
+
+    // Exclui do Firestore
+    for (const rem of removedList) {
+      await deleteDocumentFromFirestore('separadores', rem.id).catch(console.warn);
+    }
+
     this.persist();
     return true;
   }
@@ -1875,20 +1848,18 @@ class Database {
     if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
     
     const nowMs = params.customTimestamp ? new Date(params.customTimestamp).getTime() : Date.now();
-    const config = this.getConfigTemposOperacao();
-    const limiarMs = (config.limiarPausaProlongadaMinutos || 60) * 60 * 1000;
+    const boundaries = getSaoPauloDayBoundaries(nowMs);
 
-    // 1. Verifica se a atividade do operador estava encerrada
+    // 1. Verifica se a atividade do operador estava encerrada manualmente
     const estadoAtividade = this.getEstadoAtividadeOperador(params.operadorId);
     const estavaEncerrado = Boolean(estadoAtividade && estadoAtividade.status === 'encerrado');
 
     if (estavaEncerrado) {
       // Reabre automaticamente a atividade com status ativo
       await this.reabrirAtividadeOperador(params.operadorId, params.nomeOperador);
-      // Conforme regra operacional solicitada:
+      // Conforme regra operacional:
       // "No próximo bipe, reabra automaticamente a atividade e inicie um novo intervalo.
       // O período entre o encerramento e esse novo bipe não deve entrar na média nem na ociosidade."
-      // Portanto, o novo bipe inicia um novo turno/intervalo e não mede ociosidade contra o encerramento.
     }
 
     // 2. Busca último bipe registrado no Redis individual para este operador
@@ -1896,30 +1867,47 @@ class Database {
     
     // Se não encontrou no Redis e não estava encerrado, busca no histórico em memória daquele operador hoje
     if (!prevRecord && !estavaEncerrado) {
-      const todayStr = new Date(nowMs).toISOString().split('T')[0];
       const recent = this.data.tempos_operacao.find(t => 
         t.operadorId === params.operadorId && 
-        t.timestampConfirmacao.startsWith(todayStr)
+        t.timestampConfirmacao.startsWith(boundaries.dateStr)
       );
       if (recent) {
         prevRecord = { timestamp: new Date(recent.timestampConfirmacao).getTime(), loteId: recent.loteId };
       }
     }
 
+    // Verifica se houve reinício / zeragem de indicadores para este operador
+    const reinicio = this.getReinicioAtivo(params.operadorId, boundaries.dateStr);
+    if (reinicio && prevRecord && prevRecord.timestamp < reinicio.timestampReinicioMs) {
+      // O bipe anterior ocorreu ANTES da zeragem dos indicadores.
+      // Regra: novos bipes devem alimentar os indicadores normalmente, sem recuperar valores antigos
+      // nem contar intervalos anteriores ao reinício.
+      prevRecord = null;
+    }
+
     let diffMs = 0;
-    let pausaDetectada = false;
 
     if (prevRecord && prevRecord.timestamp > 0) {
-      const rawDiff = nowMs - prevRecord.timestamp;
-      // Valida se o bipe anterior ocorreu nas últimas 24 horas para evitar calcular dias inteiros de folga
-      if (rawDiff > 0 && rawDiff <= 24 * 60 * 60 * 1000) {
-        // Desconto automático do almoço (13h às 14h em America/Sao_Paulo):
-        const lunchDiscountMs = calcularDescontoAlmocoMs(prevRecord.timestamp, nowMs);
-        const netDiff = Math.max(0, rawDiff - lunchDiscountMs);
-        diffMs = netDiff;
-        if (diffMs > limiarMs) {
-          pausaDetectada = true; // Intervalo líquido > 60 min: pausa prolongada entre lotes
+      const prevDateStr = getSaoPauloDayBoundaries(prevRecord.timestamp).dateStr;
+      // Valida se o bipe anterior ocorreu no mesmo dia operacional em São Paulo
+      if (prevDateStr === boundaries.dateStr && nowMs > prevRecord.timestamp) {
+        // Encontra se houve retorno antecipado durante o almoço (bipe entre 13:00 e 14:07)
+        const opBipesToday = this.data.tempos_operacao.filter(t => 
+          t.operadorId === params.operadorId && 
+          t.timestampConfirmacao.startsWith(boundaries.dateStr)
+        ).map(t => new Date(t.timestampConfirmacao).getTime());
+
+        let primeiroBipeAlmocoMs: number | null = null;
+        if (nowMs >= boundaries.lunchStartMs && nowMs < boundaries.lunchAutoResumeMs) {
+          primeiroBipeAlmocoMs = nowMs;
+        } else {
+          const found = opBipesToday.find(t => t >= boundaries.lunchStartMs && t < boundaries.lunchAutoResumeMs);
+          if (found) primeiroBipeAlmocoMs = found;
         }
+
+        diffMs = calcularTempoAtivoIntervalo(prevRecord.timestamp, nowMs, {
+          primeiroBipeAlmocoMs
+        });
       }
     }
 
@@ -1937,7 +1925,7 @@ class Database {
       tempoOciosoMs: diffMs,
       timestampConfirmacao: new Date(nowMs).toISOString(),
       timestampBipeAnterior: prevTimestampIso,
-      pausaDetectada,
+      pausaDetectada: false, // Regras automáticas substituem antigo limite manual
       createdAt: new Date().toISOString()
     };
 
@@ -2000,41 +1988,22 @@ class Database {
     const result: MetricasProdutividadeOperador[] = [];
 
     for (const sep of activeSeparadores) {
-            const corteZeragem = this.obterCorteZeragem(
-        sep.id,
-        targetDate
-      );
+      let ops = opMap.get(sep.id) || [];
 
-      const ops = (opMap.get(sep.id) || [])
-        .filter(registro =>
-          Date.parse(registro.timestampConfirmacao) > corteZeragem
-        )
-        .map(registro => {
-          if (corteZeragem === 0) return registro;
-
-          const anterior = registro.timestampBipeAnterior
-            ? Date.parse(registro.timestampBipeAnterior)
-            : NaN;
-
-          if (
-            !Number.isFinite(anterior) ||
-            anterior <= corteZeragem
-          ) {
-            return {
-              ...registro,
-              tempoOciosoMs: 0,
-              pausaDetectada: false,
-              timestampBipeAnterior: null,
-              loteAnteriorId: null
-            };
-          }
-
-          return registro;
+      // Verifica se houve reinício / zeragem dos indicadores para este operador
+      const reinicio = this.getReinicioAtivo(sep.id, targetDate);
+      if (reinicio) {
+        // Exclui todos os registros anteriores ao reinício dos indicadores
+        ops = ops.filter(o => {
+          const tMs = new Date(o.timestampConfirmacao).getTime();
+          return tMs >= reinicio.timestampReinicioMs;
         });
+      }
+
       const totalLotes = ops.length;
       
-      // Filtra intervalos válidos: devem ter tempoOciosoMs > 0 e NÃO serem pausa prolongada (> 60 min)
-      const validIntervals = ops.filter(o => o.tempoOciosoMs > 0 && !o.pausaDetectada);
+      // Considera todos os intervalos de trabalho ativo > 0 (sem corte arbitrário manual)
+      const validIntervals = ops.filter(o => o.tempoOciosoMs > 0);
       const intervalosConsiderados = validIntervals.length;
 
       let mediaIntervaloMinutos = 0;
@@ -2043,9 +2012,7 @@ class Database {
         mediaIntervaloMinutos = Number(((sumMs / intervalosConsiderados) / 60000).toFixed(1));
       }
 
-      const pausasProlongadasHoje = ops.filter(o => o.pausaDetectada).length;
-
-      // Minutos ociosos acumulados que ultrapassaram a média individual de cada operador
+      // Minutos ociosos acumulados em intervalos finalizados que ultrapassaram a média individual
       let minutosOciososHoje = 0;
       if (mediaIntervaloMinutos > 0) {
         for (const curr of ops) {
@@ -2057,33 +2024,58 @@ class Database {
           }
         }
       }
+      const minutosOciososBaseMinutos = Number(minutosOciososHoje.toFixed(1));
 
-      // Verifica estado de encerramento da atividade do operador
-      const estadoAtividade = this.getEstadoAtividadeOperador(sep.id);
-      const isEncerradoHoje = Boolean(
-        estadoAtividade && 
-        estadoAtividade.status === 'encerrado' &&
-        estadoAtividade.encerradoEm &&
-        getBrazilLocalTime(new Date(estadoAtividade.encerradoEm)).date === targetDate
-      );
-
-      let ociosidadeConsolidadaEncerramentoMinutos = 0;
-      if (
-  isEncerradoHoje &&
-  estadoAtividade &&
-  Date.parse(estadoAtividade.encerradoEm || '') > corteZeragem
-) {
-        ociosidadeConsolidadaEncerramentoMinutos = estadoAtividade.ociosidadeAdicionalConsolidadaMinutos || 0;
-        minutosOciososHoje += ociosidadeConsolidadaEncerramentoMinutos;
-      }
-
-      minutosOciososHoje = Number(minutosOciososHoje.toFixed(1));
+      // Bipes hoje ordenados
+      const bipesTimestamps = ops
+        .map(o => new Date(o.timestampConfirmacao).getTime())
+        .filter(t => !isNaN(t) && t > 0)
+        .sort((a, b) => a - b);
 
       let ultimoBipTimestamp: string | null = null;
       if (ops.length > 0) {
         const sorted = [...ops].sort((a, b) => new Date(b.timestampConfirmacao).getTime() - new Date(a.timestampConfirmacao).getTime());
         ultimoBipTimestamp = sorted[0].timestampConfirmacao;
       }
+
+      // Verifica estado de encerramento manual da atividade do operador
+      const estadoAtividade = this.getEstadoAtividadeOperador(sep.id);
+      let isEncerradoHoje = Boolean(
+        estadoAtividade && 
+        estadoAtividade.status === 'encerrado' &&
+        estadoAtividade.encerradoEm &&
+        getBrazilLocalTime(new Date(estadoAtividade.encerradoEm)).date === targetDate
+      );
+      if (reinicio && estadoAtividade?.encerradoEm) {
+        const encMs = new Date(estadoAtividade.encerradoEm).getTime();
+        if (encMs < reinicio.timestampReinicioMs) {
+          isEncerradoHoje = false;
+        }
+      }
+
+      let ociosidadeConsolidadaEncerramentoMinutos = 0;
+      if (isEncerradoHoje && estadoAtividade) {
+        ociosidadeConsolidadaEncerramentoMinutos = estadoAtividade.ociosidadeAdicionalConsolidadaMinutos || 0;
+        minutosOciososHoje += ociosidadeConsolidadaEncerramentoMinutos;
+      } else if (ultimoBipTimestamp && !isEncerradoHoje && targetDate === brNow.date) {
+        // Regras automáticas:
+        // Se no momento atual o operador está em período pausado (almoço 13h-14h07 sem retorno antecipado,
+        // ou após 16:40 sem bipe pós-16:40), a contagem para e consolida a ociosidade estática até a parada.
+        const liveStatus = calcularStatusOperadorAoVivo({
+          nowMs: Date.now(),
+          lastBipMs: new Date(ultimoBipTimestamp).getTime(),
+          mediaMin: mediaIntervaloMinutos,
+          bipesTodayTimestamps: bipesTimestamps,
+          isEncerrado: false
+        });
+
+        if (!liveStatus.isLiveRunning && mediaIntervaloMinutos > 0 && liveStatus.elapsedActiveMin > mediaIntervaloMinutos) {
+          const staticIdle = Number((liveStatus.elapsedActiveMin - mediaIntervaloMinutos).toFixed(1));
+          minutosOciososHoje += staticIdle;
+        }
+      }
+
+      minutosOciososHoje = Number(minutosOciososHoje.toFixed(1));
 
       result.push({
         operadorId: sep.id,
@@ -2093,8 +2085,9 @@ class Database {
         mediaIntervaloMinutos,
         mediaIntervaloFormatada: intervalosConsiderados > 0 ? formatIntervalo(mediaIntervaloMinutos) : 'Sem intervalos válidos',
         minutosOciososHoje,
+        minutosOciososBaseMinutos,
         minutosOciososFormatado: minutosOciososHoje > 0 ? formatIntervalo(minutosOciososHoje) : '0 min',
-        pausasProlongadasHoje,
+        pausasProlongadasHoje: 0,
         ultimoBipTimestamp,
         atividadeEncerrada: isEncerradoHoje,
         atividadeEncerradaEm: isEncerradoHoje ? estadoAtividade?.encerradoEm || null : null,
@@ -2155,10 +2148,7 @@ class Database {
     if (lastBipStr) {
       const lastBipMs = new Date(lastBipStr).getTime();
       if (!isNaN(lastBipMs) && nowMs > lastBipMs) {
-        const rawDiffMs = nowMs - lastBipMs;
-        // Desconto do almoço (13h às 14h em America/Sao_Paulo) no intervalo entre último bipe e encerramento:
-        const lunchDiscountMs = calcularDescontoAlmocoMs(lastBipMs, nowMs);
-        const netDiffMs = Math.max(0, rawDiffMs - lunchDiscountMs);
+        const netDiffMs = calcularTempoAtivoIntervalo(lastBipMs, nowMs);
         const netDiffMin = netDiffMs / 60000;
 
         const mediaMin = metrica?.mediaIntervaloMinutos || 0;
@@ -2227,6 +2217,118 @@ class Database {
     saveDocumentToFirestore('estados_atividade', estado.operadorId, estado).catch(console.warn);
 
     return estado;
+  }
+
+  public getReiniciosProdutividade(): RegistroReinicioProdutividade[] {
+    if (!this.data.reinicios_produtividade) this.data.reinicios_produtividade = [];
+    return this.data.reinicios_produtividade;
+  }
+
+  public getReinicioAtivo(operadorId: string, targetDateStr: string): RegistroReinicioProdutividade | null {
+    if (!this.data.reinicios_produtividade || this.data.reinicios_produtividade.length === 0) {
+      return null;
+    }
+
+    const matching = this.data.reinicios_produtividade.filter(r => {
+      if (!r) return false;
+      const coversDate = targetDateStr >= r.dataInicio && targetDateStr <= r.dataFim;
+      if (!coversDate) return false;
+
+      if (r.tipoEscopo === 'todos') return true;
+      if (r.colaboradorId === operadorId) return true;
+      if (Array.isArray(r.colaboradoresAfetados) && r.colaboradoresAfetados.some(c => c.id === operadorId)) return true;
+      return false;
+    });
+
+    if (matching.length === 0) return null;
+    return matching.sort((a, b) => b.timestampReinicioMs - a.timestampReinicioMs)[0];
+  }
+
+  public async reiniciarMetricasProdutividade(params: {
+    colaboradorId: string; // 'todos' ou ID específico
+    periodo: 'hoje' | 'esta_semana';
+    adminEmail: string;
+    adminNome: string;
+    motivo?: string;
+  }): Promise<RegistroReinicioProdutividade> {
+    if (!this.data.reinicios_produtividade) {
+      this.data.reinicios_produtividade = [];
+    }
+
+    const now = new Date();
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
+
+    const weekBounds = getSaoPauloWeekBoundaries(nowMs);
+    const dataInicio = params.periodo === 'hoje' ? weekBounds.todayDateStr : weekBounds.mondayDateStr;
+    const dataFim = weekBounds.todayDateStr;
+
+    // Determina colaboradores afetados
+    let colaboradoresAfetados: Array<{ id: string; nome: string }> = [];
+    if (params.colaboradorId === 'todos') {
+      const activeSeps = this.data.separadores.filter(s => s.ativo);
+      colaboradoresAfetados = activeSeps.map(s => ({ id: s.id, nome: s.nome }));
+    } else {
+      const sep = this.data.separadores.find(s => s.id === params.colaboradorId);
+      if (!sep) {
+        throw new Error(`Colaborador com ID ${params.colaboradorId} não encontrado.`);
+      }
+      colaboradoresAfetados = [{ id: sep.id, nome: sep.nome }];
+    }
+
+    const reinicioRecord: RegistroReinicioProdutividade = {
+      id: `reinicio_${nowMs}_${Math.floor(Math.random() * 10000)}`,
+      periodo: params.periodo,
+      dataInicio,
+      dataFim,
+      tipoEscopo: params.colaboradorId === 'todos' ? 'todos' : 'individual',
+      colaboradorId: params.colaboradorId === 'todos' ? null : params.colaboradorId,
+      colaboradoresAfetados,
+      timestampReinicio: nowIso,
+      timestampReinicioMs: nowMs,
+      adminEmail: params.adminEmail,
+      adminNome: params.adminNome,
+      motivo: params.motivo || 'Reinício operacional de indicadores',
+      criadoEm: nowIso
+    };
+
+    // 1. Armazena no estado do banco
+    this.data.reinicios_produtividade.unshift(reinicioRecord);
+
+    // 2. Limpa cache de último bipe e encerramento para os colaboradores afetados
+    for (const c of colaboradoresAfetados) {
+      await clearOperadorUltimoBip(c.id);
+
+      if (this.data.estados_atividade) {
+        const est = this.data.estados_atividade.find(e => e.operadorId === c.id);
+        if (est) {
+          est.status = 'ativo';
+          est.encerradoEm = null;
+          est.encerradoPor = null;
+          est.ociosidadeAdicionalConsolidadaMinutos = 0;
+          est.updatedAt = nowIso;
+        }
+      }
+    }
+
+    // 3. Salva no Firestore permanentemente
+    try {
+      await saveDocumentToFirestore('reinicios_produtividade', reinicioRecord.id, reinicioRecord);
+      console.log(`🔥 [Firestore] Registro de reinício ${reinicioRecord.id} salvo permanentemente.`);
+    } catch (err) {
+      console.error('🔥 [Firestore] Erro salvando reinício de métricas no Firestore:', err);
+    }
+
+    // 4. Salva no Upstash Redis
+    try {
+      await saveReiniciosToUpstash(this.data.reinicios_produtividade.slice(0, 100));
+      await saveDatabaseStateToUpstash(this.data);
+    } catch (err) {
+      console.warn('⚠️ [Redis] Erro salvando reinícios no Upstash:', err);
+    }
+
+    this.persist();
+    return reinicioRecord;
   }
 
   public getRelatorioHistoricoBipes(params: {
@@ -2330,17 +2432,27 @@ class Database {
         }
       }
 
-      const allBipes = Array.from(bipesMap.values())
-  .filter(bipe => {
-    const corte = this.obterCorteZeragem(
-      sep.id,
-      bipe.dateStr
-    );
+      // Verifica reinício de produtividade para o separador no período consultado
+      let reinicioSep: RegistroReinicioProdutividade | null = null;
+      if (this.data.reinicios_produtividade && this.data.reinicios_produtividade.length > 0) {
+        const matches = this.data.reinicios_produtividade.filter(r => {
+          if (!r) return false;
+          const affects = r.tipoEscopo === 'todos' || r.colaboradorId === sep.id || (Array.isArray(r.colaboradoresAfetados) && r.colaboradoresAfetados.some(c => c.id === sep.id));
+          if (!affects) return false;
+          // Verifica se o período do reinício sobrepõe [startDate, endDate]
+          return r.dataInicio <= endDate && r.dataFim >= startDate;
+        });
+        if (matches.length > 0) {
+          reinicioSep = matches.sort((a, b) => b.timestampReinicioMs - a.timestampReinicioMs)[0];
+        }
+      }
 
-    return bipe.timestamp > corte;
-  })
-  .sort((a, b) => a.timestamp - b.timestamp);
-      const totalLotes = allBipes.length;
+      const allBipes = Array.from(bipesMap.values()).sort((a, b) => a.timestamp - b.timestamp);
+      // Lotes contabilizados: se houve reinício no período, apenas bipes posteriores ao reinício contam
+      const bipesContabilizados = reinicioSep
+        ? allBipes.filter(b => b.timestamp >= reinicioSep!.timestampReinicioMs)
+        : allBipes;
+      const totalLotes = bipesContabilizados.length;
       totalLotesGeral += totalLotes;
 
       // Agrupa bipes por dia para nunca cruzar a virada do dia ou períodos fora da jornada
@@ -2359,18 +2471,23 @@ class Database {
 
       for (const [dayStr, dayBipes] of bipesPorDia.entries()) {
         if (dayBipes.length < 2) continue;
+        const boundaries = getSaoPauloDayBoundaries(dayBipes[0].timestamp);
+        const earlyLunchBeep = dayBipes.find(b => b.timestamp >= boundaries.lunchStartMs && b.timestamp < boundaries.lunchAutoResumeMs);
+
         for (let i = 1; i < dayBipes.length; i++) {
           const prev = dayBipes[i - 1];
           const curr = dayBipes[i];
           const rawDiffMs = curr.timestamp - prev.timestamp;
           if (rawDiffMs <= 0) continue;
 
-          // Desconto automático do almoço (13h às 14h em America/Sao_Paulo)
-          const lunchDiscountMs = calcularDescontoAlmocoMs(prev.timestamp, curr.timestamp);
-          const netDiffMs = Math.max(0, rawDiffMs - lunchDiscountMs);
+          // Desconto automático das pausas operacionais (almoço 13h-14h07 e parada 16h40)
+          const activeMs = calcularTempoAtivoIntervalo(prev.timestamp, curr.timestamp, {
+            primeiroBipeAlmocoMs: earlyLunchBeep ? earlyLunchBeep.timestamp : null
+          });
+          const intervalMin = Number((activeMs / 60000).toFixed(2));
+          const pauseDiscountMs = rawDiffMs - activeMs;
 
-          const isProlonged = netDiffMs > limiarMs;
-          const intervalMin = Number((netDiffMs / 60000).toFixed(2));
+          const isPreReinicio = Boolean(reinicioSep && (prev.timestamp < reinicioSep.timestampReinicioMs || curr.timestamp < reinicioSep.timestampReinicioMs));
 
           intervalos.push({
             id: `int_${dayStr}_${prev.id}_${curr.id}`,
@@ -2381,23 +2498,24 @@ class Database {
             loteAnteriorId: prev.loteId,
             horarioBipeAnterior: prev.timeStr,
             horarioBipeSeguinte: curr.timeStr,
-            intervaloMs: netDiffMs,
+            intervaloMs: activeMs,
             intervaloMinutos: intervalMin,
             intervaloFormatado: formatDur(intervalMin),
             tempoOciosoAtribuidoMinutos: 0, // calculado após definir a média
-            tempoOciosoAtribuidoFormatado: '0 min',
-            classificacao: isProlonged ? 'pausa_prolongada' : 'valido',
-            classificacaoLabel: isProlonged ? `Pausa prolongada (> ${limiar} min)` : 'Válido para a média',
-            entraNaMedia: !isProlonged,
-            entraNoOcioso: !isProlonged,
-            motivoClassificacao: isProlonged
-              ? `Desconsiderado da média por exceder o limiar de ${limiar} min`
-              : lunchDiscountMs > 0
-                ? `Intervalo com almoço descontado (${Math.round(lunchDiscountMs / 60000)} min)`
-                : 'Intervalo padrão de produção'
+            tempoOciosoAtribuidoFormatado: isPreReinicio ? 'Não aplicável (reiniciado)' : '0 min',
+            classificacao: isPreReinicio ? 'desconsiderado' : 'valido',
+            classificacaoLabel: isPreReinicio ? 'Anterior ao reinício dos indicadores' : 'Válido para a média',
+            entraNaMedia: !isPreReinicio,
+            entraNoOcioso: !isPreReinicio,
+            motivoClassificacao: isPreReinicio
+              ? `Desconsiderado após reinício dos indicadores por ${reinicioSep!.adminNome}`
+              : (pauseDiscountMs > 0
+                ? `Intervalo com pausa operacional descontada (${Math.round(pauseDiscountMs / 60000)} min)`
+                : 'Intervalo padrão de produção')
           });
         }
       }
+
 
       // 3. Calcula a média dos intervalos válidos do período (sem média de médias!)
       const validIntervals = intervalos.filter(it => it.classificacao === 'valido');
@@ -2427,7 +2545,7 @@ class Database {
             }
           } else {
             it.tempoOciosoAtribuidoMinutos = 0;
-            it.tempoOciosoAtribuidoFormatado = 'Não aplicável (pausa)';
+            it.tempoOciosoAtribuidoFormatado = it.classificacao === 'desconsiderado' ? 'Não aplicável (reiniciado)' : 'Não aplicável (pausa)';
           }
         }
       }
@@ -2440,13 +2558,13 @@ class Database {
 
       if (totalLotes === 0) {
         temDados = false;
-        motivoSemDados = 'Sem bipes no período';
+        motivoSemDados = reinicioSep ? 'Indicadores reiniciados no período' : 'Sem bipes no período';
       } else if (totalLotes === 1) {
         temDados = false;
         motivoSemDados = 'Dados insuficientes';
       } else if (totalIntervalosValidos === 0) {
         temDados = false;
-        motivoSemDados = `Sem intervalos válidos (< ${limiar} min)`;
+        motivoSemDados = 'Sem intervalos válidos no período';
       }
 
       separadoresResumo.push({
@@ -2461,7 +2579,13 @@ class Database {
         temDados,
         motivoSemDados,
         diasComAtividade,
-        intervalos: intervalos.reverse() // mais recentes primeiro
+        intervalos: intervalos.reverse(), // mais recentes primeiro
+        reinicioAplicado: reinicioSep ? {
+          data: reinicioSep.timestampReinicio,
+          admin: reinicioSep.adminNome,
+          periodo: reinicioSep.periodo
+        } : undefined,
+        totalLotesOriginais: allBipes.length
       });
     }
 

@@ -382,45 +382,255 @@ export function getPeriodoHistoricoBipesDates(
   }
 }
 
+export interface SaoPauloDayBoundaries {
+  dateStr: string;
+  lunchStartMs: number;     // 13:00:00.000 (America/Sao_Paulo)
+  lunchAutoResumeMs: number; // 14:07:00.000 (America/Sao_Paulo)
+  expedienteEndMs: number;   // 16:40:00.000 (America/Sao_Paulo)
+}
+
 /**
- * Calcula o tempo de sobreposição (em milissegundos) entre um intervalo [startMs, endMs]
- * e a janela automática de almoço das 13:00 às 14:00 no fuso de São Paulo (America/Sao_Paulo).
- * Garante que o almoço não seja descontado duas vezes nem exceda a duração real do intervalo.
+ * Retorna a data no formato YYYY-MM-DD no fuso America/Sao_Paulo
+ */
+export function getSaoPauloDateStr(timestampMs: number = Date.now()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: SAO_PAULO_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(new Date(timestampMs));
+}
+
+/**
+ * Retorna os marcos operacionais de São Paulo (13:00, 14:07 e 16:40) para o timestamp dado
+ */
+export function getSaoPauloDayBoundaries(timestampMs: number = Date.now()): SaoPauloDayBoundaries {
+  const dateStr = getSaoPauloDateStr(timestampMs);
+  const lunchStartMs = new Date(`${dateStr}T13:00:00-03:00`).getTime();
+  const lunchAutoResumeMs = new Date(`${dateStr}T14:07:00-03:00`).getTime();
+  const expedienteEndMs = new Date(`${dateStr}T16:40:00-03:00`).getTime();
+  return { dateStr, lunchStartMs, lunchAutoResumeMs, expedienteEndMs };
+}
+
+/**
+ * Calcula o tempo ativo (em milissegundos) trabalhado em um intervalo [startMs, endMs],
+ * aplicando as regras operacionais no fuso America/Sao_Paulo:
+ * 1. Pausa às 13:00
+ * 2. Retorno antecipado no almoço se houve bipe entre 13:00 e 14:07 (retoma a partir do bipe)
+ * 3. Retorno automático às 14:07 para os demais
+ * 4. Parada às 16:40 para todos
+ * 5. Retorno pós-16:40 exclusivamente a partir do bipe pós-16:40
+ */
+export function calcularTempoAtivoIntervalo(
+  startMs: number,
+  endMs: number,
+  options: {
+    primeiroBipeAlmocoMs?: number | null;
+    primeiroBipePos1640Ms?: number | null;
+  } = {}
+): number {
+  if (!startMs || !endMs || startMs >= endMs) return 0;
+
+  const rawDiffMs = endMs - startMs;
+  const { lunchStartMs, lunchAutoResumeMs, expedienteEndMs } = getSaoPauloDayBoundaries(startMs);
+
+  // 1. Desconto do Almoço (13:00 às 14:07 ou retorno antecipado):
+  const lunchResumeMs = options.primeiroBipeAlmocoMs
+    ? Math.min(options.primeiroBipeAlmocoMs, lunchAutoResumeMs)
+    : lunchAutoResumeMs;
+
+  let lunchPauseDeduction = 0;
+  if (startMs < lunchResumeMs) {
+    const overlapStart = Math.max(startMs, lunchStartMs);
+    const overlapEnd = Math.min(endMs, lunchResumeMs);
+    if (overlapEnd > overlapStart) {
+      lunchPauseDeduction = overlapEnd - overlapStart;
+    }
+  }
+
+  // 2. Desconto da Parada das 16:40:
+  // Se o intervalo iniciou antes das 16:40 e o bipe de fechamento ocorreu pós-16:40,
+  // o período entre 16:40 e o novo bipe foi pausa e não entra no trabalho ativo.
+  let tardePauseDeduction = 0;
+  if (startMs < expedienteEndMs && endMs > expedienteEndMs) {
+    tardePauseDeduction = endMs - expedienteEndMs;
+  }
+
+  return Math.max(0, rawDiffMs - lunchPauseDeduction - tardePauseDeduction);
+}
+
+/**
+ * Mantém compatibilidade com chamadas antigas de desconto de almoço
  */
 export function calcularDescontoAlmocoMs(startMs: number, endMs: number): number {
   if (!startMs || !endMs || startMs >= endMs) return 0;
+  const raw = endMs - startMs;
+  const active = calcularTempoAtivoIntervalo(startMs, endMs);
+  return Math.max(0, raw - active);
+}
 
-  let totalDescontoMs = 0;
-  const cur = new Date(startMs);
-  let iterations = 0;
+export interface StatusOperadorAoVivo {
+  status: 'sem_bipes' | 'encerrado' | 'pausa_almoco' | 'retorno_antecipado' | 'ativo' | 'expediente_parado' | 'ativo_pos_1640';
+  label: string;
+  isLiveRunning: boolean;
+  elapsedActiveMin: number;
+  liveExceededMin: number;
+}
 
-  // Itera dia a dia cobrindo todo o intervalo
-  while (cur.getTime() <= endMs && iterations < 35) {
-    iterations++;
-    const dateFormatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: SAO_PAULO_TZ,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    });
-    const curDateStr = dateFormatter.format(cur);
+/**
+ * Calcula o status e os tempos ativos ao vivo no momento atual
+ */
+export function calcularStatusOperadorAoVivo(params: {
+  nowMs?: number;
+  lastBipMs?: number | null;
+  mediaMin?: number;
+  bipesTodayTimestamps?: number[];
+  isEncerrado?: boolean;
+  encerradoEm?: string | null;
+}): StatusOperadorAoVivo {
+  const {
+    nowMs = Date.now(),
+    lastBipMs,
+    mediaMin = 0,
+    bipesTodayTimestamps = [],
+    isEncerrado = false,
+    encerradoEm = null
+  } = params;
 
-    // Janela de almoço das 13:00 às 14:00 no fuso de São Paulo (UTC-3 fixo)
-    const lunchStartMs = new Date(`${curDateStr}T13:00:00-03:00`).getTime();
-    const lunchEndMs = new Date(`${curDateStr}T14:00:00-03:00`).getTime();
-
-    const overlapStart = Math.max(startMs, lunchStartMs);
-    const overlapEnd = Math.min(endMs, lunchEndMs);
-
-    if (overlapEnd > overlapStart) {
-      totalDescontoMs += (overlapEnd - overlapStart);
-    }
-
-    // Avança 1 dia
-    cur.setDate(cur.getDate() + 1);
-    cur.setHours(0, 0, 0, 0);
+  if (!lastBipMs) {
+    return {
+      status: 'sem_bipes',
+      label: 'Sem bipes no período',
+      isLiveRunning: false,
+      elapsedActiveMin: 0,
+      liveExceededMin: 0
+    };
   }
 
-  // O desconto total não pode ultrapassar o intervalo bruto
-  return Math.min(totalDescontoMs, endMs - startMs);
+  const boundaries = getSaoPauloDayBoundaries(nowMs);
+  const { lunchStartMs, lunchAutoResumeMs, expedienteEndMs } = boundaries;
+
+  // Se o último bipe for de outro dia (São Paulo), não há bipes na jornada de hoje
+  const lastBipDateStr = getSaoPauloDayBoundaries(lastBipMs).dateStr;
+  if (lastBipDateStr !== boundaries.dateStr) {
+    return {
+      status: 'sem_bipes',
+      label: 'Sem bipes no período',
+      isLiveRunning: false,
+      elapsedActiveMin: 0,
+      liveExceededMin: 0
+    };
+  }
+
+  // Encerramento manual de atividade
+  if (isEncerrado) {
+    const encMs = encerradoEm ? new Date(encerradoEm).getTime() : nowMs;
+    const activeMs = calcularTempoAtivoIntervalo(lastBipMs, encMs);
+    const elapsedActiveMin = Number((activeMs / 60000).toFixed(1));
+    return {
+      status: 'encerrado',
+      label: 'Atividade encerrada',
+      isLiveRunning: false,
+      elapsedActiveMin,
+      liveExceededMin: 0
+    };
+  }
+
+  const hasEarlyLunchBeep = bipesTodayTimestamps.some(t => t >= lunchStartMs && t < lunchAutoResumeMs);
+
+  let elapsedActiveMs = 0;
+  let isLiveRunning = false;
+  let status: StatusOperadorAoVivo['status'] = 'ativo';
+  let label = 'No ritmo';
+
+  if (nowMs < lunchStartMs) {
+    // 1. Antes das 13:00: ativo
+    elapsedActiveMs = Math.max(0, nowMs - lastBipMs);
+    isLiveRunning = true;
+    status = 'ativo';
+  } else if (nowMs >= lunchStartMs && nowMs < lunchAutoResumeMs) {
+    // 2. Entre 13:00 e 14:07:
+    if (lastBipMs >= lunchStartMs) {
+      // Retorno antecipado! Contagem ativa a partir desse bipe
+      elapsedActiveMs = Math.max(0, nowMs - lastBipMs);
+      isLiveRunning = true;
+      status = 'retorno_antecipado';
+      label = 'Ativo (Retorno Antecipado)';
+    } else {
+      // Pausa às 13:00: contagem interrompida
+      elapsedActiveMs = Math.max(0, lunchStartMs - lastBipMs);
+      isLiveRunning = false;
+      status = 'pausa_almoco';
+      label = 'Pausa Almoço (retorno às 14:07)';
+    }
+  } else if (nowMs >= lunchAutoResumeMs && nowMs < expedienteEndMs) {
+    // 3. Entre 14:07 e 16:40: Retorno automático para todos
+    if (hasEarlyLunchBeep || lastBipMs >= lunchStartMs) {
+      elapsedActiveMs = Math.max(0, nowMs - lastBipMs);
+    } else {
+      elapsedActiveMs = Math.max(0, lunchStartMs - lastBipMs) + Math.max(0, nowMs - lunchAutoResumeMs);
+    }
+    isLiveRunning = true;
+    status = 'ativo';
+  } else {
+    // 4. Às 16:40 em diante: Parada para todos
+    if (lastBipMs >= expedienteEndMs) {
+      // Retorno pós-16:40 exclusivamente para quem recebeu novo bipe
+      elapsedActiveMs = Math.max(0, nowMs - lastBipMs);
+      isLiveRunning = true;
+      status = 'ativo_pos_1640';
+      label = 'Ativo pós-16:40';
+    } else {
+      // Os demais permanecem com contagem parada!
+      if (lastBipMs >= lunchAutoResumeMs) {
+        elapsedActiveMs = Math.max(0, expedienteEndMs - lastBipMs);
+      } else if (lastBipMs >= lunchStartMs) {
+        elapsedActiveMs = Math.max(0, expedienteEndMs - lastBipMs);
+      } else {
+        elapsedActiveMs = Math.max(0, lunchStartMs - lastBipMs) + Math.max(0, expedienteEndMs - lunchAutoResumeMs);
+      }
+      isLiveRunning = false;
+      status = 'expediente_parado';
+      label = 'Expediente Parado (16:40)';
+    }
+  }
+
+  const elapsedActiveMin = Number((elapsedActiveMs / 60000).toFixed(1));
+  let liveExceededMin = 0;
+  if (mediaMin > 0 && elapsedActiveMin > mediaMin) {
+    liveExceededMin = Number((elapsedActiveMin - mediaMin).toFixed(1));
+    if (isLiveRunning) {
+      label = 'Acima da média';
+    }
+  }
+
+  return { status, label, isLiveRunning, elapsedActiveMin, liveExceededMin };
+}
+
+/**
+ * Retorna os limites da semana (Segunda-feira a Hoje/Domingo) no fuso America/Sao_Paulo.
+ */
+export function getSaoPauloWeekBoundaries(nowMs: number = Date.now()): {
+  mondayDateStr: string;
+  todayDateStr: string;
+  mondayStartMs: number;
+} {
+  const boundaries = getSaoPauloDayBoundaries(nowMs);
+  const now = new Date(`${boundaries.dateStr}T12:00:00-03:00`);
+  const day = now.getDay(); // 0 = Domingo, 1 = Segunda, ..., 6 = Sábado
+  const diffToMonday = now.getDate() - day + (day === 0 ? -6 : 1);
+  const monday = new Date(now);
+  monday.setDate(diffToMonday);
+
+  const year = monday.getFullYear();
+  const month = String(monday.getMonth() + 1).padStart(2, '0');
+  const d = String(monday.getDate()).padStart(2, '0');
+  const mondayDateStr = `${year}-${month}-${d}`;
+  const mondayStartMs = new Date(`${mondayDateStr}T00:00:00-03:00`).getTime();
+
+  return {
+    mondayDateStr,
+    todayDateStr: boundaries.dateStr,
+    mondayStartMs
+  };
 }

@@ -159,6 +159,7 @@ export async function saveDatabaseStateToUpstash(state: {
   tempos_ociosos: any[];
   tempos_operacao?: any[];
   config_tempos_operacao?: any;
+  reinicios_produtividade?: any[];
 }): Promise<boolean> {
   const client = getRedisClient();
   if (!client) return false;
@@ -172,6 +173,9 @@ export async function saveDatabaseStateToUpstash(state: {
     await client.set('upstash:tempos_ociosos', JSON.stringify(state.tempos_ociosos), 'EX', DEFAULT_REDIS_TTL);
     if (Array.isArray(state.tempos_operacao)) {
       await client.set('upstash:tempos_operacao', JSON.stringify(state.tempos_operacao.slice(0, 1000)), 'EX', DEFAULT_REDIS_TTL);
+    }
+    if (Array.isArray(state.reinicios_produtividade)) {
+      await client.set('upstash:reinicios_produtividade', JSON.stringify(state.reinicios_produtividade.slice(0, 100)), 'EX', DEFAULT_REDIS_TTL);
     }
     if (state.config_tempos_operacao) {
       await client.set('upstash:config_tempos_operacao', JSON.stringify(state.config_tempos_operacao), 'EX', DEFAULT_REDIS_TTL);
@@ -347,6 +351,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
   tempos_ociosos?: any[];
   tempos_operacao?: any[];
   config_tempos_operacao?: any;
+  reinicios_produtividade?: any[];
   last_sync?: string;
 } | null> {
   const client = getRedisClient();
@@ -356,13 +361,14 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
     const rawCaixas = await client.get('upstash:caixas_base');
     if (!rawCaixas) return null;
 
-    const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawSync] = await Promise.all([
+    const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawReinicios, rawSync] = await Promise.all([
       client.get('upstash:supervisores'),
       client.get('upstash:separadores'),
       client.get('upstash:lancamentos'),
       client.get('upstash:tempos_ociosos'),
       client.get('upstash:tempos_operacao'),
       client.get('upstash:config_tempos_operacao'),
+      client.get('upstash:reinicios_produtividade'),
       client.get('upstash:last_sync')
     ]);
 
@@ -373,8 +379,9 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
     const tempos_ociosos = rawTempos ? JSON.parse(rawTempos) : [];
     const tempos_operacao = rawOperacao ? JSON.parse(rawOperacao) : [];
     const config_tempos_operacao = rawConfig ? JSON.parse(rawConfig) : null;
+    const reinicios_produtividade = rawReinicios ? JSON.parse(rawReinicios) : [];
 
-    console.log(`⚡ [Upstash Redis] Estado recuperado da nuvem: ${caixas.length} caixas, ${separadores.length} separadores, ${supervisores.length} supervisores, ${tempos_operacao.length} tempos de operação.`);
+    console.log(`⚡ [Upstash Redis] Estado recuperado da nuvem: ${caixas.length} caixas, ${separadores.length} separadores, ${supervisores.length} supervisores, ${tempos_operacao.length} tempos de operação, ${reinicios_produtividade.length} reinícios.`);
     return {
       caixas_base: caixas,
       supervisores,
@@ -383,6 +390,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
       tempos_ociosos,
       tempos_operacao,
       config_tempos_operacao,
+      reinicios_produtividade,
       last_sync: rawSync || undefined
     };
   } catch (err: any) {
@@ -488,3 +496,46 @@ export async function invalidateAllRedis(motivo?: string): Promise<void> {
     console.warn('⚠️ [Upstash Redis] Erro ao limpar chaves:', err.message);
   }
 }
+
+/**
+ * Limpa o cache do último bipe registrado para um operador no Upstash Redis
+ */
+export async function clearOperadorUltimoBip(operadorId: string): Promise<void> {
+  const client = getRedisClient();
+  if (!client || !operadorId) return;
+  try {
+    await client.del(`operador:last_bip:${operadorId}`);
+  } catch (err: any) {
+    console.warn(`⚠️ [Upstash Redis] Erro ao limpar último bipe do operador ${operadorId}:`, err.message);
+  }
+}
+
+/**
+ * Salva a lista de reinícios de indicadores no Upstash Redis para cache rápido
+ */
+export async function saveReiniciosToUpstash(reinicios: any[]): Promise<void> {
+  const client = getRedisClient();
+  if (!client || !Array.isArray(reinicios)) return;
+  try {
+    await client.set('metricas:reinicios', JSON.stringify(reinicios), 'EX', 86400 * 30);
+  } catch (err: any) {
+    console.warn('⚠️ [Upstash Redis] Erro ao salvar reinicios em cache:', err.message);
+  }
+}
+
+/**
+ * Carrega a lista de reinícios de indicadores do Upstash Redis
+ */
+export async function loadReiniciosFromUpstash(): Promise<any[] | null> {
+  const client = getRedisClient();
+  if (!client) return null;
+  try {
+    const raw = await client.get('metricas:reinicios');
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch (err: any) {
+    console.warn('⚠️ [Upstash Redis] Erro ao carregar reinicios do cache:', err.message);
+    return null;
+  }
+}
+

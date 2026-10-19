@@ -100,6 +100,27 @@
       },
       "required": ["codigo", "validade"]
     },
+    "reinicios_produtividade": {
+      "title": "Registro de Reinício de Produtividade",
+      "description": "Registros de zeragem e reinício dos indicadores de produtividade por administradores",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "periodo": { "type": "string" },
+        "dataInicio": { "type": "string" },
+        "dataFim": { "type": "string" },
+        "tipoEscopo": { "type": "string" },
+        "colaboradorId": { "type": "string" },
+        "colaboradoresAfetados": { "type": "array" },
+        "timestampReinicio": { "type": "string" },
+        "timestampReinicioMs": { "type": "number" },
+        "adminEmail": { "type": "string" },
+        "adminNome": { "type": "string" },
+        "motivo": { "type": "string" },
+        "criadoEm": { "type": "string" }
+      },
+      "required": ["periodo", "timestampReinicio", "adminEmail", "tipoEscopo"]
+    },
     "_cache_snapshots": {
       "title": "Cache Snapshot",
       "description": "Snapshots particionados compactos para boot e recuperação ultrarrápida",

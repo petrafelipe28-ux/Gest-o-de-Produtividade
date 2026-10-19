@@ -39,11 +39,13 @@ import {
   BarChart2,
   Layers,
   RefreshCw,
-  PowerOff
+  PowerOff,
+  RotateCcw
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { TempoOciosoModals } from './TempoOciosoModals';
 import { AdminPromptModal } from './AdminPromptModal';
+import { ZerarMetricasModal } from './ZerarMetricasModal';
 import { getHierarchyLevel } from '../utils/hierarchy';
 import {
   formatTimeSP,
@@ -151,6 +153,10 @@ export const TempoOciosoView: React.FC = () => {
   const [closingSeparador, setClosingSeparador] = useState<MetricasProdutividadeOperador | null>(null);
   const [isSubmittingEncerramento, setIsSubmittingEncerramento] = useState<boolean>(false);
   const [encerramentoFeedback, setEncerramentoFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  // Estados para zeragem de métricas de produtividade (Exclusivo Administrador)
+  const [showZerarModal, setShowZerarModal] = useState<boolean>(false);
+  const [zerarTargetOperadorId, setZerarTargetOperadorId] = useState<string | undefined>(undefined);
 
   // Permissões Hierárquicas Oficiais
   const userLevel = currentSupervisor ? getHierarchyLevel(currentSupervisor.cargo, currentSupervisor.role, currentSupervisor.email) : 1;
@@ -1272,7 +1278,28 @@ export const TempoOciosoView: React.FC = () => {
 
           {/* Quick Actions */}
           <div className="flex flex-wrap items-center gap-2">
-            
+            <button
+              type="button"
+              onClick={() => {
+                if (currentSupervisor?.role !== 'administrador') {
+                  requireAdminAuth(() => {
+                    setZerarTargetOperadorId('todos');
+                    setShowZerarModal(true);
+                  }, 'A opção de zerar métricas de produtividade é restrita a administradores.');
+                } else {
+                  setZerarTargetOperadorId('todos');
+                  setShowZerarModal(true);
+                }
+              }}
+              className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-amber-600/20 text-[#F7EFE5] hover:text-amber-300 border border-[rgba(230,215,195,0.2)] hover:border-amber-500/40 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              title="Zerar métricas de produtividade (Exclusivo para Administrador)"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+              <span>Zerar Métricas</span>
+              {currentSupervisor?.role !== 'administrador' && (
+                <Lock className="w-3 h-3 text-[#B8A898] ml-0.5" />
+              )}
+            </button>
 
             <button
               type="button"
@@ -1283,7 +1310,6 @@ export const TempoOciosoView: React.FC = () => {
               <Activity className="w-3.5 h-3.5 text-[#E08B2B]" />
               <span>Atualizar Bipes</span>
             </button>
-          
           </div>
         </div>
 
@@ -1505,32 +1531,53 @@ export const TempoOciosoView: React.FC = () => {
                         )}
                       </td>
 
-                      {/* 7. Ações (Encerrar Atividade) */}
+                      {/* 7. Ações (Zerar Métricas e Encerrar Atividade) */}
                       <td className="px-4 py-2 whitespace-nowrap text-right">
-                        {m.atividadeEncerrada ? (
-                          <span
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-[#B8A898] text-xs font-semibold"
-                            title="Atividade deste colaborador já está encerrada hoje. A ociosidade está congelada e será reaberta no próximo bipe."
-                          >
-                            <Lock className="w-3 h-3 text-[#B8A898]" />
-                            <span>Encerrada</span>
-                          </span>
-                        ) : (
+                        <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
-                              requireAdminAuth(() => {
-                                setClosingSeparador(m);
-                              }, 'Apenas líderes e supervisores podem encerrar a atividade de separadores.');
+                              if (currentSupervisor?.role !== 'administrador') {
+                                requireAdminAuth(() => {
+                                  setZerarTargetOperadorId(m.operadorId);
+                                  setShowZerarModal(true);
+                                }, 'A opção de zerar métricas de produtividade é restrita a administradores.');
+                              } else {
+                                setZerarTargetOperadorId(m.operadorId);
+                                setShowZerarModal(true);
+                              }
                             }}
-aria-label="Encerrar atividade do separador"
-title="Encerrar atividade do separador para impedir aumento da ociosidade"
-className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E1C2E] hover:bg-rose-500/20 text-[#D4C3B3] border border-[rgba(230,215,195,0.2)] hover:border-rose-500/35 transition-colors cursor-pointer"
->
-  <PowerOff className="w-3.5 h-3.5 text-rose-400" />
-</button>
-                        
-                        )}
+                            aria-label={`Zerar métricas de ${m.nomeOperador}`}
+                            title={`Zerar métricas de ${m.nomeOperador} (Exclusivo Administrador)`}
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E1C2E] hover:bg-amber-600/20 text-[#D4C3B3] hover:text-amber-400 border border-[rgba(230,215,195,0.2)] hover:border-amber-500/35 transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                          </button>
+
+                          {m.atividadeEncerrada ? (
+                            <span
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-[#B8A898] text-xs font-semibold"
+                              title="Atividade deste colaborador já está encerrada hoje. A ociosidade está congelada e será reaberta no próximo bipe."
+                            >
+                              <Lock className="w-3 h-3 text-[#B8A898]" />
+                              <span>Encerrada</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                requireAdminAuth(() => {
+                                  setClosingSeparador(m);
+                                }, 'Apenas líderes e supervisores podem encerrar a atividade de separadores.');
+                              }}
+                              aria-label="Encerrar atividade do separador"
+                              title="Encerrar atividade do separador para impedir aumento da ociosidade"
+                              className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E1C2E] hover:bg-rose-500/20 text-[#D4C3B3] border border-[rgba(230,215,195,0.2)] hover:border-rose-500/35 transition-colors cursor-pointer"
+                            >
+                              <PowerOff className="w-3.5 h-3.5 text-rose-400" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -2527,6 +2574,24 @@ className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E
           </div>
         </div>
       )}
+
+      {/* Modal de Zeragem de Métricas de Produtividade (Exclusivo Administrador) */}
+      <ZerarMetricasModal
+        isOpen={showZerarModal}
+        onClose={() => {
+          setShowZerarModal(false);
+          setZerarTargetOperadorId(undefined);
+        }}
+        activeSeparadores={activeSeparadores}
+        initialColaboradorId={zerarTargetOperadorId}
+        currentSupervisor={currentSupervisor}
+        onSuccess={async () => {
+          await fetchMetricasProdutividade();
+          if (activeTabHistorico === 'bipes') {
+            await loadHistoricoBipes();
+          }
+        }}
+      />
     </div>
   );
 };

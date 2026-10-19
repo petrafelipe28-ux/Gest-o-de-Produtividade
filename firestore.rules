@@ -90,6 +90,17 @@ service cloud.firestore {
       );
     }
 
+    // Validação para Registro de Reinício dos Indicadores de Produtividade
+    function isValidReinicio(data) {
+      return (
+        'periodo' in data && isValidString(data.periodo, 1, 50) &&
+        'timestampReinicio' in data && isValidString(data.timestampReinicio, 10, 50) &&
+        'adminEmail' in data && isValidString(data.adminEmail, 3, 150) &&
+        'tipoEscopo' in data && isValidString(data.tipoEscopo, 1, 50) &&
+        'colaboradoresAfetados' in data && data.colaboradoresAfetados is list
+      );
+    }
+
     // Validação para Produto
     function isValidProduto(data) {
       return (
@@ -148,6 +159,12 @@ service cloud.firestore {
       allow read: if true;
       allow create, update: if isValidProduto(request.resource.data);
       allow delete: if true;
+    }
+
+    match /reinicios_produtividade/{reinicioId} {
+      allow read: if true;
+      allow create, update: if isValidReinicio(request.resource.data);
+      allow delete: if false; // Preservação permanente para auditoria
     }
 
     match /_cache_snapshots/{docId} {

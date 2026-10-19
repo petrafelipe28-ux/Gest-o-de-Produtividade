@@ -414,6 +414,25 @@ export async function carregarTodosTemposOperacaoFirestore(maxRecords: number = 
   }
 }
 
+export async function carregarTodosReiniciosProdutividadeFirestore(maxRecords: number = 500): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) return [];
+
+  try {
+    const colRef = collection(db, 'reinicios_produtividade');
+    const q = query(colRef, limit(maxRecords));
+    const snap = await getDocs(q);
+    const docs = snap.docs
+      .filter(doc => !doc.id.startsWith('_'))
+      .map(doc => ({ id: doc.id, ...doc.data() }));
+    console.log(`🔥 [Firestore] ${docs.length} registros de reinício de produtividade carregados.`);
+    return docs;
+  } catch (err) {
+    console.warn('🔥 [Firestore] Aviso ao carregar reinicios_produtividade:', err);
+    return [];
+  }
+}
+
 export async function syncFromFirestore(options?: SyncOptions): Promise<any | null> {
   const db = getFirestoreDb();
   if (!db) return null;
@@ -432,6 +451,9 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
 
     // 3.5 Tempos de Operação (Intervalo entre lotes bipados)
     result['tempos_operacao'] = await carregarTodosTemposOperacaoFirestore(1000);
+
+    // 3.8 Reinícios de Produtividade (Persistência permanente de zeragens)
+    result['reinicios_produtividade'] = await carregarTodosReiniciosProdutividadeFirestore(500);
 
     // 4. Caixas Base
     if (!options?.skipCaixasBaseIfHasLocal) {

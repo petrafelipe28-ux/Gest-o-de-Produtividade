@@ -15,7 +15,8 @@ import {
   ConfigTemposOperacao,
   TempoOperacao,
   RelatorioHistoricoBipesResponse,
-  PeriodoHistoricoBipes
+  PeriodoHistoricoBipes,
+  RegistroReinicioProdutividade
 } from '../types';
 import { getPeriodDates } from '../utils/dateUtils';
 import { safeFetchJson, CD_LAST_ACTIVITY_KEY, CD_SESSION_EXPIRED_KEY, INACTIVITY_TIMEOUT_MS, getLastActivityTimestamp } from '../utils/apiUtils';
@@ -166,6 +167,12 @@ interface AppContextType {
     operadorId?: string;
   }) => Promise<RelatorioHistoricoBipesResponse | null>;
   encerrarAtividade: (operadorId: string, observacao?: string) => Promise<{ success: boolean; message?: string }>;
+  zerarMetricasProdutividade: (params: {
+    colaboradorId?: string;
+    periodo: 'hoje' | 'esta_semana';
+    password: string;
+    motivo?: string;
+  }) => Promise<{ success: boolean; message: string; reinicio?: RegistroReinicioProdutividade; error?: string }>;
 
   // Ranking calculation
   getRanking: (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive?: boolean) => Promise<RankingSummary>;
@@ -493,6 +500,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return {
         success: false,
         message: err?.message || 'Falha de conexão ao salvar encerramento de atividade.'
+      };
+    }
+  }, [currentSupervisor?.email, fetchMetricasProdutividade]);
+
+  const zerarMetricasProdutividade = useCallback(async (params: {
+    colaboradorId?: string;
+    periodo: 'hoje' | 'esta_semana';
+    password: string;
+    motivo?: string;
+  }): Promise<{ success: boolean; message: string; reinicio?: RegistroReinicioProdutividade; error?: string }> => {
+    try {
+      const email = currentSupervisor?.email;
+      if (!email) {
+        return { success: false, message: 'Usuário não autenticado.', error: 'Sessão expirada. Faça login novamente.' };
+      }
+
+      const res = await fetch('/api/tempos-operacao/zerar-metricas', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-email': email
+        },
+        body: JSON.stringify({
+          colaboradorId: params.colaboradorId || 'todos',
+          periodo: params.periodo,
+          password: params.password,
+          motivo: params.motivo,
+          email
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        return {
+          success: false,
+          message: data?.error || 'Erro ao processar zeragem de métricas.',
+          error: data?.error
+        };
+      }
+
+      if (Array.isArray(data.metricas)) {
+        setMetricasProdutividade(data.metricas);
+      } else {
+        await fetchMetricasProdutividade();
+      }
+
+      return {
+        success: true,
+        message: data.message || 'Métricas zeradas com sucesso!',
+        reinicio: data.reinicio
+      };
+    } catch (err: any) {
+      console.error('Erro ao chamar zerarMetricasProdutividade:', err);
+      return {
+        success: false,
+        message: err?.message || 'Falha de comunicação com o servidor ao zerar métricas.',
+        error: err?.message
       };
     }
   }, [currentSupervisor?.email, fetchMetricasProdutividade]);
@@ -902,7 +966,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
               case 'TEMPO_OPERACAO_RECORDED':
               case 'ATIVIDADE_OPERADOR_ENCERRADA':
-              case 'ATIVIDADE_OPERADOR_REABERTA': {
+              case 'ATIVIDADE_OPERADOR_REABERTA':
+              case 'PRODUTIVIDADE_ZERADA': {
                 fetchMetricasProdutividade();
                 break;
               }
@@ -1683,6 +1748,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateConfigTemposOperacao,
         fetchHistoricoBipes,
         encerrarAtividade,
+        zerarMetricasProdutividade,
         getRanking,
         theme,
         toggleTheme,

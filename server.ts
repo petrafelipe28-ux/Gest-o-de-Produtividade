@@ -1787,81 +1787,103 @@ app.get('/api/tempos-operacao/estados-atividade', (_req: Request, res: Response)
   res.json(db.getTodosEstadosAtividade());
 });
 
-app.post('/api/tempos-operacao/zerar-metricas', async (req, res) => {
+// Zerar métricas de produtividade (Exclusivo para role === 'administrador')
+app.post('/api/tempos-operacao/zerar-metricas', async (req: Request, res: Response) => {
   try {
-    const {
-      periodo,
-      operadorId,
-      emailAdministrador,
-      senhaAdministrador,
-      confirmacao
-    } = req.body;
+    const { colaboradorId, periodo, password, motivo } = req.body;
+    const email = (req.body.email as string) || (req.headers['x-user-email'] as string);
 
-    if (
-      typeof emailAdministrador !== 'string' ||
-      typeof senhaAdministrador !== 'string'
-    ) {
-      return res.status(400).json({
-        error: 'Informe o e-mail e a senha do administrador.'
-      });
+    if (!email) {
+      return res.status(401).json({ error: 'E-mail do administrador não fornecido.' });
     }
 
-    const administrador = db.getSupervisorByEmail(
-      emailAdministrador.trim().toLowerCase()
-    );
+    const cleanEmail = email.toLowerCase().trim();
+    const requester = db.getSupervisorByEmail(cleanEmail);
 
-    if (
-      !administrador ||
-      administrador.role !== 'administrador' ||
-      !verifyPassword(
-        senhaAdministrador,
-        administrador.passwordHash,
-        administrador.passwordSalt
-      )
-    ) {
+    if (!requester) {
+      return res.status(404).json({ error: 'Conta de usuário não encontrada.' });
+    }
+
+    // Regra estrita: "exclusiva para contas com role === 'administrador'"
+    if (requester.role !== 'administrador') {
       return res.status(403).json({
-        error: 'Acesso negado. Confirme as credenciais de administrador.'
+        error: 'Permissão negada. A opção de zerar métricas de produtividade é exclusiva para contas com perfil de administrador.',
+        requiresElevation: true
       });
     }
 
-    if (
-      (periodo !== 'hoje' && periodo !== 'esta_semana') ||
-      typeof operadorId !== 'string' ||
-      !operadorId.trim() ||
-      confirmacao !== 'ZERAR'
-    ) {
-      return res.status(400).json({
-        error: 'Selecione o período, o colaborador e confirme com ZERAR.'
-      });
+    if (!password || typeof password !== 'string' || !password.trim()) {
+      return res.status(400).json({ error: 'Confirmação da senha do administrador é obrigatória.' });
     }
 
-    const registro = await db.registrarZeragemMetricas({
+    // Validação da senha do administrador
+    const isFelipe = requester.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
+    const inputPass = password.trim();
+    let isValidPassword = false;
+
+    if (isFelipe) {
+      if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+        isValidPassword = true;
+      } else if (requester.passwordHash && requester.passwordSalt) {
+        isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
+      }
+    } else {
+      if (!requester.passwordHash) {
+        isValidPassword = true;
+      } else {
+        isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
+      }
+    }
+
+    if (!isValidPassword) {
+      return res.status(401).json({ error: 'Senha de administrador incorreta. Ação bloqueada por segurança.' });
+    }
+
+    if (periodo !== 'hoje' && periodo !== 'esta_semana') {
+      return res.status(400).json({ error: 'Período inválido. Escolha "hoje" ou "esta_semana".' });
+    }
+
+    const reinicio = await db.reiniciarMetricasProdutividade({
+      colaboradorId: (colaboradorId && colaboradorId !== 'todos') ? colaboradorId : 'todos',
       periodo,
-      operadorId,
-      administradorId: administrador.id
+      adminEmail: requester.email,
+      adminNome: requester.name,
+      motivo
     });
 
-    invalidateCache('Zeragem administrativa de métricas');
+    broadcastSSE('PRODUTIVIDADE_ZERADA', reinicio, requester.name);
 
-    broadcastSSE(
-      'FULL_SYNC',
-      { action: 'metricas_zeradas', registroId: registro.id },
-      administrador.name
-    );
+    const metricas = db.getMetricasProdutividadeOperadores();
 
     return res.json({
       success: true,
-      message: 'Métricas zeradas. Os registros originais foram preservados.',
-      registro
+      message: `Indicadores de produtividade zerados com sucesso para ${reinicio.tipoEscopo === 'todos' ? 'todos os colaboradores' : reinicio.colaboradoresAfetados[0]?.nome || 'o colaborador selecionado'}.`,
+      reinicio,
+      metricas
     });
-  } catch (erro) {
-    console.error('Falha ao registrar zeragem de métricas:', erro);
-
-    return res.status(500).json({
-      error: 'Não foi possível concluir a zeragem. Verifique a conexão e tente novamente.'
-    });
+  } catch (err: any) {
+    console.error('Erro ao zerar métricas de produtividade:', err);
+    return res.status(500).json({ error: err?.message || 'Erro interno ao processar zeragem de métricas.' });
   }
 });
+
+// Lista o histórico de reinícios dos indicadores para auditoria
+app.get('/api/tempos-operacao/reinicios', (req: Request, res: Response) => {
+  const email = (req.query.user_email as string) || (req.headers['x-user-email'] as string);
+  const requester = email ? db.getSupervisorByEmail(email) : null;
+  const isMaster = Boolean(req.headers['x-admin-key'] === ADMIN_MASTER_KEY);
+  const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
+
+  if (!isMaster && reqLevel < 2) {
+    return res.status(403).json({
+      error: 'Acesso restrito à liderança para auditoria de reinício de indicadores.',
+      requiresElevation: true
+    });
+  }
+
+  res.json(db.getReiniciosProdutividade());
+});
+
 // --- RANKING ---
 app.get('/api/ranking', (req: Request, res: Response) => {
   const isRefresh = req.query.refresh === 'true';

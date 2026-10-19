@@ -204,7 +204,7 @@ export interface DetalheIntervaloBipe {
   intervaloFormatado: string;
   tempoOciosoAtribuidoMinutos: number;
   tempoOciosoAtribuidoFormatado: string;
-  classificacao: 'valido' | 'pausa_prolongada';
+  classificacao: 'valido' | 'pausa_prolongada' | 'desconsiderado' | 'reiniciado';
   classificacaoLabel: string;
   entraNaMedia: boolean;
   entraNoOcioso: boolean;
@@ -224,6 +224,8 @@ export interface ResumoHistoricoBipesSeparador {
   motivoSemDados?: string;
   diasComAtividade: number;
   intervalos: DetalheIntervaloBipe[];
+  reinicioAplicado?: { data: string; admin: string; periodo: string };
+  totalLotesOriginais?: number;
 }
 
 export interface RelatorioHistoricoBipesResponse {
@@ -239,6 +241,22 @@ export interface RelatorioHistoricoBipesResponse {
   tempoOciosoTotalGeralMinutos: number;
   tempoOciosoTotalGeralFormatado: string;
   separadores: ResumoHistoricoBipesSeparador[];
+}
+
+export interface RegistroReinicioProdutividade {
+  id: string;
+  periodo: 'hoje' | 'esta_semana';
+  dataInicio: string; // YYYY-MM-DD em America/Sao_Paulo
+  dataFim: string; // YYYY-MM-DD em America/Sao_Paulo
+  tipoEscopo: 'individual' | 'todos';
+  colaboradorId?: string | null;
+  colaboradoresAfetados: Array<{ id: string; nome: string }>;
+  timestampReinicio: string;
+  timestampReinicioMs: number;
+  adminEmail: string;
+  adminNome: string;
+  motivo?: string;
+  criadoEm: string;
 }
 
 export interface EstadoAtividadeOperador {
@@ -261,6 +279,7 @@ export interface MetricasProdutividadeOperador {
   mediaIntervaloMinutos: number; // Média em minutos desconsiderando pausas prolongadas
   mediaIntervaloFormatada: string;
   minutosOciososHoje: number; // Minutos acumulados que ultrapassaram a média individual do operador
+  minutosOciososBaseMinutos?: number; // Minutos ociosos consolidados em intervalos finalizados
   minutosOciososFormatado: string;
   pausasProlongadasHoje: number; // Quantidade de intervalos > limiar (pausa prolongada entre lotes)
   ultimoBipTimestamp: string | null;
@@ -305,6 +324,7 @@ export interface SSEMessage {
     | 'CONFIG_TEMPOS_OPERACAO_UPDATED'
     | 'ATIVIDADE_OPERADOR_ENCERRADA'
     | 'ATIVIDADE_OPERADOR_REABERTA'
+    | 'PRODUTIVIDADE_ZERADA'
     | 'NETWORK_SYNCED'
     | 'FULL_SYNC';
   payload: any;
