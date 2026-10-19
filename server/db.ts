@@ -1,11 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
-import { 
-  import {
+import {
   carregarExclusoesIntervalos,
   salvarExclusoesIntervalos
 } from './redis';
+
+import {
   Supervisor, 
   Separador, 
   CaixaBase, 
@@ -2433,7 +2434,7 @@ class Database {
 
     return { quantidade: registros.length };
   }
-  
+
   public getRelatorioHistoricoBipes(params: {
     periodo?: PeriodoHistoricoBipes;
     dataInicio: string;
