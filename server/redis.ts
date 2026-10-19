@@ -240,8 +240,7 @@ export async function saveTemposOciososToUpstash(tempos: any[]): Promise<void> {
 /**
  * Registra o timestamp da última confirmação/bipe de lote de um operador individual no Redis
  */
-export async function setOperadorUltimoBip(operadorId: string, timestamp: number, loteId?: string): Promise<void> {
-  const client = getRedisClient();
+export async function setOperadorUltimoBip(operadorId: string, timestamp: number, loteId?: string): Promise<void> {  const client = getRedisClient();
   if (!client || !operadorId) return;
   try {
     const payload = JSON.stringify({ timestamp, loteId: loteId || '' });

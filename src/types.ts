@@ -189,7 +189,6 @@ export type PeriodoHistoricoBipes =
   | 'este_mes'
   | 'mes_anterior'
   | 'data_especifica'
-  | 'personalizado';
 
 export interface DetalheIntervaloBipe {
   id: string;
@@ -311,4 +310,27 @@ export interface SSEMessage {
   payload: any;
   sender: string;
   timestamp: string;
+}
+export type PeriodoZeragemMetricas = 'hoje' | 'esta_semana';
+
+export interface SolicitacaoZeragemMetricas {
+  periodo: PeriodoZeragemMetricas;
+  operadorId: string | 'todos';
+}
+
+export interface RegistroZeragemMetricas {
+  id: string;
+  periodo: PeriodoZeragemMetricas;
+  operadorIds: string[];
+  dataInicio: string;
+  dataFim: string;
+  zeradoEm: string;
+  administradorId: string;
+  administradorNome: string;
+}
+
+export interface ResultadoZeragemMetricas {
+  success: boolean;
+  message: string;
+  registro: RegistroZeragemMetricas;
 }

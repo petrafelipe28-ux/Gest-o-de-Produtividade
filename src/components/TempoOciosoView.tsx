@@ -147,6 +147,7 @@ export const TempoOciosoView: React.FC = () => {
   } = useApp();
 
   // Estados para encerramento de atividade de separadores
+  const [isZerandoMetricas, setIsZerandoMetricas] = useState(false);
   const [closingSeparador, setClosingSeparador] = useState<MetricasProdutividadeOperador | null>(null);
   const [isSubmittingEncerramento, setIsSubmittingEncerramento] = useState<boolean>(false);
   const [encerramentoFeedback, setEncerramentoFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -726,7 +727,90 @@ export const TempoOciosoView: React.FC = () => {
       return { elapsedStr: '--:--', minutes: 0, isExceeded: false, excessMin: 0, tolerancia: 10 };
     }
   };
+  const handleZerarMetricas = async (
+    event: React.FormEvent<HTMLFormElement>
+  ) => {
+    event.preventDefault();
 
+    if (
+      isZerandoMetricas ||
+      currentSupervisor?.role !== 'administrador'
+    ) {
+      return;
+    }
+
+    const formulario = event.currentTarget;
+    const campos = new FormData(formulario);
+
+    const periodo = String(campos.get('periodo') || '');
+    const operadorId = String(campos.get('operadorId') || '');
+    const senhaAdministrador = String(campos.get('senha') || '');
+    const confirmacao = String(campos.get('confirmacao') || '');
+
+    if (confirmacao !== 'ZERAR') {
+      alert('Digite ZERAR para confirmar.');
+      return;
+    }
+
+    const alvo = operadorId === 'todos'
+      ? 'TODOS os colaboradores'
+      : formatNormalName(closingSeparador?.nomeOperador || '');
+
+    const periodoTexto = periodo === 'hoje'
+      ? 'hoje'
+      : 'esta semana, desde segunda-feira';
+
+    if (!window.confirm(
+      `Zerar as métricas de ${alvo} referentes a ${periodoTexto}?\n\n` +
+      'Os bipes e picklists originais serão preservados.'
+    )) {
+      return;
+    }
+
+    setIsZerandoMetricas(true);
+
+    try {
+      const resposta = await fetch(
+        '/api/tempos-operacao/zerar-metricas',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            periodo,
+            operadorId,
+            emailAdministrador: currentSupervisor.email,
+            senhaAdministrador,
+            confirmacao
+          })
+        }
+      );
+
+      const resultado = await resposta.json();
+
+      if (!resposta.ok || !resultado.success) {
+        throw new Error(
+          resultado.error || 'Não foi possível concluir a zeragem.'
+        );
+      }
+
+      alert(resultado.message);
+      window.location.reload();
+    } catch (erro) {
+      alert(
+        erro instanceof Error
+          ? erro.message
+          : 'Falha na comunicação. Confira as métricas antes de tentar novamente.'
+      );
+    } finally {
+      const senha = formulario.elements.namedItem('senha');
+
+      if (senha instanceof HTMLInputElement) {
+        senha.value = '';
+      }
+
+      setIsZerandoMetricas(false);
+    }
+  };
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {/* Top Banner / Metrics Overview */}
@@ -2256,7 +2340,7 @@ className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E
               <button
                 type="button"
                 aria-label="Fechar janela"
-                disabled={isSubmittingEncerramento}
+               disabled={isSubmittingEncerramento || isZerandoMetricas}
                 onClick={() => setClosingSeparador(null)}
                 className="w-9 h-9 shrink-0 rounded-[6px] text-[#F7EFE5] hover:bg-[#2E1C2E] cursor-pointer disabled:opacity-50"
               >
@@ -2315,7 +2399,95 @@ className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E
                 No próximo bipe, a atividade será reaberta automaticamente,
                 sem contar o período em que esteve encerrada.
               </div>
+{currentSupervisor?.role === 'administrador' && (
+  <details className="border border-[#E08B2B]/30 rounded-[8px] bg-[#E08B2B]/5">
+    <summary className="p-4 text-sm font-bold text-[#F7EFE5] cursor-pointer">
+      Zerar métricas — somente administradores
+    </summary>
 
+    <form onSubmit={handleZerarMetricas} className="px-4 pb-4">
+      <fieldset
+        disabled={isZerandoMetricas || isSubmittingEncerramento}
+        className="space-y-4 disabled:opacity-60"
+      >
+        <p className="text-sm text-[#F7EFE5] leading-relaxed">
+          Reinicia os indicadores de tempo, lotes e ociosidade do
+          período selecionado. Os bipes e picklists originais
+          permanecem no sistema.
+        </p>
+
+        <label className="block text-sm text-[#F7EFE5]">
+          <span className="block font-semibold mb-2">
+            Colaboradores afetados
+          </span>
+          <select
+            name="operadorId"
+            defaultValue={closingSeparador.operadorId}
+            required
+            className="w-full rounded-[6px] border border-[rgba(230,215,195,0.3)] bg-[#1A0E1A] text-[#F7EFE5] px-3 py-2.5"
+          >
+            <option value={closingSeparador.operadorId}>
+              Somente {formatNormalName(closingSeparador.nomeOperador)}
+            </option>
+            <option value="todos">Todos os colaboradores</option>
+          </select>
+        </label>
+
+        <label className="block text-sm text-[#F7EFE5]">
+          <span className="block font-semibold mb-2">Período</span>
+          <select
+            name="periodo"
+            defaultValue="hoje"
+            required
+            className="w-full rounded-[6px] border border-[rgba(230,215,195,0.3)] bg-[#1A0E1A] text-[#F7EFE5] px-3 py-2.5"
+          >
+            <option value="hoje">Hoje</option>
+            <option value="esta_semana">
+              Esta semana — desde segunda-feira
+            </option>
+          </select>
+        </label>
+
+        <label className="block text-sm text-[#F7EFE5]">
+          <span className="block font-semibold mb-2">
+            Confirme sua senha de administrador
+          </span>
+          <input
+            name="senha"
+            type="password"
+            autoComplete="current-password"
+            required
+            className="w-full rounded-[6px] border border-[rgba(230,215,195,0.3)] bg-[#1A0E1A] text-[#F7EFE5] px-3 py-2.5"
+          />
+        </label>
+
+        <label className="block text-sm text-[#F7EFE5]">
+          <span className="block font-semibold mb-2">
+            Digite ZERAR para confirmar
+          </span>
+          <input
+            name="confirmacao"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            pattern="ZERAR"
+            required
+            className="w-full rounded-[6px] border border-[rgba(230,215,195,0.3)] bg-[#1A0E1A] text-[#F7EFE5] px-3 py-2.5"
+          />
+        </label>
+
+        <button
+          type="submit"
+          className="w-full rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] text-[#140C14] font-bold text-sm px-4 py-3 cursor-pointer"
+        >
+          {isZerandoMetricas
+            ? 'Registrando zeragem...'
+            : 'Zerar métricas do período'}
+        </button>
+      </fieldset>
+    </form>
+  </details>
+)}
               {encerramentoFeedback && (
                 <div
                   role="status"
@@ -2330,7 +2502,7 @@ className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E
               <button
                 type="button"
                 onClick={() => setClosingSeparador(null)}
-                disabled={isSubmittingEncerramento}
+               disabled={isSubmittingEncerramento || isZerandoMetricas}
                 className="px-4 py-2.5 rounded-[6px] bg-[#2E1C2E] text-[#F7EFE5] text-sm font-semibold cursor-pointer disabled:opacity-50"
               >
                 Cancelar
@@ -2339,7 +2511,7 @@ className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E
               <button
                 type="button"
                 onClick={handleConfirmEncerramento}
-                disabled={isSubmittingEncerramento}
+                disabled={isSubmittingEncerramento || isZerandoMetricas}
                 className="px-4 py-2.5 rounded-[6px] bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 {isSubmittingEncerramento ? (

@@ -1,8 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
-import { 
-  Supervisor, 
+  import type { RegistroZeragemMetricas } from '../src/types';
+import {
+  carregarZeragensMetricas,
+  salvarZeragemMetricas
+} from './firebase';
+ import {
+Supervisor, 
   Separador, 
   CaixaBase, 
   Lancamento, 
@@ -228,11 +234,106 @@ export function areCodesMatching(codeA: string | undefined | null, codeB: string
 }
 
 class Database {
+    private zeragensMetricas: RegistroZeragemMetricas[] = [];
+  private zeragensMetricasCarregadas = false;
   private data: DatabaseSchema;
   private isWriting = false;
   private writeQueue: (() => void)[] = [];
   private lastFirebaseSync: string = new Date().toISOString();
   private isCloudReady: boolean = false;
+      private obterCorteZeragem(
+    operadorId: string,
+    dataReferencia: string
+  ): number {
+    if (!this.zeragensMetricasCarregadas) {
+      throw new Error(
+        'Não foi possível verificar as zeragens. Atualize após restabelecer a conexão.'
+      );
+    }
+
+    let corte = 0;
+
+    for (const registro of this.zeragensMetricas) {
+      if (
+        registro.operadorIds.includes(operadorId) &&
+        dataReferencia >= registro.dataInicio &&
+        dataReferencia <= registro.dataFim
+      ) {
+        const timestamp = Date.parse(registro.zeradoEm);
+
+        if (Number.isFinite(timestamp)) {
+          corte = Math.max(corte, timestamp);
+        }
+      }
+    }
+
+    return corte;
+  }
+  public async registrarZeragemMetricas(params: {
+    periodo: 'hoje' | 'esta_semana';
+    operadorId: string;
+    administradorId: string;
+  }): Promise<RegistroZeragemMetricas> {
+    if (!this.zeragensMetricasCarregadas) {
+      throw new Error(
+        'As zeragens anteriores não foram carregadas. Tente novamente após restabelecer a conexão.'
+      );
+    }
+
+    const administrador = this.data.supervisores.find(
+      pessoa => pessoa.id === params.administradorId
+    );
+
+    if (!administrador || administrador.role !== 'administrador') {
+      throw new Error('Somente administradores podem zerar métricas.');
+    }
+
+    if (
+      params.periodo !== 'hoje' &&
+      params.periodo !== 'esta_semana'
+    ) {
+      throw new Error('Período de zeragem inválido.');
+    }
+
+    const operadorIds = params.operadorId === 'todos'
+      ? this.data.separadores.map(pessoa => pessoa.id)
+      : this.data.separadores
+          .filter(pessoa => pessoa.id === params.operadorId)
+          .map(pessoa => pessoa.id);
+
+    if (operadorIds.length === 0) {
+      throw new Error('Nenhum colaborador encontrado para zerar.');
+    }
+
+    const agora = new Date();
+    const hoje = getBrazilLocalTime(agora).date;
+    let dataInicio = hoje;
+
+    if (params.periodo === 'esta_semana') {
+      const calendario = new Date(`${hoje}T12:00:00Z`);
+      const diasDesdeSegunda = (calendario.getUTCDay() + 6) % 7;
+      calendario.setUTCDate(
+        calendario.getUTCDate() - diasDesdeSegunda
+      );
+      dataInicio = calendario.toISOString().slice(0, 10);
+    }
+
+    const registro: RegistroZeragemMetricas = {
+    id: randomUUID(),
+      periodo: params.periodo,
+      operadorIds,
+      dataInicio,
+      dataFim: hoje,
+      zeradoEm: agora.toISOString(),
+      administradorId: administrador.id,
+      administradorNome: administrador.name
+    };
+
+    await salvarZeragemMetricas(registro);
+    this.zeragensMetricas.push(registro);
+
+    return registro;
+  }
 
   constructor() {
     this.ensureDataDir();
@@ -241,6 +342,13 @@ class Database {
 
   public async initialize(): Promise<boolean> {
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
+        try {
+      this.zeragensMetricas = await carregarZeragensMetricas();
+      this.zeragensMetricasCarregadas = true;
+    } catch (erro) {
+      this.zeragensMetricasCarregadas = false;
+      console.error('Não foi possível carregar as zeragens de métricas:', erro);
+    }
     
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
@@ -1892,7 +2000,37 @@ class Database {
     const result: MetricasProdutividadeOperador[] = [];
 
     for (const sep of activeSeparadores) {
-      const ops = opMap.get(sep.id) || [];
+            const corteZeragem = this.obterCorteZeragem(
+        sep.id,
+        targetDate
+      );
+
+      const ops = (opMap.get(sep.id) || [])
+        .filter(registro =>
+          Date.parse(registro.timestampConfirmacao) > corteZeragem
+        )
+        .map(registro => {
+          if (corteZeragem === 0) return registro;
+
+          const anterior = registro.timestampBipeAnterior
+            ? Date.parse(registro.timestampBipeAnterior)
+            : NaN;
+
+          if (
+            !Number.isFinite(anterior) ||
+            anterior <= corteZeragem
+          ) {
+            return {
+              ...registro,
+              tempoOciosoMs: 0,
+              pausaDetectada: false,
+              timestampBipeAnterior: null,
+              loteAnteriorId: null
+            };
+          }
+
+          return registro;
+        });
       const totalLotes = ops.length;
       
       // Filtra intervalos válidos: devem ter tempoOciosoMs > 0 e NÃO serem pausa prolongada (> 60 min)
@@ -1930,7 +2068,11 @@ class Database {
       );
 
       let ociosidadeConsolidadaEncerramentoMinutos = 0;
-      if (isEncerradoHoje && estadoAtividade) {
+      if (
+  isEncerradoHoje &&
+  estadoAtividade &&
+  Date.parse(estadoAtividade.encerradoEm || '') > corteZeragem
+) {
         ociosidadeConsolidadaEncerramentoMinutos = estadoAtividade.ociosidadeAdicionalConsolidadaMinutos || 0;
         minutosOciososHoje += ociosidadeConsolidadaEncerramentoMinutos;
       }
@@ -2188,7 +2330,16 @@ class Database {
         }
       }
 
-      const allBipes = Array.from(bipesMap.values()).sort((a, b) => a.timestamp - b.timestamp);
+      const allBipes = Array.from(bipesMap.values())
+  .filter(bipe => {
+    const corte = this.obterCorteZeragem(
+      sep.id,
+      bipe.dateStr
+    );
+
+    return bipe.timestamp > corte;
+  })
+  .sort((a, b) => a.timestamp - b.timestamp);
       const totalLotes = allBipes.length;
       totalLotesGeral += totalLotes;
 

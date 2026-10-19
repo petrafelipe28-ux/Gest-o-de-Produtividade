@@ -1787,6 +1787,81 @@ app.get('/api/tempos-operacao/estados-atividade', (_req: Request, res: Response)
   res.json(db.getTodosEstadosAtividade());
 });
 
+app.post('/api/tempos-operacao/zerar-metricas', async (req, res) => {
+  try {
+    const {
+      periodo,
+      operadorId,
+      emailAdministrador,
+      senhaAdministrador,
+      confirmacao
+    } = req.body;
+
+    if (
+      typeof emailAdministrador !== 'string' ||
+      typeof senhaAdministrador !== 'string'
+    ) {
+      return res.status(400).json({
+        error: 'Informe o e-mail e a senha do administrador.'
+      });
+    }
+
+    const administrador = db.getSupervisorByEmail(
+      emailAdministrador.trim().toLowerCase()
+    );
+
+    if (
+      !administrador ||
+      administrador.role !== 'administrador' ||
+      !verifyPassword(
+        senhaAdministrador,
+        administrador.passwordHash,
+        administrador.passwordSalt
+      )
+    ) {
+      return res.status(403).json({
+        error: 'Acesso negado. Confirme as credenciais de administrador.'
+      });
+    }
+
+    if (
+      (periodo !== 'hoje' && periodo !== 'esta_semana') ||
+      typeof operadorId !== 'string' ||
+      !operadorId.trim() ||
+      confirmacao !== 'ZERAR'
+    ) {
+      return res.status(400).json({
+        error: 'Selecione o período, o colaborador e confirme com ZERAR.'
+      });
+    }
+
+    const registro = await db.registrarZeragemMetricas({
+      periodo,
+      operadorId,
+      administradorId: administrador.id
+    });
+
+    invalidateCache('Zeragem administrativa de métricas');
+
+    broadcastSSE(
+      'FULL_SYNC',
+      { action: 'metricas_zeradas', registroId: registro.id },
+      administrador.name
+    );
+
+    return res.json({
+      success: true,
+      message: 'Métricas zeradas. Os registros originais foram preservados.',
+      registro
+    });
+  } catch (erro) {
+    console.error('Falha ao registrar zeragem de métricas:', erro);
+
+    return res.status(500).json({
+      error: 'Não foi possível concluir a zeragem. Verifique a conexão e tente novamente.'
+    });
+  }
+});
 // --- RANKING ---
 app.get('/api/ranking', (req: Request, res: Response) => {
   const isRefresh = req.query.refresh === 'true';
