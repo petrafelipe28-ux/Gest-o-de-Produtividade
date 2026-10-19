@@ -2284,10 +2284,7 @@ const handleExcluirIntervalos = async (
 </span>
 </div>
 
-<span className="text-xs text-white leading-relaxed">
-  * Pausas prolongadas acima do limite ({relatorioBipes?.limiarMinutos || 60}m)
-  são preservadas no histórico e excluídas da média de produtividade.
-</span>
+
 </div>
 
 {currentSupervisor?.role === 'administrador' &&
