@@ -1455,11 +1455,7 @@ export const TempoOciosoView: React.FC = () => {
                             <span className="font-mono font-bold text-sm text-[#F7EFE5]">
                               {formatDurationStandard(idleInfo.totalMinutosOciosos)}
                             </span>
-                            {idleInfo.isLiveRunning && (
-                              <span className="inline-flex items-center gap-1 text-xs text-rose-300 font-semibold px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30">
-                                +{formatDurationStandard(idleInfo.liveExceededMin)} ao vivo
-                              </span>
-                            )}
+                           
                           </div>
                         )}
                       </td>
@@ -1498,33 +1494,25 @@ export const TempoOciosoView: React.FC = () => {
                               <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
                               Acima da média
                             </span>
-                            <span className="text-[11px] text-[#B8A898]">
-                              {idleInfo.elapsedSinceLastBipMin} min desde o último bipe
-                            </span>
+                          
                           </div>
                         ) : (
-                          <div className="flex flex-col gap-0.5">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
-                              <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                              No ritmo
-                            </span>
-                            <span className="text-[11px] text-[#B8A898]">
-                              {idleInfo.elapsedSinceLastBipMin} min desde o bipe
-                            </span>
-                          </div>
-                        )}
-                      </td>
-
-                      {/* 6. Último Bipe */}
+                         <div className="flex flex-col gap-0.5">
+  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+    <span className="w-2 h-2 rounded-full bg-emerald-400" />
+    No ritmo
+  </span>
+</div>
+)}
+</td>
                       <td className="px-4 py-2 whitespace-nowrap font-mono text-sm">
                         {m.ultimoBipTimestamp ? (
                           <div>
+
                             <span className="font-bold text-[#F7EFE5]">
                               {formatTimeDisplay(m.ultimoBipTimestamp)}
                             </span>
-                            <span className="text-xs text-[#D4C3B3] block font-sans mt-0.5">
-                              {formatRelativeSP(m.ultimoBipTimestamp)}
-                            </span>
+                            
                           </div>
                         ) : (
                           <span className="text-xs text-[#B8A898] italic font-sans">Nenhum bipe hoje</span>

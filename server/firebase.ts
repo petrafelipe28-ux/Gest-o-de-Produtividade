@@ -780,4 +780,36 @@ export async function listarCaixasCursor(ultimoId?: string, limite: number = 50)
     throw err;
   }
 }
+export async function carregarZeragensMetricas(): Promise<
+  import('../src/types').RegistroZeragemMetricas[]
+> {
+  const firestore = getFirestoreDb();
 
+  if (!firestore) {
+    throw new Error('Banco indisponível para carregar as zeragens.');
+  }
+
+  const snapshot = await getDocs(
+    collection(firestore, 'zeragens_metricas')
+  );
+
+  return snapshot.docs.map((documento) => ({
+    ...documento.data(),
+    id: documento.id
+  })) as import('../src/types').RegistroZeragemMetricas[];
+}
+
+export async function salvarZeragemMetricas(
+  registro: import('../src/types').RegistroZeragemMetricas
+): Promise<void> {
+  const firestore = getFirestoreDb();
+
+  if (!firestore) {
+    throw new Error('Banco indisponível. A zeragem não foi salva.');
+  }
+
+  await setDoc(
+    doc(firestore, 'zeragens_metricas', registro.id),
+    registro
+  );
+}
