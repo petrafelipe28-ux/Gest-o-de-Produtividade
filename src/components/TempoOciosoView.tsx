@@ -150,6 +150,15 @@ export const TempoOciosoView: React.FC = () => {
 
   // Estados para encerramento de atividade de separadores
   const [isZerandoMetricas, setIsZerandoMetricas] = useState(false);
+  const [exclusaoIntervalos, setExclusaoIntervalos] = useState<{
+  operadorId: string;
+  nome: string;
+  dataInicio: string;
+  dataFim: string;
+  intervaloId?: string;
+} | null>(null);
+
+const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
   const [closingSeparador, setClosingSeparador] = useState<MetricasProdutividadeOperador | null>(null);
   const [isSubmittingEncerramento, setIsSubmittingEncerramento] = useState<boolean>(false);
   const [encerramentoFeedback, setEncerramentoFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -733,6 +742,78 @@ export const TempoOciosoView: React.FC = () => {
       return { elapsedStr: '--:--', minutes: 0, isExceeded: false, excessMin: 0, tolerancia: 10 };
     }
   };
+const handleExcluirIntervalos = async (
+  event: React.FormEvent<HTMLFormElement>
+) => {
+  event.preventDefault();
+
+  if (
+    !exclusaoIntervalos ||
+    isExcluindoIntervalos ||
+    currentSupervisor?.role !== 'administrador'
+  ) {
+    return;
+  }
+
+  const formulario = event.currentTarget;
+  const campos = new FormData(formulario);
+  const password = String(campos.get('password') || '');
+  const confirmacao = String(campos.get('confirmacao') || '');
+
+  if (!password || confirmacao !== 'APAGAR') {
+    alert('Informe sua senha e digite APAGAR.');
+    return;
+  }
+
+  setIsExcluindoIntervalos(true);
+
+  try {
+    const resposta = await fetch(
+      '/api/tempos-operacao/excluir-intervalos',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: currentSupervisor.email,
+          password,
+          confirmacao,
+          operadorId: exclusaoIntervalos.operadorId,
+          dataInicio: exclusaoIntervalos.dataInicio,
+          dataFim: exclusaoIntervalos.dataFim,
+          intervaloId: exclusaoIntervalos.intervaloId,
+          escopo: exclusaoIntervalos.intervaloId ? 'um' : 'periodo'
+        })
+      }
+    );
+
+    const resultado = await resposta.json();
+
+    if (!resposta.ok || !resultado.success) {
+      throw new Error(
+        resultado.error || 'Não foi possível excluir os intervalos.'
+      );
+    }
+
+    alert(resultado.message);
+    setExclusaoIntervalos(null);
+    await loadHistoricoBipes();
+  } catch (erro) {
+    alert(
+      erro instanceof Error
+        ? erro.message
+        : 'Falha de comunicação. Atualize o histórico antes de tentar novamente.'
+    );
+  } finally {
+    const campoSenha = formulario.elements.namedItem('password');
+
+    if (campoSenha instanceof HTMLInputElement) {
+      campoSenha.value = '';
+    }
+
+    setIsExcluindoIntervalos(false);
+  }
+};
+
   const handleZerarMetricas = async (
     event: React.FormEvent<HTMLFormElement>
   ) => {
@@ -2109,18 +2190,7 @@ export const TempoOciosoView: React.FC = () => {
                             {/* 1. Separador */}
                             <td className="px-4 py-2 whitespace-nowrap">
                               <div className="flex items-center gap-3">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleExpandSeparadorBipes(sep.operadorId)}
-                                  className="p-1 rounded-[6px] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#E08B2B] transition-colors cursor-pointer"
-                                  title={isExpanded ? 'Recolher intervalos' : 'Expandir detalhamento de intervalos'}
-                                >
-                                  {isExpanded ? (
-                                    <ChevronDown className="w-4 h-4 text-[#E08B2B]" />
-                                  ) : (
-                                    <ChevronRight className="w-4 h-4" />
-                                  )}
-                                </button>
+                              
                                 <div className="w-8 h-8 rounded-[8px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
                                   {sep.nomeOperador.charAt(0).toUpperCase()}
                                 </div>
@@ -2205,22 +2275,49 @@ export const TempoOciosoView: React.FC = () => {
                                 <div className="p-4 pl-10 space-y-3">
                                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                     <div className="flex items-center gap-2">
-                                      <span className="font-bold text-[#E08B2B]">
+                                      <span className="font-bold text-white">
+
                                         Detalhamento de Intervalos: {formatNormalName(sep.nomeOperador)}
                                       </span>
-                                      <span className="text-[#B8A898]">
-                                        ({sep.intervalos.length} intervalos registrados no período)
-                                      </span>
-                                    </div>
-                                    <span className="text-[11px] text-[#B8A898] italic">
-                                      * Pausas prolongadas acima do limite ({relatorioBipes?.limiarMinutos || 60}m) são preservadas no histórico e excluídas da média de produtividade.
-                                    </span>
-                                  </div>
+                                   <span className="text-white">
+  ({sep.intervalos.length} intervalos registrados no período)
+</span>
+</div>
 
-                                  {sep.intervalos.length === 0 ? (
-                                    <div className="p-4 text-center text-xs text-[#B8A898] bg-[#231523] rounded-[8px] border border-[rgba(230,215,195,0.1)]">
-                                      Nenhum intervalo consecutivo encontrado para este separador no período (necessário ao menos 2 bipes no mesmo dia).
-                                    </div>
+<span className="text-xs text-white leading-relaxed">
+  * Pausas prolongadas acima do limite ({relatorioBipes?.limiarMinutos || 60}m)
+  são preservadas no histórico e excluídas da média de produtividade.
+</span>
+</div>
+
+{currentSupervisor?.role === 'administrador' &&
+  sep.intervalos.length > 0 &&
+  relatorioBipes && (
+    <div className="flex justify-end">
+      <button
+        type="button"
+        disabled={isExcluindoIntervalos}
+        onClick={() => {
+          if (!relatorioBipes) return;
+
+          setExclusaoIntervalos({
+            operadorId: sep.operadorId,
+            nome: formatNormalName(sep.nomeOperador),
+            dataInicio: relatorioBipes.dataInicio,
+            dataFim: relatorioBipes.dataFim
+          });
+        }}
+        className="rounded-[6px] border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-sm font-semibold text-white cursor-pointer disabled:opacity-50"
+      >
+        Apagar todos do período
+      </button>
+    </div>
+)}
+
+{sep.intervalos.length === 0 ? (
+  <div className="p-4 text-center text-sm text-white bg-[#231523] rounded-[8px] border border-[rgba(230,215,195,0.1)]">
+    Nenhum intervalo consecutivo encontrado para este separador no período.
+  </div>
                                   ) : (
                                     <div className="rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-hidden">
                                       <table className="w-full text-left text-xs bg-[#231523]">
@@ -2257,6 +2354,25 @@ export const TempoOciosoView: React.FC = () => {
                                               </td>
                                               <td className="px-3.5 py-2 font-mono font-bold text-sm text-[#F7EFE5] whitespace-nowrap">
                                                 {it.intervaloFormatado}
+                                                {currentSupervisor?.role === 'administrador' && (
+  <button
+    type="button"
+    disabled={isExcluindoIntervalos}
+    onClick={() => {
+      setExclusaoIntervalos({
+        operadorId: sep.operadorId,
+        nome: formatNormalName(sep.nomeOperador),
+        dataInicio: it.data,
+        dataFim: it.data,
+        intervaloId: it.id
+      });
+    }}
+    aria-label={`Apagar intervalo de ${sep.nomeOperador}, das ${it.horarioBipeAnterior} às ${it.horarioBipeSeguinte}`}
+    className="ml-3 rounded-[6px] border border-rose-400/40 bg-rose-500/15 px-2 py-1 font-sans text-xs font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
+  >
+    Apagar intervalo
+  </button>
+)}
                                               </td>
                                               <td className="px-3.5 py-2 font-mono whitespace-nowrap">
                                                 {it.tempoOciosoAtribuidoMinutos > 0 ? (
@@ -2353,6 +2469,106 @@ export const TempoOciosoView: React.FC = () => {
         }}
         activeSeparadores={activeSeparadores}
       />
+
+{exclusaoIntervalos &&
+  currentSupervisor?.role === 'administrador' && (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="excluir-intervalos-titulo"
+        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[12px] bg-[#231523] border border-[rgba(230,215,195,0.2)] shadow-2xl"
+      >
+        <form onSubmit={handleExcluirIntervalos}>
+          <div className="p-5 border-b border-[rgba(230,215,195,0.15)]">
+            <h3
+              id="excluir-intervalos-titulo"
+              className="text-base font-bold text-[#F7EFE5]"
+            >
+              {exclusaoIntervalos.intervaloId
+                ? 'Apagar intervalo'
+                : 'Apagar todos os intervalos do período'}
+            </h3>
+          </div>
+
+          <fieldset
+            disabled={isExcluindoIntervalos}
+            className="p-5 space-y-4 disabled:opacity-60"
+          >
+            <div className="rounded-[8px] bg-[#1A0E1A] p-4 text-sm text-[#F7EFE5] space-y-2">
+              <p>
+                Colaborador:{' '}
+                <strong>{exclusaoIntervalos.nome}</strong>
+              </p>
+              <p>
+                Período: {exclusaoIntervalos.dataInicio}
+                {' até '}
+                {exclusaoIntervalos.dataFim}
+              </p>
+              <p className="font-semibold">
+                {exclusaoIntervalos.intervaloId
+                  ? 'Será removido somente o intervalo selecionado.'
+                  : 'Serão removidos todos os intervalos atualmente registrados desse colaborador nesse período.'}
+              </p>
+            </div>
+
+            <p className="text-sm text-[#F7EFE5] leading-relaxed">
+              Os intervalos removidos deixarão de participar deste
+              relatório e de seus cálculos. Os picklists e os bipes
+              originais serão preservados.
+            </p>
+
+            <label className="block text-sm text-[#F7EFE5]">
+              <span className="block mb-2 font-semibold">
+                Sua senha de administrador
+              </span>
+              <input
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+                className="w-full rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.3)] px-3 py-2.5 text-[#F7EFE5]"
+              />
+            </label>
+
+            <label className="block text-sm text-[#F7EFE5]">
+              <span className="block mb-2 font-semibold">
+                Digite APAGAR para confirmar
+              </span>
+              <input
+                name="confirmacao"
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                pattern="APAGAR"
+                required
+                className="w-full rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.3)] px-3 py-2.5 text-[#F7EFE5]"
+              />
+            </label>
+
+            <div className="flex flex-wrap justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setExclusaoIntervalos(null)}
+                className="rounded-[6px] bg-[#2E1C2E] px-4 py-2.5 text-sm text-[#F7EFE5] cursor-pointer"
+              >
+                Cancelar
+              </button>
+
+              <button
+                type="submit"
+                className="rounded-[6px] bg-rose-600 hover:bg-rose-500 px-4 py-2.5 text-sm font-bold text-white cursor-pointer"
+              >
+                {isExcluindoIntervalos
+                  ? 'Apagando...'
+                  : 'Confirmar exclusão'}
+              </button>
+            </div>
+          </fieldset>
+        </form>
+      </div>
+    </div>
+)}
 
       {/* Modal de Confirmação de Encerramento de Atividade */}
       {closingSeparador && (

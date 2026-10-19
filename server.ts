@@ -1694,22 +1694,143 @@ app.get('/api/tempos-operacao/historico', (req: Request, res: Response) => {
 });
 
 // Relatório Consolidado de Histórico de Bipes por Período e Detalhamento de Intervalos
-app.get('/api/tempos-operacao/historico-bipes', (req: Request, res: Response) => {
-  const { periodo, dataInicio, dataFim, operador_id, limiarMinutos } = req.query;
-  const todayStr = new Date().toISOString().split('T')[0];
-  const start = (dataInicio as string) || todayStr;
-  const end = (dataFim as string) || start;
+app.get(
+  '/api/tempos-operacao/historico-bipes',
+  async (req: Request, res: Response) => {
+    try {
+      await db.atualizarExclusoesIntervalos();
 
-  const relatorio = db.getRelatorioHistoricoBipes({
-    periodo: (periodo as any) || 'hoje',
-    dataInicio: start,
-    dataFim: end,
-    operadorId: (operador_id as string) || 'todos',
-    limiarMinutos: limiarMinutos ? Number(limiarMinutos) : undefined
-  });
+      const {
+        periodo,
+        dataInicio,
+        dataFim,
+        operador_id,
+        limiarMinutos
+      } = req.query;
 
-  res.json(relatorio);
-});
+      const hoje = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(new Date());
+
+      const inicio = (dataInicio as string) || hoje;
+      const fim = (dataFim as string) || inicio;
+
+      const relatorio = db.getRelatorioHistoricoBipes({
+        periodo: (periodo as any) || 'hoje',
+        dataInicio: inicio,
+        dataFim: fim,
+        operadorId: (operador_id as string) || 'todos',
+        limiarMinutos: limiarMinutos
+          ? Number(limiarMinutos)
+          : undefined
+      });
+
+      return res.json(relatorio);
+    } catch (erro) {
+      console.error('Erro ao carregar histórico de bipes:', erro);
+
+      return res.status(503).json({
+        error: 'Não foi possível carregar o histórico e suas exclusões. Tente novamente.'
+      });
+    }
+  }
+);
+app.post(
+  '/api/tempos-operacao/excluir-intervalos',
+  async (req: Request, res: Response) => {
+    try {
+      const {
+        email,
+        password,
+        operadorId,
+        dataInicio,
+        dataFim,
+        intervaloId,
+        escopo,
+        confirmacao
+      } = req.body;
+
+      if (
+        typeof email !== 'string' ||
+        typeof password !== 'string'
+      ) {
+        return res.status(400).json({
+          error: 'Informe as credenciais do administrador.'
+        });
+      }
+
+      const administrador = db.getSupervisorByEmail(
+        email.trim().toLowerCase()
+      );
+
+      if (
+        !administrador ||
+        administrador.role !== 'administrador' ||
+        !verifyPassword(
+          password,
+          administrador.passwordHash,
+          administrador.passwordSalt
+        )
+      ) {
+        return res.status(403).json({
+          error: 'Acesso negado. Confirme a senha de uma conta administradora.'
+        });
+      }
+
+      if (
+        typeof operadorId !== 'string' ||
+        typeof dataInicio !== 'string' ||
+        typeof dataFim !== 'string' ||
+        (escopo !== 'um' && escopo !== 'periodo') ||
+        confirmacao !== 'APAGAR' ||
+        (
+          escopo === 'um' &&
+          (
+            typeof intervaloId !== 'string' ||
+            !intervaloId.trim()
+          )
+        )
+      ) {
+        return res.status(400).json({
+          error: 'Selecione o colaborador, o período e confirme a exclusão.'
+        });
+      }
+
+      const resultado = await db.excluirIntervalosProdutividade({
+        operadorId,
+        dataInicio,
+        dataFim,
+        intervaloId: escopo === 'um' ? intervaloId : undefined,
+        administradorId: administrador.id
+      });
+
+      invalidateCache('Exclusão administrativa de intervalos');
+
+      broadcastSSE(
+        'FULL_SYNC',
+        { action: 'intervalos_excluidos', operadorId },
+        administrador.name
+      );
+
+      return res.json({
+        success: true,
+        quantidade: resultado.quantidade,
+        message: resultado.quantidade > 0
+          ? `${resultado.quantidade} intervalo(s) removido(s) do relatório. Os picklists foram preservados.`
+          : 'Nenhum intervalo correspondente foi encontrado.'
+      });
+    } catch (erro) {
+      console.error('Erro ao excluir intervalos:', erro);
+
+      return res.status(500).json({
+        error: 'Não foi possível concluir a exclusão. Atualize o histórico antes de tentar novamente.'
+      });
+    }
+  }
+);
 
 app.get('/api/tempos-operacao/config', (_req: Request, res: Response) => {
   res.json(db.getConfigTemposOperacao());

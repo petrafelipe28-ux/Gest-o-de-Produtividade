@@ -538,4 +538,66 @@ export async function loadReiniciosFromUpstash(): Promise<any[] | null> {
     return null;
   }
 }
+export interface ExclusaoIntervalo {
+  operadorId: string;
+  intervaloId: string;
+  excluidoEm: string;
+  administradorId: string;
+}
 
+export async function carregarExclusoesIntervalos(): Promise<
+  ExclusaoIntervalo[]
+> {
+  const client = getRedisClient();
+
+  if (!client) {
+    throw new Error('Redis indisponível para consultar exclusões.');
+  }
+
+  const registros = await client.hgetall(
+    'cd:produtividade:intervalos-excluidos:v1'
+  );
+
+  return Object.values(registros).map(raw => {
+    const registro = JSON.parse(raw);
+
+    if (
+      typeof registro.operadorId !== 'string' ||
+      typeof registro.intervaloId !== 'string' ||
+      typeof registro.administradorId !== 'string' ||
+      !Number.isFinite(Date.parse(registro.excluidoEm))
+    ) {
+      throw new Error('Registro de exclusão de intervalo inválido.');
+    }
+
+    return registro as ExclusaoIntervalo;
+  });
+}
+
+export async function salvarExclusoesIntervalos(
+  registros: ExclusaoIntervalo[]
+): Promise<void> {
+  if (registros.length === 0) return;
+
+  const client = getRedisClient();
+
+  if (!client) {
+    throw new Error('Redis indisponível. Nenhum intervalo foi excluído.');
+  }
+
+  const campos: Record<string, string> = {};
+
+  for (const registro of registros) {
+    const chave = JSON.stringify([
+      registro.operadorId,
+      registro.intervaloId
+    ]);
+
+    campos[chave] = JSON.stringify(registro);
+  }
+
+  await client.hset(
+    'cd:produtividade:intervalos-excluidos:v1',
+    campos
+  );
+}

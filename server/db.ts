@@ -2,6 +2,10 @@ import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
 import { 
+  import {
+  carregarExclusoesIntervalos,
+  salvarExclusoesIntervalos
+} from './redis';
   Supervisor, 
   Separador, 
   CaixaBase, 
@@ -248,7 +252,20 @@ class Database {
   private writeQueue: (() => void)[] = [];
   private lastFirebaseSync: string = new Date().toISOString();
   private isCloudReady: boolean = false;
+  private intervalosExcluidos = new Set<string>();
 
+  public async atualizarExclusoesIntervalos(): Promise<void> {
+    const registros = await carregarExclusoesIntervalos();
+
+    this.intervalosExcluidos = new Set(
+      registros.map(registro =>
+        JSON.stringify([
+          registro.operadorId,
+          registro.intervaloId
+        ])
+      )
+    );
+    }
   constructor() {
     this.ensureDataDir();
     this.data = generateInitialData();
@@ -2330,7 +2347,93 @@ class Database {
     this.persist();
     return reinicioRecord;
   }
+  public async excluirIntervalosProdutividade(params: {
+    operadorId: string;
+    dataInicio: string;
+    dataFim: string;
+    intervaloId?: string;
+    administradorId: string;
+  }): Promise<{ quantidade: number }> {
+    const administrador = this.data.supervisores.find(
+      pessoa => pessoa.id === params.administradorId
+    );
 
+    if (!administrador || administrador.role !== 'administrador') {
+      throw new Error('Somente administradores podem apagar intervalos.');
+    }
+
+    const dataValida = (valor: string) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
+
+      const data = new Date(`${valor}T12:00:00Z`);
+
+      return Number.isFinite(data.getTime()) &&
+        data.toISOString().slice(0, 10) === valor;
+    };
+
+    if (
+      !dataValida(params.dataInicio) ||
+      !dataValida(params.dataFim) ||
+      params.dataInicio > params.dataFim
+    ) {
+      throw new Error('Período de exclusão inválido.');
+    }
+
+    if (
+      !params.operadorId ||
+      params.operadorId === 'todos' ||
+      !this.data.separadores.some(
+        pessoa => pessoa.id === params.operadorId
+      )
+    ) {
+      throw new Error('Selecione um colaborador válido.');
+    }
+
+    await this.atualizarExclusoesIntervalos();
+
+    const relatorio = this.getRelatorioHistoricoBipes({
+      periodo: 'personalizado',
+      dataInicio: params.dataInicio,
+      dataFim: params.dataFim,
+      operadorId: params.operadorId
+    });
+
+    const colaborador = relatorio.separadores.find(
+      pessoa => pessoa.operadorId === params.operadorId
+    );
+
+    const intervalos = (colaborador?.intervalos || []).filter(
+      intervalo => !params.intervaloId ||
+        intervalo.id === params.intervaloId
+    );
+
+    if (intervalos.length === 0) {
+      return { quantidade: 0 };
+    }
+
+    const excluidoEm = new Date().toISOString();
+
+    const registros = intervalos.map(intervalo => ({
+      operadorId: params.operadorId,
+      intervaloId: intervalo.id,
+      excluidoEm,
+      administradorId: administrador.id
+    }));
+
+    await salvarExclusoesIntervalos(registros);
+
+    for (const registro of registros) {
+      this.intervalosExcluidos.add(
+        JSON.stringify([
+          registro.operadorId,
+          registro.intervaloId
+        ])
+      );
+    }
+
+    return { quantidade: registros.length };
+  }
+  
   public getRelatorioHistoricoBipes(params: {
     periodo?: PeriodoHistoricoBipes;
     dataInicio: string;
@@ -2477,6 +2580,15 @@ class Database {
         for (let i = 1; i < dayBipes.length; i++) {
           const prev = dayBipes[i - 1];
           const curr = dayBipes[i];
+          const intervaloId = `int_${dayStr}_${prev.id}_${curr.id}`;
+
+if (
+  this.intervalosExcluidos.has(
+    JSON.stringify([sep.id, intervaloId])
+  )
+) {
+  continue;
+}
           const rawDiffMs = curr.timestamp - prev.timestamp;
           if (rawDiffMs <= 0) continue;
 
