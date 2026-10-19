@@ -2316,8 +2316,8 @@ const handleExcluirIntervalos = async (
     Nenhum intervalo consecutivo encontrado para este separador no período.
   </div>
                                   ) : (
-                                    <div className="rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-hidden">
-                                      <table className="w-full text-left text-xs bg-[#231523]">
+<div className="max-w-[calc(100vw-120px)] rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-x-scroll">                                    
+    <table className="w-full min-w-[1100px] text-left text-xs bg-[#231523]">
                                         <thead className="bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.1)] text-[11px] uppercase tracking-wider">
                                           <tr>
                                             <th className="px-3.5 py-2">Data</th>
