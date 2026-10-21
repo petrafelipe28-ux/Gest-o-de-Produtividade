@@ -1334,9 +1334,6 @@ export const TempoOciosoView: React.FC = () => {
           <Info className="w-4 h-4 text-[#E08B2B] shrink-0 mt-0.5" />
           <div className="leading-relaxed">
             <strong className="text-[#E08B2B]">Diretriz de Monitoramento:</strong> O tempo entre confirmações não representa necessariamente tempo parado.
-            <span className="text-[#D4C3B3] ml-1">
-              Durante esse intervalo, o colaborador realiza separação física de itens e caixas, deslocamento no CD, conferência de mercadorias ou aguarda reposição de estoque.
-            </span>
           </div>
         </div>
 
@@ -1474,9 +1471,7 @@ export const TempoOciosoView: React.FC = () => {
                             <span className="font-mono font-bold text-sm text-[#E08B2B]">
                               {formatDurationStandard(m.mediaIntervaloMinutos)}
                             </span>
-                            <span className="text-xs text-[#B8A898] block mt-0.5">
-                              {m.intervalosConsiderados} {m.intervalosConsiderados === 1 ? 'intervalo' : 'intervalos'}
-                            </span>
+                         
                           </div>
                         )}
                       </td>
@@ -1494,14 +1489,8 @@ export const TempoOciosoView: React.FC = () => {
                             <span className={`font-mono font-bold text-sm ${statusInfo.isLiveRunning ? 'text-[#F7EFE5]' : 'text-[#D4C3B3]'}`}>
                               {formatDurationStandard(statusInfo.elapsedSinceLastBipMin)}
                             </span>
-                            {statusInfo.isLiveRunning && (
-                              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300 font-medium px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                                ao vivo
-                              </span>
-                            )}
-                          </div>
-                        )}
+                              </div>
+  )}
                       </td>
 
                       {/* 5. Situação Atual */}
@@ -1538,9 +1527,7 @@ export const TempoOciosoView: React.FC = () => {
                               <span className="w-2 h-2 rounded-full bg-emerald-400" />
                               Em operação
                             </span>
-                            <span className="text-[11px] text-[#B8A898]">
-                              desconta almoço e pausas
-                            </span>
+                           
                           </div>
                         )}
                       </td>
@@ -1552,9 +1539,7 @@ export const TempoOciosoView: React.FC = () => {
                             <span className="font-bold text-[#F7EFE5]">
                               {formatTimeDisplay(m.ultimoBipTimestamp)}
                             </span>
-                            <span className="text-xs text-[#D4C3B3] block font-sans mt-0.5">
-                              {formatRelativeSP(m.ultimoBipTimestamp)}
-                            </span>
+                           
                           </div>
                         ) : (
                           <span className="text-xs text-[#B8A898] italic font-sans">Nenhuma confirmação hoje</span>
