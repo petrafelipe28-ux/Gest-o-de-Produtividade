@@ -2280,9 +2280,7 @@ export const TempoOciosoView: React.FC = () => {
                                         ({sep.intervalos.length} intervalos registrados no período)
                                       </span>
                                     </div>
-                                    <span className="text-[11px] text-white">
-                                      * Pausas prolongadas acima do limite ({relatorioBipes?.limiarMinutos || 60}m) são preservadas no histórico e excluídas do cálculo do ritmo médio.
-                                    </span>
+                                  
                                   </div>
 
                                   {sep.intervalos.length === 0 ? (
@@ -2290,8 +2288,8 @@ export const TempoOciosoView: React.FC = () => {
                                       Nenhum intervalo consecutivo encontrado para este separador no período (necessário ao menos 2 bipes no mesmo dia).
                                     </div>
                                   ) : (
-                                    <div className="rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-x-auto">
-                                      <table className="w-full min-w-[1000px] text-left text-xs bg-[#231523]">
+                                   <div className="w-full max-w-full overflow-x-scroll rounded-[8px] border border-[rgba(230,215,195,0.12)]">
+                                      <table className="w-full min-w-[1400px] text-left text-xs bg-[#231523]">
                                         <thead className="bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.1)] text-[11px] uppercase tracking-wider">
                                           <tr>
                                             <th className="px-3.5 py-2">Data</th>
