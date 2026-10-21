@@ -2288,7 +2288,9 @@ export const TempoOciosoView: React.FC = () => {
                                       Nenhum intervalo consecutivo encontrado para este separador no período (necessário ao menos 2 bipes no mesmo dia).
                                     </div>
                                   ) : (
-                                   <div className="w-full max-w-full overflow-x-scroll rounded-[8px] border border-[rgba(230,215,195,0.12)]">
+                                   <div
+  style={{ width: 0, minWidth: '100%' }}
+  className="overflow-x-scroll rounded-[8px] border border-[rgba(230,215,195,0.12)]">
                                       <table className="w-full min-w-[1400px] text-left text-xs bg-[#231523]">
                                         <thead className="bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.1)] text-[11px] uppercase tracking-wider">
                                           <tr>
