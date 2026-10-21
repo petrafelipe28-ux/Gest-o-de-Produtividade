@@ -57,7 +57,10 @@ import {
   formatNormalName,
   formatDurationStandard,
   getPeriodoHistoricoBipesDates,
-  calcularDescontoAlmocoMs
+  calcularDescontoAlmocoMs,
+  calcularStatusOperadorAoVivo,
+  calcularIntervaloComPausas,
+  parseHoraToMs
 } from '../utils/dateUtils';
 
 export const TIPOS_PAUSA: {
@@ -214,8 +217,21 @@ export const TempoOciosoView: React.FC = () => {
     }
   }, [configTemposOperacao?.limiarPausaProlongadaMinutos]);
 
-  // Helper para calcular o status operacional observável:
+  // Currently active pauses (status === 'em_andamento')
+  const ativasHoje = useMemo(() => {
+    return temposOciosos.filter(t => t.status === 'em_andamento');
+  }, [temposOciosos]);
+
+  // Set of separador IDs currently in pause
+  const emPausaIds = useMemo(() => {
+    return new Set(ativasHoje.map(t => t.separador_id));
+  }, [ativasHoje]);
+
+  // Helper centralizado para calcular o status operacional observável:
   // - Tempo ativo desde a última confirmação (descontando automaticamente almoço e pausas)
+  // - Congelamento exato do contador durante pausas da supervisão
+  // - Retomada contínua pós-pausa sem incluir o período pausado
+  // - Retorno antecipado às 13h42 com cálculo de 30 min às 14h12
   // - Média entre confirmações como informação estritamente descritiva
   // - Não classifica excesso sobre a média como ociosidade automática
   const getOperadorAtividadeStatus = (metrica?: MetricasProdutividadeOperador, isPaused: boolean = false) => {
@@ -223,6 +239,10 @@ export const TempoOciosoView: React.FC = () => {
       return {
         mediaMin: 0,
         mediaFormatada: '—',
+        tempoEntreBipesMin: 0,
+        tempoEntreBipesFormatado: '0 min',
+        pausasDescontadasMin: 0,
+        pausasDescontadasFormatado: '0 min',
         elapsedSinceLastBipMin: 0,
         elapsedSinceLastBipFormatado: '0 min',
         isLiveRunning: false,
@@ -237,47 +257,46 @@ export const TempoOciosoView: React.FC = () => {
       };
     }
 
+    const activePauseRecord = ativasHoje.find(t => t.separador_id === metrica.operadorId);
+    const opPausasSupervisao = temposOciosos.filter(t => t.separador_id === metrica.operadorId && t.data === todayStr);
+    const pausasSupervisaoHoje = opPausasSupervisao.map(to => ({
+      inicioMs: parseHoraToMs(todayStr, to.hora_inicio),
+      fimMs: to.hora_fim ? parseHoraToMs(todayStr, to.hora_fim) : null,
+      tipo: to.tipo
+    })).filter(p => p.inicioMs > 0);
+
+    const activePause = (isPaused || Boolean(activePauseRecord)) && activePauseRecord ? {
+      inicioMs: parseHoraToMs(todayStr, activePauseRecord.hora_inicio) || nowTime,
+      tipo: activePauseRecord.tipo
+    } : null;
+
+    const liveStatus = calcularStatusOperadorAoVivo({
+      nowMs: nowTime,
+      lastBipMs: metrica.ultimoBipTimestamp ? new Date(metrica.ultimoBipTimestamp).getTime() : null,
+      isEncerrado: metrica.atividadeEncerrada === true,
+      encerradoEm: metrica.atividadeEncerradaEm,
+      isPaused: Boolean(isPaused || activePause),
+      activePause,
+      pausasSupervisaoHoje
+    });
+
     const mediaMin = metrica.mediaIntervaloMinutos || 0;
-    const isEncerrado = metrica.atividadeEncerrada === true;
-    const temBipes = (metrica.totalLotesHoje || 0) > 0;
     const temMultiplosBipes = (metrica.totalLotesHoje || 0) > 1;
 
-    let elapsedSinceLastBipMin = 0;
-    let isLiveRunning = false;
-    let situacao = 'ativo';
-    let situacaoLabel = 'Em atividade';
-
-    if (metrica.ultimoBipTimestamp && !isPaused && !isEncerrado) {
-      const lastBipMs = new Date(metrica.ultimoBipTimestamp).getTime();
-      if (lastBipMs > 0) {
-        const rawElapsedMs = Math.max(0, nowTime - lastBipMs);
-        const lunchDiscountMs = calcularDescontoAlmocoMs(lastBipMs, nowTime);
-        const netElapsedMs = Math.max(0, rawElapsedMs - lunchDiscountMs);
-        elapsedSinceLastBipMin = Number((netElapsedMs / 60000).toFixed(1));
-        isLiveRunning = true;
-        situacao = 'ativo';
-        situacaoLabel = 'Em atividade';
-      }
-    } else if (metrica.ultimoBipTimestamp && isEncerrado) {
-      const lastBipMs = new Date(metrica.ultimoBipTimestamp).getTime();
-      const encMs = metrica.atividadeEncerradaEm ? new Date(metrica.atividadeEncerradaEm).getTime() : nowTime;
-      if (lastBipMs > 0 && encMs > lastBipMs) {
-        const rawElapsedMs = Math.max(0, encMs - lastBipMs);
-        const lunchDiscountMs = calcularDescontoAlmocoMs(lastBipMs, encMs);
-        const netElapsedMs = Math.max(0, rawElapsedMs - lunchDiscountMs);
-        elapsedSinceLastBipMin = Number((netElapsedMs / 60000).toFixed(1));
-      }
-      isLiveRunning = false;
+    let situacao: string = liveStatus.status;
+    let situacaoLabel = liveStatus.label;
+    if (isPaused && activePauseRecord) {
+      situacao = 'em_pausa';
+      situacaoLabel = `Em Pausa (${activePauseRecord.tipo})`;
+    } else if (metrica.atividadeEncerrada) {
       situacao = 'encerrado';
       situacaoLabel = 'Atividade encerrada';
-    } else if (isPaused) {
-      isLiveRunning = false;
-      situacao = 'em_pausa';
-      situacaoLabel = 'Em pausa registrada';
-    } else if (!temBipes) {
-      isLiveRunning = false;
+    } else if (metrica.totalLotesHoje === 0) {
       situacao = 'sem_bipes';
       situacaoLabel = 'Sem confirmações hoje';
+    } else if (metrica.totalLotesHoje === 1) {
+      situacao = 'primeiro_bipe';
+      situacaoLabel = '1ª confirmação registrada';
     }
 
     const tempoAtivoTotalMinutos = metrica.tempoAtivoTotalMinutos || 0;
@@ -286,32 +305,25 @@ export const TempoOciosoView: React.FC = () => {
     return {
       mediaMin,
       mediaFormatada: temMultiplosBipes && mediaMin > 0 ? formatDurationStandard(mediaMin) : '—',
-      elapsedSinceLastBipMin,
-      elapsedSinceLastBipFormatado: formatDurationStandard(elapsedSinceLastBipMin),
-      isLiveRunning,
+      tempoEntreBipesMin: liveStatus.tempoEntreBipesMin,
+      tempoEntreBipesFormatado: liveStatus.tempoEntreBipesFormatado,
+      pausasDescontadasMin: liveStatus.pausasDescontadasMin,
+      pausasDescontadasFormatado: liveStatus.pausasDescontadasFormatado,
+      elapsedSinceLastBipMin: liveStatus.elapsedActiveMin,
+      elapsedSinceLastBipFormatado: liveStatus.elapsedActiveFormatado,
+      isLiveRunning: liveStatus.isLiveRunning,
       situacao,
       situacaoLabel,
       tempoAtivoTotalMinutos,
       tempoAtivoTotalFormatado,
-      // Retrocompatibilidade para chamadas antigas
-      totalMinutosOciosos: elapsedSinceLastBipMin,
-      totalFormatado: formatDurationStandard(elapsedSinceLastBipMin),
+      totalMinutosOciosos: 0,
+      totalFormatado: '0 min',
       liveExceededMin: 0,
       liveExceededFormatado: '0 min'
     };
   };
 
   const getOperadorIdleStatus = getOperadorAtividadeStatus;
-
-  // Currently active pauses (status === 'em_andamento')
-  const ativasHoje = useMemo(() => {
-    return temposOciosos.filter(t => t.status === 'em_andamento');
-  }, [temposOciosos]);
-
-  // Set of separador IDs currently in pause
-  const emPausaIds = useMemo(() => {
-    return new Set(ativasHoje.map(t => t.separador_id));
-  }, [ativasHoje]);
 
   // Resumo de Produtividade entre lotes (Hoje)
   const productivitySummary = useMemo(() => {
@@ -647,7 +659,9 @@ export const TempoOciosoView: React.FC = () => {
         'Ritmo Médio entre Bipes': m.totalLotesHoje === 0 ? 'Sem bipes' : m.totalLotesHoje === 1 ? '1º lote (sem intervalo)' : formatDurationStandard(m.mediaIntervaloMinutos),
         'Intervalos Registrados': m.intervalosConsiderados || 0,
         'Tempo Ativo Total em Intervalos': m.tempoAtivoTotalFormatado || '0 min',
-        'Tempo desde Última Confirmação': m.totalLotesHoje === 0 ? '—' : formatDurationStandard(statusInfo.elapsedSinceLastBipMin),
+        'Tempo entre Bipes (Bruto)': m.totalLotesHoje === 0 ? '—' : statusInfo.tempoEntreBipesFormatado,
+        'Pausas Descontadas': m.totalLotesHoje === 0 ? '—' : statusInfo.pausasDescontadasFormatado,
+        'Tempo desde Última Confirmação (Ativo)': m.totalLotesHoje === 0 ? '—' : statusInfo.elapsedSinceLastBipFormatado,
         'Situação Atual': situacaoAtual,
         'Estado da Atividade': m.atividadeEncerrada ? 'Encerrada' : 'Ativo',
         'Último Bipe (Horário SP)': m.ultimoBipTimestamp ? formatTimeDisplay(m.ultimoBipTimestamp) : 'Nenhum bipe hoje',
@@ -677,7 +691,9 @@ export const TempoOciosoView: React.FC = () => {
       'Itens Processados': s.totalItens || 0,
       'Intervalos Registrados': s.totalIntervalosValidos,
       'Ritmo Médio entre Bipes': s.mediaIntervaloFormatada,
-      'Tempo Ativo Total': s.tempoAtivoTotalFormatado || '0 min',
+      'Tempo entre Bipes Total': s.totalTempoEntreBipesFormatado || '0 min',
+      'Pausas Descontadas Total': s.totalPausasDescontadasFormatado || '0 min',
+      'Intervalo Descontando Pausas (Ativo)': s.tempoAtivoTotalFormatado || '0 min',
       'Dias com Atividade': s.diasComAtividade,
       'Período Consultado': relatorioBipes.periodoLabel,
       'Data Início': relatorioBipes.dataInicio,
@@ -697,7 +713,9 @@ export const TempoOciosoView: React.FC = () => {
           'Horário Bipe Anterior': it.horarioBipeAnterior,
           'Lote / Caixa Bipado': it.loteId || '—',
           'Horário Bipe Seguinte': it.horarioBipeSeguinte,
-          'Tempo Ativo do Intervalo': it.intervaloFormatado,
+          'Tempo entre Bipes': it.tempoEntreBipesFormatado || it.intervaloFormatado,
+          'Pausas Descontadas': it.pausasDescontadasFormatado || '0 min',
+          'Intervalo Descontando Pausas': it.intervaloDescontadoFormatado || it.intervaloFormatado,
           'Classificação': it.classificacaoLabel,
           'Considerado na Média': it.entraNaMedia ? 'SIM' : 'NÃO',
           'Motivo / Deduções': it.motivoClassificacao
@@ -1473,9 +1491,24 @@ export const TempoOciosoView: React.FC = () => {
                         {!temBipes ? (
                           <span className="text-sm text-[#B8A898]">—</span>
                         ) : m.atividadeEncerrada ? (
-                          <span className="text-xs text-slate-400 font-medium">Contagem encerrada</span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-sm text-slate-400">
+                              {formatDurationStandard(statusInfo.elapsedSinceLastBipMin)}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[10px] text-slate-300 font-medium px-1.5 py-0.5 rounded bg-slate-500/15 border border-slate-500/30">
+                              encerrado
+                            </span>
+                          </div>
                         ) : isPaused ? (
-                          <span className="text-xs text-amber-300 font-medium">Pausa em andamento</span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-sm text-amber-300">
+                              {formatDurationStandard(statusInfo.elapsedSinceLastBipMin)}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[10px] text-amber-300 font-medium px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                              em pausa
+                            </span>
+                          </div>
                         ) : (
                           <div className="flex items-center gap-2">
                             <span className={`font-mono font-bold text-sm ${statusInfo.isLiveRunning ? 'text-[#F7EFE5]' : 'text-[#D4C3B3]'}`}>
@@ -2119,12 +2152,14 @@ export const TempoOciosoView: React.FC = () => {
                 <table className="w-full text-left text-sm border-collapse">
                   <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-xs uppercase tracking-wider backdrop-blur-md shadow-sm">
                     <tr>
-                      <th className="px-5 py-3.5">Separador</th>
-                      <th className="px-5 py-3.5">Produção Registrada</th>
-                      <th className="px-5 py-3.5">Intervalos Válidos</th>
-                      <th className="px-5 py-3.5">Ritmo Médio</th>
-                      <th className="px-5 py-3.5">Tempo Ativo Total</th>
-                      <th className="px-5 py-3.5 text-right">Detalhamento</th>
+                      <th className="px-4 py-3.5">Separador</th>
+                      <th className="px-4 py-3.5">Produção Registrada</th>
+                      <th className="px-4 py-3.5">Intervalos Válidos</th>
+                      <th className="px-4 py-3.5">Ritmo Médio</th>
+                      <th className="px-4 py-3.5">Tempo entre Bipes</th>
+                      <th className="px-4 py-3.5">Pausas Descontadas</th>
+                      <th className="px-4 py-3.5">Intervalo Descontando Pausas</th>
+                      <th className="px-4 py-3.5 text-right">Detalhamento</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[rgba(230,215,195,0.06)] font-normal text-sm">
@@ -2204,18 +2239,32 @@ export const TempoOciosoView: React.FC = () => {
                               )}
                             </td>
 
-                            {/* 5. Tempo Ativo Total no Período */}
+                            {/* 5. Tempo entre Bipes Total */}
+                            <td className="px-4 py-2 whitespace-nowrap">
+                              <span className="font-mono font-medium text-sm text-[#F7EFE5]">
+                                {sep.totalTempoEntreBipesFormatado || '0 min'}
+                              </span>
+                            </td>
+
+                            {/* 6. Pausas Descontadas Total */}
+                            <td className="px-4 py-2 whitespace-nowrap">
+                              <span className="font-mono font-medium text-sm text-amber-400">
+                                {sep.totalPausasDescontadasFormatado || '0 min'}
+                              </span>
+                            </td>
+
+                            {/* 7. Intervalo Descontando Pausas (Ativo) */}
                             <td className="px-4 py-2 whitespace-nowrap">
                               {sep.totalLotes === 0 ? (
                                 <span className="text-sm text-[#B8A898]">—</span>
                               ) : (
                                 <span className="font-mono font-bold text-sm text-emerald-400">
-                                  {sep.tempoAtivoTotalFormatado || sep.tempoOciosoTotalFormatado || '0 min'}
+                                  {sep.tempoAtivoTotalFormatado || '0 min'}
                                 </span>
                               )}
                             </td>
 
-                            {/* 6. Ação: Detalhamento */}
+                            {/* 8. Ação: Detalhamento */}
                             <td className="px-4 py-2 whitespace-nowrap text-right">
                               <button
                                 type="button"
@@ -2231,7 +2280,7 @@ export const TempoOciosoView: React.FC = () => {
                           {/* Detalhamento Expandido dos Intervalos do Separador */}
                           {isExpanded && (
                             <tr>
-                              <td colSpan={6} className="p-0 bg-[#1A0E1A]/95 border-b border-[rgba(230,215,195,0.15)]">
+                              <td colSpan={8} className="p-0 bg-[#1A0E1A]/95 border-b border-[rgba(230,215,195,0.15)]">
                                 <div className="p-4 pl-10 space-y-3">
                                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                     <div className="flex items-center gap-2">
@@ -2259,8 +2308,9 @@ export const TempoOciosoView: React.FC = () => {
                                             <th className="px-3.5 py-2">Data</th>
                                             <th className="px-3.5 py-2">Separador</th>
                                             <th className="px-3.5 py-2">Bipe Anterior → Bipe Seguinte</th>
-                                            <th className="px-3.5 py-2">Tempo do Intervalo</th>
-                                            <th className="px-3.5 py-2">Tempo Decorrido Ativo</th>
+                                            <th className="px-3.5 py-2">Tempo entre Bipes</th>
+                                            <th className="px-3.5 py-2">Pausas Descontadas</th>
+                                            <th className="px-3.5 py-2">Intervalo Descontando Pausas</th>
                                             <th className="px-3.5 py-2">Classificação</th>
                                           </tr>
                                         </thead>
@@ -2285,20 +2335,33 @@ export const TempoOciosoView: React.FC = () => {
                                                   )}
                                                 </div>
                                               </td>
+                                              {/* 1. Tempo entre bipes */}
                                               <td className="px-3.5 py-2 font-mono font-bold text-sm text-[#F7EFE5] whitespace-nowrap">
-                                                {it.intervaloFormatado}
+                                                {it.tempoEntreBipesFormatado || it.intervaloFormatado}
                                               </td>
+                                              {/* 2. Pausas descontadas */}
                                               <td className="px-3.5 py-2 font-mono whitespace-nowrap">
-                                                {it.classificacao === 'pausa_prolongada' ? (
-                                                  <span className="text-[#B8A898] text-[11px] italic">
-                                                    Pausa prolongada ({it.intervaloFormatado})
+                                                {it.pausasDescontadasMs > 0 ? (
+                                                  <span className="text-amber-400 font-semibold text-xs">
+                                                    -{it.pausasDescontadasFormatado}
                                                   </span>
                                                 ) : (
-                                                  <span className="text-emerald-400 font-semibold text-xs">
-                                                    {it.tempoOciosoAtribuidoFormatado || it.intervaloFormatado}
+                                                  <span className="text-[#B8A898] text-xs font-mono">0 min</span>
+                                                )}
+                                              </td>
+                                              {/* 3. Intervalo descontando pausas */}
+                                              <td className="px-3.5 py-2 font-mono whitespace-nowrap">
+                                                {it.classificacao === 'pausa_prolongada' ? (
+                                                  <span className="text-amber-300 font-bold text-xs">
+                                                    {it.intervaloDescontadoFormatado || it.intervaloFormatado} (pausa)
+                                                  </span>
+                                                ) : (
+                                                  <span className="text-emerald-400 font-bold text-xs">
+                                                    {it.intervaloDescontadoFormatado || it.intervaloFormatado}
                                                   </span>
                                                 )}
                                               </td>
+                                              {/* Classificação */}
                                               <td className="px-3.5 py-2 whitespace-nowrap">
                                                 {it.classificacao === 'valido' ? (
                                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold">

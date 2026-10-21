@@ -412,73 +412,269 @@ export function getSaoPauloDayBoundaries(timestampMs: number = Date.now()): SaoP
   return { dateStr, lunchStartMs, lunchAutoResumeMs, expedienteEndMs };
 }
 
+export interface PausaSegmento {
+  inicioMs: number;
+  fimMs: number;
+  tipo?: string;
+}
+
+export interface CalculoIntervaloResult {
+  tempoEntreBipesMs: number;
+  tempoEntreBipesMinutos: number;
+  tempoEntreBipesFormatado: string;
+  pausasDescontadasMs: number;
+  pausasDescontadasMinutos: number;
+  pausasDescontadasFormatado: string;
+  intervaloDescontadoMs: number;
+  intervaloDescontadoMinutos: number;
+  intervaloDescontadoFormatado: string;
+  // Campos de compatibilidade
+  intervaloMs: number;
+  intervaloMinutos: number;
+  intervaloFormatado: string;
+}
+
+/**
+ * Converte data (YYYY-MM-DD) e horário (HH:mm, HH:mm:ss ou ISO) para timestamp em milissegundos
+ * considerando o fuso horário America/Sao_Paulo (-03:00).
+ */
+export function parseHoraToMs(dateStr: string, horaStr?: string | null): number {
+  if (!horaStr) return 0;
+  const clean = horaStr.trim();
+  if (!clean) return 0;
+
+  // Se já for ISO com data e fuso
+  if (clean.includes('T')) {
+    const t = new Date(clean).getTime();
+    if (!isNaN(t) && t > 0) return t;
+  }
+
+  // Se for apenas horário HH:mm ou HH:mm:ss
+  const parts = clean.split(':');
+  if (parts.length >= 2) {
+    const h = parts[0].padStart(2, '0');
+    const m = parts[1].padStart(2, '0');
+    const s = parts[2] ? parts[2].split('.')[0].padStart(2, '0') : '00';
+    const iso = `${dateStr}T${h}:${m}:${s}-03:00`;
+    const t = new Date(iso).getTime();
+    if (!isNaN(t) && t > 0) return t;
+  }
+
+  return 0;
+}
+
+/**
+ * Une intervalos de pausas sobrepostos ou adjacentes para garantir que
+ * nenhum minuto/milissegundo seja descontado mais de uma vez.
+ */
+export function unirIntervalosPausas(
+  segmentos: { inicioMs: number; fimMs: number }[]
+): { inicioMs: number; fimMs: number }[] {
+  if (!segmentos || segmentos.length === 0) return [];
+
+  // Filtra segmentos válidos (fim > inicio)
+  const validos = segmentos
+    .filter(s => typeof s.inicioMs === 'number' && typeof s.fimMs === 'number' && s.fimMs > s.inicioMs)
+    .sort((a, b) => a.inicioMs - b.inicioMs);
+
+  if (validos.length === 0) return [];
+
+  const unificados: { inicioMs: number; fimMs: number }[] = [];
+  for (const seg of validos) {
+    if (unificados.length === 0) {
+      unificados.push({ inicioMs: seg.inicioMs, fimMs: seg.fimMs });
+    } else {
+      const anterior = unificados[unificados.length - 1];
+      if (seg.inicioMs <= anterior.fimMs) {
+        // Sobreposição ou adjacência: expande o fim para o maior valor
+        anterior.fimMs = Math.max(anterior.fimMs, seg.fimMs);
+      } else {
+        unificados.push({ inicioMs: seg.inicioMs, fimMs: seg.fimMs });
+      }
+    }
+  }
+
+  return unificados;
+}
+
+/**
+ * Calcula os três valores obrigatórios para qualquer intervalo entre confirmações:
+ * 1. Tempo entre bipes: diferença completa entre as confirmações.
+ * 2. Pausas descontadas: duração dos períodos descontáveis dentro do intervalo (almoço, 16:40 e pausas da supervisão).
+ * 3. Intervalo descontando pausas: tempo entre bipes menos os descontos.
+ *
+ * Desconta pausas sobrepostas uma única vez.
+ * Considera somente a parte da pausa que pertence ao intervalo analisado.
+ * Retorno antecipado no almoço (ex: 13h42) reabre o trabalho ativo imediatamente.
+ */
+export function calcularIntervaloComPausas(params: {
+  startMs: number;
+  endMs: number;
+  primeiroBipeAlmocoMs?: number | null; // Se houve bipe entre 13h e 14h07
+  pausasSupervisao?: { inicioMs: number; fimMs?: number | null }[];
+  descontarAlmocoAuto?: boolean;
+  descontarParada1640?: boolean;
+}): CalculoIntervaloResult {
+  const {
+    startMs,
+    endMs,
+    primeiroBipeAlmocoMs,
+    pausasSupervisao = [],
+    descontarAlmocoAuto = true,
+    descontarParada1640 = true
+  } = params;
+
+  if (!startMs || !endMs || startMs >= endMs) {
+    return {
+      tempoEntreBipesMs: 0,
+      tempoEntreBipesMinutos: 0,
+      tempoEntreBipesFormatado: '0 min',
+      pausasDescontadasMs: 0,
+      pausasDescontadasMinutos: 0,
+      pausasDescontadasFormatado: '0 min',
+      intervaloDescontadoMs: 0,
+      intervaloDescontadoMinutos: 0,
+      intervaloDescontadoFormatado: '0 min',
+      intervaloMs: 0,
+      intervaloMinutos: 0,
+      intervaloFormatado: '0 min'
+    };
+  }
+
+  const rawDiffMs = endMs - startMs;
+  const boundaries = getSaoPauloDayBoundaries(startMs);
+  const { lunchStartMs, lunchAutoResumeMs, expedienteEndMs } = boundaries;
+
+  const rawPauseSegments: { inicioMs: number; fimMs: number }[] = [];
+
+  // A) Desconto do Almoço Automático:
+  // Se houve retorno antecipado (ex: bipe às 13h42), o almoço encerra às 13h42!
+  // Para qualquer intervalo que comece após o retorno do almoço, o almoço NÃO tem sobreposição!
+  if (descontarAlmocoAuto) {
+    const lunchResumeMs = (primeiroBipeAlmocoMs && primeiroBipeAlmocoMs >= lunchStartMs && primeiroBipeAlmocoMs < lunchAutoResumeMs)
+      ? primeiroBipeAlmocoMs
+      : lunchAutoResumeMs;
+
+    // Apenas se o intervalo começou antes do término do almoço
+    if (startMs < lunchResumeMs) {
+      const segStart = Math.max(startMs, lunchStartMs);
+      const segEnd = Math.min(endMs, lunchResumeMs);
+      if (segEnd > segStart) {
+        rawPauseSegments.push({ inicioMs: segStart, fimMs: segEnd });
+      }
+    }
+  }
+
+  // B) Desconto da Parada das 16:40:
+  // Se o intervalo iniciou antes das 16:40 e ultrapassou 16:40, o período a partir das 16:40 até o bipe é pausa
+  if (descontarParada1640) {
+    if (startMs < expedienteEndMs && endMs > expedienteEndMs) {
+      rawPauseSegments.push({ inicioMs: expedienteEndMs, fimMs: endMs });
+    }
+  }
+
+  // C) Pausas Registradas pela Supervisão:
+  for (const p of pausasSupervisao) {
+    if (!p.inicioMs) continue;
+    const pStart = p.inicioMs;
+    const pEnd = (p.fimMs && p.fimMs > pStart) ? p.fimMs : endMs;
+    const segStart = Math.max(startMs, pStart);
+    const segEnd = Math.min(endMs, pEnd);
+    if (segEnd > segStart) {
+      rawPauseSegments.push({ inicioMs: segStart, fimMs: segEnd });
+    }
+  }
+
+  // União dos segmentos de pausa sobrepostos (cada milissegundo contado apenas UMA vez)
+  const unificados = unirIntervalosPausas(rawPauseSegments);
+  const pausasDescontadasMs = unificados.reduce((sum, seg) => sum + (seg.fimMs - seg.inicioMs), 0);
+  const intervaloDescontadoMs = Math.max(0, rawDiffMs - pausasDescontadasMs);
+
+  const tempoEntreBipesMinutos = Number((rawDiffMs / 60000).toFixed(2));
+  const pausasDescontadasMinutos = Number((pausasDescontadasMs / 60000).toFixed(2));
+  const intervaloDescontadoMinutos = Number((intervaloDescontadoMs / 60000).toFixed(2));
+
+  const tempoEntreBipesFormatado = formatDurationStandard(tempoEntreBipesMinutos);
+  const pausasDescontadasFormatado = formatDurationStandard(pausasDescontadasMinutos);
+  const intervaloDescontadoFormatado = formatDurationStandard(intervaloDescontadoMinutos);
+
+  return {
+    tempoEntreBipesMs: rawDiffMs,
+    tempoEntreBipesMinutos,
+    tempoEntreBipesFormatado,
+    pausasDescontadasMs,
+    pausasDescontadasMinutos,
+    pausasDescontadasFormatado,
+    intervaloDescontadoMs,
+    intervaloDescontadoMinutos,
+    intervaloDescontadoFormatado,
+    intervaloMs: intervaloDescontadoMs,
+    intervaloMinutos: intervaloDescontadoMinutos,
+    intervaloFormatado: intervaloDescontadoFormatado
+  };
+}
+
 /**
  * Calcula o tempo ativo (em milissegundos) trabalhado em um intervalo [startMs, endMs],
- * aplicando as regras operacionais no fuso America/Sao_Paulo:
- * 1. Pausa às 13:00
- * 2. Retorno antecipado no almoço se houve bipe entre 13:00 e 14:07 (retoma a partir do bipe)
- * 3. Retorno automático às 14:07 para os demais
- * 4. Parada às 16:40 para todos
- * 5. Retorno pós-16:40 exclusivamente a partir do bipe pós-16:40
+ * aplicando as regras operacionais no fuso America/Sao_Paulo e descontando pausas.
  */
 export function calcularTempoAtivoIntervalo(
   startMs: number,
   endMs: number,
   options: {
     primeiroBipeAlmocoMs?: number | null;
+    pausasSupervisao?: { inicioMs: number; fimMs?: number | null }[];
     primeiroBipePos1640Ms?: number | null;
   } = {}
 ): number {
-  if (!startMs || !endMs || startMs >= endMs) return 0;
-
-  const rawDiffMs = endMs - startMs;
-  const { lunchStartMs, lunchAutoResumeMs, expedienteEndMs } = getSaoPauloDayBoundaries(startMs);
-
-  // 1. Desconto do Almoço (13:00 às 14:07 ou retorno antecipado):
-  const lunchResumeMs = options.primeiroBipeAlmocoMs
-    ? Math.min(options.primeiroBipeAlmocoMs, lunchAutoResumeMs)
-    : lunchAutoResumeMs;
-
-  let lunchPauseDeduction = 0;
-  if (startMs < lunchResumeMs) {
-    const overlapStart = Math.max(startMs, lunchStartMs);
-    const overlapEnd = Math.min(endMs, lunchResumeMs);
-    if (overlapEnd > overlapStart) {
-      lunchPauseDeduction = overlapEnd - overlapStart;
-    }
-  }
-
-  // 2. Desconto da Parada das 16:40:
-  // Se o intervalo iniciou antes das 16:40 e o bipe de fechamento ocorreu pós-16:40,
-  // o período entre 16:40 e o novo bipe foi pausa e não entra no trabalho ativo.
-  let tardePauseDeduction = 0;
-  if (startMs < expedienteEndMs && endMs > expedienteEndMs) {
-    tardePauseDeduction = endMs - expedienteEndMs;
-  }
-
-  return Math.max(0, rawDiffMs - lunchPauseDeduction - tardePauseDeduction);
+  const res = calcularIntervaloComPausas({
+    startMs,
+    endMs,
+    primeiroBipeAlmocoMs: options.primeiroBipeAlmocoMs,
+    pausasSupervisao: options.pausasSupervisao
+  });
+  return res.intervaloDescontadoMs;
 }
 
 /**
- * Mantém compatibilidade com chamadas antigas de desconto de almoço
+ * Calcula o total de desconto de pausas (em ms) no intervalo
  */
-export function calcularDescontoAlmocoMs(startMs: number, endMs: number): number {
-  if (!startMs || !endMs || startMs >= endMs) return 0;
-  const raw = endMs - startMs;
-  const active = calcularTempoAtivoIntervalo(startMs, endMs);
-  return Math.max(0, raw - active);
+export function calcularDescontoAlmocoMs(
+  startMs: number,
+  endMs: number,
+  options: {
+    primeiroBipeAlmocoMs?: number | null;
+    pausasSupervisao?: { inicioMs: number; fimMs?: number | null }[];
+  } = {}
+): number {
+  const res = calcularIntervaloComPausas({
+    startMs,
+    endMs,
+    primeiroBipeAlmocoMs: options.primeiroBipeAlmocoMs,
+    pausasSupervisao: options.pausasSupervisao
+  });
+  return res.pausasDescontadasMs;
 }
 
 export interface StatusOperadorAoVivo {
-  status: 'sem_bipes' | 'encerrado' | 'pausa_almoco' | 'retorno_antecipado' | 'ativo' | 'expediente_parado' | 'ativo_pos_1640';
+  status: 'sem_bipes' | 'encerrado' | 'em_pausa' | 'pausa_almoco' | 'retorno_antecipado' | 'ativo' | 'expediente_parado' | 'ativo_pos_1640';
   label: string;
   isLiveRunning: boolean;
+  tempoEntreBipesMin: number;
+  tempoEntreBipesFormatado: string;
+  pausasDescontadasMin: number;
+  pausasDescontadasFormatado: string;
   elapsedActiveMin: number;
-  liveExceededMin: number;
+  elapsedActiveFormatado: string;
+  liveExceededMin: number; // 0, mantido para compatibilidade
 }
 
 /**
- * Calcula o status e os tempos ativos ao vivo no momento atual
+ * Calcula o status e os tempos ativos ao vivo no momento atual:
+ * - Durante uma pausa, mantém o valor anterior congelado.
+ * - Após o retorno, continua sem incluir o período pausado.
+ * - No retorno antecipado do almoço às 13h42, às 14h12 devem aparecer 30 minutos.
+ * - Não conecta jornadas de dias diferentes.
  */
 export function calcularStatusOperadorAoVivo(params: {
   nowMs?: number;
@@ -487,22 +683,32 @@ export function calcularStatusOperadorAoVivo(params: {
   bipesTodayTimestamps?: number[];
   isEncerrado?: boolean;
   encerradoEm?: string | null;
+  isPaused?: boolean;
+  activePause?: { inicioMs: number; tipo?: string } | null;
+  pausasSupervisaoHoje?: { inicioMs: number; fimMs?: number | null; tipo?: string }[];
 }): StatusOperadorAoVivo {
   const {
     nowMs = Date.now(),
     lastBipMs,
-    mediaMin = 0,
     bipesTodayTimestamps = [],
     isEncerrado = false,
-    encerradoEm = null
+    encerradoEm = null,
+    isPaused = false,
+    activePause = null,
+    pausasSupervisaoHoje = []
   } = params;
 
-  if (!lastBipMs) {
+  if (!lastBipMs || lastBipMs <= 0) {
     return {
       status: 'sem_bipes',
-      label: 'Sem bipes no período',
+      label: 'Sem confirmações hoje',
       isLiveRunning: false,
+      tempoEntreBipesMin: 0,
+      tempoEntreBipesFormatado: '0 min',
+      pausasDescontadasMin: 0,
+      pausasDescontadasFormatado: '0 min',
       elapsedActiveMin: 0,
+      elapsedActiveFormatado: '0 min',
       liveExceededMin: 0
     };
   }
@@ -515,96 +721,197 @@ export function calcularStatusOperadorAoVivo(params: {
   if (lastBipDateStr !== boundaries.dateStr) {
     return {
       status: 'sem_bipes',
-      label: 'Sem bipes no período',
+      label: 'Sem confirmações hoje',
       isLiveRunning: false,
+      tempoEntreBipesMin: 0,
+      tempoEntreBipesFormatado: '0 min',
+      pausasDescontadasMin: 0,
+      pausasDescontadasFormatado: '0 min',
       elapsedActiveMin: 0,
+      elapsedActiveFormatado: '0 min',
       liveExceededMin: 0
     };
   }
 
-  // Encerramento manual de atividade
+  // Identifica se houve retorno antecipado durante o almoço
+  const earlyBeep = bipesTodayTimestamps.find(t => t >= lunchStartMs && t < lunchAutoResumeMs);
+  const primeiroBipeAlmocoMs = earlyBeep || (lastBipMs >= lunchStartMs && lastBipMs < lunchAutoResumeMs ? lastBipMs : null);
+
+  // 1. Encerramento manual de atividade
   if (isEncerrado) {
-    const encMs = encerradoEm ? new Date(encerradoEm).getTime() : nowMs;
-    const activeMs = calcularTempoAtivoIntervalo(lastBipMs, encMs);
-    const elapsedActiveMin = Number((activeMs / 60000).toFixed(1));
+    const encMs = encerradoEm
+      ? parseHoraToMs(boundaries.dateStr, encerradoEm) || new Date(encerradoEm).getTime()
+      : nowMs;
+    const targetEnd = Math.max(lastBipMs, encMs);
+    const res = calcularIntervaloComPausas({
+      startMs: lastBipMs,
+      endMs: targetEnd,
+      primeiroBipeAlmocoMs,
+      pausasSupervisao: pausasSupervisaoHoje
+    });
+
     return {
       status: 'encerrado',
       label: 'Atividade encerrada',
       isLiveRunning: false,
-      elapsedActiveMin,
+      tempoEntreBipesMin: res.tempoEntreBipesMinutos,
+      tempoEntreBipesFormatado: res.tempoEntreBipesFormatado,
+      pausasDescontadasMin: res.pausasDescontadasMinutos,
+      pausasDescontadasFormatado: res.pausasDescontadasFormatado,
+      elapsedActiveMin: res.intervaloDescontadoMinutos,
+      elapsedActiveFormatado: res.intervaloDescontadoFormatado,
       liveExceededMin: 0
     };
   }
 
-  const hasEarlyLunchBeep = bipesTodayTimestamps.some(t => t >= lunchStartMs && t < lunchAutoResumeMs);
+  // 2. Durante pausa da supervisão: mantém o valor anterior congelado
+  if (isPaused || activePause) {
+    const pauseStart = activePause?.inicioMs || nowMs;
+    const effectiveWorkEnd = Math.max(lastBipMs, Math.min(nowMs, pauseStart));
+    const resAtivo = calcularIntervaloComPausas({
+      startMs: lastBipMs,
+      endMs: effectiveWorkEnd,
+      primeiroBipeAlmocoMs,
+      pausasSupervisao: pausasSupervisaoHoje.filter(p => !p.fimMs || p.fimMs <= pauseStart)
+    });
 
-  let elapsedActiveMs = 0;
-  let isLiveRunning = false;
-  let status: StatusOperadorAoVivo['status'] = 'ativo';
-  let label = 'No ritmo';
+    const rawTotalMs = Math.max(0, nowMs - lastBipMs);
+    const totalPausasMs = Math.max(0, rawTotalMs - resAtivo.intervaloDescontadoMs);
+    const totalPausasMin = Number((totalPausasMs / 60000).toFixed(1));
 
-  if (nowMs < lunchStartMs) {
-    // 1. Antes das 13:00: ativo
-    elapsedActiveMs = Math.max(0, nowMs - lastBipMs);
-    isLiveRunning = true;
-    status = 'ativo';
-  } else if (nowMs >= lunchStartMs && nowMs < lunchAutoResumeMs) {
-    // 2. Entre 13:00 e 14:07:
+    return {
+      status: 'em_pausa',
+      label: activePause?.tipo ? `Em pausa (${activePause.tipo})` : 'Em pausa registrada',
+      isLiveRunning: false,
+      tempoEntreBipesMin: Number((rawTotalMs / 60000).toFixed(1)),
+      tempoEntreBipesFormatado: formatDurationStandard(rawTotalMs / 60000),
+      pausasDescontadasMin: totalPausasMin,
+      pausasDescontadasFormatado: formatDurationStandard(totalPausasMin),
+      elapsedActiveMin: resAtivo.intervaloDescontadoMinutos, // Congelado no valor antes da pausa!
+      elapsedActiveFormatado: resAtivo.intervaloDescontadoFormatado,
+      liveExceededMin: 0
+    };
+  }
+
+  // 3. Avaliação por horário de operação:
+  if (nowMs >= lunchStartMs && nowMs < lunchAutoResumeMs) {
+    // Entre 13:00 e 14:07:
     if (lastBipMs >= lunchStartMs) {
-      // Retorno antecipado! Contagem ativa a partir desse bipe
-      elapsedActiveMs = Math.max(0, nowMs - lastBipMs);
-      isLiveRunning = true;
-      status = 'retorno_antecipado';
-      label = 'Ativo (Retorno Antecipado)';
+      // Retorno antecipado! Trabalho ativo ocorrendo desde o último bipe
+      const res = calcularIntervaloComPausas({
+        startMs: lastBipMs,
+        endMs: nowMs,
+        primeiroBipeAlmocoMs,
+        pausasSupervisao: pausasSupervisaoHoje
+      });
+      return {
+        status: 'retorno_antecipado',
+        label: 'Ativo (Retorno Antecipado)',
+        isLiveRunning: true,
+        tempoEntreBipesMin: res.tempoEntreBipesMinutos,
+        tempoEntreBipesFormatado: res.tempoEntreBipesFormatado,
+        pausasDescontadasMin: res.pausasDescontadasMinutos,
+        pausasDescontadasFormatado: res.pausasDescontadasFormatado,
+        elapsedActiveMin: res.intervaloDescontadoMinutos,
+        elapsedActiveFormatado: res.intervaloDescontadoFormatado,
+        liveExceededMin: 0
+      };
     } else {
-      // Pausa às 13:00: contagem interrompida
-      elapsedActiveMs = Math.max(0, lunchStartMs - lastBipMs);
-      isLiveRunning = false;
-      status = 'pausa_almoco';
-      label = 'Pausa Almoço (retorno às 14:07)';
+      // Pausa Almoço normal: contagem ativa congelada no valor até as 13:00
+      const res = calcularIntervaloComPausas({
+        startMs: lastBipMs,
+        endMs: lunchStartMs,
+        primeiroBipeAlmocoMs,
+        pausasSupervisao: pausasSupervisaoHoje
+      });
+      const rawTotalMs = Math.max(0, nowMs - lastBipMs);
+      const totalPausasMs = Math.max(0, rawTotalMs - res.intervaloDescontadoMs);
+      const totalPausasMin = Number((totalPausasMs / 60000).toFixed(1));
+
+      return {
+        status: 'pausa_almoco',
+        label: 'Pausa Almoço (retorno às 14:07)',
+        isLiveRunning: false,
+        tempoEntreBipesMin: Number((rawTotalMs / 60000).toFixed(1)),
+        tempoEntreBipesFormatado: formatDurationStandard(rawTotalMs / 60000),
+        pausasDescontadasMin: totalPausasMin,
+        pausasDescontadasFormatado: formatDurationStandard(totalPausasMin),
+        elapsedActiveMin: res.intervaloDescontadoMinutos, // Congelado no valor até 13h!
+        elapsedActiveFormatado: res.intervaloDescontadoFormatado,
+        liveExceededMin: 0
+      };
     }
-  } else if (nowMs >= lunchAutoResumeMs && nowMs < expedienteEndMs) {
-    // 3. Entre 14:07 e 16:40: Retorno automático para todos
-    if (hasEarlyLunchBeep || lastBipMs >= lunchStartMs) {
-      elapsedActiveMs = Math.max(0, nowMs - lastBipMs);
-    } else {
-      elapsedActiveMs = Math.max(0, lunchStartMs - lastBipMs) + Math.max(0, nowMs - lunchAutoResumeMs);
-    }
-    isLiveRunning = true;
-    status = 'ativo';
-  } else {
-    // 4. Às 16:40 em diante: Parada para todos
+  }
+
+  if (nowMs >= expedienteEndMs) {
+    // A partir das 16:40:
     if (lastBipMs >= expedienteEndMs) {
-      // Retorno pós-16:40 exclusivamente para quem recebeu novo bipe
-      elapsedActiveMs = Math.max(0, nowMs - lastBipMs);
-      isLiveRunning = true;
-      status = 'ativo_pos_1640';
-      label = 'Ativo pós-16:40';
+      // Retorno pós-16:40 ativado por novo bipe pós-16:40
+      const res = calcularIntervaloComPausas({
+        startMs: lastBipMs,
+        endMs: nowMs,
+        primeiroBipeAlmocoMs,
+        pausasSupervisao: pausasSupervisaoHoje
+      });
+      return {
+        status: 'ativo_pos_1640',
+        label: 'Ativo pós-16:40',
+        isLiveRunning: true,
+        tempoEntreBipesMin: res.tempoEntreBipesMinutos,
+        tempoEntreBipesFormatado: res.tempoEntreBipesFormatado,
+        pausasDescontadasMin: res.pausasDescontadasMinutos,
+        pausasDescontadasFormatado: res.pausasDescontadasFormatado,
+        elapsedActiveMin: res.intervaloDescontadoMinutos,
+        elapsedActiveFormatado: res.intervaloDescontadoFormatado,
+        liveExceededMin: 0
+      };
     } else {
-      // Os demais permanecem com contagem parada!
-      if (lastBipMs >= lunchAutoResumeMs) {
-        elapsedActiveMs = Math.max(0, expedienteEndMs - lastBipMs);
-      } else if (lastBipMs >= lunchStartMs) {
-        elapsedActiveMs = Math.max(0, expedienteEndMs - lastBipMs);
-      } else {
-        elapsedActiveMs = Math.max(0, lunchStartMs - lastBipMs) + Math.max(0, expedienteEndMs - lunchAutoResumeMs);
-      }
-      isLiveRunning = false;
-      status = 'expediente_parado';
-      label = 'Expediente Parado (16:40)';
+      // Demais operadores: contagem congelada no valor até as 16:40
+      const res = calcularIntervaloComPausas({
+        startMs: lastBipMs,
+        endMs: expedienteEndMs,
+        primeiroBipeAlmocoMs,
+        pausasSupervisao: pausasSupervisaoHoje
+      });
+      const rawTotalMs = Math.max(0, nowMs - lastBipMs);
+      const totalPausasMs = Math.max(0, rawTotalMs - res.intervaloDescontadoMs);
+      const totalPausasMin = Number((totalPausasMs / 60000).toFixed(1));
+
+      return {
+        status: 'expediente_parado',
+        label: 'Expediente Parado (16:40)',
+        isLiveRunning: false,
+        tempoEntreBipesMin: Number((rawTotalMs / 60000).toFixed(1)),
+        tempoEntreBipesFormatado: formatDurationStandard(rawTotalMs / 60000),
+        pausasDescontadasMin: totalPausasMin,
+        pausasDescontadasFormatado: formatDurationStandard(totalPausasMin),
+        elapsedActiveMin: res.intervaloDescontadoMinutos, // Congelado no valor até 16:40!
+        elapsedActiveFormatado: res.intervaloDescontadoFormatado,
+        liveExceededMin: 0
+      };
     }
   }
 
-  const elapsedActiveMin = Number((elapsedActiveMs / 60000).toFixed(1));
-  let liveExceededMin = 0;
-  if (mediaMin > 0 && elapsedActiveMin > mediaMin) {
-    liveExceededMin = Number((elapsedActiveMin - mediaMin).toFixed(1));
-    if (isLiveRunning) {
-      label = 'Acima da média';
-    }
-  }
+  // Operação normal (antes das 13h ou entre 14:07 e 16:40)
+  const res = calcularIntervaloComPausas({
+    startMs: lastBipMs,
+    endMs: nowMs,
+    primeiroBipeAlmocoMs,
+    pausasSupervisao: pausasSupervisaoHoje
+  });
 
-  return { status, label, isLiveRunning, elapsedActiveMin, liveExceededMin };
+  return {
+    status: 'ativo',
+    label: 'Em operação',
+    isLiveRunning: true,
+    tempoEntreBipesMin: res.tempoEntreBipesMinutos,
+    tempoEntreBipesFormatado: res.tempoEntreBipesFormatado,
+    pausasDescontadasMin: res.pausasDescontadasMinutos,
+    pausasDescontadasFormatado: res.pausasDescontadasFormatado,
+    elapsedActiveMin: res.intervaloDescontadoMinutos,
+    elapsedActiveFormatado: res.intervaloDescontadoFormatado,
+    liveExceededMin: 0
+  };
 }
 
 /**

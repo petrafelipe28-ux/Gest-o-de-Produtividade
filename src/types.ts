@@ -200,6 +200,23 @@ export interface DetalheIntervaloBipe {
   loteAnteriorId?: string;
   horarioBipeAnterior: string; // HH:mm:ss
   horarioBipeSeguinte: string; // HH:mm:ss
+
+  // 1. Tempo entre bipes: diferença completa entre as confirmações
+  tempoEntreBipesMs: number;
+  tempoEntreBipesMinutos: number;
+  tempoEntreBipesFormatado: string;
+
+  // 2. Pausas descontadas: duração dos períodos descontáveis dentro do intervalo
+  pausasDescontadasMs: number;
+  pausasDescontadasMinutos: number;
+  pausasDescontadasFormatado: string;
+
+  // 3. Intervalo descontando pausas: tempo entre bipes menos os descontos
+  intervaloDescontadoMs: number;
+  intervaloDescontadoMinutos: number;
+  intervaloDescontadoFormatado: string;
+
+  // Campos de compatibilidade (idênticos aos descontados)
   intervaloMs: number;
   intervaloMinutos: number;
   intervaloFormatado: string;
@@ -223,6 +240,10 @@ export interface ResumoHistoricoBipesSeparador {
   mediaIntervaloFormatada: string;
   tempoAtivoTotalMinutos?: number;
   tempoAtivoTotalFormatado?: string;
+  totalTempoEntreBipesMinutos?: number;
+  totalTempoEntreBipesFormatado?: string;
+  totalPausasDescontadasMinutos?: number;
+  totalPausasDescontadasFormatado?: string;
   tempoOciosoTotalMinutos: number;
   tempoOciosoTotalFormatado: string;
   temDados: boolean;
@@ -247,6 +268,10 @@ export interface RelatorioHistoricoBipesResponse {
   mediaGeralFormatada: string;
   tempoAtivoTotalGeralMinutos?: number;
   tempoAtivoTotalGeralFormatado?: string;
+  totalTempoEntreBipesGeralMinutos?: number;
+  totalTempoEntreBipesGeralFormatado?: string;
+  totalPausasDescontadasGeralMinutos?: number;
+  totalPausasDescontadasGeralFormatado?: string;
   tempoOciosoTotalGeralMinutos: number;
   tempoOciosoTotalGeralFormatado: string;
   separadores: ResumoHistoricoBipesSeparador[];

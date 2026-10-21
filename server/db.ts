@@ -26,6 +26,9 @@ import {
 import {
   calcularTempoAtivoIntervalo,
   calcularStatusOperadorAoVivo,
+  calcularIntervaloComPausas,
+  parseHoraToMs,
+  formatDurationStandard,
   getSaoPauloDayBoundaries,
   getSaoPauloDateStr,
   getSaoPauloWeekBoundaries
@@ -1923,8 +1926,16 @@ class Database {
           if (found) primeiroBipeAlmocoMs = found;
         }
 
+        const opPausasSupervisao = (this.data.tempos_ociosos || []).filter(to => to.separador_id === params.operadorId && to.data === boundaries.dateStr);
+        const pausasSupervisaoSegmentos = opPausasSupervisao.map(to => ({
+          inicioMs: parseHoraToMs(boundaries.dateStr, to.hora_inicio),
+          fimMs: to.hora_fim ? parseHoraToMs(boundaries.dateStr, to.hora_fim) : null,
+          tipo: to.tipo
+        })).filter(p => p.inicioMs > 0);
+
         diffMs = calcularTempoAtivoIntervalo(prevRecord.timestamp, nowMs, {
-          primeiroBipeAlmocoMs
+          primeiroBipeAlmocoMs,
+          pausasSupervisao: pausasSupervisaoSegmentos
         });
       }
     }
@@ -2048,19 +2059,9 @@ class Database {
       }
       const tempoAtivoTotalFormatado = intervalosConsiderados > 0 ? formatIntervalo(tempoAtivoTotalMinutos) : '0 min';
 
-      // Minutos ociosos acumulados em intervalos finalizados que ultrapassaram a média individual (mantido para compatibilidade)
-      let minutosOciososHoje = 0;
-      if (mediaIntervaloMinutos > 0) {
-        for (const curr of ops) {
-          if (curr.tempoOciosoMs > 0) {
-            const currMin = curr.tempoOciosoMs / 60000;
-            if (currMin > mediaIntervaloMinutos) {
-              minutosOciososHoje += (currMin - mediaIntervaloMinutos);
-            }
-          }
-        }
-      }
-      const minutosOciososBaseMinutos = Number(minutosOciososHoje.toFixed(1));
+      // Conforme diretriz: a média é estritamente descritiva e não classifica excesso como ociosidade
+      const minutosOciososHoje = 0;
+      const minutosOciososBaseMinutos = 0;
 
       // Bipes hoje ordenados
       const bipesTimestamps = ops
@@ -2089,30 +2090,6 @@ class Database {
         }
       }
 
-      let ociosidadeConsolidadaEncerramentoMinutos = 0;
-      if (isEncerradoHoje && estadoAtividade) {
-        ociosidadeConsolidadaEncerramentoMinutos = estadoAtividade.ociosidadeAdicionalConsolidadaMinutos || 0;
-        minutosOciososHoje += ociosidadeConsolidadaEncerramentoMinutos;
-      } else if (ultimoBipTimestamp && !isEncerradoHoje && targetDate === brNow.date) {
-        // Regras automáticas:
-        // Se no momento atual o operador está em período pausado (almoço 13h-14h07 sem retorno antecipado,
-        // ou após 16:40 sem bipe pós-16:40), a contagem para e consolida a ociosidade estática até a parada.
-        const liveStatus = calcularStatusOperadorAoVivo({
-          nowMs: Date.now(),
-          lastBipMs: new Date(ultimoBipTimestamp).getTime(),
-          mediaMin: mediaIntervaloMinutos,
-          bipesTodayTimestamps: bipesTimestamps,
-          isEncerrado: false
-        });
-
-        if (!liveStatus.isLiveRunning && mediaIntervaloMinutos > 0 && liveStatus.elapsedActiveMin > mediaIntervaloMinutos) {
-          const staticIdle = Number((liveStatus.elapsedActiveMin - mediaIntervaloMinutos).toFixed(1));
-          minutosOciososHoje += staticIdle;
-        }
-      }
-
-      minutosOciososHoje = Number(minutosOciososHoje.toFixed(1));
-
       result.push({
         operadorId: sep.id,
         nomeOperador: sep.nome,
@@ -2126,13 +2103,13 @@ class Database {
         tempoAtivoTotalFormatado,
         minutosOciososHoje,
         minutosOciososBaseMinutos,
-        minutosOciososFormatado: minutosOciososHoje > 0 ? formatIntervalo(minutosOciososHoje) : '0 min',
+        minutosOciososFormatado: '0 min',
         pausasProlongadasHoje: 0,
         ultimoBipTimestamp,
         atividadeEncerrada: isEncerradoHoje,
         atividadeEncerradaEm: isEncerradoHoje ? estadoAtividade?.encerradoEm || null : null,
         atividadeEncerradaPor: isEncerradoHoje ? estadoAtividade?.encerradoPor || null : null,
-        ociosidadeConsolidadaEncerramentoMinutos
+        ociosidadeConsolidadaEncerramentoMinutos: 0
       });
     }
 
@@ -2615,17 +2592,46 @@ if (
           const rawDiffMs = curr.timestamp - prev.timestamp;
           if (rawDiffMs <= 0) continue;
 
-          // Desconto automático das pausas operacionais (almoço 13h-14h07 e parada 16h40)
-          const activeMs = calcularTempoAtivoIntervalo(prev.timestamp, curr.timestamp, {
-            primeiroBipeAlmocoMs: earlyLunchBeep ? earlyLunchBeep.timestamp : null
+          // Coleta pausas da supervisão do operador neste dia
+          const opPausasSupervisao = (this.data.tempos_ociosos || []).filter(to => to.separador_id === sep.id && to.data === dayStr);
+          const pausasSupervisaoSegmentos = opPausasSupervisao.map(to => ({
+            inicioMs: parseHoraToMs(dayStr, to.hora_inicio),
+            fimMs: to.hora_fim ? parseHoraToMs(dayStr, to.hora_fim) : null,
+            tipo: to.tipo
+          })).filter(p => p.inicioMs > 0);
+
+          // Cálculo unificado com desconto de almoço, parada 16:40 e pausas da supervisão (sobreposições unificadas)
+          const calc = calcularIntervaloComPausas({
+            startMs: prev.timestamp,
+            endMs: curr.timestamp,
+            primeiroBipeAlmocoMs: earlyLunchBeep ? earlyLunchBeep.timestamp : null,
+            pausasSupervisao: pausasSupervisaoSegmentos
           });
-          const intervalMin = Number((activeMs / 60000).toFixed(2));
-          const pauseDiscountMs = rawDiffMs - activeMs;
 
           const isPreReinicio = Boolean(reinicioSep && (prev.timestamp < reinicioSep.timestampReinicioMs || curr.timestamp < reinicioSep.timestampReinicioMs));
+          const isPausaProlongada = !isPreReinicio && calc.intervaloDescontadoMs > limiarMs;
+
+          let classificacao: DetalheIntervaloBipe['classificacao'] = 'valido';
+          let classificacaoLabel = 'Válido para a média';
+          if (isPreReinicio) {
+            classificacao = 'desconsiderado';
+            classificacaoLabel = 'Anterior ao reinício dos indicadores';
+          } else if (isPausaProlongada) {
+            classificacao = 'pausa_prolongada';
+            classificacaoLabel = `Pausa prolongada (> ${limiar}m)`;
+          }
+
+          let motivoClassificacao = 'Intervalo padrão de produção';
+          if (isPreReinicio) {
+            motivoClassificacao = `Desconsiderado após reinício dos indicadores por ${reinicioSep!.adminNome}`;
+          } else if (isPausaProlongada) {
+            motivoClassificacao = `Intervalo ativo (${calc.intervaloDescontadoFormatado}) excedeu o limiar de ${limiar} min`;
+          } else if (calc.pausasDescontadasMs > 0) {
+            motivoClassificacao = `Pausas descontadas: ${calc.pausasDescontadasFormatado}`;
+          }
 
           intervalos.push({
-            id: `int_${dayStr}_${prev.id}_${curr.id}`,
+            id: intervaloId,
             data: dayStr,
             operadorId: sep.id,
             nomeOperador: sep.nome,
@@ -2633,26 +2639,31 @@ if (
             loteAnteriorId: prev.loteId,
             horarioBipeAnterior: prev.timeStr,
             horarioBipeSeguinte: curr.timeStr,
-            intervaloMs: activeMs,
-            intervaloMinutos: intervalMin,
-            intervaloFormatado: formatDur(intervalMin),
-            tempoOciosoAtribuidoMinutos: 0, // calculado após definir a média
-            tempoOciosoAtribuidoFormatado: isPreReinicio ? 'Não aplicável (reiniciado)' : '0 min',
-            classificacao: isPreReinicio ? 'desconsiderado' : 'valido',
-            classificacaoLabel: isPreReinicio ? 'Anterior ao reinício dos indicadores' : 'Válido para a média',
-            entraNaMedia: !isPreReinicio,
-            entraNoOcioso: !isPreReinicio,
-            motivoClassificacao: isPreReinicio
-              ? `Desconsiderado após reinício dos indicadores por ${reinicioSep!.adminNome}`
-              : (pauseDiscountMs > 0
-                ? `Intervalo com pausa operacional descontada (${Math.round(pauseDiscountMs / 60000)} min)`
-                : 'Intervalo padrão de produção')
+            tempoEntreBipesMs: calc.tempoEntreBipesMs,
+            tempoEntreBipesMinutos: calc.tempoEntreBipesMinutos,
+            tempoEntreBipesFormatado: calc.tempoEntreBipesFormatado,
+            pausasDescontadasMs: calc.pausasDescontadasMs,
+            pausasDescontadasMinutos: calc.pausasDescontadasMinutos,
+            pausasDescontadasFormatado: calc.pausasDescontadasFormatado,
+            intervaloDescontadoMs: calc.intervaloDescontadoMs,
+            intervaloDescontadoMinutos: calc.intervaloDescontadoMinutos,
+            intervaloDescontadoFormatado: calc.intervaloDescontadoFormatado,
+            intervaloMs: calc.intervaloDescontadoMs,
+            intervaloMinutos: calc.intervaloDescontadoMinutos,
+            intervaloFormatado: calc.intervaloDescontadoFormatado,
+            tempoOciosoAtribuidoMinutos: 0,
+            tempoOciosoAtribuidoFormatado: '0 min',
+            classificacao,
+            classificacaoLabel,
+            entraNaMedia: classificacao === 'valido',
+            entraNoOcioso: false,
+            motivoClassificacao
           });
         }
       }
 
-
-      // 3. Calcula a média dos intervalos válidos do período (sem média de médias!)
+      // 3. Calcula a média dos intervalos válidos concluídos:
+      // média = soma dos intervalos operacionais válidos concluídos ÷ quantidade desses intervalos
       const validIntervals = intervalos.filter(it => it.classificacao === 'valido');
       const totalIntervalosValidos = validIntervals.length;
       totalIntervalosValidosGeral += totalIntervalosValidos;
@@ -2660,12 +2671,15 @@ if (
       let mediaIntervaloMinutos = 0;
       let tempoAtivoTotalMinutos = 0;
       if (totalIntervalosValidos > 0) {
-        const sumValidMs = validIntervals.reduce((acc, curr) => acc + curr.intervaloMs, 0);
+        const sumValidMs = validIntervals.reduce((acc, curr) => acc + curr.intervaloDescontadoMs, 0);
         somaMsValidosGeral += sumValidMs;
         mediaIntervaloMinutos = Number(((sumValidMs / totalIntervalosValidos) / 60000).toFixed(2));
         tempoAtivoTotalMinutos = Number((sumValidMs / 60000).toFixed(1));
       }
       const tempoAtivoTotalFormatado = formatDur(tempoAtivoTotalMinutos);
+
+      const totalTempoEntreBipesMinutos = Number((intervalos.reduce((acc, it) => acc + it.tempoEntreBipesMinutos, 0)).toFixed(1));
+      const totalPausasDescontadasMinutos = Number((intervalos.reduce((acc, it) => acc + it.pausasDescontadasMinutos, 0)).toFixed(1));
 
       // Lançamentos no período consultado
       let opLancamentosPeriodo = (this.data.lancamentos || []).filter(l => {
@@ -2678,30 +2692,6 @@ if (
       }
       const totalCaixas = opLancamentosPeriodo.length;
       const totalItens = opLancamentosPeriodo.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
-
-      // 4. Calcula o tempo ocioso de cada intervalo válido que exceder a média individual
-      let tempoOciosoTotalMinutos = 0;
-      if (mediaIntervaloMinutos > 0) {
-        for (const it of intervalos) {
-          if (it.classificacao === 'valido') {
-            if (it.intervaloMinutos > mediaIntervaloMinutos) {
-              const excedente = Number((it.intervaloMinutos - mediaIntervaloMinutos).toFixed(2));
-              it.tempoOciosoAtribuidoMinutos = excedente;
-              it.tempoOciosoAtribuidoFormatado = formatDur(excedente);
-              tempoOciosoTotalMinutos += excedente;
-            } else {
-              it.tempoOciosoAtribuidoMinutos = 0;
-              it.tempoOciosoAtribuidoFormatado = '0 min';
-            }
-          } else {
-            it.tempoOciosoAtribuidoMinutos = 0;
-            it.tempoOciosoAtribuidoFormatado = it.classificacao === 'desconsiderado' ? 'Não aplicável (reiniciado)' : 'Não aplicável (pausa)';
-          }
-        }
-      }
-
-      tempoOciosoTotalMinutos = Number(tempoOciosoTotalMinutos.toFixed(1));
-      somaOciosoGeralMinutos += tempoOciosoTotalMinutos;
 
       let temDados = true;
       let motivoSemDados: string | undefined;
@@ -2728,8 +2718,12 @@ if (
         mediaIntervaloFormatada: temDados && mediaIntervaloMinutos > 0 ? formatDur(mediaIntervaloMinutos) : (motivoSemDados || 'Dados insuficientes'),
         tempoAtivoTotalMinutos,
         tempoAtivoTotalFormatado,
-        tempoOciosoTotalMinutos,
-        tempoOciosoTotalFormatado: temDados ? formatDur(tempoOciosoTotalMinutos) : 'Sem dados para calcular',
+        totalTempoEntreBipesMinutos,
+        totalTempoEntreBipesFormatado: formatDur(totalTempoEntreBipesMinutos),
+        totalPausasDescontadasMinutos,
+        totalPausasDescontadasFormatado: formatDur(totalPausasDescontadasMinutos),
+        tempoOciosoTotalMinutos: 0,
+        tempoOciosoTotalFormatado: '0 min',
         temDados,
         motivoSemDados,
         diasComAtividade,
@@ -2780,10 +2774,14 @@ if (
       totalIntervalosValidosGeral,
       mediaGeralMinutos,
       mediaGeralFormatada: totalIntervalosValidosGeral > 0 ? formatDur(mediaGeralMinutos) : 'Sem intervalos válidos',
+      totalTempoEntreBipesGeralMinutos: Number((separadoresResumo.reduce((acc, s) => acc + (s.totalTempoEntreBipesMinutos || 0), 0)).toFixed(1)),
+      totalTempoEntreBipesGeralFormatado: formatDur(separadoresResumo.reduce((acc, s) => acc + (s.totalTempoEntreBipesMinutos || 0), 0)),
+      totalPausasDescontadasGeralMinutos: Number((separadoresResumo.reduce((acc, s) => acc + (s.totalPausasDescontadasMinutos || 0), 0)).toFixed(1)),
+      totalPausasDescontadasGeralFormatado: formatDur(separadoresResumo.reduce((acc, s) => acc + (s.totalPausasDescontadasMinutos || 0), 0)),
       tempoAtivoTotalGeralMinutos: Number((somaMsValidosGeral / 60000).toFixed(1)),
       tempoAtivoTotalGeralFormatado: formatDur(somaMsValidosGeral / 60000),
-      tempoOciosoTotalGeralMinutos: Number(somaOciosoGeralMinutos.toFixed(1)),
-      tempoOciosoTotalGeralFormatado: formatDur(somaOciosoGeralMinutos),
+      tempoOciosoTotalGeralMinutos: 0,
+      tempoOciosoTotalGeralFormatado: '0 min',
       separadores: separadoresResumo
     };
   }
