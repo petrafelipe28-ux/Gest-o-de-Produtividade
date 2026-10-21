@@ -2090,12 +2090,6 @@ export const TempoOciosoView: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
-                  <span className="text-[11px] text-[#D4C3B3]">Tempo Ativo em Intervalos:</span>
-                  <span className="font-mono font-bold text-xs text-emerald-400">
-                    {relatorioBipes.tempoAtivoTotalGeralFormatado || relatorioBipes.tempoOciosoTotalGeralFormatado || '0 min'}
-                  </span>
-                </div>
               </div>
             )}
 
@@ -2182,14 +2176,9 @@ export const TempoOciosoView: React.FC = () => {
                                     {sep.totalLotes === 1 ? 'lote' : 'lotes'}
                                   </span>
                                 </div>
-                                {sep.totalCaixas !== undefined && sep.totalCaixas > 0 && (
-                                  <span className="text-[11px] text-amber-300 font-medium">
-                                    {sep.totalCaixas} cx • {sep.totalItens ?? 0} it
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-
+                                
+                                 </div>
+</td>
                             {/* 3. Intervalos Válidos */}
                             <td className="px-4 py-2 whitespace-nowrap">
                               <div className="flex items-baseline gap-1.5">
