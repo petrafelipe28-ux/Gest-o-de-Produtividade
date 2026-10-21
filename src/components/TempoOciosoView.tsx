@@ -1448,15 +1448,7 @@ export const TempoOciosoView: React.FC = () => {
                               {m.totalLotesHoje === 1 ? 'lote' : 'lotes'}
                             </span>
                           </div>
-                          {((m.totalCaixasHoje ?? 0) > 0 || (m.totalItensHoje ?? 0) > 0) ? (
-                            <span className="text-[11px] text-[#B8A898] font-mono">
-                              {m.totalCaixasHoje || 0} cx • {m.totalItensHoje || 0} itens
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-[#B8A898] italic">
-                              Sem caixas lançadas
-                            </span>
-                          )}
+                         
                         </div>
                       </td>
 
@@ -2110,10 +2102,10 @@ export const TempoOciosoView: React.FC = () => {
             {/* Aviso de diretriz */}
             <div className="px-4 py-2 bg-[#1A0E1A]/80 border-b border-[rgba(230,215,195,0.08)] flex items-center gap-2 text-xs text-[#D4C3B3]">
               <Info className="w-3.5 h-3.5 text-[#E08B2B] shrink-0" />
-              <span>
-                <strong className="text-[#E08B2B]">Diretriz:</strong> O tempo entre confirmações não representa necessariamente tempo parado.
-              </span>
-            </div>
+            <span className="text-white">
+                <strong className="text-white">Diretriz:</strong> O tempo entre confirmações não representa necessariamente tempo parado.
+  </span>
+</div>
 
             {/* Tabela do Resumo por Separador com Detalhamento de Intervalos */}
             <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
