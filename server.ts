@@ -1911,8 +1911,11 @@ app.get('/api/tempos-operacao/estados-atividade', (_req: Request, res: Response)
 // Zerar métricas de produtividade (Exclusivo para role === 'administrador')
 app.post('/api/tempos-operacao/zerar-metricas', async (req: Request, res: Response) => {
   try {
-    const { colaboradorId, periodo, password, motivo } = req.body;
-    const email = (req.body.email as string) || (req.headers['x-user-email'] as string);
+    const colaboradorId = req.body.colaboradorId || req.body.operadorId;
+    const password = req.body.password || req.body.senhaAdministrador || req.body.senha;
+    const periodo = req.body.periodo;
+    const motivo = req.body.motivo;
+    const email = (req.body.email as string) || (req.body.emailAdministrador as string) || (req.headers['x-user-email'] as string);
 
     if (!email) {
       return res.status(401).json({ error: 'E-mail do administrador não fornecido.' });

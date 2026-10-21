@@ -189,6 +189,7 @@ export type PeriodoHistoricoBipes =
   | 'este_mes'
   | 'mes_anterior'
   | 'data_especifica'
+  | 'personalizado';
 
 export interface DetalheIntervaloBipe {
   id: string;
@@ -215,9 +216,13 @@ export interface ResumoHistoricoBipesSeparador {
   operadorId: string;
   nomeOperador: string;
   totalLotes: number;
+  totalCaixas?: number;
+  totalItens?: number;
   totalIntervalosValidos: number;
   mediaIntervaloMinutos: number;
   mediaIntervaloFormatada: string;
+  tempoAtivoTotalMinutos?: number;
+  tempoAtivoTotalFormatado?: string;
   tempoOciosoTotalMinutos: number;
   tempoOciosoTotalFormatado: string;
   temDados: boolean;
@@ -235,9 +240,13 @@ export interface RelatorioHistoricoBipesResponse {
   dataFim: string;
   limiarMinutos: number;
   totalLotesGeral: number;
+  totalCaixasGeral?: number;
+  totalItensGeral?: number;
   totalIntervalosValidosGeral: number;
   mediaGeralMinutos: number;
   mediaGeralFormatada: string;
+  tempoAtivoTotalGeralMinutos?: number;
+  tempoAtivoTotalGeralFormatado?: string;
   tempoOciosoTotalGeralMinutos: number;
   tempoOciosoTotalGeralFormatado: string;
   separadores: ResumoHistoricoBipesSeparador[];
@@ -275,13 +284,17 @@ export interface MetricasProdutividadeOperador {
   operadorId: string;
   nomeOperador: string;
   totalLotesHoje: number;
-  intervalosConsiderados: number; // Total de intervalos válidos (<= 60 min)
-  mediaIntervaloMinutos: number; // Média em minutos desconsiderando pausas prolongadas
+  totalCaixasHoje?: number;
+  totalItensHoje?: number;
+  intervalosConsiderados: number; // Quantidade de intervalos entre confirmações
+  mediaIntervaloMinutos: number; // Média de tempo entre confirmações (ritmo descritivo)
   mediaIntervaloFormatada: string;
-  minutosOciososHoje: number; // Minutos acumulados que ultrapassaram a média individual do operador
-  minutosOciososBaseMinutos?: number; // Minutos ociosos consolidados em intervalos finalizados
+  tempoAtivoTotalMinutos?: number; // Soma de tempo ativo entre confirmações no dia
+  tempoAtivoTotalFormatado?: string;
+  minutosOciososHoje: number; // Mantido para retrocompatibilidade
+  minutosOciososBaseMinutos?: number;
   minutosOciososFormatado: string;
-  pausasProlongadasHoje: number; // Quantidade de intervalos > limiar (pausa prolongada entre lotes)
+  pausasProlongadasHoje: number;
   ultimoBipTimestamp: string | null;
   mediaTempoProcessamentoMinutos?: number | null;
   atividadeEncerrada?: boolean;

@@ -2002,6 +2002,13 @@ class Database {
       return s > 0 ? `${m}m ${s}s` : `${m}m`;
     };
 
+    // Filtra lançamentos do dia para calcular caixas e itens processados pelo separador
+    const recordsLancamentosToday = (this.data.lancamentos || []).filter(l => {
+      if (!l.data) return false;
+      const tBr = getBrazilLocalTime(new Date(l.data));
+      return tBr.date === targetDate;
+    });
+
     const activeSeparadores = this.data.separadores.filter(s => s.ativo);
     const result: MetricasProdutividadeOperador[] = [];
 
@@ -2020,17 +2027,28 @@ class Database {
 
       const totalLotes = ops.length;
       
+      // Lançamentos de caixas e itens do separador hoje
+      let opLancamentos = recordsLancamentosToday.filter(l => l.separador_id === sep.id);
+      if (reinicio) {
+        opLancamentos = opLancamentos.filter(l => new Date(l.data).getTime() >= reinicio.timestampReinicioMs);
+      }
+      const totalCaixasHoje = opLancamentos.length;
+      const totalItensHoje = opLancamentos.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
+      
       // Considera todos os intervalos de trabalho ativo > 0 (sem corte arbitrário manual)
       const validIntervals = ops.filter(o => o.tempoOciosoMs > 0);
       const intervalosConsiderados = validIntervals.length;
 
       let mediaIntervaloMinutos = 0;
+      let tempoAtivoTotalMinutos = 0;
       if (intervalosConsiderados > 0) {
         const sumMs = validIntervals.reduce((acc, curr) => acc + curr.tempoOciosoMs, 0);
         mediaIntervaloMinutos = Number(((sumMs / intervalosConsiderados) / 60000).toFixed(1));
+        tempoAtivoTotalMinutos = Number((sumMs / 60000).toFixed(1));
       }
+      const tempoAtivoTotalFormatado = intervalosConsiderados > 0 ? formatIntervalo(tempoAtivoTotalMinutos) : '0 min';
 
-      // Minutos ociosos acumulados em intervalos finalizados que ultrapassaram a média individual
+      // Minutos ociosos acumulados em intervalos finalizados que ultrapassaram a média individual (mantido para compatibilidade)
       let minutosOciososHoje = 0;
       if (mediaIntervaloMinutos > 0) {
         for (const curr of ops) {
@@ -2099,9 +2117,13 @@ class Database {
         operadorId: sep.id,
         nomeOperador: sep.nome,
         totalLotesHoje: totalLotes,
+        totalCaixasHoje,
+        totalItensHoje,
         intervalosConsiderados,
         mediaIntervaloMinutos,
         mediaIntervaloFormatada: intervalosConsiderados > 0 ? formatIntervalo(mediaIntervaloMinutos) : 'Sem intervalos válidos',
+        tempoAtivoTotalMinutos,
+        tempoAtivoTotalFormatado,
         minutosOciososHoje,
         minutosOciososBaseMinutos,
         minutosOciososFormatado: minutosOciososHoje > 0 ? formatIntervalo(minutosOciososHoje) : '0 min',
@@ -2636,11 +2658,26 @@ if (
       totalIntervalosValidosGeral += totalIntervalosValidos;
 
       let mediaIntervaloMinutos = 0;
+      let tempoAtivoTotalMinutos = 0;
       if (totalIntervalosValidos > 0) {
         const sumValidMs = validIntervals.reduce((acc, curr) => acc + curr.intervaloMs, 0);
         somaMsValidosGeral += sumValidMs;
         mediaIntervaloMinutos = Number(((sumValidMs / totalIntervalosValidos) / 60000).toFixed(2));
+        tempoAtivoTotalMinutos = Number((sumValidMs / 60000).toFixed(1));
       }
+      const tempoAtivoTotalFormatado = formatDur(tempoAtivoTotalMinutos);
+
+      // Lançamentos no período consultado
+      let opLancamentosPeriodo = (this.data.lancamentos || []).filter(l => {
+        if (!l.data || l.separador_id !== sep.id) return false;
+        const dStr = getBrazilLocalTime(new Date(l.data)).date;
+        return dStr >= startDate && dStr <= endDate;
+      });
+      if (reinicioSep) {
+        opLancamentosPeriodo = opLancamentosPeriodo.filter(l => new Date(l.data).getTime() >= reinicioSep!.timestampReinicioMs);
+      }
+      const totalCaixas = opLancamentosPeriodo.length;
+      const totalItens = opLancamentosPeriodo.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
 
       // 4. Calcula o tempo ocioso de cada intervalo válido que exceder a média individual
       let tempoOciosoTotalMinutos = 0;
@@ -2684,9 +2721,13 @@ if (
         operadorId: sep.id,
         nomeOperador: sep.nome,
         totalLotes,
+        totalCaixas,
+        totalItens,
         totalIntervalosValidos,
         mediaIntervaloMinutos,
         mediaIntervaloFormatada: temDados && mediaIntervaloMinutos > 0 ? formatDur(mediaIntervaloMinutos) : (motivoSemDados || 'Dados insuficientes'),
+        tempoAtivoTotalMinutos,
+        tempoAtivoTotalFormatado,
         tempoOciosoTotalMinutos,
         tempoOciosoTotalFormatado: temDados ? formatDur(tempoOciosoTotalMinutos) : 'Sem dados para calcular',
         temDados,
@@ -2702,16 +2743,19 @@ if (
       });
     }
 
-    // Ordena separadores: primeiro os que mais biparam, depois por ociosidade
+    // Ordena separadores: primeiro os que mais biparam, depois por ritmo
     separadoresResumo.sort((a, b) => {
       if (b.totalLotes !== a.totalLotes) return b.totalLotes - a.totalLotes;
-      return b.tempoOciosoTotalMinutos - a.tempoOciosoTotalMinutos;
+      return a.mediaIntervaloMinutos - b.mediaIntervaloMinutos;
     });
 
     let mediaGeralMinutos = 0;
     if (totalIntervalosValidosGeral > 0) {
       mediaGeralMinutos = Number(((somaMsValidosGeral / totalIntervalosValidosGeral) / 60000).toFixed(2));
     }
+
+    const totalCaixasGeral = separadoresResumo.reduce((acc, s) => acc + (s.totalCaixas || 0), 0);
+    const totalItensGeral = separadoresResumo.reduce((acc, s) => acc + (s.totalItens || 0), 0);
 
     const periodoLabels: Record<string, string> = {
       hoje: 'Hoje',
@@ -2731,9 +2775,13 @@ if (
       dataFim: endDate,
       limiarMinutos: limiar,
       totalLotesGeral,
+      totalCaixasGeral,
+      totalItensGeral,
       totalIntervalosValidosGeral,
       mediaGeralMinutos,
       mediaGeralFormatada: totalIntervalosValidosGeral > 0 ? formatDur(mediaGeralMinutos) : 'Sem intervalos válidos',
+      tempoAtivoTotalGeralMinutos: Number((somaMsValidosGeral / 60000).toFixed(1)),
+      tempoAtivoTotalGeralFormatado: formatDur(somaMsValidosGeral / 60000),
       tempoOciosoTotalGeralMinutos: Number(somaOciosoGeralMinutos.toFixed(1)),
       tempoOciosoTotalGeralFormatado: formatDur(somaOciosoGeralMinutos),
       separadores: separadoresResumo

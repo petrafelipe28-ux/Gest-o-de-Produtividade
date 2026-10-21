@@ -150,15 +150,6 @@ export const TempoOciosoView: React.FC = () => {
 
   // Estados para encerramento de atividade de separadores
   const [isZerandoMetricas, setIsZerandoMetricas] = useState(false);
-  const [exclusaoIntervalos, setExclusaoIntervalos] = useState<{
-  operadorId: string;
-  nome: string;
-  dataInicio: string;
-  dataFim: string;
-  intervaloId?: string;
-} | null>(null);
-
-const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
   const [closingSeparador, setClosingSeparador] = useState<MetricasProdutividadeOperador | null>(null);
   const [isSubmittingEncerramento, setIsSubmittingEncerramento] = useState<boolean>(false);
   const [encerramentoFeedback, setEncerramentoFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -223,46 +214,51 @@ const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
     }
   }, [configTemposOperacao?.limiarPausaProlongadaMinutos]);
 
-  // Helper para calcular o tempo ocioso acumulado e ao vivo do operador baseado na sua média
-  const getOperadorIdleStatus = (metrica?: MetricasProdutividadeOperador, isPaused: boolean = false) => {
+  // Helper para calcular o status operacional observável:
+  // - Tempo ativo desde a última confirmação (descontando automaticamente almoço e pausas)
+  // - Média entre confirmações como informação estritamente descritiva
+  // - Não classifica excesso sobre a média como ociosidade automática
+  const getOperadorAtividadeStatus = (metrica?: MetricasProdutividadeOperador, isPaused: boolean = false) => {
     if (!metrica) {
       return {
         mediaMin: 0,
-        acumuladoPassadoMin: 0,
-        liveExceededMin: 0,
-        isLiveRunning: false,
+        mediaFormatada: '—',
         elapsedSinceLastBipMin: 0,
+        elapsedSinceLastBipFormatado: '0 min',
+        isLiveRunning: false,
+        situacao: 'sem_bipes',
+        situacaoLabel: 'Sem confirmações no período',
+        tempoAtivoTotalMinutos: 0,
+        tempoAtivoTotalFormatado: '0 min',
         totalMinutosOciosos: 0,
         totalFormatado: '0 min',
+        liveExceededMin: 0,
         liveExceededFormatado: '0 min'
       };
     }
 
     const mediaMin = metrica.mediaIntervaloMinutos || 0;
-    const acumuladoPassadoMin = metrica.minutosOciososHoje || 0;
     const isEncerrado = metrica.atividadeEncerrada === true;
+    const temBipes = (metrica.totalLotesHoje || 0) > 0;
+    const temMultiplosBipes = (metrica.totalLotesHoje || 0) > 1;
 
-    let liveExceededMin = 0;
-    let isLiveRunning = false;
     let elapsedSinceLastBipMin = 0;
+    let isLiveRunning = false;
+    let situacao = 'ativo';
+    let situacaoLabel = 'Em atividade';
 
     if (metrica.ultimoBipTimestamp && !isPaused && !isEncerrado) {
       const lastBipMs = new Date(metrica.ultimoBipTimestamp).getTime();
       if (lastBipMs > 0) {
         const rawElapsedMs = Math.max(0, nowTime - lastBipMs);
-        // Desconto automático do almoço (13h às 14h em America/Sao_Paulo):
         const lunchDiscountMs = calcularDescontoAlmocoMs(lastBipMs, nowTime);
         const netElapsedMs = Math.max(0, rawElapsedMs - lunchDiscountMs);
         elapsedSinceLastBipMin = Number((netElapsedMs / 60000).toFixed(1));
-
-        // Regra do usuário: "quando passar da média da pessoa, o tempo ocioso começa a correr"
-        if (mediaMin > 0 && elapsedSinceLastBipMin > mediaMin) {
-          liveExceededMin = Number((elapsedSinceLastBipMin - mediaMin).toFixed(2));
-          isLiveRunning = true;
-        }
+        isLiveRunning = true;
+        situacao = 'ativo';
+        situacaoLabel = 'Em atividade';
       }
     } else if (metrica.ultimoBipTimestamp && isEncerrado) {
-      // Se a atividade está encerrada, o tempo decorrido até o encerramento foi consolidado no servidor
       const lastBipMs = new Date(metrica.ultimoBipTimestamp).getTime();
       const encMs = metrica.atividadeEncerradaEm ? new Date(metrica.atividadeEncerradaEm).getTime() : nowTime;
       if (lastBipMs > 0 && encMs > lastBipMs) {
@@ -271,21 +267,41 @@ const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
         const netElapsedMs = Math.max(0, rawElapsedMs - lunchDiscountMs);
         elapsedSinceLastBipMin = Number((netElapsedMs / 60000).toFixed(1));
       }
+      isLiveRunning = false;
+      situacao = 'encerrado';
+      situacaoLabel = 'Atividade encerrada';
+    } else if (isPaused) {
+      isLiveRunning = false;
+      situacao = 'em_pausa';
+      situacaoLabel = 'Em pausa registrada';
+    } else if (!temBipes) {
+      isLiveRunning = false;
+      situacao = 'sem_bipes';
+      situacaoLabel = 'Sem confirmações hoje';
     }
 
-    const totalMinutosOciosos = Number((acumuladoPassadoMin + liveExceededMin).toFixed(1));
+    const tempoAtivoTotalMinutos = metrica.tempoAtivoTotalMinutos || 0;
+    const tempoAtivoTotalFormatado = metrica.tempoAtivoTotalFormatado || formatDurationStandard(tempoAtivoTotalMinutos);
 
     return {
       mediaMin,
-      acumuladoPassadoMin,
-      liveExceededMin,
-      isLiveRunning,
+      mediaFormatada: temMultiplosBipes && mediaMin > 0 ? formatDurationStandard(mediaMin) : '—',
       elapsedSinceLastBipMin,
-      totalMinutosOciosos,
-      totalFormatado: formatMinutosOciosos(totalMinutosOciosos),
-      liveExceededFormatado: formatMinutosOciosos(liveExceededMin)
+      elapsedSinceLastBipFormatado: formatDurationStandard(elapsedSinceLastBipMin),
+      isLiveRunning,
+      situacao,
+      situacaoLabel,
+      tempoAtivoTotalMinutos,
+      tempoAtivoTotalFormatado,
+      // Retrocompatibilidade para chamadas antigas
+      totalMinutosOciosos: elapsedSinceLastBipMin,
+      totalFormatado: formatDurationStandard(elapsedSinceLastBipMin),
+      liveExceededMin: 0,
+      liveExceededFormatado: '0 min'
     };
   };
+
+  const getOperadorIdleStatus = getOperadorAtividadeStatus;
 
   // Currently active pauses (status === 'em_andamento')
   const ativasHoje = useMemo(() => {
@@ -300,20 +316,14 @@ const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
   // Resumo de Produtividade entre lotes (Hoje)
   const productivitySummary = useMemo(() => {
     const totalLotes = metricasProdutividade.reduce((acc, m) => acc + (m.totalLotesHoje || 0), 0);
+    const totalCaixas = metricasProdutividade.reduce((acc, m) => acc + (m.totalCaixasHoje || 0), 0);
+    const totalItens = metricasProdutividade.reduce((acc, m) => acc + (m.totalItensHoje || 0), 0);
     const validMetrics = metricasProdutividade.filter(m => m.intervalosConsiderados > 0);
     let mediaGeral = 0;
     if (validMetrics.length > 0) {
       const sum = validMetrics.reduce((acc, m) => acc + m.mediaIntervaloMinutos, 0);
       mediaGeral = Number((sum / validMetrics.length).toFixed(1));
     }
-
-    let totalMinutosOciosos = 0;
-    for (const m of metricasProdutividade) {
-      const isPaused = emPausaIds.has(m.operadorId);
-      const idleInfo = getOperadorIdleStatus(m, isPaused);
-      totalMinutosOciosos += idleInfo.totalMinutosOciosos;
-    }
-    totalMinutosOciosos = Number(totalMinutosOciosos.toFixed(1));
 
     const formatInterval = (min: number) => {
       if (min <= 0) return '0 min';
@@ -325,17 +335,17 @@ const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
 
     return {
       totalLotes,
+      totalCaixas,
+      totalItens,
       mediaGeral,
-      mediaGeralFormatada: validMetrics.length > 0 ? formatInterval(mediaGeral) : 'Sem intervalos válidos',
-      totalMinutosOciosos,
-      totalOciosoFormatado: formatMinutosOciosos(totalMinutosOciosos)
+      mediaGeralFormatada: validMetrics.length > 0 ? formatInterval(mediaGeral) : 'Sem intervalos válidos'
     };
-  }, [metricasProdutividade, nowTime, emPausaIds]);
+  }, [metricasProdutividade]);
 
-  // Estados & Memo para a tabela "Média entre Bipes e Tempo Ocioso por Separador"
+  // Estados & Memo para a tabela "Monitoramento de Confirmação de Lotes"
   const [searchMediaBipes, setSearchMediaBipes] = useState<string>('');
-  const [filtroMediaBipesStatus, setFiltroMediaBipesStatus] = useState<'todos' | 'operando' | 'em_pausa' | 'com_ociosidade'>('todos');
-  const [sortMediaBipes, setSortMediaBipes] = useState<'ociosidade' | 'lotes' | 'media' | 'nome'>('ociosidade');
+  const [filtroMediaBipesStatus, setFiltroMediaBipesStatus] = useState<'todos' | 'operando' | 'em_pausa' | 'com_confirmacoes'>('todos');
+  const [sortMediaBipes, setSortMediaBipes] = useState<'lotes' | 'tempo_decorrido' | 'media' | 'nome'>('lotes');
 
   const filteredMediaBipesList = useMemo(() => {
     let list = [...metricasProdutividade];
@@ -348,26 +358,22 @@ const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
     if (filtroMediaBipesStatus === 'em_pausa') {
       list = list.filter(m => emPausaIds.has(m.operadorId));
     } else if (filtroMediaBipesStatus === 'operando') {
-      list = list.filter(m => !emPausaIds.has(m.operadorId));
-    } else if (filtroMediaBipesStatus === 'com_ociosidade') {
-      list = list.filter(m => {
-        const isPaused = emPausaIds.has(m.operadorId);
-        const idle = getOperadorIdleStatus(m, isPaused);
-        return idle.totalMinutosOciosos > 0;
-      });
+      list = list.filter(m => !emPausaIds.has(m.operadorId) && !m.atividadeEncerrada);
+    } else if (filtroMediaBipesStatus === 'com_confirmacoes') {
+      list = list.filter(m => (m.totalLotesHoje || 0) > 0);
     }
 
     list.sort((a, b) => {
       const isPausedA = emPausaIds.has(a.operadorId);
       const isPausedB = emPausaIds.has(b.operadorId);
-      const idleA = getOperadorIdleStatus(a, isPausedA);
-      const idleB = getOperadorIdleStatus(b, isPausedB);
+      const statusA = getOperadorAtividadeStatus(a, isPausedA);
+      const statusB = getOperadorAtividadeStatus(b, isPausedB);
 
-      if (sortMediaBipes === 'ociosidade') {
-        return idleB.totalMinutosOciosos - idleA.totalMinutosOciosos;
-      }
       if (sortMediaBipes === 'lotes') {
         return (b.totalLotesHoje || 0) - (a.totalLotesHoje || 0);
+      }
+      if (sortMediaBipes === 'tempo_decorrido') {
+        return statusB.elapsedSinceLastBipMin - statusA.elapsedSinceLastBipMin;
       }
       if (sortMediaBipes === 'media') {
         if (a.mediaIntervaloMinutos <= 0) return 1;
@@ -612,46 +618,48 @@ const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
     XLSX.writeFile(wb, `TEMPO_OCIOSO_${filtroData === 'hoje' ? todayStr : 'RELATORIO'}.xlsx`);
   };
 
-  // Export table Média entre Bipes e Tempo Ocioso to Excel
+  // Export table Monitoramento de Confirmação de Lotes to Excel
   const handleExportMediaBipesExcel = () => {
     const rows = filteredMediaBipesList.map((m, idx) => {
       const isPaused = emPausaIds.has(m.operadorId);
       const pauseRecord = ativasHoje.find(t => t.separador_id === m.operadorId);
-      const idleInfo = getOperadorIdleStatus(m, isPaused);
+      const statusInfo = getOperadorAtividadeStatus(m, isPaused);
 
-      let situacaoAtual = 'Sem bipes no período';
+      let situacaoAtual = 'Sem confirmações hoje';
       if (m.atividadeEncerrada) {
         situacaoAtual = `Atividade encerrada às ${m.atividadeEncerradaEm ? formatTimeSP(m.atividadeEncerradaEm) : ''} (${m.atividadeEncerradaPor || 'Supervisor'})`;
       } else if (isPaused) {
         situacaoAtual = `Em Pausa (${pauseRecord?.tipo || 'Intervalo'})`;
       } else if (m.totalLotesHoje === 0) {
-        situacaoAtual = 'Sem bipes no período';
+        situacaoAtual = 'Sem confirmações hoje';
       } else if (m.totalLotesHoje === 1) {
-        situacaoAtual = '1º lote registrado';
-      } else if (idleInfo.isLiveRunning) {
-        situacaoAtual = `Acima da média (+${formatDurationStandard(idleInfo.liveExceededMin)} ao vivo)`;
+        situacaoAtual = '1ª confirmação registrada';
       } else {
-        situacaoAtual = `No ritmo (${idleInfo.elapsedSinceLastBipMin} min decorridos)`;
+        situacaoAtual = `Em operação (${statusInfo.elapsedSinceLastBipMin} min decorridos)`;
       }
 
       return {
         'Nº': idx + 1,
         'Separador': formatNormalName(m.nomeOperador),
         'Lotes Bipados': m.totalLotesHoje || 0,
-        'Média entre Bipes': m.totalLotesHoje === 0 ? 'Sem bipes no período' : m.totalLotesHoje === 1 ? 'Dados insuficientes' : formatDurationStandard(m.mediaIntervaloMinutos),
-        'Intervalos Válidos': m.intervalosConsiderados || 0,
-        'Tempo Ocioso Total': m.totalLotesHoje === 0 ? 'Sem dados para calcular' : formatDurationStandard(idleInfo.totalMinutosOciosos),
+        'Caixas Processadas': m.totalCaixasHoje || 0,
+        'Itens Processados': m.totalItensHoje || 0,
+        'Ritmo Médio entre Bipes': m.totalLotesHoje === 0 ? 'Sem bipes' : m.totalLotesHoje === 1 ? '1º lote (sem intervalo)' : formatDurationStandard(m.mediaIntervaloMinutos),
+        'Intervalos Registrados': m.intervalosConsiderados || 0,
+        'Tempo Ativo Total em Intervalos': m.tempoAtivoTotalFormatado || '0 min',
+        'Tempo desde Última Confirmação': m.totalLotesHoje === 0 ? '—' : formatDurationStandard(statusInfo.elapsedSinceLastBipMin),
         'Situação Atual': situacaoAtual,
         'Estado da Atividade': m.atividadeEncerrada ? 'Encerrada' : 'Ativo',
         'Último Bipe (Horário SP)': m.ultimoBipTimestamp ? formatTimeDisplay(m.ultimoBipTimestamp) : 'Nenhum bipe hoje',
-        'Tempo Desde o Último Bipe': m.ultimoBipTimestamp ? formatRelativeSP(m.ultimoBipTimestamp) : '—'
+        'Tempo Decorrido': m.ultimoBipTimestamp ? formatRelativeSP(m.ultimoBipTimestamp) : '—',
+        'Nota': 'O tempo entre confirmações não representa necessariamente tempo parado.'
       };
     });
 
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Media Bipes e Ociosidade');
-    XLSX.writeFile(wb, `MEDIA_BIPES_OCIOSIDADE_${todayStr}.xlsx`);
+    XLSX.utils.book_append_sheet(wb, ws, 'Ritmo e Confirmacoes');
+    XLSX.writeFile(wb, `CONFIRMACOES_RITMO_${todayStr}.xlsx`);
   };
 
   // Exportar Histórico de Bipes (Resumo e Detalhamento de Intervalos) para Excel
@@ -665,15 +673,16 @@ const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
       'Nº': idx + 1,
       'Separador': formatNormalName(s.nomeOperador),
       'Lotes Bipados': s.totalLotes,
-      'Intervalos Válidos': s.totalIntervalosValidos,
-      'Média entre Bipes': s.mediaIntervaloFormatada,
-      'Tempo Ocioso Total': s.tempoOciosoTotalFormatado,
-      'Minutos Ociosos (numérico)': s.tempoOciosoTotalMinutos,
+      'Caixas Processadas': s.totalCaixas || 0,
+      'Itens Processados': s.totalItens || 0,
+      'Intervalos Registrados': s.totalIntervalosValidos,
+      'Ritmo Médio entre Bipes': s.mediaIntervaloFormatada,
+      'Tempo Ativo Total': s.tempoAtivoTotalFormatado || '0 min',
       'Dias com Atividade': s.diasComAtividade,
       'Período Consultado': relatorioBipes.periodoLabel,
       'Data Início': relatorioBipes.dataInicio,
       'Data Fim': relatorioBipes.dataFim,
-      'Limite Pausa Prolongada': `${relatorioBipes.limiarMinutos} min`
+      'Nota': 'O tempo entre confirmações não representa necessariamente tempo parado.'
     }));
 
     const detalheRows: any[] = [];
@@ -688,12 +697,10 @@ const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
           'Horário Bipe Anterior': it.horarioBipeAnterior,
           'Lote / Caixa Bipado': it.loteId || '—',
           'Horário Bipe Seguinte': it.horarioBipeSeguinte,
-          'Tempo do Intervalo': it.intervaloFormatado,
-          'Tempo Ocioso Atribuído': it.tempoOciosoAtribuidoFormatado,
+          'Tempo Ativo do Intervalo': it.intervaloFormatado,
           'Classificação': it.classificacaoLabel,
-          'Entra na Média': it.entraNaMedia ? 'SIM' : 'NÃO (Pausa prolongada)',
-          'Entra no Tempo Ocioso': it.entraNoOcioso ? 'SIM' : 'NÃO (Pausa prolongada desconsiderada)',
-          'Motivo': it.motivoClassificacao
+          'Considerado na Média': it.entraNaMedia ? 'SIM' : 'NÃO',
+          'Motivo / Deduções': it.motivoClassificacao
         });
       }
     }
@@ -742,78 +749,6 @@ const [isExcluindoIntervalos, setIsExcluindoIntervalos] = useState(false);
       return { elapsedStr: '--:--', minutes: 0, isExceeded: false, excessMin: 0, tolerancia: 10 };
     }
   };
-const handleExcluirIntervalos = async (
-  event: React.FormEvent<HTMLFormElement>
-) => {
-  event.preventDefault();
-
-  if (
-    !exclusaoIntervalos ||
-    isExcluindoIntervalos ||
-    currentSupervisor?.role !== 'administrador'
-  ) {
-    return;
-  }
-
-  const formulario = event.currentTarget;
-  const campos = new FormData(formulario);
-  const password = String(campos.get('password') || '');
-  const confirmacao = String(campos.get('confirmacao') || '');
-
-  if (!password || confirmacao !== 'APAGAR') {
-    alert('Informe sua senha e digite APAGAR.');
-    return;
-  }
-
-  setIsExcluindoIntervalos(true);
-
-  try {
-    const resposta = await fetch(
-      '/api/tempos-operacao/excluir-intervalos',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: currentSupervisor.email,
-          password,
-          confirmacao,
-          operadorId: exclusaoIntervalos.operadorId,
-          dataInicio: exclusaoIntervalos.dataInicio,
-          dataFim: exclusaoIntervalos.dataFim,
-          intervaloId: exclusaoIntervalos.intervaloId,
-          escopo: exclusaoIntervalos.intervaloId ? 'um' : 'periodo'
-        })
-      }
-    );
-
-    const resultado = await resposta.json();
-
-    if (!resposta.ok || !resultado.success) {
-      throw new Error(
-        resultado.error || 'Não foi possível excluir os intervalos.'
-      );
-    }
-
-    alert(resultado.message);
-    setExclusaoIntervalos(null);
-    await loadHistoricoBipes();
-  } catch (erro) {
-    alert(
-      erro instanceof Error
-        ? erro.message
-        : 'Falha de comunicação. Atualize o histórico antes de tentar novamente.'
-    );
-  } finally {
-    const campoSenha = formulario.elements.namedItem('password');
-
-    if (campoSenha instanceof HTMLInputElement) {
-      campoSenha.value = '';
-    }
-
-    setIsExcluindoIntervalos(false);
-  }
-};
-
   const handleZerarMetricas = async (
     event: React.FormEvent<HTMLFormElement>
   ) => {
@@ -1343,17 +1278,17 @@ const handleExcluirIntervalos = async (
         </div>
       </div>
 
-      {/* Seção Dedicada: Média entre Bipes e Tempo Ocioso por Separador */}
+      {/* Seção Dedicada: Acompanhamento de Confirmação de Lotes e Ritmo de Separação */}
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] shadow-xl overflow-hidden">
         {/* Table Header & Controls */}
         <div className="p-4 border-b border-[rgba(230,215,195,0.15)] flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-[#F7EFE5] flex items-center gap-2">
               <Activity className="w-4 h-4 text-[#E08B2B]" />
-              <span>Média entre Bipes e Tempo Ocioso por Separador</span>
+              <span>Acompanhamento de Confirmação de Lotes e Ritmo</span>
             </h3>
             <p className="text-xs text-[#D4C3B3] mt-0.5">
-              Ritmo de produção individual e ociosidade calculados com base nos bipes e intervalos entre confirmações de lotes (Hoje)
+              Monitoramento objetivo baseado em confirmações de lotes, ritmo médio e tempo decorrido ativo (Hoje)
             </p>
           </div>
 
@@ -1394,72 +1329,82 @@ const handleExcluirIntervalos = async (
           </div>
         </div>
 
+        {/* Diretriz Operacional / Aviso Obrigatório */}
+        <div className="mx-4 my-3 px-3.5 py-2.5 rounded-[8px] bg-amber-500/10 border border-amber-500/25 flex items-start gap-2.5 text-xs text-[#F7EFE5]">
+          <Info className="w-4 h-4 text-[#E08B2B] shrink-0 mt-0.5" />
+          <div className="leading-relaxed">
+            <strong className="text-[#E08B2B]">Diretriz de Monitoramento:</strong> O tempo entre confirmações não representa necessariamente tempo parado.
+            <span className="text-[#D4C3B3] ml-1">
+              Durante esse intervalo, o colaborador realiza separação física de itens e caixas, deslocamento no CD, conferência de mercadorias ou aguarda reposição de estoque.
+            </span>
+          </div>
+        </div>
 
         {/* Filters Bar */}
-<div className="flex flex-wrap items-center gap-3 px-4 py-2 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] text-xs">
-  <div className="flex flex-wrap items-center gap-1">
-    {([
-      { id: 'todos', label: `Todos (${metricasProdutividade.length})` },
-      { id: 'operando', label: 'Operando' },
-      { id: 'em_pausa', label: `Em Pausa (${ativasHoje.length})` },
-      { id: 'com_ociosidade', label: 'Com Tempo Ocioso' }
-    ] as const).map((filtro) => (
-      <button
-        key={filtro.id}
-        type="button"
-        onClick={() => setFiltroMediaBipesStatus(filtro.id)}
-        className={`min-h-[34px] px-3 py-2 rounded-[6px] whitespace-nowrap font-semibold transition-colors cursor-pointer ${
-          filtroMediaBipesStatus === filtro.id
-            ? 'bg-[#E08B2B] text-[#140C14]'
-            : 'text-[#D4C3B3] hover:bg-[#1A0E1A] hover:text-[#F7EFE5]'
-        }`}
-      >
-        {filtro.label}
-      </button>
-    ))}
-  </div>
+        <div className="flex flex-wrap items-center gap-3 px-4 py-2 bg-[#1D101D] border-y border-[rgba(230,215,195,0.15)] text-xs">
+          <div className="flex flex-wrap items-center gap-1">
+            {([
+              { id: 'todos', label: `Todos (${metricasProdutividade.length})` },
+              { id: 'operando', label: 'Operando' },
+              { id: 'em_pausa', label: `Em Pausa (${ativasHoje.length})` },
+              { id: 'com_confirmacoes', label: 'Com Confirmações' }
+            ] as const).map((filtro) => (
+              <button
+                key={filtro.id}
+                type="button"
+                onClick={() => setFiltroMediaBipesStatus(filtro.id)}
+                className={`min-h-[34px] px-3 py-2 rounded-[6px] whitespace-nowrap font-semibold transition-colors cursor-pointer ${
+                  filtroMediaBipesStatus === filtro.id
+                    ? 'bg-[#E08B2B] text-[#140C14]'
+                    : 'text-[#D4C3B3] hover:bg-[#1A0E1A] hover:text-[#F7EFE5]'
+                }`}
+              >
+                {filtro.label}
+              </button>
+            ))}
+          </div>
 
-  <div
-    aria-hidden="true"
-    className="hidden xl:block h-6 border-l border-[rgba(230,215,195,0.2)]"
-  />
+          <div
+            aria-hidden="true"
+            className="hidden xl:block h-6 border-l border-[rgba(230,215,195,0.2)]"
+          />
 
-  <select
-    aria-label="Ordenar colaboradores"
-    value={sortMediaBipes}
-    onChange={(e) => setSortMediaBipes(e.target.value as any)}
-    className="w-full sm:w-auto min-h-[34px] min-w-0 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-3 py-2 text-xs text-[#F7EFE5]"
-  >
-    <option value="ociosidade">Ordenar por: Maior Tempo Ocioso</option>
-    <option value="lotes">Ordenar por: Mais Lotes Bipados</option>
-    <option value="media">Ordenar por: Menor Média (Mais Rápido)</option>
-    <option value="nome">Ordenar por: Nome (A-Z)</option>
-  </select>
+          <select
+            aria-label="Ordenar colaboradores"
+            value={sortMediaBipes}
+            onChange={(e) => setSortMediaBipes(e.target.value as any)}
+            className="w-full sm:w-auto min-h-[34px] min-w-0 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-3 py-2 text-xs text-[#F7EFE5]"
+          >
+            <option value="lotes">Ordenar por: Mais Lotes Bipados</option>
+            <option value="tempo_decorrido">Ordenar por: Maior Tempo Desde o Último Bipe</option>
+            <option value="media">Ordenar por: Ritmo Médio (Mais Rápido)</option>
+            <option value="nome">Ordenar por: Nome (A-Z)</option>
+          </select>
 
-  <div className="relative flex-1 min-w-[200px]">
-    <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#D4C3B3] pointer-events-none" />
-    <input
-      type="text"
-      aria-label="Buscar separador por nome"
-      placeholder="Buscar separador por nome..."
-      value={searchMediaBipes}
-      onChange={(e) => setSearchMediaBipes(e.target.value)}
-      className="w-full min-h-[34px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] pl-9 pr-3 py-2 text-xs text-[#F7EFE5] placeholder:text-[#B8A898]"
-    />
-  </div>
-</div>
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#D4C3B3] pointer-events-none" />
+            <input
+              type="text"
+              aria-label="Buscar separador por nome"
+              placeholder="Buscar separador por nome..."
+              value={searchMediaBipes}
+              onChange={(e) => setSearchMediaBipes(e.target.value)}
+              className="w-full min-h-[34px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] pl-9 pr-3 py-2 text-xs text-[#F7EFE5] placeholder:text-[#B8A898]"
+            />
+          </div>
+        </div>
 
-        {/* Records Table: 7 Columns */}
+        {/* Records Table: 7 Observable Columns */}
         <div className="overflow-x-auto max-h-[620px] overflow-y-auto">
           <table className="w-full text-left text-sm border-collapse">
             <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-xs uppercase tracking-wider backdrop-blur-md shadow-sm">
               <tr>
                 <th className="px-4 py-3">Separador</th>
-                <th className="px-4 py-3">Lotes Bipados</th>
-                <th className="px-4 py-3">Média entre Bipes</th>
-                <th className="px-4 py-3">Tempo Ocioso Total</th>
+                <th className="px-4 py-3">Produção Registrada</th>
+                <th className="px-4 py-3">Ritmo Médio entre Bipes</th>
+                <th className="px-4 py-3">Tempo desde Última Confirmação</th>
                 <th className="px-4 py-3">Situação Atual</th>
-                <th className="px-4 py-3">Último Bipe</th>
+                <th className="px-4 py-3">Última Confirmação</th>
                 <th className="px-4 py-3 text-right">Ações</th>
               </tr>
             </thead>
@@ -1474,15 +1419,15 @@ const handleExcluirIntervalos = async (
                 filteredMediaBipesList.map((m) => {
                   const isPaused = emPausaIds.has(m.operadorId);
                   const pauseRecord = ativasHoje.find(t => t.separador_id === m.operadorId);
-                  const idleInfo = getOperadorIdleStatus(m, isPaused);
+                  const statusInfo = getOperadorAtividadeStatus(m, isPaused);
 
                   const temBipes = (m.totalLotesHoje || 0) > 0;
                   const temMultiplosBipes = (m.totalLotesHoje || 0) > 1;
 
                   return (
                     <tr key={m.operadorId} className="hover:bg-[#2C192C]/70 transition-colors">
-                      {/* 1. Separador (Nome em escrita normal, sem ID) */}
-                      <td className="px-4 py-2 whitespace-nowrap">
+                      {/* 1. Separador */}
+                      <td className="px-4 py-2.5 whitespace-nowrap">
                         <div className="flex items-center gap-3">
                           <div className="w-8 h-8 rounded-[8px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
                             {m.nomeOperador.charAt(0).toUpperCase()}
@@ -1495,54 +1440,72 @@ const handleExcluirIntervalos = async (
                         </div>
                       </td>
 
-                      {/* 2. Lotes Bipados (Número direto, sem caixas) */}
-                      <td className="px-4 py-2 whitespace-nowrap">
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="font-mono font-bold text-base text-[#F7EFE5]">
-                            {m.totalLotesHoje || 0}
-                          </span>
-                          <span className="text-xs text-[#D4C3B3]">
-                            {m.totalLotesHoje === 1 ? 'lote' : 'lotes'}
-                          </span>
+                      {/* 2. Produção Registrada (Lotes, Caixas, Itens) */}
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        <div className="flex flex-col gap-0.5">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="font-mono font-bold text-base text-[#F7EFE5]">
+                              {m.totalLotesHoje || 0}
+                            </span>
+                            <span className="text-xs text-[#D4C3B3]">
+                              {m.totalLotesHoje === 1 ? 'lote' : 'lotes'}
+                            </span>
+                          </div>
+                          {((m.totalCaixasHoje ?? 0) > 0 || (m.totalItensHoje ?? 0) > 0) ? (
+                            <span className="text-[11px] text-[#B8A898] font-mono">
+                              {m.totalCaixasHoje || 0} cx • {m.totalItensHoje || 0} itens
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-[#B8A898] italic">
+                              Sem caixas lançadas
+                            </span>
+                          )}
                         </div>
                       </td>
 
-                      {/* 3. Média entre Bipes (Padronizada) */}
-                      <td className="px-4 py-2 whitespace-nowrap">
+                      {/* 3. Ritmo Médio entre Bipes (Informativo / Descritivo) */}
+                      <td className="px-4 py-2.5 whitespace-nowrap">
                         {!temBipes ? (
                           <span className="text-sm text-[#B8A898]">—</span>
                         ) : !temMultiplosBipes || m.intervalosConsiderados === 0 ? (
-                          <span className="text-xs text-[#B8A898] italic">Dados insuficientes</span>
+                          <span className="text-xs text-[#B8A898] italic">1º lote (sem intervalo)</span>
                         ) : (
                           <div>
                             <span className="font-mono font-bold text-sm text-[#E08B2B]">
                               {formatDurationStandard(m.mediaIntervaloMinutos)}
                             </span>
                             <span className="text-xs text-[#B8A898] block mt-0.5">
-                              {m.intervalosConsiderados} {m.intervalosConsiderados === 1 ? 'intervalo válido' : 'intervalos válidos'}
+                              {m.intervalosConsiderados} {m.intervalosConsiderados === 1 ? 'intervalo' : 'intervalos'}
                             </span>
                           </div>
                         )}
                       </td>
 
-                      {/* 4. Tempo Ocioso Total (Separado da situação atual) */}
-                      <td className="px-4 py-2 whitespace-nowrap">
-                        {!temBipes ? (<span className="text-sm text-[#B8A898]">-</span>
-                          
-                        ) : idleInfo.totalMinutosOciosos === 0 ? (
-                          <span className="font-mono font-medium text-sm text-[#D4C3B3]">0 min</span>
+                      {/* 4. Tempo desde a Última Confirmação (Ao Vivo com Descontos) */}
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        {!temBipes ? (
+                          <span className="text-sm text-[#B8A898]">—</span>
+                        ) : m.atividadeEncerrada ? (
+                          <span className="text-xs text-slate-400 font-medium">Contagem encerrada</span>
+                        ) : isPaused ? (
+                          <span className="text-xs text-amber-300 font-medium">Pausa em andamento</span>
                         ) : (
                           <div className="flex items-center gap-2">
-                            <span className="font-mono font-bold text-sm text-[#F7EFE5]">
-                              {formatDurationStandard(idleInfo.totalMinutosOciosos)}
+                            <span className={`font-mono font-bold text-sm ${statusInfo.isLiveRunning ? 'text-[#F7EFE5]' : 'text-[#D4C3B3]'}`}>
+                              {formatDurationStandard(statusInfo.elapsedSinceLastBipMin)}
                             </span>
-                           
+                            {statusInfo.isLiveRunning && (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300 font-medium px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                                ao vivo
+                              </span>
+                            )}
                           </div>
                         )}
                       </td>
 
                       {/* 5. Situação Atual */}
-                      <td className="px-4 py-2 whitespace-nowrap">
+                      <td className="px-4 py-2.5 whitespace-nowrap">
                         {m.atividadeEncerrada ? (
                           <div className="flex flex-col gap-0.5">
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-slate-500/15 border border-slate-500/30 text-slate-300 text-xs font-semibold">
@@ -1562,46 +1525,44 @@ const handleExcluirIntervalos = async (
                         ) : !temBipes ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.12)] text-[#B8A898] text-xs">
                             <span className="w-1.5 h-1.5 rounded-full bg-[#B8A898]/40" />
-                            Sem bipes no período
+                            Sem confirmações hoje
                           </span>
                         ) : !temMultiplosBipes ? (
                           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-sky-500/15 border border-sky-500/30 text-sky-300 text-xs font-medium">
                             <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-                            1º lote registrado
+                            1ª confirmação registrada
                           </span>
-                        ) : idleInfo.isLiveRunning ? (
-                          <div className="flex flex-col gap-0.5">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold">
-                              <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
-                              Acima da média
-                            </span>
-                          
-                          </div>
                         ) : (
-                         <div className="flex flex-col gap-0.5">
-  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
-    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-    No ritmo
-  </span>
-</div>
-)}
-</td>
-                      <td className="px-4 py-2 whitespace-nowrap font-mono text-sm">
+                          <div className="flex flex-col gap-0.5">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+                              <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                              Em operação
+                            </span>
+                            <span className="text-[11px] text-[#B8A898]">
+                              desconta almoço e pausas
+                            </span>
+                          </div>
+                        )}
+                      </td>
+
+                      {/* 6. Última Confirmação */}
+                      <td className="px-4 py-2.5 whitespace-nowrap font-mono text-sm">
                         {m.ultimoBipTimestamp ? (
                           <div>
-
                             <span className="font-bold text-[#F7EFE5]">
                               {formatTimeDisplay(m.ultimoBipTimestamp)}
                             </span>
-                            
+                            <span className="text-xs text-[#D4C3B3] block font-sans mt-0.5">
+                              {formatRelativeSP(m.ultimoBipTimestamp)}
+                            </span>
                           </div>
                         ) : (
-                          <span className="text-xs text-[#B8A898] italic font-sans">Nenhum bipe hoje</span>
+                          <span className="text-xs text-[#B8A898] italic font-sans">Nenhuma confirmação hoje</span>
                         )}
                       </td>
 
                       {/* 7. Ações (Zerar Métricas e Encerrar Atividade) */}
-                      <td className="px-4 py-2 whitespace-nowrap text-right">
+                      <td className="px-4 py-2.5 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
@@ -2123,11 +2084,20 @@ const handleExcluirIntervalos = async (
                 </div>
 
                 <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
-                  <span className="text-[11px] text-[#D4C3B3]">Lotes Bipados no Período:</span>
+                  <span className="text-[11px] text-[#D4C3B3]">Lotes Bipados:</span>
                   <span className="font-mono font-bold text-xs text-[#F7EFE5]">
                     {relatorioBipes.totalLotesGeral}
                   </span>
                 </div>
+
+                {relatorioBipes.totalCaixasGeral !== undefined && relatorioBipes.totalCaixasGeral > 0 && (
+                  <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
+                    <span className="text-[11px] text-[#D4C3B3]">Produção Geral:</span>
+                    <span className="font-mono font-bold text-xs text-amber-300">
+                      {relatorioBipes.totalCaixasGeral} cx • {relatorioBipes.totalItensGeral ?? 0} it
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
                   <span className="text-[11px] text-[#D4C3B3]">Intervalos Válidos:</span>
@@ -2144,13 +2114,21 @@ const handleExcluirIntervalos = async (
                 </div>
 
                 <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
-                  <span className="text-[11px] text-[#D4C3B3]">Tempo Ocioso Total:</span>
-                  <span className="font-mono font-bold text-xs text-rose-300">
-                    {relatorioBipes.tempoOciosoTotalGeralFormatado}
+                  <span className="text-[11px] text-[#D4C3B3]">Tempo Ativo em Intervalos:</span>
+                  <span className="font-mono font-bold text-xs text-emerald-400">
+                    {relatorioBipes.tempoAtivoTotalGeralFormatado || relatorioBipes.tempoOciosoTotalGeralFormatado || '0 min'}
                   </span>
                 </div>
               </div>
             )}
+
+            {/* Aviso de diretriz */}
+            <div className="px-4 py-2 bg-[#1A0E1A]/80 border-b border-[rgba(230,215,195,0.08)] flex items-center gap-2 text-xs text-[#D4C3B3]">
+              <Info className="w-3.5 h-3.5 text-[#E08B2B] shrink-0" />
+              <span>
+                <strong className="text-[#E08B2B]">Diretriz:</strong> O tempo entre confirmações não representa necessariamente tempo parado.
+              </span>
+            </div>
 
             {/* Tabela do Resumo por Separador com Detalhamento de Intervalos */}
             <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
@@ -2171,10 +2149,10 @@ const handleExcluirIntervalos = async (
                   <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-xs uppercase tracking-wider backdrop-blur-md shadow-sm">
                     <tr>
                       <th className="px-5 py-3.5">Separador</th>
-                      <th className="px-5 py-3.5">Lotes Bipados</th>
+                      <th className="px-5 py-3.5">Produção Registrada</th>
                       <th className="px-5 py-3.5">Intervalos Válidos</th>
-                      <th className="px-5 py-3.5">Média entre Bipes</th>
-                      <th className="px-5 py-3.5">Tempo Ocioso Total</th>
+                      <th className="px-5 py-3.5">Ritmo Médio</th>
+                      <th className="px-5 py-3.5">Tempo Ativo Total</th>
                       <th className="px-5 py-3.5 text-right">Detalhamento</th>
                     </tr>
                   </thead>
@@ -2190,7 +2168,18 @@ const handleExcluirIntervalos = async (
                             {/* 1. Separador */}
                             <td className="px-4 py-2 whitespace-nowrap">
                               <div className="flex items-center gap-3">
-                              
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandSeparadorBipes(sep.operadorId)}
+                                  className="p-1 rounded-[6px] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#E08B2B] transition-colors cursor-pointer"
+                                  title={isExpanded ? 'Recolher intervalos' : 'Expandir detalhamento de intervalos'}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-4 h-4 text-[#E08B2B]" />
+                                  ) : (
+                                    <ChevronRight className="w-4 h-4" />
+                                  )}
+                                </button>
                                 <div className="w-8 h-8 rounded-[8px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
                                   {sep.nomeOperador.charAt(0).toUpperCase()}
                                 </div>
@@ -2205,15 +2194,22 @@ const handleExcluirIntervalos = async (
                               </div>
                             </td>
 
-                            {/* 2. Lotes Bipados */}
+                            {/* 2. Produção Registrada */}
                             <td className="px-4 py-2 whitespace-nowrap">
-                              <div className="flex items-baseline gap-1.5">
-                                <span className="font-mono font-bold text-base text-[#F7EFE5]">
-                                  {sep.totalLotes}
-                                </span>
-                                <span className="text-xs text-[#D4C3B3]">
-                                  {sep.totalLotes === 1 ? 'lote' : 'lotes'}
-                                </span>
+                              <div className="flex flex-col">
+                                <div className="flex items-baseline gap-1.5">
+                                  <span className="font-mono font-bold text-base text-[#F7EFE5]">
+                                    {sep.totalLotes}
+                                  </span>
+                                  <span className="text-xs text-[#D4C3B3]">
+                                    {sep.totalLotes === 1 ? 'lote' : 'lotes'}
+                                  </span>
+                                </div>
+                                {sep.totalCaixas !== undefined && sep.totalCaixas > 0 && (
+                                  <span className="text-[11px] text-amber-300 font-medium">
+                                    {sep.totalCaixas} cx • {sep.totalItens ?? 0} it
+                                  </span>
+                                )}
                               </div>
                             </td>
 
@@ -2229,10 +2225,10 @@ const handleExcluirIntervalos = async (
                               </div>
                             </td>
 
-                            {/* 4. Média entre Bipes no Período */}
+                            {/* 4. Ritmo Médio entre Bipes no Período */}
                             <td className="px-4 py-2 whitespace-nowrap">
                               {sep.totalLotes === 0 ? (
-                               <span className="text-sm text-[#B8A898]">—</span>
+                                <span className="text-sm text-[#B8A898]">—</span>
                               ) : sep.totalLotes === 1 || sep.totalIntervalosValidos === 0 ? (
                                 <span className="text-xs text-[#B8A898] italic">Dados insuficientes</span>
                               ) : (
@@ -2242,15 +2238,13 @@ const handleExcluirIntervalos = async (
                               )}
                             </td>
 
-                            {/* 5. Tempo Ocioso Total no Período */}
+                            {/* 5. Tempo Ativo Total no Período */}
                             <td className="px-4 py-2 whitespace-nowrap">
                               {sep.totalLotes === 0 ? (
-                              <span className="text-sm text-[#B8A898]">—</span>
-                              ) : sep.tempoOciosoTotalMinutos === 0 ? (
-                                <span className="font-mono font-medium text-sm text-[#D4C3B3]">0 min</span>
+                                <span className="text-sm text-[#B8A898]">—</span>
                               ) : (
-                                <span className="font-mono font-bold text-sm text-rose-300">
-                                  {sep.tempoOciosoTotalFormatado}
+                                <span className="font-mono font-bold text-sm text-emerald-400">
+                                  {sep.tempoAtivoTotalFormatado || sep.tempoOciosoTotalFormatado || '0 min'}
                                 </span>
                               )}
                             </td>
@@ -2275,56 +2269,32 @@ const handleExcluirIntervalos = async (
                                 <div className="p-4 pl-10 space-y-3">
                                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                     <div className="flex items-center gap-2">
-                                      <span className="font-bold text-white">
-
+                                      <span className="font-bold text-[#E08B2B]">
                                         Detalhamento de Intervalos: {formatNormalName(sep.nomeOperador)}
                                       </span>
-                                   <span className="text-white">
-  ({sep.intervalos.length} intervalos registrados no período)
-</span>
-</div>
+                                      <span className="text-[#B8A898]">
+                                        ({sep.intervalos.length} intervalos registrados no período)
+                                      </span>
+                                    </div>
+                                    <span className="text-[11px] text-[#B8A898] italic">
+                                      * Pausas prolongadas acima do limite ({relatorioBipes?.limiarMinutos || 60}m) são preservadas no histórico e excluídas do cálculo do ritmo médio.
+                                    </span>
+                                  </div>
 
-
-</div>
-
-{currentSupervisor?.role === 'administrador' &&
-  sep.intervalos.length > 0 &&
-  relatorioBipes && (
-    <div className="flex justify-end">
-      <button
-        type="button"
-        disabled={isExcluindoIntervalos}
-        onClick={() => {
-          if (!relatorioBipes) return;
-
-          setExclusaoIntervalos({
-            operadorId: sep.operadorId,
-            nome: formatNormalName(sep.nomeOperador),
-            dataInicio: relatorioBipes.dataInicio,
-            dataFim: relatorioBipes.dataFim
-          });
-        }}
-        className="rounded-[6px] border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-sm font-semibold text-white cursor-pointer disabled:opacity-50"
-      >
-        Apagar todos do período
-      </button>
-    </div>
-)}
-
-{sep.intervalos.length === 0 ? (
-  <div className="p-4 text-center text-sm text-white bg-[#231523] rounded-[8px] border border-[rgba(230,215,195,0.1)]">
-    Nenhum intervalo consecutivo encontrado para este separador no período.
-  </div>
+                                  {sep.intervalos.length === 0 ? (
+                                    <div className="p-4 text-center text-xs text-[#B8A898] bg-[#231523] rounded-[8px] border border-[rgba(230,215,195,0.1)]">
+                                      Nenhum intervalo consecutivo encontrado para este separador no período (necessário ao menos 2 bipes no mesmo dia).
+                                    </div>
                                   ) : (
-<div className="max-w-[calc(100vw-120px)] rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-x-scroll">                                    
-    <table className="w-full min-w-[1100px] text-left text-xs bg-[#231523]">
+                                    <div className="rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-hidden">
+                                      <table className="w-full text-left text-xs bg-[#231523]">
                                         <thead className="bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.1)] text-[11px] uppercase tracking-wider">
                                           <tr>
                                             <th className="px-3.5 py-2">Data</th>
                                             <th className="px-3.5 py-2">Separador</th>
                                             <th className="px-3.5 py-2">Bipe Anterior → Bipe Seguinte</th>
                                             <th className="px-3.5 py-2">Tempo do Intervalo</th>
-                                            <th className="px-3.5 py-2">Tempo Ocioso Atribuído</th>
+                                            <th className="px-3.5 py-2">Tempo Decorrido Ativo</th>
                                             <th className="px-3.5 py-2">Classificação</th>
                                           </tr>
                                         </thead>
@@ -2351,38 +2321,15 @@ const handleExcluirIntervalos = async (
                                               </td>
                                               <td className="px-3.5 py-2 font-mono font-bold text-sm text-[#F7EFE5] whitespace-nowrap">
                                                 {it.intervaloFormatado}
-                                                {currentSupervisor?.role === 'administrador' && (
-  <button
-    type="button"
-    disabled={isExcluindoIntervalos}
-    onClick={() => {
-      setExclusaoIntervalos({
-        operadorId: sep.operadorId,
-        nome: formatNormalName(sep.nomeOperador),
-        dataInicio: it.data,
-        dataFim: it.data,
-        intervaloId: it.id
-      });
-    }}
-    aria-label={`Apagar intervalo de ${sep.nomeOperador}, das ${it.horarioBipeAnterior} às ${it.horarioBipeSeguinte}`}
-    className="ml-3 rounded-[6px] border border-rose-400/40 bg-rose-500/15 px-2 py-1 font-sans text-xs font-semibold text-rose-300 cursor-pointer disabled:opacity-50"
-  >
-    Apagar intervalo
-  </button>
-)}
                                               </td>
                                               <td className="px-3.5 py-2 font-mono whitespace-nowrap">
-                                                {it.tempoOciosoAtribuidoMinutos > 0 ? (
-                                                  <span className="text-rose-300 font-bold text-xs">
-                                                    +{it.tempoOciosoAtribuidoFormatado}
-                                                  </span>
-                                                ) : it.classificacao === 'pausa_prolongada' ? (
+                                                {it.classificacao === 'pausa_prolongada' ? (
                                                   <span className="text-[#B8A898] text-[11px] italic">
-                                                    Não aplicável (pausa prolongada)
+                                                    Pausa prolongada ({it.intervaloFormatado})
                                                   </span>
                                                 ) : (
                                                   <span className="text-emerald-400 font-semibold text-xs">
-                                                    0 min (No ritmo)
+                                                    {it.tempoOciosoAtribuidoFormatado || it.intervaloFormatado}
                                                   </span>
                                                 )}
                                               </td>
@@ -2390,7 +2337,7 @@ const handleExcluirIntervalos = async (
                                                 {it.classificacao === 'valido' ? (
                                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold">
                                                     <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                                                    Válido para a média
+                                                    Válido para ritmo
                                                   </span>
                                                 ) : (
                                                   <span
@@ -2467,106 +2414,6 @@ const handleExcluirIntervalos = async (
         activeSeparadores={activeSeparadores}
       />
 
-{exclusaoIntervalos &&
-  currentSupervisor?.role === 'administrador' && (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="excluir-intervalos-titulo"
-        className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[12px] bg-[#231523] border border-[rgba(230,215,195,0.2)] shadow-2xl"
-      >
-        <form onSubmit={handleExcluirIntervalos}>
-          <div className="p-5 border-b border-[rgba(230,215,195,0.15)]">
-            <h3
-              id="excluir-intervalos-titulo"
-              className="text-base font-bold text-[#F7EFE5]"
-            >
-              {exclusaoIntervalos.intervaloId
-                ? 'Apagar intervalo'
-                : 'Apagar todos os intervalos do período'}
-            </h3>
-          </div>
-
-          <fieldset
-            disabled={isExcluindoIntervalos}
-            className="p-5 space-y-4 disabled:opacity-60"
-          >
-            <div className="rounded-[8px] bg-[#1A0E1A] p-4 text-sm text-[#F7EFE5] space-y-2">
-              <p>
-                Colaborador:{' '}
-                <strong>{exclusaoIntervalos.nome}</strong>
-              </p>
-              <p>
-                Período: {exclusaoIntervalos.dataInicio}
-                {' até '}
-                {exclusaoIntervalos.dataFim}
-              </p>
-              <p className="font-semibold">
-                {exclusaoIntervalos.intervaloId
-                  ? 'Será removido somente o intervalo selecionado.'
-                  : 'Serão removidos todos os intervalos atualmente registrados desse colaborador nesse período.'}
-              </p>
-            </div>
-
-            <p className="text-sm text-[#F7EFE5] leading-relaxed">
-              Os intervalos removidos deixarão de participar deste
-              relatório e de seus cálculos. Os picklists e os bipes
-              originais serão preservados.
-            </p>
-
-            <label className="block text-sm text-[#F7EFE5]">
-              <span className="block mb-2 font-semibold">
-                Sua senha de administrador
-              </span>
-              <input
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                required
-                className="w-full rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.3)] px-3 py-2.5 text-[#F7EFE5]"
-              />
-            </label>
-
-            <label className="block text-sm text-[#F7EFE5]">
-              <span className="block mb-2 font-semibold">
-                Digite APAGAR para confirmar
-              </span>
-              <input
-                name="confirmacao"
-                type="text"
-                autoComplete="off"
-                spellCheck={false}
-                pattern="APAGAR"
-                required
-                className="w-full rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.3)] px-3 py-2.5 text-[#F7EFE5]"
-              />
-            </label>
-
-            <div className="flex flex-wrap justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setExclusaoIntervalos(null)}
-                className="rounded-[6px] bg-[#2E1C2E] px-4 py-2.5 text-sm text-[#F7EFE5] cursor-pointer"
-              >
-                Cancelar
-              </button>
-
-              <button
-                type="submit"
-                className="rounded-[6px] bg-rose-600 hover:bg-rose-500 px-4 py-2.5 text-sm font-bold text-white cursor-pointer"
-              >
-                {isExcluindoIntervalos
-                  ? 'Apagando...'
-                  : 'Confirmar exclusão'}
-              </button>
-            </div>
-          </fieldset>
-        </form>
-      </div>
-    </div>
-)}
-
       {/* Modal de Confirmação de Encerramento de Atividade */}
       {closingSeparador && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
@@ -2629,12 +2476,12 @@ const handleExcluirIntervalos = async (
                 </div>
 
                 <div className="flex flex-wrap justify-between items-center gap-2 border-t border-[rgba(230,215,195,0.15)] pt-4">
-                  <span>Ociosidade ao vivo a consolidar:</span>
+                  <span>Tempo decorrido ativo até o encerramento:</span>
                   <span className="font-mono font-bold text-[#E08B2B]">
                     {(() => {
-                      const idle = getOperadorIdleStatus(closingSeparador);
-                      return idle.liveExceededMin > 0
-                        ? `+${formatDurationStandard(idle.liveExceededMin)}`
+                      const status = getOperadorAtividadeStatus(closingSeparador);
+                      return status.elapsedSinceLastBipMin > 0
+                        ? formatDurationStandard(status.elapsedSinceLastBipMin)
                         : '0 min';
                     })()}
                   </span>
@@ -2642,8 +2489,8 @@ const handleExcluirIntervalos = async (
               </div>
 
               <div className="bg-[#E08B2B]/10 border border-[#E08B2B]/30 p-4 rounded-[8px] text-sm text-[#F7EFE5] leading-relaxed">
-                Ao encerrar, a ociosidade deste colaborador fica congelada
-                neste horário. O total acumulado e a média são preservados.
+                Ao encerrar, a contagem de tempo deste colaborador fica congelada
+                neste horário. A produção e a média são preservadas.
                 No próximo bipe, a atividade será reaberta automaticamente,
                 sem contar o período em que esteve encerrada.
               </div>
