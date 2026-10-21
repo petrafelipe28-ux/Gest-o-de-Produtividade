@@ -2149,7 +2149,7 @@ export const TempoOciosoView: React.FC = () => {
                   </p>
                 </div>
               ) : (
-                <table className="w-full text-left text-sm border-collapse">
+               <table className="w-full min-w-[1200px] text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-xs uppercase tracking-wider backdrop-blur-md shadow-sm">
                     <tr>
                       <th className="px-4 py-3.5">Separador</th>
@@ -2174,18 +2174,7 @@ export const TempoOciosoView: React.FC = () => {
                             {/* 1. Separador */}
                             <td className="px-4 py-2 whitespace-nowrap">
                               <div className="flex items-center gap-3">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleExpandSeparadorBipes(sep.operadorId)}
-                                  className="p-1 rounded-[6px] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#E08B2B] transition-colors cursor-pointer"
-                                  title={isExpanded ? 'Recolher intervalos' : 'Expandir detalhamento de intervalos'}
-                                >
-                                  {isExpanded ? (
-                                    <ChevronDown className="w-4 h-4 text-[#E08B2B]" />
-                                  ) : (
-                                    <ChevronRight className="w-4 h-4" />
-                                  )}
-                                </button>
+  
                                 <div className="w-8 h-8 rounded-[8px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
                                   {sep.nomeOperador.charAt(0).toUpperCase()}
                                 </div>
@@ -2287,11 +2276,11 @@ export const TempoOciosoView: React.FC = () => {
                                       <span className="font-bold text-[#E08B2B]">
                                         Detalhamento de Intervalos: {formatNormalName(sep.nomeOperador)}
                                       </span>
-                                      <span className="text-[#B8A898]">
+                                      <span className="text-white">
                                         ({sep.intervalos.length} intervalos registrados no período)
                                       </span>
                                     </div>
-                                    <span className="text-[11px] text-[#B8A898] italic">
+                                    <span className="text-[11px] text-white">
                                       * Pausas prolongadas acima do limite ({relatorioBipes?.limiarMinutos || 60}m) são preservadas no histórico e excluídas do cálculo do ritmo médio.
                                     </span>
                                   </div>
@@ -2301,8 +2290,8 @@ export const TempoOciosoView: React.FC = () => {
                                       Nenhum intervalo consecutivo encontrado para este separador no período (necessário ao menos 2 bipes no mesmo dia).
                                     </div>
                                   ) : (
-                                    <div className="rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-hidden">
-                                      <table className="w-full text-left text-xs bg-[#231523]">
+                                    <div className="rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-x-auto">
+                                      <table className="w-full min-w-[1000px] text-left text-xs bg-[#231523]">
                                         <thead className="bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.1)] text-[11px] uppercase tracking-wider">
                                           <tr>
                                             <th className="px-3.5 py-2">Data</th>
