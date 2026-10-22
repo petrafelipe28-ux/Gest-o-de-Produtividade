@@ -1579,25 +1579,6 @@ export const TempoOciosoView: React.FC = () => {
                       {/* 7. Ações (Zerar Métricas e Encerrar Atividade) */}
                       <td className="px-4 py-2.5 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (currentSupervisor?.role !== 'administrador') {
-                                requireAdminAuth(() => {
-                                  setZerarTargetOperadorId(m.operadorId);
-                                  setShowZerarModal(true);
-                                }, 'A opção de zerar métricas de produtividade é restrita a administradores.');
-                              } else {
-                                setZerarTargetOperadorId(m.operadorId);
-                                setShowZerarModal(true);
-                              }
-                            }}
-                            aria-label={`Zerar métricas de ${m.nomeOperador}`}
-                            title={`Zerar métricas de ${m.nomeOperador} (Exclusivo Administrador)`}
-                            className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E1C2E] hover:bg-amber-600/20 text-[#D4C3B3] hover:text-amber-400 border border-[rgba(230,215,195,0.2)] hover:border-amber-500/35 transition-colors cursor-pointer"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
-                          </button>
 
                           {m.atividadeEncerrada ? (
                             <span
@@ -2324,94 +2305,106 @@ export const TempoOciosoView: React.FC = () => {
                                     </span>
                                   </div>
 
-                                  {sep.intervalos.length === 0 ? (
-                                    <div className="p-4 text-center text-xs text-[#B8A898] bg-[#231523] rounded-[8px] border border-[rgba(230,215,195,0.1)]">
-                                      Nenhum intervalo consecutivo encontrado para este separador no período (necessário ao menos 2 bipes no mesmo dia).
-                                    </div>
-                                  ) : (
-                                    <div className="rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-hidden">
-                                      <table className="w-full text-left text-xs bg-[#231523]">
-                                        <thead className="bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.1)] text-[11px] uppercase tracking-wider">
-                                          <tr>
-                                            <th className="px-2 py-2">Data</th>
-                                            <th className="px-2 py-2">Separador</th>
-                                            <th className="px-2 py-2">Bipe anterior → seguinte</th>
-                                            <th className="px-2 py-2">Tempo entre bipes</th>
-                                            <th className="px-2 py-2">Pausas descontadas</th>
-                                            <th className="px-2 py-2">Intervalo descontando pausas</th>
-                                            <th className="px-2 py-2">Classificação</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-[rgba(230,215,195,0.06)] font-medium">
-                                          {sep.intervalos.map((it) => (
-                                            <tr key={it.id} className="hover:bg-[#2C192C]/50 transition-colors">
-                                              <td className="px-2 py-2 align-top font-mono text-white whitespace-normal break-words">
-                                                {it.data}
-                                              </td>
-                                              <td className="px-2 py-2 align-top font-semibold text-white whitespace-normal break-words">
-                                                {formatNormalName(sep.nomeOperador)}
-                                              </td>
-                                              <td className="px-2 py-2 align-top text-white whitespace-normal break-words font-mono text-xs">
-                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                  <span className="text-[#D4C3B3]">{it.horarioBipeAnterior}</span>
-                                                  <span className="text-[#E08B2B]">→</span>
-                                                  <span className="font-bold text-white">{it.horarioBipeSeguinte}</span>
-                                                </div>
-                                                {it.loteId && (
-                                                  <span className="block text-[10px] text-white font-sans break-all mt-0.5">
-                                                    ({it.loteAnteriorId || 'Início'} → {it.loteId})
-                                                  </span>
-                                                )}
-                                              </td>
-                                              {/* 1. Tempo entre bipes */}
-                                              <td className="px-2 py-2 align-top font-mono font-bold text-xs text-white whitespace-normal break-words">
-                                                {it.tempoEntreBipesFormatado || it.intervaloFormatado}
-                                              </td>
-                                              {/* 2. Pausas descontadas */}
-                                              <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
-                                                {it.pausasDescontadasMs > 0 ? (
-                                                  <span className="text-amber-400 font-semibold text-xs">
-                                                    -{it.pausasDescontadasFormatado}
-                                                  </span>
-                                                ) : (
-                                                  <span className="text-white text-xs font-mono">0 min</span>
-                                                )}
-                                              </td>
-                                              {/* 3. Intervalo descontando pausas */}
-                                              <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
-                                                {it.classificacao === 'pausa_prolongada' ? (
-                                                  <span className="text-amber-300 font-bold text-xs">
-                                                    {it.intervaloDescontadoFormatado || it.intervaloFormatado} (pausa)
-                                                  </span>
-                                                ) : (
-                                                  <span className="text-emerald-400 font-bold text-xs">
-                                                    {it.intervaloDescontadoFormatado || it.intervaloFormatado}
-                                                  </span>
-                                                )}
-                                              </td>
-                                              {/* Classificação */}
-                                              <td className="px-2 py-2 align-top whitespace-normal break-words">
-                                                {it.classificacao === 'valido' ? (
-                                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold">
-                                                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                                                    Válido para ritmo
-                                                  </span>
-                                                ) : (
-                                                  <span
-                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-semibold"
-                                                    title={it.motivoClassificacao}
-                                                  >
-                                                    <AlertCircle className="w-3 h-3 text-amber-400" />
-                                                    {it.classificacaoLabel}
-                                                  </span>
-                                                )}
-                                              </td>
-                                            </tr>
-                                          ))}
-                                        </tbody>
-                                      </table>
-                                    </div>
-                                  )}
+ {sep.intervalos.length === 0 ? (
+  <div className="w-full rounded-[8px] border border-[rgba(230,215,195,0.12)]">
+    <div className="w-full p-4 text-white bg-[#231523] whitespace-normal break-words">
+      Nenhum intervalo encontrado para este separador no período.
+    </div>
+  </div>
+) : (
+  <div className="w-full min-w-0 rounded-[8px] border border-[rgba(230,215,195,0.12)]">
+    <table className="w-full table-fixed text-left text-xs bg-white text-[#2E1C2E]">
+      <colgroup>
+        <col style={{ width: '11%' }} />
+        <col style={{ width: '13%' }} />
+        <col style={{ width: '24%' }} />
+        <col style={{ width: '12%' }} />
+        <col style={{ width: '12%' }} />
+        <col style={{ width: '14%' }} />
+        <col style={{ width: '14%' }} />
+      </colgroup>
+
+      <thead className="bg-[#F2EBE2] text-[#2E1C2E] font-semibold text-[10px] uppercase">
+        <tr>
+          <th className="px-2 py-2 break-words">Data</th>
+          <th className="px-2 py-2 break-words">Separador</th>
+          <th className="px-2 py-2 break-words">Bipe anterior → seguinte</th>
+          <th className="px-2 py-2 break-words">Tempo entre bipes</th>
+          <th className="px-2 py-2 break-words">Pausas descontadas</th>
+          <th className="px-2 py-2 break-words">Intervalo descontando pausas</th>
+          <th className="px-2 py-2 break-words">Classificação</th>
+        </tr>
+      </thead>
+
+      <tbody className="divide-y divide-[#E8DED3]">
+        {sep.intervalos.map((it) => (
+          <tr key={it.id} className="hover:bg-[#F8F4EF]">
+            <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
+              {it.data}
+            </td>
+
+            <td className="px-2 py-2 align-top font-semibold whitespace-normal break-words">
+              {formatNormalName(sep.nomeOperador)}
+            </td>
+
+            <td className="px-2 py-2 align-top font-mono whitespace-normal">
+              <div className="flex flex-col gap-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span>{it.horarioBipeAnterior}</span>
+                  <span>→</span>
+                  <span className="font-bold">{it.horarioBipeSeguinte}</span>
+                </div>
+
+                {it.loteId && (
+                  <span className="block text-[10px] font-sans break-all">
+                    ({it.loteAnteriorId || 'Início'} → {it.loteId})
+                  </span>
+                )}
+              </div>
+            </td>
+
+            <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
+              {it.tempoEntreBipesFormatado || it.intervaloFormatado}
+            </td>
+
+            <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
+              {it.pausasDescontadasMs > 0
+                ? `-${it.pausasDescontadasFormatado}`
+                : '0 min'}
+            </td>
+
+            <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
+              {it.intervaloDescontadoFormatado || it.intervaloFormatado}
+              {it.classificacao === 'pausa_prolongada' ? ' (pausa)' : ''}
+            </td>
+
+            <td className="px-2 py-2 align-top whitespace-normal break-words">
+              <span
+                className={`inline-flex max-w-full items-start gap-1 px-2 py-1 rounded-[4px] text-[10px] whitespace-normal break-words ${
+                  it.classificacao === 'valido'
+                    ? 'bg-emerald-50 text-emerald-800'
+                    : 'bg-amber-50 text-amber-800'
+                }`}
+                title={it.motivoClassificacao}
+              >
+                {it.classificacao === 'valido' ? (
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-3 h-3 shrink-0" />
+                )}
+                <span className="min-w-0 break-words">
+                  {it.classificacao === 'valido'
+                    ? 'Válido para ritmo'
+                    : it.classificacaoLabel}
+                </span>
+              </span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+)}                      
                                 </div>
                               </td>
                             </tr>
