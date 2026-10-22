@@ -46,7 +46,8 @@ import * as XLSX from 'xlsx';
 import { TempoOciosoModals } from './TempoOciosoModals';
 import { AdminPromptModal } from './AdminPromptModal';
 import { ZerarMetricasModal } from './ZerarMetricasModal';
-import { getHierarchyLevel } from '../utils/hierarchy';
+import { ExcluirMetricasAntigasModal } from './ExcluirMetricasAntigasModal';
+import { getHierarchyLevel, isMasterOrAdmin } from '../utils/hierarchy';
 import {
   formatTimeSP,
   formatDateSP,
@@ -161,9 +162,13 @@ export const TempoOciosoView: React.FC = () => {
   const [showZerarModal, setShowZerarModal] = useState<boolean>(false);
   const [zerarTargetOperadorId, setZerarTargetOperadorId] = useState<string | undefined>(undefined);
 
+  // Estado para exclusão de métricas antigas (Exclusivo Cargos de Maior Nível / Administrador)
+  const [showExcluirAntigasModal, setShowExcluirAntigasModal] = useState<boolean>(false);
+
   // Permissões Hierárquicas Oficiais
   const userLevel = currentSupervisor ? getHierarchyLevel(currentSupervisor.cargo, currentSupervisor.role, currentSupervisor.email) : 1;
   const isDirectSuperior = userLevel >= 2;
+  const isMasterHighestLevel = currentSupervisor ? isMasterOrAdmin(currentSupervisor.cargo, currentSupervisor.role, currentSupervisor.email) : false;
 
   // Admin Authorization State & Helpers
   const [isAdminAuthorized, setIsAdminAuthorized] = useState(false);
@@ -1723,6 +1728,19 @@ export const TempoOciosoView: React.FC = () => {
                 <Download className="w-3.5 h-3.5 text-[#E08B2B]" />
                 <span>Exportar Excel</span>
               </button>
+
+              {/* Botão "Excluir métricas antigas" - Apenas para cargos de maior nível (Nível 3 / Administrador) */}
+              {isMasterHighestLevel && (
+                <button
+                  type="button"
+                  onClick={() => setShowExcluirAntigasModal(true)}
+                  className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-rose-950/40 text-rose-300 hover:text-rose-200 border border-rose-500/35 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+                  title="Excluir métricas de produtividade e intervalos anteriores a uma data de corte específica"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                  <span>Excluir métricas antigas</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -2134,8 +2152,8 @@ export const TempoOciosoView: React.FC = () => {
   </span>
 </div>
 
-            
-            <div className="w-full overflow-x-auto max-h-[650px] overflow-y-auto">
+            {/* Tabela do Resumo por Separador com Detalhamento de Intervalos */}
+            <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
               {isLoadingBipes ? (
                 <div className="py-16 text-center text-[#D4C3B3] flex flex-col items-center justify-center gap-3">
                   <RefreshCw className="w-6 h-6 text-[#E08B2B] animate-spin" />
@@ -2144,30 +2162,32 @@ export const TempoOciosoView: React.FC = () => {
               ) : filteredSeparadoresBipes.length === 0 ? (
                 <div className="py-12 text-center text-[#D4C3B3]">
                   <p className="text-sm">Nenhum registro de bipes encontrado para os filtros selecionados.</p>
-                <p className="text-xs text-[#B8A898] mt-1">
-  Os bipes são registrados automaticamente a cada confirmação de lote pelos separadores.
-</p>
+                  <p className="text-xs text-[#B8A898] mt-1">
+                    Os bipes são registrados automaticamente a cada confirmação de lote pelos separadores.
+                  </p>
                 </div>
               ) : (
-              <table className="w-full table-fixed text-left text-xs border-collapse"> <colgroup>
-  <col style={{ width: '18%' }} />
-  <col style={{ width: '11%' }} />
-  <col style={{ width: '10%' }} />
-  <col style={{ width: '10%' }} />
-  <col style={{ width: '11%' }} />
-  <col style={{ width: '11%' }} />
-  <col style={{ width: '15%' }} />
-  <col style={{ width: '14%' }} />
-</colgroup>       <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-xs uppercase tracking-wider backdrop-blur-md shadow-sm">
+                <table className="w-full table-fixed text-left text-xs border-collapse">
+                  <colgroup>
+                    <col style={{ width: '18%' }} />
+                    <col style={{ width: '11%' }} />
+                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '11%' }} />
+                    <col style={{ width: '11%' }} />
+                    <col style={{ width: '15%' }} />
+                    <col style={{ width: '14%' }} />
+                  </colgroup>
+                  <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-[11px] uppercase tracking-wider backdrop-blur-md shadow-sm">
                     <tr>
-                      <th className="px-4 py-3.5">Separador</th>
-                      <th className="px-4 py-3.5">Produção Registrada</th>
-                      <th className="px-4 py-3.5">Intervalos Válidos</th>
-                      <th className="px-4 py-3.5">Ritmo Médio</th>
-                      <th className="px-4 py-3.5">Tempo entre Bipes</th>
-                      <th className="px-4 py-3.5">Pausas Descontadas</th>
-                      <th className="px-4 py-3.5">Intervalo Descontando Pausas</th>
-                      <th className="px-4 py-3.5 text-right">Detalhamento</th>
+                      <th className="px-2 py-3">Separador</th>
+                      <th className="px-2 py-3">Produção Registrada</th>
+                      <th className="px-2 py-3">Intervalos Válidos</th>
+                      <th className="px-2 py-3">Ritmo Médio</th>
+                      <th className="px-2 py-3">Tempo entre Bipes</th>
+                      <th className="px-2 py-3">Pausas Descontadas</th>
+                      <th className="px-2 py-3">Intervalo Descontando Pausas</th>
+                      <th className="px-2 py-3 text-right">Detalhamento</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[rgba(230,215,195,0.06)] font-normal text-sm">
@@ -2180,43 +2200,56 @@ export const TempoOciosoView: React.FC = () => {
                           {/* Linha Principal de Resumo do Separador */}
                           <tr className={`transition-colors ${isExpanded ? 'bg-[#2A182A]' : 'hover:bg-[#2C192C]/70'}`}>
                             {/* 1. Separador */}
-                            <td  px-2 py-3 whitespace-normal break-words>
-                              <div className="min-w-0">
-                                <div className="w-8 h-8 rounded-[8px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
+                            <td className="px-2 py-3 whitespace-normal break-words align-top">
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandSeparadorBipes(sep.operadorId)}
+                                  className="p-1 rounded-[6px] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#E08B2B] transition-colors cursor-pointer shrink-0"
+                                  title={isExpanded ? 'Recolher intervalos' : 'Expandir detalhamento de intervalos'}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-4 h-4 text-[#E08B2B]" />
+                                  ) : (
+                                    <ChevronRight className="w-4 h-4" />
+                                  )}
+                                </button>
+                                <div className="w-7 h-7 rounded-[7px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
                                   {sep.nomeOperador.charAt(0).toUpperCase()}
                                 </div>
-                                <div>
-                                  <span className="font-semibold text-[#F7EFE5] text-sm leading-tight block">
+                                <div className="min-w-0 flex-1">
+                                  <span className="font-semibold text-[#F7EFE5] text-xs leading-tight block truncate" title={sep.nomeOperador}>
                                     {formatNormalName(sep.nomeOperador)}
                                   </span>
-                                  <span className="text-xs text-[#B8A898] block mt-0.5">
-                                    {sep.diasComAtividade} {sep.diasComAtividade === 1 ? 'dia ativo' : 'dias ativos'} no período
+                                  <span className="text-[11px] text-[#B8A898] block mt-0.5">
+                                    {sep.diasComAtividade} {sep.diasComAtividade === 1 ? 'dia ativo' : 'dias ativos'}
                                   </span>
                                 </div>
                               </div>
                             </td>
 
                             {/* 2. Produção Registrada */}
-                           <td className="px-2 py-3 whitespace-normal break-words align-top">
+                            <td className="px-2 py-3 whitespace-normal break-words align-top">
                               <div className="flex flex-col">
-                                <div className flex flex-wrap items-baseline gap-1>
-                                  <span className="font-mono font-bold text-base text-[#F7EFE5]">
+                                <div className="flex items-baseline gap-1">
+                                  <span className="font-mono font-bold text-sm text-[#F7EFE5]">
                                     {sep.totalLotes}
                                   </span>
                                   <span className="text-xs text-[#D4C3B3]">
                                     {sep.totalLotes === 1 ? 'lote' : 'lotes'}
                                   </span>
                                 </div>
-                                 </div>
-</td>
+                              </div>
+                            </td>
+
                             {/* 3. Intervalos Válidos */}
-                          <td className="px-2 py-3 whitespace-normal break-words align-top">
-                              <div className="flex flex-wrap items-baseline gap-1">
+                            <td className="px-2 py-3 whitespace-normal break-words align-top">
+                              <div className="flex items-baseline gap-1">
                                 <span className="font-mono font-bold text-sm text-[#F7EFE5]">
                                   {sep.totalIntervalosValidos}
                                 </span>
                                 <span className="text-xs text-[#D4C3B3]">
-                                  {sep.totalIntervalosValidos === 1 ? 'intervalo' : 'intervalos'}
+                                  {sep.totalIntervalosValidos === 1 ? 'int.' : 'int.'}
                                 </span>
                               </div>
                             </td>
@@ -2224,50 +2257,50 @@ export const TempoOciosoView: React.FC = () => {
                             {/* 4. Ritmo Médio entre Bipes no Período */}
                             <td className="px-2 py-3 whitespace-normal break-words align-top">
                               {sep.totalLotes === 0 ? (
-                                <span className="text-sm text-[#B8A898]">—</span>
+                                <span className="text-xs text-[#B8A898]">—</span>
                               ) : sep.totalLotes === 1 || sep.totalIntervalosValidos === 0 ? (
-                                <span className="text-xs text-[#B8A898] italic">Dados insuficientes</span>
+                                <span className="text-[11px] text-[#B8A898] italic">Dados insuficientes</span>
                               ) : (
-                                <span className="font-mono font-bold text-sm text-[#E08B2B]">
+                                <span className="font-mono font-bold text-xs text-[#E08B2B]">
                                   {sep.mediaIntervaloFormatada}
                                 </span>
                               )}
                             </td>
 
                             {/* 5. Tempo entre Bipes Total */}
-                           <td className="px-2 py-3 whitespace-normal break-words align-top">
-                              <span className="font-mono font-medium text-sm text-[#F7EFE5]">
+                            <td className="px-2 py-3 whitespace-normal break-words align-top">
+                              <span className="font-mono font-medium text-xs text-[#F7EFE5]">
                                 {sep.totalTempoEntreBipesFormatado || '0 min'}
                               </span>
                             </td>
 
                             {/* 6. Pausas Descontadas Total */}
-                         <td className="px-2 py-3 whitespace-normal break-words align-top">
-                              <span className="font-mono font-medium text-sm text-amber-400">
+                            <td className="px-2 py-3 whitespace-normal break-words align-top">
+                              <span className="font-mono font-medium text-xs text-amber-400">
                                 {sep.totalPausasDescontadasFormatado || '0 min'}
                               </span>
                             </td>
 
                             {/* 7. Intervalo Descontando Pausas (Ativo) */}
-                       <td className="px-2 py-3 whitespace-normal break-words align-top">
+                            <td className="px-2 py-3 whitespace-normal break-words align-top">
                               {sep.totalLotes === 0 ? (
-                                <span className="text-sm text-[#B8A898]">—</span>
+                                <span className="text-xs text-[#B8A898]">—</span>
                               ) : (
-                                <span className="font-mono font-bold text-sm text-emerald-400">
+                                <span className="font-mono font-bold text-xs text-emerald-400">
                                   {sep.tempoAtivoTotalFormatado || '0 min'}
                                 </span>
                               )}
                             </td>
 
                             {/* 8. Ação: Detalhamento */}
-                           <td className="px-2 py-3 whitespace-normal break-words align-top text-right">
+                            <td className="px-2 py-3 whitespace-normal break-words align-top text-right">
                               <button
                                 type="button"
                                 onClick={() => toggleExpandSeparadorBipes(sep.operadorId)}
-                                className="px-3 py-1 rounded-[6px] bg-[#1A0E1A] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                                className="px-2.5 py-1 rounded-[6px] bg-[#1A0E1A] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
                               >
-                                <span>{isExpanded ? 'Recolher' : `Ver ${totalIntervalos} intervalos`}</span>
-                                {isExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                                <span>{isExpanded ? 'Recolher' : `Ver ${totalIntervalos}`}</span>
+                                {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                               </button>
                             </td>
                           </tr>
@@ -2276,85 +2309,59 @@ export const TempoOciosoView: React.FC = () => {
                           {isExpanded && (
                             <tr>
                               <td colSpan={8} className="p-0 bg-[#1A0E1A]/95 border-b border-[rgba(230,215,195,0.15)]">
-                                <div className="w-full min-w-0 p-3 space-y-3">
-                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-  <div className="flex flex-wrap items-center gap-2 min-w-0">
-    <span className="font-bold text-white break-words">
-      Detalhamento de Intervalos: {formatNormalName(sep.nomeOperador)}
-    </span>
-    <span className="text-white">
-      ({sep.intervalos.length} intervalos registrados no período)
-    </span>
-  </div>
-</div>
+                                <div className="p-3 pl-6 space-y-3">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-bold text-[#E08B2B]">
+                                        Detalhamento de Intervalos: {formatNormalName(sep.nomeOperador)}
+                                      </span>
+                                      <span className="text-[#B8A898]">
+                                        ({sep.intervalos.length} intervalos registrados no período)
+                                      </span>
+                                    </div>
+                                    <span className="text-[11px] text-[#B8A898] italic">
+                                      * Pausas prolongadas acima do limite ({relatorioBipes?.limiarMinutos || 60}m) são preservadas no histórico e excluídas do cálculo do ritmo médio.
+                                    </span>
+                                  </div>
 
-                                 {sep.intervalos.length === 0 ? (
-  <div className="w-full rounded-[8px] border border-[rgba(230,215,195,0.12)]">
-  <div className="w-full p-4 text-white bg-[#231523] whitespace-normal break-words">
-      Nenhum intervalo encontrado para este separador no período.
-    </div>
-  </div>
-) : (
- <div className="w-full min-w-0 rounded-[8px] border border-[rgba(230,215,195,0.12)]">
-  <table className="w-full table-fixed text-left text-xs bg-[#231523]">
-  <colgroup>
-    <col style={{ width: '11%' }} />
-    <col style={{ width: '13%' }} />
-    <col style={{ width: '24%' }} />
-    <col style={{ width: '12%' }} />
-    <col style={{ width: '12%' }} />
-    <col style={{ width: '14%' }} />
-    <col style={{ width: '14%' }} />
-  </colgroup>
-
-  <thead className="bg-[#1D101D] text-white font-semibold border-b border-[rgba(230,215,195,0.1)] text-[10px] uppercase">
-    <tr>
-      <th className="px-2 py-2 break-words">Data</th>
-      <th className="px-2 py-2 break-words">Separador</th>
-      <th className="px-2 py-2 break-words">
-        Bipe anterior → seguinte
-      </th>
-      <th className="px-2 py-2 break-words">Tempo entre bipes</th>
-      <th className="px-2 py-2 break-words">Pausas descontadas</th>
-      <th className="px-2 py-2 break-words">
-        Intervalo descontando pausas
-      </th>
-      <th className="px-2 py-2 break-words">Classificação</th>
-    </tr>
-  </thead>
-
-  <tbody className="divide-y divide-[rgba(230,215,195,0.06)] font-medium">
-    {sep.intervalos.map((it) => (
-      <tr
-        key={it.id}
-        className="hover:bg-[#2C192C]/50 transition-colors"
-      >
-        <td className="px-2 py-2 align-top font-mono text-white whitespace-normal break-words">
-          {it.data}
-        </td>
-
-        <td className="px-2 py-2 align-top font-semibold text-white whitespace-normal break-words">
-          {formatNormalName(sep.nomeOperador)}
-        </td>
-
-        <td className="px-2 py-2 align-top font-mono text-xs whitespace-normal">
-          <div className="flex flex-col gap-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="text-white">
-                {it.horarioBipeAnterior}
-              </span>
-              <span className="text-white">→</span>
-              <span className="font-bold text-white">
-                {it.horarioBipeSeguinte}
-              </span>
-            </div>
-
-            {it.loteId && (
-              <span className="block text-[10px] text-white font-sans break-all">
-                ({it.loteAnteriorId || 'Início'} → {it.loteId})
-              </span>
-            )}
-          </div>
+                                  {sep.intervalos.length === 0 ? (
+                                    <div className="p-4 text-center text-xs text-[#B8A898] bg-[#231523] rounded-[8px] border border-[rgba(230,215,195,0.1)]">
+                                      Nenhum intervalo consecutivo encontrado para este separador no período (necessário ao menos 2 bipes no mesmo dia).
+                                    </div>
+                                  ) : (
+                                    <div className="rounded-[8px] border border-[rgba(230,215,195,0.12)] overflow-hidden">
+                                      <table className="w-full text-left text-xs bg-[#231523]">
+                                        <thead className="bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.1)] text-[11px] uppercase tracking-wider">
+                                          <tr>
+                                            <th className="px-2 py-2">Data</th>
+                                            <th className="px-2 py-2">Separador</th>
+                                            <th className="px-2 py-2">Bipe anterior → seguinte</th>
+                                            <th className="px-2 py-2">Tempo entre bipes</th>
+                                            <th className="px-2 py-2">Pausas descontadas</th>
+                                            <th className="px-2 py-2">Intervalo descontando pausas</th>
+                                            <th className="px-2 py-2">Classificação</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-[rgba(230,215,195,0.06)] font-medium">
+                                          {sep.intervalos.map((it) => (
+                                            <tr key={it.id} className="hover:bg-[#2C192C]/50 transition-colors">
+                                              <td className="px-2 py-2 align-top font-mono text-white whitespace-normal break-words">
+                                                {it.data}
+                                              </td>
+                                              <td className="px-2 py-2 align-top font-semibold text-white whitespace-normal break-words">
+                                                {formatNormalName(sep.nomeOperador)}
+                                              </td>
+                                              <td className="px-2 py-2 align-top text-white whitespace-normal break-words font-mono text-xs">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                  <span className="text-[#D4C3B3]">{it.horarioBipeAnterior}</span>
+                                                  <span className="text-[#E08B2B]">→</span>
+                                                  <span className="font-bold text-white">{it.horarioBipeSeguinte}</span>
+                                                </div>
+                                                {it.loteId && (
+                                                  <span className="block text-[10px] text-white font-sans break-all mt-0.5">
+                                                    ({it.loteAnteriorId || 'Início'} → {it.loteId})
+                                                  </span>
+                                                )}
                                               </td>
                                               {/* 1. Tempo entre bipes */}
                                               <td className="px-2 py-2 align-top font-mono font-bold text-xs text-white whitespace-normal break-words">
@@ -2367,11 +2374,11 @@ export const TempoOciosoView: React.FC = () => {
                                                     -{it.pausasDescontadasFormatado}
                                                   </span>
                                                 ) : (
-                                                  <span className="text-[#B8A898] text-xs font-mono">0 min</span>
+                                                  <span className="text-white text-xs font-mono">0 min</span>
                                                 )}
                                               </td>
                                               {/* 3. Intervalo descontando pausas */}
-                                            <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
+                                              <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
                                                 {it.classificacao === 'pausa_prolongada' ? (
                                                   <span className="text-amber-300 font-bold text-xs">
                                                     {it.intervaloDescontadoFormatado || it.intervaloFormatado} (pausa)
@@ -2384,20 +2391,20 @@ export const TempoOciosoView: React.FC = () => {
                                               </td>
                                               {/* Classificação */}
                                               <td className="px-2 py-2 align-top whitespace-normal break-words">
-                                          {it.classificacao === 'valido' ? (
-  <span className="inline-flex flex-wrap max-w-full whitespace-normal break-words items-center gap-1 px-2 py-0.5 rounded-[4px] bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold">
-    <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
-    Válido para ritmo
-  </span>
-) : (
-  <span
-    className="inline-flex flex-wrap max-w-full whitespace-normal break-words items-center gap-1 px-2 py-0.5 rounded-[4px] bg-amber-500/15 text-amber-300 text-[10px] font-semibold"
-    title={it.motivoClassificacao}
-  >
-    <AlertCircle className="w-3 h-3 text-amber-400 shrink-0" />
-    {it.classificacaoLabel}
-  </span>
-)}
+                                                {it.classificacao === 'valido' ? (
+                                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold">
+                                                    <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                                                    Válido para ritmo
+                                                  </span>
+                                                ) : (
+                                                  <span
+                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-semibold"
+                                                    title={it.motivoClassificacao}
+                                                  >
+                                                    <AlertCircle className="w-3 h-3 text-amber-400" />
+                                                    {it.classificacaoLabel}
+                                                  </span>
+                                                )}
                                               </td>
                                             </tr>
                                           ))}
@@ -2682,6 +2689,19 @@ export const TempoOciosoView: React.FC = () => {
         }}
         activeSeparadores={activeSeparadores}
         initialColaboradorId={zerarTargetOperadorId}
+        currentSupervisor={currentSupervisor}
+        onSuccess={async () => {
+          await fetchMetricasProdutividade();
+          if (activeTabHistorico === 'bipes') {
+            await loadHistoricoBipes();
+          }
+        }}
+      />
+
+      {/* Modal de Exclusão de Métricas Antigas (Exclusivo Cargos de Maior Nível / Administrador) */}
+      <ExcluirMetricasAntigasModal
+        isOpen={showExcluirAntigasModal}
+        onClose={() => setShowExcluirAntigasModal(false)}
         currentSupervisor={currentSupervisor}
         onSuccess={async () => {
           await fetchMetricasProdutividade();

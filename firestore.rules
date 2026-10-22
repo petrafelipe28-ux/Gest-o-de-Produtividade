@@ -171,6 +171,10 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    match /exclusoes_metricas_antigas/{exclusaoId} {
+      allow read, write: if true;
+    }
+
     // Bloqueia qualquer outra coleção ou caminho não autorizado
     match /{document=**} {
       allow read, write: if false;

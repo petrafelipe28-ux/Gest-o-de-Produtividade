@@ -1832,6 +1832,132 @@ app.post(
   }
 );
 
+// Prévia de exclusão de métricas antigas (restrito aos cargos de maior nível)
+app.get('/api/tempos-operacao/previa-exclusao-antigas', (req: Request, res: Response) => {
+  try {
+    const email = (req.query.user_email as string) || (req.headers['x-user-email'] as string);
+    const key = (req.query.adminKey as string) || (req.headers['x-admin-key'] as string);
+    const dataCorte = req.query.dataCorte as string;
+
+    if (!dataCorte) {
+      return res.status(400).json({ error: 'Data de corte é obrigatória.' });
+    }
+
+    const requester = email ? db.getSupervisorByEmail(email.toLowerCase().trim()) : null;
+    const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+    const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
+
+    // Acesso restrito somente aos cargos de maior nível (Nível 3 / Administrador / Master)
+    if (!isMaster && reqLevel < 3 && requester?.role !== 'administrador') {
+      return res.status(403).json({
+        error: 'Acesso negado. Apenas usuários dos cargos de maior nível hierárquico podem consultar a prévia de exclusão.',
+        requiresElevation: true
+      });
+    }
+
+    const previa = db.getPreviaExclusaoMetricasAntigas(dataCorte);
+    return res.json(previa);
+  } catch (err: any) {
+    console.error('Erro ao calcular prévia de exclusão de métricas antigas:', err);
+    return res.status(400).json({ error: err?.message || 'Erro ao calcular prévia de exclusão.' });
+  }
+});
+
+// Exclusão definitiva de métricas antigas (restrito aos cargos de maior nível com confirmação e senha)
+app.post('/api/tempos-operacao/excluir-metricas-antigas', async (req: Request, res: Response) => {
+  try {
+    const { dataCorte, password, confirmacao, email: bodyEmail, adminKey } = req.body;
+    const email = (bodyEmail as string) || (req.headers['x-user-email'] as string);
+    const key = (adminKey as string) || (req.headers['x-admin-key'] as string);
+
+    if (!email && !key) {
+      return res.status(401).json({ error: 'Identificação do usuário responsável é obrigatória.' });
+    }
+
+    const requester = email ? db.getSupervisorByEmail(email.toLowerCase().trim()) : null;
+    const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+    const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
+
+    // Validação estrita de nível hierárquico
+    if (!isMaster && reqLevel < 3 && requester?.role !== 'administrador') {
+      return res.status(403).json({
+        error: 'Acesso negado. Apenas usuários dos cargos de maior nível hierárquico podem realizar a exclusão de métricas históricas.',
+        requiresElevation: true
+      });
+    }
+
+    if (!dataCorte || typeof dataCorte !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dataCorte)) {
+      return res.status(400).json({ error: 'Data de corte inválida (formato esperado: AAAA-MM-DD).' });
+    }
+
+    if (confirmacao !== 'EXCLUIR') {
+      return res.status(400).json({ error: 'Confirmação textual obrigatória. Digite EXCLUIR para confirmar.' });
+    }
+
+    // Validação de senha administrativa
+    if (!isMaster) {
+      if (!password || typeof password !== 'string' || !password.trim()) {
+        return res.status(400).json({ error: 'Senha de confirmação do administrador é obrigatória.' });
+      }
+      if (!requester) {
+        return res.status(404).json({ error: 'Conta de usuário não encontrada.' });
+      }
+
+      const isFelipe = requester.id === 'sup_admin_felipe' || requester.email.toLowerCase().trim() === MASTER_ADMIN_EMAIL;
+      const inputPass = password.trim();
+      let isValidPassword = false;
+
+      if (isFelipe) {
+        if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+          isValidPassword = true;
+        } else if (requester.passwordHash && requester.passwordSalt) {
+          isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
+        }
+      } else {
+        if (!requester.passwordHash) {
+          isValidPassword = true;
+        } else {
+          isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
+        }
+      }
+
+      if (!isValidPassword) {
+        return res.status(401).json({ error: 'Senha incorreta. Ação bloqueada por segurança.' });
+      }
+    }
+
+    const resultado = await db.excluirMetricasAntigas({
+      dataCorte,
+      usuarioNome: requester?.name || 'Administrador Master',
+      usuarioEmail: requester?.email || MASTER_ADMIN_EMAIL,
+      usuarioCargo: requester?.cargo || 'Administrador Geral'
+    });
+
+    invalidateCache('Exclusão de métricas antigas');
+    broadcastSSE('METRICAS_ANTIGAS_EXCLUIDAS', resultado.audit, requester?.name || 'Administrador');
+
+    return res.json(resultado);
+  } catch (err: any) {
+    console.error('Erro ao excluir métricas antigas:', err);
+    return res.status(500).json({ error: err?.message || 'Erro interno ao processar exclusão de métricas antigas.' });
+  }
+});
+
+app.get('/api/tempos-operacao/exclusoes-metricas-antigas', (req: Request, res: Response) => {
+  const email = (req.query.user_email as string) || (req.headers['x-user-email'] as string);
+  const key = (req.query.adminKey as string) || (req.headers['x-admin-key'] as string);
+  const requester = email ? db.getSupervisorByEmail(email.toLowerCase().trim()) : null;
+  const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+  const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
+
+  if (!isMaster && reqLevel < 3 && requester?.role !== 'administrador') {
+    return res.status(403).json({ error: 'Acesso negado.' });
+  }
+
+  res.json(db.getExclusoesMetricasAntigas());
+});
+
+
 app.get('/api/tempos-operacao/config', (_req: Request, res: Response) => {
   res.json(db.getConfigTemposOperacao());
 });

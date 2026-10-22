@@ -363,6 +363,7 @@ export interface SSEMessage {
     | 'ATIVIDADE_OPERADOR_ENCERRADA'
     | 'ATIVIDADE_OPERADOR_REABERTA'
     | 'PRODUTIVIDADE_ZERADA'
+    | 'METRICAS_ANTIGAS_EXCLUIDAS'
     | 'NETWORK_SYNCED'
     | 'FULL_SYNC';
   payload: any;
@@ -391,4 +392,46 @@ export interface ResultadoZeragemMetricas {
   success: boolean;
   message: string;
   registro: RegistroZeragemMetricas;
+}
+
+export interface PreviaExclusaoMetricasAntigasResponse {
+  dataCorte: string;
+  dataCorteFormatada: string;
+  periodoAfetado: {
+    inicio: string;
+    fim: string;
+  } | null;
+  temposOperacaoCount: number;
+  intervalosHistoricoCount: number;
+  totalRegistros: number;
+  operadoresAfetadosCount: number;
+  mensagemDependencia: string;
+  temRegistros: boolean;
+}
+
+export interface RegistroExclusaoMetricasAntigas {
+  id: string;
+  dataOperacao: string;
+  dataCorte: string;
+  usuarioNome: string;
+  usuarioEmail: string;
+  usuarioCargo: string;
+  quantidadeRegistrosExcluidos: number;
+  periodoAfetado: {
+    inicio: string;
+    fim: string;
+  } | null;
+  totalTemposOperacaoExcluidos: number;
+  totalIntervalosHistoricoExcluidos: number;
+  totalColaboradoresAfetados: number;
+  criadoEm: string;
+}
+
+export interface ExcluirMetricasAntigasResponse {
+  success: boolean;
+  quantidadeExcluida: number;
+  dataCorte: string;
+  audit?: RegistroExclusaoMetricasAntigas;
+  message: string;
+  error?: string;
 }

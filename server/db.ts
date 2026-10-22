@@ -21,7 +21,10 @@ import {
   RelatorioHistoricoBipesResponse,
   PeriodoHistoricoBipes,
   EstadoAtividadeOperador,
-  RegistroReinicioProdutividade
+  RegistroReinicioProdutividade,
+  RegistroExclusaoMetricasAntigas,
+  PreviaExclusaoMetricasAntigasResponse,
+  ExcluirMetricasAntigasResponse
 } from '../src/types';
 import {
   calcularTempoAtivoIntervalo,
@@ -90,6 +93,8 @@ interface DatabaseSchema {
   deleted_separadores?: string[];
   produtos: ProdutoEstoque[];
   reinicios_produtividade?: RegistroReinicioProdutividade[];
+  exclusoes_metricas_antigas?: RegistroExclusaoMetricasAntigas[];
+  corte_metricas_data?: string;
 }
 
 const DATA_DIR = path.join(process.cwd(), 'data');
@@ -152,7 +157,9 @@ function generateInitialData(): DatabaseSchema {
     estados_atividade: [],
     deleted_separadores: ['flavia', 'flávia'],
     produtos: [],
-    reinicios_produtividade: []
+    reinicios_produtividade: [],
+    exclusoes_metricas_antigas: [],
+    corte_metricas_data: ''
   };
 }
 
@@ -2434,6 +2441,174 @@ class Database {
     return { quantidade: registros.length };
   }
 
+  public getPreviaExclusaoMetricasAntigas(dataCorte: string): PreviaExclusaoMetricasAntigasResponse {
+    const formatDateBR = (isoDate: string) => {
+      if (!isoDate || !isoDate.includes('-')) return isoDate;
+      const [y, m, d] = isoDate.split('-');
+      return `${d}/${m}/${y}`;
+    };
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dataCorte)) {
+      throw new Error('Data de corte inválida. Formato esperado: AAAA-MM-DD');
+    }
+
+    // 1. Tempos de operação que serão purgados (< dataCorte)
+    const temposParaExcluir = (this.data.tempos_operacao || []).filter(t => {
+      if (!t.timestampConfirmacao) return false;
+      const dt = getBrazilLocalTime(new Date(t.timestampConfirmacao));
+      return dt.date < dataCorte;
+    });
+
+    // 2. Coleta de datas mínimas e máximas afetadas
+    let minDate: string | null = null;
+    let maxDate: string | null = null;
+    const updateMinMax = (d: string) => {
+      if (!minDate || d < minDate) minDate = d;
+      if (!maxDate || d > maxDate) maxDate = d;
+    };
+
+    for (const t of temposParaExcluir) {
+      const dt = getBrazilLocalTime(new Date(t.timestampConfirmacao));
+      updateMinMax(dt.date);
+    }
+
+    // 3. Verifica também lançamentos históricos que geravam intervalos antes de dataCorte
+    const lancamentosAntes = (this.data.lancamentos || []).filter(l => {
+      if (!l.data) return false;
+      const dt = getBrazilLocalTime(new Date(l.data));
+      return dt.date < dataCorte;
+    });
+
+    for (const l of lancamentosAntes) {
+      const dt = getBrazilLocalTime(new Date(l.data));
+      updateMinMax(dt.date);
+    }
+
+    // 4. Calcula quantidade de intervalos de histórico afetados
+    let intervalosHistoricoCount = 0;
+    const operadoresAfetadosSet = new Set<string>();
+
+    for (const t of temposParaExcluir) {
+      if (t.operadorId) operadoresAfetadosSet.add(t.operadorId);
+    }
+    for (const l of lancamentosAntes) {
+      if (l.separador_id) operadoresAfetadosSet.add(l.separador_id);
+    }
+
+    if (minDate && maxDate) {
+      try {
+        const relatorioPrevia = this.getRelatorioHistoricoBipes({
+          periodo: 'personalizado',
+          dataInicio: minDate,
+          dataFim: maxDate,
+          operadorId: 'todos'
+        });
+        intervalosHistoricoCount = relatorioPrevia.totalIntervalosValidosGeral || 0;
+      } catch (err) {
+        console.warn('Aviso calculando prévia de intervalos históricos:', err);
+      }
+    }
+
+    const temposCount = temposParaExcluir.length;
+    const totalRegistros = temposCount + intervalosHistoricoCount;
+    const temRegistros = totalRegistros > 0;
+
+    return {
+      dataCorte,
+      dataCorteFormatada: formatDateBR(dataCorte),
+      periodoAfetado: minDate && maxDate ? { inicio: minDate, fim: maxDate } : null,
+      temposOperacaoCount: temposCount,
+      intervalosHistoricoCount,
+      totalRegistros,
+      operadoresAfetadosCount: operadoresAfetadosSet.size,
+      mensagemDependencia: 'Os lançamentos operacionais de caixas, pedidos, cadastros e o Ranking de Desempenho permanecerão 100% preservados. Somente os intervalos e tempos de operação anteriores a essa data serão removidos desta funcionalidade.',
+      temRegistros
+    };
+  }
+
+  public async excluirMetricasAntigas(params: {
+    dataCorte: string;
+    usuarioNome: string;
+    usuarioEmail: string;
+    usuarioCargo: string;
+  }): Promise<ExcluirMetricasAntigasResponse> {
+    const formatDateBR = (isoDate: string) => {
+      if (!isoDate || !isoDate.includes('-')) return isoDate;
+      const [y, m, d] = isoDate.split('-');
+      return `${d}/${m}/${y}`;
+    };
+
+    const previa = this.getPreviaExclusaoMetricasAntigas(params.dataCorte);
+
+    // 1. Purga fisicamente tempos_operacao anteriores à data de corte
+    const antesCount = (this.data.tempos_operacao || []).length;
+    this.data.tempos_operacao = (this.data.tempos_operacao || []).filter(t => {
+      if (!t.timestampConfirmacao) return false;
+      const dt = getBrazilLocalTime(new Date(t.timestampConfirmacao));
+      return dt.date >= params.dataCorte;
+    });
+    const purgedTempos = antesCount - this.data.tempos_operacao.length;
+
+    // 2. Define o marco de corte para relatórios históricos de bipes
+    if (!this.data.corte_metricas_data || params.dataCorte > this.data.corte_metricas_data) {
+      this.data.corte_metricas_data = params.dataCorte;
+    }
+
+    // 3. Purga reinícios de produtividade antigos anteriores à data de corte
+    if (this.data.reinicios_produtividade && this.data.reinicios_produtividade.length > 0) {
+      this.data.reinicios_produtividade = this.data.reinicios_produtividade.filter(r => {
+        return r.dataFim >= params.dataCorte;
+      });
+    }
+
+    const totalExcluido = previa.totalRegistros > 0 ? previa.totalRegistros : purgedTempos;
+
+    // 4. Cria registro oficial de auditoria
+    const auditRecord: RegistroExclusaoMetricasAntigas = {
+      id: `excl_metricas_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+      dataOperacao: new Date().toISOString(),
+      dataCorte: params.dataCorte,
+      usuarioNome: params.usuarioNome,
+      usuarioEmail: params.usuarioEmail,
+      usuarioCargo: params.usuarioCargo,
+      quantidadeRegistrosExcluidos: totalExcluido,
+      periodoAfetado: previa.periodoAfetado,
+      totalTemposOperacaoExcluidos: purgedTempos,
+      totalIntervalosHistoricoExcluidos: previa.intervalosHistoricoCount,
+      totalColaboradoresAfetados: previa.operadoresAfetadosCount,
+      criadoEm: new Date().toISOString()
+    };
+
+    if (!this.data.exclusoes_metricas_antigas) {
+      this.data.exclusoes_metricas_antigas = [];
+    }
+    this.data.exclusoes_metricas_antigas.unshift(auditRecord);
+
+    // 5. Persiste localmente
+    this.persist();
+
+    // 6. Sincroniza Upstash e Firestore de forma resiliente
+    try {
+      await saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000));
+      await saveDatabaseStateToUpstash(this.data);
+      await saveDocumentToFirestore('exclusoes_metricas_antigas', auditRecord.id, auditRecord);
+    } catch (err) {
+      console.warn('Aviso sincronizando exclusão de métricas antigas no Upstash/Firestore:', err);
+    }
+
+    return {
+      success: true,
+      quantidadeExcluida: totalExcluido,
+      dataCorte: params.dataCorte,
+      audit: auditRecord,
+      message: `${totalExcluido} registros de métricas anteriores a ${formatDateBR(params.dataCorte)} foram excluídos com sucesso. Lançamentos, caixas e pedidos foram preservados integralmente.`
+    };
+  }
+
+  public getExclusoesMetricasAntigas(): RegistroExclusaoMetricasAntigas[] {
+    return this.data.exclusoes_metricas_antigas || [];
+  }
+
   public getRelatorioHistoricoBipes(params: {
     periodo?: PeriodoHistoricoBipes;
     dataInicio: string;
@@ -2496,6 +2671,7 @@ class Database {
         for (const lanc of this.data.lancamentos) {
           if (lanc.separador_id !== sep.id || !lanc.data) continue;
           const dt = getBrazilLocalTime(new Date(lanc.data));
+          if (this.data.corte_metricas_data && dt.date < this.data.corte_metricas_data) continue;
           if (dt.date >= startDate && dt.date <= endDate) {
             const ts = new Date(lanc.data).getTime();
             if (!isNaN(ts) && ts > 0) {
@@ -2517,6 +2693,7 @@ class Database {
         for (const top of this.data.tempos_operacao) {
           if (top.operadorId !== sep.id || !top.timestampConfirmacao) continue;
           const dt = getBrazilLocalTime(new Date(top.timestampConfirmacao));
+          if (this.data.corte_metricas_data && dt.date < this.data.corte_metricas_data) continue;
           if (dt.date >= startDate && dt.date <= endDate) {
             const ts = new Date(top.timestampConfirmacao).getTime();
             if (!isNaN(ts) && ts > 0) {
@@ -2900,7 +3077,10 @@ if (
       tempos_ociosos: Array.isArray(imported.tempos_ociosos) ? imported.tempos_ociosos : (this.data.tempos_ociosos || []),
       produtos: Array.isArray(imported.produtos) ? imported.produtos : (this.data.produtos || []),
       tempos_operacao: Array.isArray(imported.tempos_operacao) ? imported.tempos_operacao : (this.data.tempos_operacao || []),
-      config_tempos_operacao: imported.config_tempos_operacao || this.data.config_tempos_operacao || { limiarPausaProlongadaMinutos: 60 }
+      config_tempos_operacao: imported.config_tempos_operacao || this.data.config_tempos_operacao || { limiarPausaProlongadaMinutos: 60 },
+      reinicios_produtividade: Array.isArray(imported.reinicios_produtividade) ? imported.reinicios_produtividade : (this.data.reinicios_produtividade || []),
+      exclusoes_metricas_antigas: Array.isArray(imported.exclusoes_metricas_antigas) ? imported.exclusoes_metricas_antigas : (this.data.exclusoes_metricas_antigas || []),
+      corte_metricas_data: imported.corte_metricas_data || this.data.corte_metricas_data || ''
     };
 
     this.data = newData;

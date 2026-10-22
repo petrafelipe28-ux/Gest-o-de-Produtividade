@@ -16,7 +16,9 @@ import {
   TempoOperacao,
   RelatorioHistoricoBipesResponse,
   PeriodoHistoricoBipes,
-  RegistroReinicioProdutividade
+  RegistroReinicioProdutividade,
+  PreviaExclusaoMetricasAntigasResponse,
+  ExcluirMetricasAntigasResponse
 } from '../types';
 import { getPeriodDates } from '../utils/dateUtils';
 import { safeFetchJson, CD_LAST_ACTIVITY_KEY, CD_SESSION_EXPIRED_KEY, INACTIVITY_TIMEOUT_MS, getLastActivityTimestamp } from '../utils/apiUtils';
@@ -173,6 +175,12 @@ interface AppContextType {
     password: string;
     motivo?: string;
   }) => Promise<{ success: boolean; message: string; reinicio?: RegistroReinicioProdutividade; error?: string }>;
+  getPreviaExclusaoMetricasAntigas: (dataCorte: string) => Promise<PreviaExclusaoMetricasAntigasResponse>;
+  excluirMetricasAntigas: (params: {
+    dataCorte: string;
+    password: string;
+    confirmacao: string;
+  }) => Promise<ExcluirMetricasAntigasResponse>;
 
   // Ranking calculation
   getRanking: (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive?: boolean) => Promise<RankingSummary>;
@@ -559,6 +567,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         error: err?.message
       };
     }
+  }, [currentSupervisor?.email, fetchMetricasProdutividade]);
+
+  const getPreviaExclusaoMetricasAntigas = useCallback(async (dataCorte: string): Promise<PreviaExclusaoMetricasAntigasResponse> => {
+    const emailParam = currentSupervisor?.email ? `&user_email=${encodeURIComponent(currentSupervisor.email)}` : '';
+    const res = await safeFetchJson<PreviaExclusaoMetricasAntigasResponse>(
+      `/api/tempos-operacao/previa-exclusao-antigas?dataCorte=${encodeURIComponent(dataCorte)}${emailParam}`,
+      undefined,
+      'Erro ao carregar prévia de exclusão de métricas antigas'
+    );
+    return res;
+  }, [currentSupervisor?.email]);
+
+  const excluirMetricasAntigas = useCallback(async (params: {
+    dataCorte: string;
+    password: string;
+    confirmacao: string;
+  }): Promise<ExcluirMetricasAntigasResponse> => {
+    const email = currentSupervisor?.email;
+    if (!email) {
+      throw new Error('Sessão expirada. Faça login novamente.');
+    }
+    const res = await fetch('/api/tempos-operacao/excluir-metricas-antigas', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-email': email
+      },
+      body: JSON.stringify({
+        dataCorte: params.dataCorte,
+        password: params.password,
+        confirmacao: params.confirmacao,
+        email
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data?.error || 'Erro ao processar exclusão de métricas antigas.');
+    }
+    await fetchMetricasProdutividade();
+    return data;
   }, [currentSupervisor?.email, fetchMetricasProdutividade]);
 
   // Fetch all initial data
@@ -967,7 +1015,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               case 'TEMPO_OPERACAO_RECORDED':
               case 'ATIVIDADE_OPERADOR_ENCERRADA':
               case 'ATIVIDADE_OPERADOR_REABERTA':
-              case 'PRODUTIVIDADE_ZERADA': {
+              case 'PRODUTIVIDADE_ZERADA':
+              case 'METRICAS_ANTIGAS_EXCLUIDAS': {
                 fetchMetricasProdutividade();
                 break;
               }
@@ -1749,6 +1798,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchHistoricoBipes,
         encerrarAtividade,
         zerarMetricasProdutividade,
+        getPreviaExclusaoMetricasAntigas,
+        excluirMetricasAntigas,
         getRanking,
         theme,
         toggleTheme,
