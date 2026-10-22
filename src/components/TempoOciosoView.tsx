@@ -2165,9 +2165,6 @@ export const TempoOciosoView: React.FC = () => {
                       <th className="px-2 py-3">Produção Registrada</th>
                       <th className="px-2 py-3">Intervalos Válidos</th>
                       <th className="px-2 py-3">Ritmo Médio</th>
-                      <th className="px-2 py-3">Tempo entre Bipes</th>
-                      <th className="px-2 py-3">Pausas Descontadas</th>
-                      <th className="px-2 py-3">Intervalo Descontando Pausas</th>
                       <th className="px-2 py-3 text-right">Detalhamento</th>
                     </tr>
                   </thead>
@@ -2238,29 +2235,7 @@ export const TempoOciosoView: React.FC = () => {
                             </td>
 
                             {/* 5. Tempo entre Bipes Total */}
-                            <td className="px-2 py-3 whitespace-normal break-words align-top">
-                              <span className="font-mono font-medium text-xs text-[#F7EFE5]">
-                                {sep.totalTempoEntreBipesFormatado || '0 min'}
-                              </span>
-                            </td>
-
-                            {/* 6. Pausas Descontadas Total */}
-                            <td className="px-2 py-3 whitespace-normal break-words align-top">
-                              <span className="font-mono font-medium text-xs text-amber-400">
-                                {sep.totalPausasDescontadasFormatado || '0 min'}
-                              </span>
-                            </td>
-
-                            {/* 7. Intervalo Descontando Pausas (Ativo) */}
-                            <td className="px-2 py-3 whitespace-normal break-words align-top">
-                              {sep.totalLotes === 0 ? (
-                                <span className="text-xs text-[#B8A898]">—</span>
-                              ) : (
-                                <span className="font-mono font-bold text-xs text-emerald-400">
-                                  {sep.tempoAtivoTotalFormatado || '0 min'}
-                                </span>
-                              )}
-                            </td>
+                          
 
                             {/* 8. Ação: Detalhamento */}
                             <td className="px-2 py-3 whitespace-normal break-words align-top text-right">
@@ -2278,7 +2253,7 @@ export const TempoOciosoView: React.FC = () => {
                           {/* Detalhamento Expandido dos Intervalos do Separador */}
                           {isExpanded && (
                             <tr>
-                              <td colSpan={8} className="p-0 bg-[#1A0E1A]/95 border-b border-[rgba(230,215,195,0.15)]">
+                              <td colSpan={5} className="p-0 bg-[#1A0E1A]/95 border-b border-[rgba(230,215,195,0.15)]">
                                 <div className="p-3 pl-6 space-y-3">
                                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                     <div className="flex items-center gap-2">
