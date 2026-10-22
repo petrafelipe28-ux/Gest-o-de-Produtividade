@@ -2150,14 +2150,11 @@ export const TempoOciosoView: React.FC = () => {
               ) : (
                 <table className="w-full table-fixed text-left text-xs border-collapse">
                   <colgroup>
+                    <col style={{ width: '30%' }} />
                     <col style={{ width: '18%' }} />
-                    <col style={{ width: '11%' }} />
-                    <col style={{ width: '10%' }} />
-                    <col style={{ width: '10%' }} />
-                    <col style={{ width: '11%' }} />
-                    <col style={{ width: '11%' }} />
-                    <col style={{ width: '15%' }} />
-                    <col style={{ width: '14%' }} />
+                    <col style={{ width: '16%' }} />
+                    <col style={{ width: '18%' }} />
+                    <col style={{ width: '18%' }} />
                   </colgroup>
                   <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-[11px] uppercase tracking-wider backdrop-blur-md shadow-sm">
                     <tr>
