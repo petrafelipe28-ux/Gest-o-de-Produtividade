@@ -2289,9 +2289,7 @@ export const TempoOciosoView: React.FC = () => {
                                         ({sep.intervalos.length} intervalos registrados no período)
                                       </span>
                                     </div>
-                                    <span className="text-[11px] text-[#B8A898] italic">
-                                      * Pausas prolongadas acima do limite ({relatorioBipes?.limiarMinutos || 60}m) são preservadas no histórico e excluídas do cálculo do ritmo médio.
-                                    </span>
+                                 
                                   </div>
 
  {sep.intervalos.length === 0 ? (
