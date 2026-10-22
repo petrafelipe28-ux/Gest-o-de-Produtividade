@@ -2183,18 +2183,7 @@ export const TempoOciosoView: React.FC = () => {
                             {/* 1. Separador */}
                             <td className="px-2 py-3 whitespace-normal break-words align-top">
                               <div className="flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => toggleExpandSeparadorBipes(sep.operadorId)}
-                                  className="p-1 rounded-[6px] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#E08B2B] transition-colors cursor-pointer shrink-0"
-                                  title={isExpanded ? 'Recolher intervalos' : 'Expandir detalhamento de intervalos'}
-                                >
-                                  {isExpanded ? (
-                                    <ChevronDown className="w-4 h-4 text-[#E08B2B]" />
-                                  ) : (
-                                    <ChevronRight className="w-4 h-4" />
-                                  )}
-                                </button>
+                              
                                 <div className="w-7 h-7 rounded-[7px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
                                   {sep.nomeOperador.charAt(0).toUpperCase()}
                                 </div>
