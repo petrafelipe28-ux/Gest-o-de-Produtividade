@@ -2207,13 +2207,11 @@ export const TempoOciosoView: React.FC = () => {
                                     {sep.totalLotes === 1 ? 'lote' : 'lotes'}
                                   </span>
                                 </div>
-                                
                                  </div>
 </td>
                             {/* 3. Intervalos Válidos */}
                           <td className="px-2 py-3 whitespace-normal break-words align-top">
                               <div className="flex flex-wrap items-baseline gap-1">
-                              <div className="flex items-baseline gap-1.5">
                                 <span className="font-mono font-bold text-sm text-[#F7EFE5]">
                                   {sep.totalIntervalosValidos}
                                 </span>
@@ -2224,7 +2222,7 @@ export const TempoOciosoView: React.FC = () => {
                             </td>
 
                             {/* 4. Ritmo Médio entre Bipes no Período */}
-                            <td  px-2 py-3 whitespace-normal break-words align-top>
+                            <td className="px-2 py-3 whitespace-normal break-words align-top">
                               {sep.totalLotes === 0 ? (
                                 <span className="text-sm text-[#B8A898]">—</span>
                               ) : sep.totalLotes === 1 || sep.totalIntervalosValidos === 0 ? (
@@ -2237,21 +2235,21 @@ export const TempoOciosoView: React.FC = () => {
                             </td>
 
                             {/* 5. Tempo entre Bipes Total */}
-                            <td  px-2 py-3 whitespace-normal break-words align-top>
+                           <td className="px-2 py-3 whitespace-normal break-words align-top">
                               <span className="font-mono font-medium text-sm text-[#F7EFE5]">
                                 {sep.totalTempoEntreBipesFormatado || '0 min'}
                               </span>
                             </td>
 
                             {/* 6. Pausas Descontadas Total */}
-                            <td px-2 py-3 whitespace-normal break-words align-top>
+                         <td className="px-2 py-3 whitespace-normal break-words align-top">
                               <span className="font-mono font-medium text-sm text-amber-400">
                                 {sep.totalPausasDescontadasFormatado || '0 min'}
                               </span>
                             </td>
 
                             {/* 7. Intervalo Descontando Pausas (Ativo) */}
-                            <td px-2 py-3 whitespace-normal break-words align-top>
+                       <td className="px-2 py-3 whitespace-normal break-words align-top">
                               {sep.totalLotes === 0 ? (
                                 <span className="text-sm text-[#B8A898]">—</span>
                               ) : (
