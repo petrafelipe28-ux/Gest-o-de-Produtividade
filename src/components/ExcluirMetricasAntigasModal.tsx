@@ -325,21 +325,21 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
           </div>
 
           {/* Garantia de Integridade e Preservação de Lançamentos Compartilhados */}
-          <div className="p-3.5 rounded-[8px] bg-emerald-500/10 border border-emerald-500/25 text-emerald-200 text-xs leading-relaxed flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+          <div className="p-3.5 rounded-[8px] bg-emerald-500/10 border border-emerald-500/25 text-emerald-900 text-xs leading-relaxed flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-800 shrink-0 mt-0.5" />
             <div>
-              <strong className="text-emerald-300 block mb-0.5 font-semibold">
+              <strong className="text-emerald-900 block mb-0.5 font-semibold">
                 Garantia de Preservação de Dados Compartilhados:
               </strong>
-              Lançamentos operacionais de caixas, pedidos, estoques, cadastros de colaboradores e o <strong className="text-white">Ranking de Desempenho</strong> permanecerão 100% intactos e preservados. Apenas as métricas de tempo e intervalos calculados desta funcionalidade serão removidos.
+              Lançamentos operacionais de caixas, pedidos, estoques, cadastros de colaboradores e o <strong className="text-emerald-900">Ranking de Desempenho</strong> permanecerão 100% intactos e preservados. Apenas as métricas de tempo e intervalos calculados desta funcionalidade serão removidos.
             </div>
           </div>
 
           {/* Alerta de Irreversibilidade */}
-          <div className="p-3 rounded-[8px] bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs leading-relaxed flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <div className="p-3 rounded-[8px] bg-rose-500/10 border border-rose-500/30 text-rose-900 text-xs leading-relaxed flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-rose-800 shrink-0 mt-0.5" />
             <div>
-              <strong className="text-rose-400 font-semibold block mb-0.5">Operação Irreversível:</strong>
+              <strong className="text-rose-900 font-semibold block mb-0.5">Operação Irreversível:</strong>
               Uma vez confirmada, a exclusão dessas métricas não poderá ser desfeita.
             </div>
           </div>
