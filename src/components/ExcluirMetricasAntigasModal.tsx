@@ -185,10 +185,6 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[5px] bg-rose-500/15 border border-rose-500/30 text-rose-300 text-[11px] font-semibold">
-              <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
-              Nível Superior
-            </span>
             <button
               type="button"
               aria-label="Fechar janela"
