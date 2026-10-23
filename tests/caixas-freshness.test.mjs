@@ -1,0 +1,54 @@
+import {test,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import {mkdir,writeFile,rm} from 'node:fs/promises';
+const directory=new URL('./.freshness-test-build/',import.meta.url);
+await mkdir(directory,{recursive:true});
+after(()=>rm(directory,{recursive:true,force:true}));
+async function compile(entry,name){
+  const result=await build({entryPoints:[entry],bundle:true,platform:'node',format:'esm',write:false});
+  const file=new URL(name,directory);await writeFile(file,result.outputFiles[0].text);return import(file.href);
+}
+const {CaixasFreshness}=await compile('server/caixasFreshness.ts','freshness.mjs');
+const {LatestRequest}=await compile('src/utils/latestRequest.ts','requests.mjs');
+
+test('muitos leitores compartilham a validação e só voltam ao Firebase após um minuto',async()=>{
+  let now=0,probes=0,validations=0;
+  const sync=new CaixasFreshness({now:()=>now,probe:async()=>{probes++;return '1:stable';},reload:async validate=>{if(validate)validations++;return {revision:'1:stable',validated:validate};}});
+  await Promise.all(Array.from({length:20},()=>sync.ensure()));
+  assert.equal(probes,1);assert.equal(validations,1);
+  now=4000;await sync.ensure(true);assert.equal(validations,1);
+  now=5000;await sync.ensure();assert.equal(probes,2);assert.equal(validations,1);
+  now=59000;await sync.ensure();assert.equal(validations,1);
+  now=65000;await sync.ensure();assert.equal(validations,2);
+});
+
+test('revisão nova no Upstash recarrega cópia sem repetir validação Firebase',async()=>{
+  let now=0,revision='1:old';const calls=[];
+  const sync=new CaixasFreshness({now:()=>now,probe:async()=>revision,reload:async validate=>{calls.push(validate);return {revision,validated:validate};}});
+  await sync.ensure();now=6000;revision='2:new';await sync.ensure();
+  assert.deepEqual(calls,[true,false]);
+});
+
+test('falha tem backoff e nunca fica marcada como sincronização bem sucedida',async()=>{
+  let now=0,calls=0,fail=true;
+  const sync=new CaixasFreshness({now:()=>now,probe:async()=>null,reload:async()=>{calls++;if(fail)throw Error('offline');return {revision:'1:ok',validated:true};}});
+  await assert.rejects(sync.ensure(),/offline/);
+  now=10000;await assert.rejects(sync.ensure(),/offline/);assert.equal(calls,1);
+  fail=false;now=16000;await sync.ensure();assert.equal(calls,2);
+});
+
+test('Recarregar explicitamente valida a fonte após a janela de chamadas repetidas',async()=>{
+  let now=0;const calls=[];
+  const sync=new CaixasFreshness({now:()=>now,probe:async()=> '1:same',reload:async validate=>{calls.push(validate);return{revision:'1:same',validated:validate};}});
+  await sync.ensure();now=6000;await sync.ensure(true);assert.deepEqual(calls,[true,true]);
+});
+
+test('resposta atrasada da busca anterior não substitui a página atual',async()=>{
+  const gate=new LatestRequest();let finishOld;const applied=[];
+  const old=gate.start();
+  const pending=new Promise(resolve=>{finishOld=resolve;}).then(value=>{if(gate.isCurrent(old))applied.push(value);});
+  const current=gate.start();if(gate.isCurrent(current))applied.push('pedido-atual');
+  finishOld('busca-antiga');await pending;
+  assert.deepEqual(applied,['pedido-atual']);
+});

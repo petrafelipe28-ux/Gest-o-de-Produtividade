@@ -754,12 +754,6 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
       } else if (filtroData === 'custom' && customDataInicio) {
         dataInicioStr = customDataInicio;
         dataFimStr = customDataInicio;
-      } else if (filtroData === 'todos') {
-        const dates = filteredRecords.map((r) => r.data).filter(Boolean).sort();
-        if (dates.length > 0) {
-          dataInicioStr = dates[0];
-          dataFimStr = dates[dates.length - 1];
-        }
       }
 
       const filename = `pausas_saidas_${dataInicioStr}_a_${dataFimStr}.csv`;

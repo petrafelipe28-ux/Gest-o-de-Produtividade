@@ -1,0 +1,39 @@
+/** Agrupa leitores do mesmo servidor e limita verificações durante tráfego ativo. */
+export class CaixasFreshness {
+  private inFlight: Promise<void> | null = null;
+  private nextProbe = 0;
+  private nextValidation = 0;
+  private knownRevision: string | null = null;
+  private lastError: unknown = null;
+
+  constructor(private readonly operations: {
+    probe: () => Promise<string | null>;
+    reload: (validate: boolean) => Promise<{ revision: string; validated: boolean }>;
+    now?: () => number;
+  }) {}
+
+  ensure(force = false): Promise<void> {
+    if (this.inFlight) return this.inFlight;
+    const now = this.operations.now?.() ?? Date.now();
+    // Inclui cliques repetidos em Recarregar: uma chamada a cada 5s no máximo.
+    if (now < this.nextProbe) return this.lastError ? Promise.reject(this.lastError) : Promise.resolve();
+    this.inFlight = Promise.resolve().then(async () => {
+      try {
+        const revision = await this.operations.probe();
+        const validate = force || now >= this.nextValidation;
+        if (validate || (revision !== null && revision !== this.knownRevision)) {
+          const loaded = await this.operations.reload(validate);
+          this.knownRevision = loaded.revision;
+          if (loaded.validated) this.nextValidation = now + 60_000;
+        }
+        this.lastError = null;
+        this.nextProbe = now + 5_000;
+      } catch (error) {
+        this.lastError = error;
+        this.nextProbe = now + 15_000; // Evita tempestade de tentativas em falhas da nuvem.
+        throw error;
+      } finally { this.inFlight = null; }
+    });
+    return this.inFlight;
+  }
+}
