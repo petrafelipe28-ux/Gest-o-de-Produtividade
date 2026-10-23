@@ -1,0 +1,124 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, mkdir, rm } from 'node:fs/promises';
+import { build } from 'esbuild';
+import { pathToFileURL } from 'node:url';
+
+// Exercita a classe real sem credenciais nem gravações em serviços externos.
+const tempDir = new URL('./.caixas-test-build/', import.meta.url);
+await mkdir(tempDir, { recursive: true });
+after(() => rm(tempDir, { recursive: true, force: true }));
+globalThis.__caixasMocks = {};
+const result = await build({
+  entryPoints: ['server/db.ts'], bundle: true, platform: 'node', format: 'esm',
+  packages: 'external', write: false,
+  plugins: [{ name: 'cloud-mocks', setup(b) {
+    b.onLoad({ filter: /server\/(firebase|redis)\.ts$/ }, async ({ path }) => {
+      const source = await readFile(path, 'utf8');
+      const names = [...source.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g)].map(m => m[1]);
+      const constants = [...source.matchAll(/export\s+const\s+(\w+)/g)].map(m => m[1]);
+      return { contents: [
+        ...names.map(n => `export function ${n}(...args) { return globalThis.__caixasMocks.${n}?.(...args); }`),
+        ...constants.map(n => `export const ${n} = null;`)
+      ].join('\n'), loader: 'js' };
+    });
+  }}]
+});
+const compiled = new URL('db.mjs', tempDir);
+await (await import('node:fs/promises')).writeFile(compiled, result.outputFiles[0].text);
+const { db: instance } = await import(pathToFileURL(compiled.pathname).href);
+const box = (code, pedido = code) => ({ id: `cx_${code}`, caixa: code, pedido, itens: 7, data_captacao: '2026-10-22', updatedAt: '2026-10-23T00:00:00Z' });
+const fresh = () => {
+  globalThis.__caixasMocks = {};
+  const db = new instance.constructor();
+  db.scheduleExcelWorkbookUpdate = () => {};
+  return db;
+};
+
+test('boot recupera caixa permanente mesmo com cache antigo e mais de 10 mil caixas', async () => {
+  const db = fresh();
+  const old = Array.from({length: 10001}, (_, i) => box(String(i)));
+  const missing = box('1636864694', '537533658');
+  let options;
+  globalThis.__caixasMocks.loadDatabaseStateFromUpstash = async () => ({ caixas_base: old });
+  globalThis.__caixasMocks.syncFromFirestore = async opts => { options = opts; return { caixas_base: [...old, missing] }; };
+  await db.initialize();
+  assert.equal(options.skipCaixasBaseIfHasLocal, false);
+  assert.equal(db.getCaixasBaseStats().total, 10002);
+  assert.equal(db.getCaixasBasePaginated({ search: '537533658' }).data[0].itens, 7);
+});
+
+test('boot sem Redis recupera Firestore e aceita coleção vazia sem restaurar snapshot antigo', async () => {
+  const db = fresh();
+  globalThis.__caixasMocks.loadDatabaseStateFromUpstash = async () => null;
+  globalThis.__caixasMocks.syncFromFirestore = async () => ({ caixas_base: [box('NEW')] });
+  await db.initialize();
+  assert.equal(db.getCaixasBaseStats().total, 1);
+  globalThis.__caixasMocks.syncFromFirestore = async () => ({ caixas_base: [] });
+  await db.forceReloadFromFirestore();
+  assert.equal(db.getCaixasBaseStats().total, 0);
+});
+
+test('cadastro falho não publica caixa fantasma; cadastro confirmado atualiza total e versão do cache', async () => {
+  const db = fresh();
+  const version = db.getCaixasBaseCacheVersion();
+  globalThis.__caixasMocks.saveDocumentToFirestore = async () => { throw Error('permission-denied'); };
+  await assert.rejects(db.upsertCaixa(box('NEW')), /permission-denied/);
+  assert.equal(db.getCaixasBaseStats().total, 0);
+  assert.equal(db.getCaixasBaseCacheVersion(), version);
+  globalThis.__caixasMocks.saveDocumentToFirestore = async () => true;
+  await db.upsertCaixa(box('NEW'));
+  assert.equal(db.getCaixasBaseStats().total, 1);
+  assert.notEqual(db.getCaixasBaseCacheVersion(), version);
+});
+
+test('importação falha mantém base e valores anteriores; sucesso publica os novos dados', async () => {
+  const db = fresh();
+  await db.upsertCaixa(box('OLD'));
+  globalThis.__caixasMocks.batchSaveToFirestore = async () => { throw Error('offline'); };
+  const rows = [{ caixa: 'OLD', pedido: 'ALTERADO', itens: 99 }, { caixa: 'NEW', pedido: '537533658', itens: 7 }];
+  await assert.rejects(db.bulkUpsertCaixas(rows), /offline/);
+  assert.equal(db.getCaixasBaseStats().total, 1);
+  assert.equal(db.getCaixasBase()[0].itens, 7);
+  globalThis.__caixasMocks.batchSaveToFirestore = async (_, data) => data.length;
+  await db.bulkUpsertCaixas(rows);
+  assert.equal(db.getCaixasBaseStats().total, 2);
+  assert.equal(db.getCaixasBasePaginated({ search: '537533658' }).total, 1);
+});
+
+test('Recarregar usa coleção permanente, troca versão do cache e preserva base em falha', async () => {
+  const db = fresh();
+  const before = db.getCaixasBaseCacheVersion();
+  globalThis.__caixasMocks.carregarTodasCaixasFirestore = async () => [box('NEW', '537533658')];
+  await db.recarregarCaixasBase();
+  assert.notEqual(db.getCaixasBaseCacheVersion(), before);
+  assert.equal(db.getCaixasBasePaginated({ search: '537533658' }).total, 1);
+  globalThis.__caixasMocks.carregarTodasCaixasFirestore = async () => { throw Error('unavailable'); };
+  await assert.rejects(db.recarregarCaixasBase(), /unavailable/);
+  assert.equal(db.getCaixasBaseStats().total, 1);
+});
+
+test('consulta indisponível não vira ausência e sessões de cache são diferentes após reinício', async () => {
+  const db = fresh();
+  assert.notEqual(db.getCaixasBaseCacheVersion(), fresh().getCaixasBaseCacheVersion());
+  globalThis.__caixasMocks.getFirestoreDb = () => null;
+  await assert.rejects(db.findCaixaByCode('537533658'), /não foi classificada como avulsa/);
+});
+
+test('recarga concorrente preserva cadastro confirmado durante a leitura e compartilha a consulta', async () => {
+  const db = fresh();
+  let finishRead;
+  let reads = 0;
+  globalThis.__caixasMocks.carregarTodasCaixasFirestore = () => {
+    reads++;
+    return new Promise(resolve => { finishRead = resolve; });
+  };
+  const first = db.recarregarCaixasBase();
+  const second = db.recarregarCaixasBase();
+  await db.upsertCaixa(box('NEW', '537533658'));
+  finishRead([box('OLD')]);
+  await Promise.all([first, second]);
+  assert.equal(reads, 1);
+  assert.equal(db.getCaixasBaseStats().total, 2);
+  assert.equal(db.getCaixasBasePaginated({ search: '537533658' }).data[0].itens, 7);
+});

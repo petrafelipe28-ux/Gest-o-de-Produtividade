@@ -1089,85 +1089,99 @@ app.delete('/api/lancamentos/:id', async (req: Request, res: Response) => {
 // --- CAIXAS BASE ---
 // Suporta Cache Redis (chave caixas:lista na listagem inicial, TTL 600s), com fallback transparente
 app.get('/api/caixas_base', async (req: Request, res: Response) => {
-  const isRefresh = req.query.refresh === 'true';
-  const { search, limit, offset, page, pageSize, all } = req.query;
+  try {
+    const isRefresh = req.query.refresh === 'true';
+    const { search, limit, offset, page, pageSize, all } = req.query;
 
-  const rawLim = limit !== undefined 
-    ? (parseInt(limit as string, 10) || 50) 
-    : (pageSize !== undefined ? (parseInt(pageSize as string, 10) || 50) : 50);
-  // Trava rígida de segurança: limite forçado a no máximo 50 registros (impede requisições de 300 itens)
-  const lim = Math.min(Math.max(1, rawLim), 50);
+    const rawLim = limit !== undefined 
+      ? (parseInt(limit as string, 10) || 50) 
+      : (pageSize !== undefined ? (parseInt(pageSize as string, 10) || 50) : 50);
+    // Trava rígida de segurança: limite forçado a no máximo 50 registros (impede requisições de 300 itens)
+    const lim = Math.min(Math.max(1, rawLim), 50);
 
-  let off = 0;
-  if (offset !== undefined) {
-    off = parseInt(offset as string, 10) || 0;
-  } else if (page !== undefined) {
-    const p = Math.max(1, parseInt(page as string, 10) || 1);
-    off = (p - 1) * lim;
-  }
-  const currPage = Math.floor(off / lim) + 1;
-
-  const isInitialList = !search && currPage === 1 && off === 0 && all !== 'true';
-  const redisKey = isInitialList ? 'caixas:lista' : `caixas:lista_base_p${currPage}_l${lim}_s${search || 'none'}`;
-  const cacheKey = all === 'true'
-    ? `caixas_base_all_search_${search || 'none'}`
-    : `caixas_base_page_${currPage}_limit_${lim}_offset_${off}_search_${search || 'none'}`;
-
-  // 1. Verifica Redis (Cache Hit) e Memória Local
-  if (!isRefresh) {
-    let cachedPayload: any = await redisGet(redisKey);
-    if (!cachedPayload) {
-      cachedPayload = myCache.get(cacheKey);
+    let off = 0;
+    if (offset !== undefined) {
+      off = parseInt(offset as string, 10) || 0;
+    } else if (page !== undefined) {
+      const p = Math.max(1, parseInt(page as string, 10) || 1);
+      off = (p - 1) * lim;
     }
-    if (cachedPayload) {
-      // Sincroniza sempre os totais com o banco de dados autoritativo em tempo real
-      const currentStats = db.getCaixasBaseStats();
-      cachedPayload.totalBase = currentStats.total;
-      cachedPayload.totalSeparadas = currentStats.totalSeparadas;
-      cachedPayload.totalPendentes = currentStats.totalPendentes;
-      if (!search || !String(search).trim()) {
-        cachedPayload.total = currentStats.total;
-        cachedPayload.totalPages = Math.max(1, Math.ceil(currentStats.total / lim));
+    const currPage = Math.floor(off / lim) + 1;
+
+    if (isRefresh) {
+      await db.recarregarCaixasBase();
+      invalidateCache('Base Geral recuperada do Firestore');
+    }
+    // Uma busca exata ausente em memória consulta a nuvem antes de retornar vazio.
+    const searchTerm = typeof search === 'string' ? search.trim() : '';
+    if (searchTerm && db.getCaixasBasePaginated({ search: searchTerm, limit: 1 }).total === 0) {
+      await db.findCaixaByCode(searchTerm);
+    }
+    const cacheVersion = db.getCaixasBaseCacheVersion();
+    const redisKey = `caixas:lista:${cacheVersion}:p${currPage}:l${lim}:o${off}:all${all || 'false'}:s${search || 'none'}`;
+    const cacheKey = `${cacheVersion}:` + (all === 'true'
+      ? `caixas_base_all_search_${search || 'none'}`
+      : `caixas_base_page_${currPage}_limit_${lim}_offset_${off}_search_${search || 'none'}`);
+
+    // 1. Verifica Redis (Cache Hit) e Memória Local
+    if (!isRefresh) {
+      let cachedPayload: any = await redisGet(redisKey);
+      if (!cachedPayload) {
+        cachedPayload = myCache.get(cacheKey);
       }
-      return res.json(cachedPayload);
+      if (cachedPayload) {
+        // Sincroniza sempre os totais com o banco de dados autoritativo em tempo real
+        const currentStats = db.getCaixasBaseStats();
+        cachedPayload.totalBase = currentStats.total;
+        cachedPayload.totalSeparadas = currentStats.totalSeparadas;
+        cachedPayload.totalPendentes = currentStats.totalPendentes;
+        if (!search || !String(search).trim()) {
+          cachedPayload.total = currentStats.total;
+          cachedPayload.totalPages = Math.max(1, Math.ceil(currentStats.total / lim));
+        }
+        return res.json(cachedPayload);
+      }
     }
-  }
 
-  // Se explicitamente solicitado todos os registros (ex: exportação bruta)
-  if (all === 'true') {
-    let list = db.getCaixasBase();
-    if (search) {
-      const term = (search as string).toLowerCase().trim();
-      list = list.filter(c => 
-        c.caixa.toLowerCase().includes(term) ||
-        c.pedido.toLowerCase().includes(term) ||
-        (c.cep_entrega && c.cep_entrega.toLowerCase().includes(term)) ||
-        (c.rota && c.rota.toLowerCase().includes(term))
-      );
+    // Se explicitamente solicitado todos os registros (ex: exportação bruta)
+    if (all === 'true') {
+      let list = db.getCaixasBase();
+      if (search) {
+        const term = (search as string).toLowerCase().trim();
+        list = list.filter(c => 
+          c.caixa.toLowerCase().includes(term) ||
+          c.pedido.toLowerCase().includes(term) ||
+          (c.cep_entrega && c.cep_entrega.toLowerCase().includes(term)) ||
+          (c.rota && c.rota.toLowerCase().includes(term))
+        );
+      }
+      const stats = db.getCaixasBaseStats();
+      const result = {
+        total: list.length,
+        totalBase: stats.total,
+        totalSeparadas: stats.totalSeparadas,
+        totalPendentes: stats.totalPendentes,
+        data: list
+      };
+      await redisSet(redisKey, result, DEFAULT_REDIS_TTL);
+      myCache.set(cacheKey, result, DEFAULT_REDIS_TTL);
+      return res.json(result);
     }
-    const stats = db.getCaixasBaseStats();
-    const result = {
-      total: list.length,
-      totalBase: stats.total,
-      totalSeparadas: stats.totalSeparadas,
-      totalPendentes: stats.totalPendentes,
-      data: list
-    };
+
+    const result = db.getCaixasBasePaginated({
+      search: search ? (search as string) : undefined,
+      limit: lim,
+      offset: off
+    });
+
+    // 2. Salva no Redis com TTL padrão de 40 minutos (2400s)
     await redisSet(redisKey, result, DEFAULT_REDIS_TTL);
     myCache.set(cacheKey, result, DEFAULT_REDIS_TTL);
-    return res.json(result);
+    res.json(result);
+  } catch (err: any) {
+    console.error('Erro ao consultar Base Geral:', err);
+    res.status(503).json({ error: 'Não foi possível consultar a Base Geral. Tente novamente.' });
   }
-
-  const result = db.getCaixasBasePaginated({
-    search: search ? (search as string) : undefined,
-    limit: lim,
-    offset: off
-  });
-
-  // 2. Salva no Redis com TTL padrão de 40 minutos (2400s)
-  await redisSet(redisKey, result, DEFAULT_REDIS_TTL);
-  myCache.set(cacheKey, result, DEFAULT_REDIS_TTL);
-  res.json(result);
 });
 
 app.get('/api/caixas_base_stats', (req: Request, res: Response) => {
@@ -1258,42 +1272,52 @@ app.get('/api/caixas_base_export', (req: Request, res: Response) => {
 });
 
 app.get('/api/caixas_base/:caixa', async (req: Request, res: Response) => {
-  const { caixa } = req.params;
-  const found = await db.findCaixaByCode(caixa);
-  if (!found) {
-    return res.status(404).json({ error: 'Caixa não encontrada na Base Geral' });
+  try {
+    const { caixa } = req.params;
+    const found = await db.findCaixaByCode(caixa);
+    if (!found) {
+      return res.status(404).json({ error: 'Caixa não encontrada na Base Geral' });
+    }
+
+    // Also check previous launches for this box
+    const previousLaunches = db.getLancamentosByCaixa(caixa);
+
+    res.json({
+      caixa: found,
+      jaLancada: previousLaunches.length > 0,
+      historicoLancamentos: previousLaunches
+    });
+  } catch (err: any) {
+    console.error('Erro ao localizar caixa:', err);
+    res.status(503).json({ error: 'Consulta da caixa indisponível. Tente novamente antes de registrar como avulsa.' });
   }
-
-  // Also check previous launches for this box
-  const previousLaunches = db.getLancamentosByCaixa(caixa);
-
-  res.json({
-    caixa: found,
-    jaLancada: previousLaunches.length > 0,
-    historicoLancamentos: previousLaunches
-  });
 });
 
 app.post('/api/caixas_base', async (req: Request, res: Response) => {
-  const { caixa, pedido, itens, data_captacao, cep_entrega, rota } = req.body;
-  if (!caixa || !pedido) {
-    return res.status(400).json({ error: 'Caixa e Pedido são obrigatórios' });
+  try {
+    const { caixa, pedido, itens, data_captacao, cep_entrega, rota } = req.body;
+    if (!caixa || !pedido) {
+      return res.status(400).json({ error: 'Caixa e Pedido são obrigatórios' });
+    }
+
+    const result = await db.upsertCaixa({
+      caixa,
+      pedido,
+      itens: Number(itens) || 1,
+      data_captacao: data_captacao || new Date().toISOString(),
+      cep_entrega: cep_entrega || undefined,
+      rota: rota || undefined
+    });
+
+    // Atualização cirúrgica no Redis sem apagar caixas:lista
+    await updateRedisCaixa(result.caixa);
+    broadcastSSE('CAIXA_UPDATED', result.caixa, 'Supervisor');
+    invalidateCache(`Caixa base ${caixa} gravada`);
+    res.status(201).json(result);
+  } catch (err: any) {
+    console.error('Falha ao persistir caixa:', err);
+    res.status(503).json({ error: 'A gravação da caixa não foi confirmada pelo Firestore. Tente novamente.' });
   }
-
-  const result = await db.upsertCaixa({
-    caixa,
-    pedido,
-    itens: Number(itens) || 1,
-    data_captacao: data_captacao || new Date().toISOString(),
-    cep_entrega: cep_entrega || undefined,
-    rota: rota || undefined
-  });
-
-  // Atualização cirúrgica no Redis sem apagar caixas:lista
-  await updateRedisCaixa(result.caixa);
-  broadcastSSE('CAIXA_UPDATED', result.caixa, 'Supervisor');
-  invalidateCache(`Caixa base ${caixa} gravada`);
-  res.status(201).json(result);
 });
 
 const handleImportCaixas = async (req: Request, res: Response) => {
@@ -2412,3 +2436,4 @@ async function startServer() {
 }
 
 startServer();
+

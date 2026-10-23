@@ -371,11 +371,15 @@ export const BaseGeralView: React.FC = () => {
         const effectiveTotal = (!activeSearch || !activeSearch.trim()) && res.totalBase ? res.totalBase : res.total;
         setServerTotal(effectiveTotal);
         setServerTotalPages(res.totalPages || Math.max(1, Math.ceil(effectiveTotal / pageSize)));
+        return true;
       } else {
         setCurrentPage(page);
+        return false;
       }
     } catch (err: any) {
       console.error('Erro ao carregar página da base:', err);
+      setFeedback({ message: err.message || 'Falha ao consultar a Base Geral.', type: 'error' });
+      return false;
     } finally {
       setIsPageLoading(false);
     }
@@ -388,7 +392,7 @@ export const BaseGeralView: React.FC = () => {
   }, []);
 
   const handleManualRefresh = async () => {
-    await loadPage(currentPage, searchTerm, true);
+    if (!await loadPage(currentPage, searchTerm, true)) return;
     setFeedback({
       message: 'Base de caixas recarregada com sucesso!',
       type: 'success'
@@ -1368,3 +1372,4 @@ export const BaseGeralView: React.FC = () => {
     </div>
   );
 };
+

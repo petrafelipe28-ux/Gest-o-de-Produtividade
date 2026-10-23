@@ -13,6 +13,7 @@ import {
   limit, 
   startAfter, 
   where,
+  documentId,
   getCountFromServer 
 } from 'firebase/firestore';
 import fs from 'fs';
@@ -318,12 +319,25 @@ export async function carregarNovasCaixasFirestore(afterDate: string): Promise<a
   return [];
 }
 
-/**
- * Fallback desativado para evitar qualquer leitura massiva na coleção caixas_base.
- */
+/** Recupera a fonte permanente em páginas limitadas, sem depender do cache. */
 export async function carregarTodasCaixasFirestore(): Promise<any[]> {
-  console.log('🔒 [Blindagem Firestore] Varredura massiva em caixas_base bloqueada permanentemente.');
-  return [];
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore indisponível para recuperar a Base Geral.');
+
+  const items: any[] = [];
+  let cursor: any = null;
+  const pageSize = 500;
+  while (true) {
+    const constraints: import('firebase/firestore').QueryConstraint[] = [orderBy(documentId()), limit(pageSize)];
+    if (cursor) constraints.push(startAfter(cursor));
+    const page = await getDocs(query(collection(db, 'caixas_base'), ...constraints));
+    for (const item of page.docs) {
+      if (!item.id.startsWith('_')) items.push({ ...item.data(), id: item.id });
+    }
+    if (page.size < pageSize) break;
+    cursor = page.docs[page.docs.length - 1];
+  }
+  return items;
 }
 
 export async function carregarTodosSupervisoresFirestore(): Promise<any[]> {
@@ -455,56 +469,10 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
     // 3.8 Reinícios de Produtividade (Persistência permanente de zeragens)
     result['reinicios_produtividade'] = await carregarTodosReiniciosProdutividadeFirestore(500);
 
-    // 4. Caixas Base
-    if (!options?.skipCaixasBaseIfHasLocal) {
-      const snapResult = await loadCaixasSnapshotFromFirestore();
-      if (snapResult && snapResult.items.length > 0) {
-        const boxMap = new Map<string, any>();
-        for (const item of snapResult.items) {
-          if (item && item.caixa) {
-            boxMap.set(String(item.caixa).trim().toUpperCase(), item);
-          }
-        }
-        console.log(`⚡ [Firestore Sync] ${snapResult.items.length} caixas carregadas do snapshot particionado.`);
-
-        // Filtra exclusões permanentes para impedir que caixas deletadas voltem
-        try {
-          const delDocRef = doc(db, '_cache_snapshots', 'deleted_caixas');
-          const delSnap = await getDoc(delDocRef);
-          if (delSnap.exists()) {
-            const delData = delSnap.data();
-            const delIds = Array.isArray(delData?.ids) ? delData.ids : [];
-            let delCount = 0;
-            for (const d of delIds) {
-              const cleanD = String(d).trim().toUpperCase();
-              if (boxMap.has(cleanD)) {
-                boxMap.delete(cleanD);
-                delCount++;
-              }
-              // Também tenta deletar pelo ID caso seja cx_...
-              for (const [key, val] of boxMap.entries()) {
-                if (val && (val.id === d || val.caixa?.toUpperCase() === cleanD)) {
-                  boxMap.delete(key);
-                  delCount++;
-                }
-              }
-            }
-            if (delCount > 0) {
-              console.log(`🧹 [Firestore Sync] ${delCount} caixas deletadas expurgadas do snapshot.`);
-            }
-          }
-        } catch (delErr) {
-          console.warn('Notice checking deleted caixas in snapshot sync:', delErr);
-        }
-
-        result['caixas_base'] = Array.from(boxMap.values());
-      } else {
-        console.warn('⚠️ [Firestore Sync] Snapshot de caixas indisponível na nuvem. Mantendo caixas locais para evitar pico de leitura.');
-        result['caixas_base'] = [];
-      }
-    } else {
-      result['caixas_base'] = [];
-    }
+    // O snapshot compacto é apenas cache: não pode substituir a coleção permanente.
+    result['caixas_base'] = options?.skipCaixasBaseIfHasLocal
+      ? []
+      : await carregarTodasCaixasFirestore();
 
     // 5. Lançamentos
     result['lancamentos'] = await carregarTodosLancamentosFirestore(options?.maxLancamentos || 2000);
@@ -813,3 +781,4 @@ export async function salvarZeragemMetricas(
     registro
   );
 }
+

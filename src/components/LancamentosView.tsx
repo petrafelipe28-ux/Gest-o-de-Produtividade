@@ -423,6 +423,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         }
       } catch (err) {
         console.error('Lookup error:', err);
+        setFoundCaixa(null);
+        setLookupFeedback('Falha ao consultar a base. Tente novamente antes de registrar a caixa.');
       } finally {
         setLookupLoading(false);
       }
@@ -581,16 +583,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
     // 2. Se não encontrar na página atual (devido à paginação), consulta a API / Firestore que possui toda a base (12.056+ caixas)
     if (!matched) {
-      try {
-        const lookupRes = await lookupCaixa(clean);
-        if (lookupRes?.caixa) {
-          matched = lookupRes.caixa;
-          dynamicCaixasRef.current.set(clean, matched);
-          dynamicCaixasRef.current.set(matched.caixa.toUpperCase(), matched);
-          if (matched.pedido) dynamicCaixasRef.current.set(matched.pedido.toUpperCase(), matched);
-        }
-      } catch (err) {
-        console.warn('Consulta remota da caixa na base geral:', err);
+      const lookupRes = await lookupCaixa(clean);
+      if (lookupRes?.caixa) {
+        matched = lookupRes.caixa;
+        dynamicCaixasRef.current.set(clean, matched);
+        dynamicCaixasRef.current.set(matched.caixa.toUpperCase(), matched);
+        if (matched.pedido) dynamicCaixasRef.current.set(matched.pedido.toUpperCase(), matched);
       }
     }
 
@@ -664,7 +662,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     }
 
     // Resolve o código consultando localmente e via API/Firestore em toda a Base Geral
-    const newItem = await resolveAndProcessCaixaCode(code);
+    let newItem: BatchItem;
+    try {
+      newItem = await resolveAndProcessCaixaCode(code);
+    } catch (err: any) {
+      playScannerBeep('error');
+      setSaveError(err.message || 'Não foi possível consultar a caixa. Tente novamente.');
+      return;
+    }
     const targetCaixa = newItem.caixa;
     const targetPedido = newItem.pedido;
 
@@ -805,7 +810,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
     for (const rawCode of codes) {
       const clean = rawCode.trim().toUpperCase();
-      const newItem = await resolveAndProcessCaixaCode(rawCode);
+      let newItem: BatchItem;
+      try {
+        newItem = await resolveAndProcessCaixaCode(rawCode);
+      } catch (err: any) {
+        playScannerBeep('error');
+        setSaveError(err.message || 'Falha ao consultar o lote. Nenhuma caixa desta lista foi adicionada.');
+        return;
+      }
       const targetCaixa = newItem.caixa;
       const targetPedido = newItem.pedido;
 
@@ -2894,3 +2906,4 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   );
 };
 export default LancamentosView;
+

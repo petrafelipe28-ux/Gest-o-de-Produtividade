@@ -59,7 +59,7 @@ export async function safeFetchJson<T = any>(
             window.dispatchEvent(new CustomEvent('cd:session-expired'));
           }
         }
-        throw new Error(errorData.error || errorData.message || defaultErrorMessage);
+        throw Object.assign(new Error(errorData.error || errorData.message || defaultErrorMessage), { status: response.status });
       } catch (e: any) {
         if (e.message && !e.message.includes('JSON')) throw e;
         throw new Error(`${defaultErrorMessage} (Código ${response.status})`);
@@ -88,3 +88,4 @@ export async function safeFetchJson<T = any>(
     throw new Error('Resposta do servidor não pôde ser interpretada como dados válidos.');
   }
 }
+

@@ -689,21 +689,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const offset = (page - 1) * limit;
       const searchParam = params.search && params.search.trim() ? `&search=${encodeURIComponent(params.search.trim())}` : '';
       const refreshParam = params.refresh ? '&refresh=true' : '';
-      const res = await fetch(`/api/caixas_base?limit=${limit}&offset=${offset}&page=${page}${searchParam}${refreshParam}`);
-      if (res.ok) {
-        const json: CaixasBasePageResponse = await res.json();
-        setCaixasBase(json.data || []);
-        const totalBase = json.totalBase !== undefined ? json.totalBase : (json.total || 12056);
-        setTotalCaixasBase(totalBase);
-        setCaixasBaseStats({
-          total: totalBase,
-          totalSeparadas: json.totalSeparadas || 0,
-          totalPendentes: json.totalPendentes !== undefined ? json.totalPendentes : totalBase - (json.totalSeparadas || 0)
-        });
-        return json;
-      }
+      const json = await safeFetchJson<CaixasBasePageResponse>(
+        `/api/caixas_base?limit=${limit}&offset=${offset}&page=${page}${searchParam}${refreshParam}`,
+        undefined,
+        'Erro ao consultar a Base Geral'
+      );
+      setCaixasBase(json.data || []);
+      const totalBase = json.totalBase !== undefined ? json.totalBase : (json.total ?? 0);
+      setTotalCaixasBase(totalBase);
+      setCaixasBaseStats({
+        total: totalBase,
+        totalSeparadas: json.totalSeparadas || 0,
+        totalPendentes: json.totalPendentes !== undefined ? json.totalPendentes : totalBase - (json.totalSeparadas || 0)
+      });
+      return json;
     } catch (err) {
       console.error('Error fetching caixas page:', err);
+      throw err;
     } finally {
       setIsCaixasLoading(false);
     }
@@ -1446,8 +1448,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         undefined,
         'Erro ao buscar caixa'
       );
-    } catch {
-      return null;
+    } catch (err: any) {
+      if (err.status === 404) return null;
+      throw err;
     }
   };
 
@@ -1820,3 +1823,4 @@ export const useApp = () => {
   }
   return context;
 };
+

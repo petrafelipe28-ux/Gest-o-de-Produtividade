@@ -324,13 +324,12 @@ class Database {
       console.warn('Notice loading from Upstash Redis:', upErr);
     }
 
-    // 2. Sincroniza cadastros oficiais no Firebase Firestore
-    // Se o Upstash já forneceu as 18.104 caixas, skipCaixasBaseIfHasLocal: true protege contra leituras de caixas no Firestore!
-    const hasCaixas = this.data.caixas_base && this.data.caixas_base.length >= 10000;
-    const synced = await this.initFirestoreSync(!hasCaixas);
+    // Confirma a base permanente mesmo quando o Redis contém um snapshot antigo.
+    // A leitura completa ocorre no boot; paginação e buscas usam a cópia recuperada.
+    const synced = await this.initFirestoreSync(true);
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
-    await saveDatabaseStateToUpstash(this.data);
+    if (synced) await saveDatabaseStateToUpstash(this.data);
     return synced;
   }
 
@@ -364,6 +363,7 @@ class Database {
       this.data.caixas_base = [...newBoxes, ...this.data.caixas_base];
     }
     this.cloudCaixasTotal = this.data.caixas_base.length;
+    this.caixasCacheRevision++;
     return newBoxes.length;
   }
 
@@ -426,10 +426,11 @@ class Database {
           this.data.separadores = Array.from(sepMap.values());
         }
 
-        // 3. Caixas Base: se veio do snapshot do Firestore, atualiza
-        if (Array.isArray(cloudData.caixas_base) && cloudData.caixas_base.length > 0) {
+        // 3. Substitui a base pelo resultado confirmado da coleção permanente.
+        if (!skipCaixas && Array.isArray(cloudData.caixas_base)) {
           this.data.caixas_base = cloudData.caixas_base;
           this.cloudCaixasTotal = this.data.caixas_base.length;
+          this.caixasCacheRevision++;
         }
 
         // 4. Lançamentos:
@@ -497,6 +498,37 @@ class Database {
 
   public async forceReloadFromFirestore(): Promise<boolean> {
     return this.initFirestoreSync(true);
+  }
+
+  private caixasReloadPromise: Promise<void> | null = null;
+
+  public async recarregarCaixasBase(): Promise<void> {
+    if (this.caixasReloadPromise) return this.caixasReloadPromise;
+    this.caixasReloadPromise = (async () => {
+      const originalByCode = new Map(this.data.caixas_base.map(c => [c.caixa.trim().toUpperCase(), c]));
+      const originalIds = new Set(this.data.caixas_base.map(c => c.id));
+      const caixas = await carregarTodasCaixasFirestore();
+      // Preserva gravações e exclusões locais que terminaram durante a leitura.
+      const currentIds = new Set(this.data.caixas_base.map(c => c.id));
+      const deletedIds = new Set([...originalIds].filter(id => !currentIds.has(id)));
+      const merged = new Map<string, CaixaBase>();
+      for (const caixa of caixas) {
+        if (!deletedIds.has(caixa.id)) merged.set(caixa.caixa.trim().toUpperCase(), caixa);
+      }
+      for (const caixa of this.data.caixas_base) {
+        if (originalByCode.get(caixa.caixa.trim().toUpperCase()) !== caixa) {
+          merged.set(caixa.caixa.trim().toUpperCase(), caixa);
+        }
+      }
+      this.data.caixas_base = Array.from(merged.values());
+      this.cloudCaixasTotal = this.data.caixas_base.length;
+      this.caixasCacheRevision++;
+    })();
+    try {
+      await this.caixasReloadPromise;
+    } finally {
+      this.caixasReloadPromise = null;
+    }
   }
 
   public getFirebaseStatus() {
@@ -970,6 +1002,13 @@ class Database {
   }
 
   // --- Caixas Base ---
+  private readonly caixasCacheInstance = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  private caixasCacheRevision = 0;
+
+  public getCaixasBaseCacheVersion(): string {
+    return `${this.caixasCacheInstance}-${this.caixasCacheRevision}`;
+  }
+
   public getCaixasBase(): CaixaBase[] {
     return this.data.caixas_base;
   }
@@ -1077,7 +1116,8 @@ class Database {
     // 2. Se não estiver em memória, consulta diretamente o Firebase Firestore
     try {
       const dbFs = getFirestoreDb();
-      if (dbFs) {
+      if (!dbFs) throw new Error('Firestore indisponível para consultar a caixa.');
+      {
         const { collection, query, where, getDocs, limit } = await import('firebase/firestore');
         // Busca por caixa
         const qCx = query(collection(dbFs, 'caixas_base'), where('caixa', '==', clean), limit(1));
@@ -1096,6 +1136,8 @@ class Database {
             updatedAt: data.updatedAt || new Date().toISOString()
           };
           this.data.caixas_base.unshift(cloudBox);
+          this.cloudCaixasTotal = this.data.caixas_base.length;
+          this.caixasCacheRevision++;
           this.persist();
           console.log(`🔥 [Firestore Direct] Caixa ${clean} localizada na nuvem com ${cloudBox.itens} itens e integrada à base!`);
           return cloudBox;
@@ -1118,13 +1160,16 @@ class Database {
             updatedAt: data.updatedAt || new Date().toISOString()
           };
           this.data.caixas_base.unshift(cloudBox);
+          this.cloudCaixasTotal = this.data.caixas_base.length;
+          this.caixasCacheRevision++;
           this.persist();
           console.log(`🔥 [Firestore Direct] Pedido ${clean} localizado na nuvem com ${cloudBox.itens} itens e integrado à base!`);
           return cloudBox;
         }
       }
     } catch (err) {
-      console.warn('Notice in Firestore direct query for caixa:', err);
+      console.error('Falha na consulta de caixa no Firestore:', err);
+      throw new Error('Não foi possível consultar a Base Geral. Tente novamente; a caixa não foi classificada como avulsa.');
     }
 
     return undefined;
@@ -1142,51 +1187,25 @@ class Database {
 
   public async upsertCaixa(caixaData: Omit<CaixaBase, 'id' | 'updatedAt'>): Promise<{ caixa: CaixaBase; isNew: boolean }> {
     const cleanCode = caixaData.caixa.trim().toUpperCase();
-    const now = new Date().toISOString();
-    const existingIndex = this.data.caixas_base.findIndex(c => c.caixa.toUpperCase() === cleanCode);
+    const existing = this.data.caixas_base.find(c => c.caixa.trim().toUpperCase() === cleanCode);
+    const savedCaixa: CaixaBase = {
+      ...existing,
+      ...caixaData,
+      id: existing?.id || `cx_${cleanCode.replace(/[^A-Za-z0-9_-]/g, '_')}`,
+      caixa: cleanCode,
+      pedido: caixaData.pedido.trim(),
+      itens: Number(caixaData.itens) || 1,
+      updatedAt: new Date().toISOString()
+    };
 
-    let savedCaixa: CaixaBase;
-    let isNew = false;
-
-    if (existingIndex >= 0) {
-      const existing = this.data.caixas_base[existingIndex];
-      existing.pedido = caixaData.pedido.trim();
-      existing.itens = Number(caixaData.itens) || 1;
-      existing.data_captacao = caixaData.data_captacao;
-      if (caixaData.cep_entrega !== undefined) existing.cep_entrega = caixaData.cep_entrega ? caixaData.cep_entrega.trim() : undefined;
-      if (caixaData.rota !== undefined) existing.rota = caixaData.rota.trim();
-      existing.updatedAt = now;
-      // Coloca no início da lista para aparecer imediatamente na Página 1
-      this.data.caixas_base.splice(existingIndex, 1);
-      this.data.caixas_base.unshift(existing);
-      savedCaixa = existing;
-      isNew = false;
-    } else {
-      const permanentId = `cx_${cleanCode.replace(/[^A-Za-z0-9_-]/g, '_')}`;
-      const newCaixa: CaixaBase = {
-        id: permanentId,
-        caixa: cleanCode,
-        pedido: caixaData.pedido.trim(),
-        itens: Number(caixaData.itens) || 1,
-        data_captacao: caixaData.data_captacao,
-        cep_entrega: caixaData.cep_entrega ? caixaData.cep_entrega.trim() : undefined,
-        rota: caixaData.rota ? caixaData.rota.trim() : undefined,
-        updatedAt: now
-      };
-      // Insere no topo da base para garantir visibilidade imediata na Página 1
-      this.data.caixas_base.unshift(newCaixa);
-      savedCaixa = newCaixa;
-      isNew = true;
-    }
-
-    this.persist();
-
-    // Persiste no Firestore e aguarda confirmação oficial da nuvem
+    // Só publica a mudança na memória após a confirmação da gravação permanente.
     await saveDocumentToFirestore('caixas_base', savedCaixa.id, savedCaixa);
-    // Remove da lista de exclusões permanentes caso tenha sido previamente deletada
     await unmarkCaixaDeletedInFirestore(savedCaixa.id, cleanCode);
-
-    return { caixa: savedCaixa, isNew };
+    this.data.caixas_base = [savedCaixa, ...this.data.caixas_base.filter(c => c.caixa.trim().toUpperCase() !== cleanCode)];
+    this.cloudCaixasTotal = this.data.caixas_base.length;
+    this.caixasCacheRevision++;
+    this.persist();
+    return { caixa: savedCaixa, isNew: !existing };
   }
 
   public async bulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number }> {
@@ -1201,8 +1220,6 @@ class Database {
       existingMap.set(c.caixa.toUpperCase(), c);
     }
 
-    const newBoxes: CaixaBase[] = [];
-
     for (const row of rows) {
       if (!row.caixa || !row.pedido) continue;
       const cleanCode = String(row.caixa).trim().toUpperCase();
@@ -1214,13 +1231,15 @@ class Database {
       const permanentId = existing ? existing.id : `cx_${cleanCode.replace(/[^A-Za-z0-9_-]/g, '_')}`;
 
       if (existing) {
-        existing.pedido = String(row.pedido).trim();
-        existing.itens = itemsCount;
-        existing.data_captacao = capDate;
-        if (cepStr) existing.cep_entrega = cepStr;
-        if (rotaStr) existing.rota = rotaStr;
-        existing.updatedAt = now;
-        toSave.push(existing);
+        const staged = { ...existing };
+        staged.pedido = String(row.pedido).trim();
+        staged.itens = itemsCount;
+        staged.data_captacao = capDate;
+        if (cepStr) staged.cep_entrega = cepStr;
+        if (rotaStr) staged.rota = rotaStr;
+        staged.updatedAt = now;
+        toSave.push(staged);
+        existingMap.set(cleanCode, staged);
         updated++;
       } else {
         const newBox: CaixaBase = {
@@ -1233,31 +1252,24 @@ class Database {
           rota: rotaStr || undefined,
           updatedAt: now
         };
-        newBoxes.push(newBox);
         existingMap.set(cleanCode, newBox);
         toSave.push(newBox);
         inserted++;
       }
     }
 
-    // Sincroniza o Cache em Memória IMEDIATAMENTE:
-    // Coloca as novas caixas no TOPO do cache em memória para que apareçam na mesma hora na Página 1
-    if (newBoxes.length > 0) {
-      this.data.caixas_base = [...newBoxes, ...this.data.caixas_base];
-    }
-    this.cloudCaixasTotal = this.data.caixas_base.length;
-
-    // Salva imediatamente no disco local
-    this.persist();
-
-    // Salva no Firestore
+    // Não apresenta importação como concluída antes de confirmar a persistência.
     if (toSave.length > 0) {
-      await batchSaveToFirestore('caixas_base', toSave);
-      console.log(`🔥 [Importação Persistida] ${toSave.length} caixas gravadas diretamente com IDs únicos e permanentes no Firestore.`);
-      // Atualiza o snapshot compacto para garantir que futuros boots no Render continuem com 0 picos
-      saveCaixasSnapshotToFirestore(this.data.caixas_base).catch(err => {
-        console.warn('Notice updating snapshot on import:', err);
-      });
+      const saved = await batchSaveToFirestore('caixas_base', toSave);
+      if (saved !== toSave.length) throw new Error('A importação não foi confirmada integralmente pelo Firestore.');
+      const changed = new Map(toSave.map(c => [c.caixa.trim().toUpperCase(), c]));
+      this.data.caixas_base = [
+        ...changed.values(),
+        ...this.data.caixas_base.filter(c => !changed.has(c.caixa.trim().toUpperCase()))
+      ];
+      this.cloudCaixasTotal = this.data.caixas_base.length;
+      this.caixasCacheRevision++;
+      this.persist();
     }
     return { inserted, updated, total: this.data.caixas_base.length };
   }
@@ -1268,6 +1280,8 @@ class Database {
     if (index === -1) return false;
     const removed = this.data.caixas_base[index];
     this.data.caixas_base.splice(index, 1);
+    this.cloudCaixasTotal = this.data.caixas_base.length;
+    this.caixasCacheRevision++;
     this.persist();
     await deleteDocumentFromFirestore('caixas_base', removed.id);
     await markCaixaDeletedInFirestore(removed.id, removed.caixa);
@@ -1277,6 +1291,8 @@ class Database {
   public clearAllCaixas(): void {
     const ids = this.data.caixas_base.map(c => c.id);
     this.data.caixas_base = [];
+    this.cloudCaixasTotal = 0;
+    this.caixasCacheRevision++;
     this.persist();
     if (ids.length > 0) {
       batchDeleteFromFirestore('caixas_base', ids);
@@ -1342,7 +1358,7 @@ class Database {
     let pedido = entry.pedido?.trim();
     let itens = Number(entry.itens);
 
-    const baseBox = this.findCaixaByCodeSync(cleanCaixa) || (pedido ? this.findCaixaByCodeSync(pedido) : undefined);
+    const baseBox = await this.findCaixaByCode(cleanCaixa) || (pedido ? await this.findCaixaByCode(pedido) : undefined);
     if (baseBox) {
       if (!pedido || pedido.startsWith('PED-')) pedido = baseBox.pedido;
       if (isNaN(itens) || itens <= 0 || (itens === 1 && baseBox.itens > 1)) itens = baseBox.itens;
@@ -1441,7 +1457,7 @@ class Database {
       let pedido = entry.pedido?.trim();
       let itens = Number(entry.itens);
 
-      const baseBox = this.findCaixaByCodeSync(cleanCaixa) || (pedido ? this.findCaixaByCodeSync(pedido) : undefined);
+      const baseBox = await this.findCaixaByCode(cleanCaixa) || (pedido ? await this.findCaixaByCode(pedido) : undefined);
       if (baseBox) {
         if (!pedido || pedido.startsWith('PED-')) pedido = baseBox.pedido;
         if (isNaN(itens) || itens <= 0 || (itens === 1 && baseBox.itens > 1)) itens = baseBox.itens;
@@ -3167,3 +3183,4 @@ if (
 }
 
 export const db = new Database();
+
