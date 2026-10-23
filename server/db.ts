@@ -339,6 +339,7 @@ class Database {
   }
 
   private cloudCaixasTotal: number = 0;
+  private caixasBaseStatus: { ready: boolean; error?: string; snapshotCount?: number; sourceCount?: number } = { ready: false };
 
   public async carregarDadosIniciais(): Promise<void> {
     return;
@@ -428,8 +429,10 @@ class Database {
           this.data.separadores = Array.from(sepMap.values());
         }
 
+        if (cloudData.caixas_base_status) this.caixasBaseStatus = cloudData.caixas_base_status;
         // 3. Substitui a base pelo resultado confirmado da coleção permanente.
         if (!skipCaixas && Array.isArray(cloudData.caixas_base)) {
+          this.caixasBaseStatus = { ready: true };
           this.data.caixas_base = cloudData.caixas_base;
           this.cloudCaixasTotal = this.data.caixas_base.length;
           this.caixasCacheRevision++;
@@ -489,7 +492,7 @@ class Database {
         this.lastFirebaseSync = new Date().toISOString();
         this.persist();
         console.log(`🔥 [Firestore Sincronização Concluída] Total: ${this.data.supervisores.length} supervisores, ${this.data.separadores.length} separadores, ${this.data.caixas_base.length} caixas base.`);
-        return true;
+        return !cloudData.caixas_base_status;
       }
       return false;
     } catch (err) {
@@ -541,6 +544,7 @@ class Database {
       }
       this.data.caixas_base = Array.from(merged.values());
       this.cloudCaixasTotal = this.data.caixas_base.length;
+      this.caixasBaseStatus = { ready: true };
       this.caixasCloudRevision = snapshot.revision;
       this.caixasCacheRevision++;
       return { revision: snapshot.revision, validated };
@@ -556,6 +560,7 @@ class Database {
       projectId: config?.projectId || 'giga-wharf-3xfhk',
       firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
       lastSync: this.lastFirebaseSync,
+      caixasBase: this.caixasBaseStatus,
       counts: {
         lancamentos: this.data.lancamentos.length,
         separadores: this.data.separadores.length,
@@ -3162,6 +3167,7 @@ if (
     this.data = newData;
     this.cloudCaixasTotal = newData.caixas_base.length;
     this.caixasCloudRevision = null;
+    this.caixasFreshness.invalidate();
     this.caixasCacheRevision++;
     this.persist();
 

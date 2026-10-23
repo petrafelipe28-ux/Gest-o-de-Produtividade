@@ -102,6 +102,7 @@ interface AppContextType {
   // Loading states
   isLoading: boolean;
   isCaixasLoading: boolean;
+  isCaixasBaseReady: boolean;
   caixasBaseRevision: number;
   
   // Actions - Lancamentos
@@ -288,11 +289,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [lancamentos, setLancamentos] = useState<Lancamento[]>([]);
   const [caixasBase, setCaixasBase] = useState<CaixaBase[]>([]);
-  const [totalCaixasBase, setTotalCaixasBase] = useState<number>(12056);
+  const [totalCaixasBase, setTotalCaixasBase] = useState<number>(0);
   const [caixasBaseStats, setCaixasBaseStats] = useState<CaixasBaseStats>({
-    total: 12056,
+    total: 0,
     totalSeparadas: 0,
-    totalPendentes: 12056
+    totalPendentes: 0
   });
   const [separadores, setSeparadores] = useState<Separador[]>([]);
   const [temposOciosos, setTemposOciosos] = useState<TempoOcioso[]>([]);
@@ -302,6 +303,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [isLoading, setIsLoading] = useState(true);
   const [isCaixasLoading, setIsCaixasLoading] = useState(false);
+  const [isCaixasBaseReady, setIsCaixasBaseReady] = useState(false);
 
   // Save current supervisor to localStorage
   useEffect(() => {
@@ -640,6 +642,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (caixasRes?.ok) {
         const json = await caixasRes.json();
         if (caixasRequestRef.current.isCurrent(caixasRequest!)) {
+          setIsCaixasBaseReady(true);
           setCaixasBase(json.data || []);
           const total = json.totalBase ?? json.total ?? 0;
           setTotalCaixasBase(total);
@@ -704,6 +707,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'Erro ao consultar a Base Geral'
       );
       if (!caixasRequestRef.current.isCurrent(request)) return null;
+      setIsCaixasBaseReady(true);
       setCaixasBase(json.data || []);
       const totalBase = json.totalBase !== undefined ? json.totalBase : (json.total ?? 0);
       setTotalCaixasBase(totalBase);
@@ -1510,6 +1514,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       { method: 'DELETE' },
       'Erro ao limpar base geral'
     );
+    setIsCaixasBaseReady(true);
     setCaixasBase([]);
     setTotalCaixasBase(0);
     setCaixasBaseStats({ total: 0, totalSeparadas: 0, totalPendentes: 0 });
@@ -1775,6 +1780,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         temposOciosos,
         isLoading,
         isCaixasLoading,
+        isCaixasBaseReady,
         caixasBaseRevision,
         addLancamento,
         addLancamentoBatch,

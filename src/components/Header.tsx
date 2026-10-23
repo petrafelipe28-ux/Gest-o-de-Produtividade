@@ -60,6 +60,7 @@ export const Header: React.FC<HeaderProps> = ({
     lancamentos,
     caixasBase,
     totalCaixasBase,
+    isCaixasBaseReady,
     separadores,
     temposOciosos,
     resetDemoSeeds,
@@ -404,7 +405,7 @@ export const Header: React.FC<HeaderProps> = ({
                   : 'bg-white/60 dark:bg-[#231523] text-[#23121E] dark:text-[#F7EFE5] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)] font-semibold'
               }`}
             >
-              {(totalCaixasBase || 12056).toLocaleString('pt-BR')}
+              {isCaixasBaseReady ? totalCaixasBase.toLocaleString('pt-BR') : '—'}
             </span>
           </button>
 
@@ -463,3 +464,4 @@ export const Header: React.FC<HeaderProps> = ({
     </header>
   );
 };
+

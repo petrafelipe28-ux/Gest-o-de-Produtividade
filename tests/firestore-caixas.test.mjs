@@ -21,7 +21,7 @@ const result = await build({
         : `export const getFirestore=()=>({});
            export const collection=(_, name)=>name;
            export const documentId=()=> '__name__';
-           export const orderBy=(field)=>({order:field});
+           export const orderBy=(field,direction)=>({order:field,direction});
            export const limit=(count)=>({count});
            export const startAfter=(cursor)=>({cursor});
            export const query=(name,...constraints)=>({name,constraints});
@@ -42,7 +42,7 @@ const result = await build({
 });
 const compiled = new URL('firebase.mjs', tempDir);
 await writeFile(compiled, result.outputFiles[0].text);
-const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas } = await import(compiled.href);
+const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas, syncFromFirestore } = await import(compiled.href);
 beforeEach(() => { globalThis.__cache={}; globalThis.__readDoc=undefined; globalThis.__count=0; globalThis.__transactionFails=false; globalThis.__operations=[]; });
 const snap = data => ({exists:()=>true, data:()=>data});
 const box = (id, pedido=id) => ({id,caixa:id,pedido,itens:7,updatedAt:'2026-10-23T12:00:00.000Z'});
@@ -187,4 +187,37 @@ test('backup completo confirmado cria a base durável sem ler os documentos indi
   published=undefined;globalThis.__count=3;
   assert.equal(await checkpointCaixasRestauradas([box('A'),box('B')]),false);
   assert.equal(published,undefined);
+});
+
+
+test('migração repara registros recentes anteriores ao timestamp do snapshot sem varredura', async () => {
+  globalThis.__readDoc=legacy([box('OLD')]);globalThis.__count=2;
+  let documentsRead=0;
+  globalThis.__readCaixas=async q=>{
+    assert.equal(q.name,'caixas_base');
+    if(q.constraints.some(item=>item.field==='updatedAt')) return {docs:[],size:0};
+    const ordering=q.constraints.find(item=>item.order);
+    assert.equal(ordering.order,'updatedAt');assert.equal(ordering.direction,'desc');
+    assert.ok(q.constraints.find(item=>item.count).count<=200);
+    documentsRead++;
+    return {docs:[{id:'NEW',data:()=>box('NEW','537533658')}],size:1};
+  };
+  const result=await loadOptimized();
+  assert.equal(result.length,2);assert.equal(documentsRead,1);
+  assert.equal(result.find(item=>item.id==='NEW').pedido,'537533658');
+});
+
+test('falha nas caixas não descarta supervisores, separadores e lançamentos', async () => {
+  globalThis.__readDoc=()=>({exists:()=>false});
+  globalThis.__readCaixas=async q=>{
+    const name=typeof q==='string'?q:q.name;
+    const items={supervisores:[{id:'SUP',email:'supervisor@example.com'}],separadores:[{id:'SEP',nome:'Operador'}],lancamentos:[{id:'LAN',caixa:'123'}]}[name]||[];
+    return {docs:items.map(item=>({id:item.id,data:()=>item})),size:items.length};
+  };
+  const result=await syncFromFirestore();
+  assert.equal(result.separadores[0].id,'SEP');
+  assert.equal(result.supervisores[0].id,'SUP');
+  assert.equal(result.lancamentos[0].id,'LAN');
+  assert.equal(result.caixas_base,undefined);
+  assert.match(result.caixas_base_status.error,/cópia compacta válida/);
 });

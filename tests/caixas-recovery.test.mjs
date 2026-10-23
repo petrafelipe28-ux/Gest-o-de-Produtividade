@@ -170,3 +170,21 @@ test('restauração aguarda persistência e não publica memória nem sucesso qu
   assert.equal(result.success,true);
   assert.equal(db.getCaixasBase()[0].caixa,'RESTORED');
 });
+
+
+test('inicialização parcial preserva cadastros e informa falha isolada das caixas', async () => {
+  const db=fresh();let writes=0;
+  globalThis.__caixasMocks.syncFromFirestore=async()=>({
+    separadores:[{id:'SEP',nome:'Operador',ativo:true}],
+    lancamentos:[{id:'LAN',caixa:'123'}],
+    caixas_base_status:{ready:false,error:'Cópia divergente',snapshotCount:18084,sourceCount:18085}
+  });
+  globalThis.__caixasMocks.saveDatabaseStateToUpstash=async()=>{writes++;};
+  assert.equal(await db.initialize(),false);
+  assert.equal(db.getSeparadores().length,1);
+  assert.equal(db.getLancamentos().length,1);
+  assert.equal(db.getFirebaseStatus().connected,true);
+  assert.equal(db.getFirebaseStatus().caixasBase.ready,false);
+  assert.equal(db.getFirebaseStatus().caixasBase.sourceCount,18085);
+  assert.equal(writes,0);
+});

@@ -31,6 +31,7 @@ export const BaseGeralView: React.FC = () => {
   const {
     caixasBase,
     totalCaixasBase,
+    isCaixasBaseReady,
     caixasBaseStats,
     caixasBaseRevision,
     isCaixasLoading,
@@ -569,7 +570,7 @@ export const BaseGeralView: React.FC = () => {
           <div>
             <span className="text-xs text-[#D4C3B3] block font-medium">Total de Caixas na Base</span>
             <span className="text-2xl font-bold font-mono text-[#F7EFE5] mt-1 block">
-              {(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')}
+              {isCaixasBaseReady ? (caixasBaseStats?.total ?? totalCaixasBase).toLocaleString('pt-BR') : '—'}
             </span>
           </div>
           <div className="w-10 h-10 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 flex items-center justify-center">
@@ -581,7 +582,7 @@ export const BaseGeralView: React.FC = () => {
           <div>
             <span className="text-xs text-[#D4C3B3] block font-medium">Caixas Separadas (Lançadas)</span>
             <span className="text-2xl font-bold font-mono text-[#2D8A66] mt-1 block">
-              {totalSeparadas.toLocaleString('pt-BR')}
+              {isCaixasBaseReady ? totalSeparadas.toLocaleString('pt-BR') : '—'}
             </span>
           </div>
           <div className="w-10 h-10 rounded-[6px] bg-[#2D8A66]/20 border border-[#2D8A66]/40 flex items-center justify-center">
@@ -593,7 +594,7 @@ export const BaseGeralView: React.FC = () => {
           <div>
             <span className="text-xs text-[#D4C3B3] block font-medium">Caixas Pendentes</span>
             <span className="text-2xl font-bold font-mono text-[#E08B2B] mt-1 block">
-              {totalPendentes.toLocaleString('pt-BR')}
+              {isCaixasBaseReady ? totalPendentes.toLocaleString('pt-BR') : '—'}
             </span>
           </div>
           <div className="w-10 h-10 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 flex items-center justify-center">
@@ -674,7 +675,7 @@ export const BaseGeralView: React.FC = () => {
               <span>CSV</span>
             </button>
 
-            {(totalCaixasBase || 12056) > 0 && (
+            {isCaixasBaseReady && totalCaixasBase > 0 && (
               <button
                 onClick={() => setIsClearModalOpen(true)}
                 className="flex items-center gap-1 px-2.5 py-1.5 rounded-[6px] bg-[#9E3B4D]/20 hover:bg-[#9E3B4D]/30 text-[#9E3B4D] border border-[#9E3B4D]/40 text-xs font-semibold transition-colors cursor-pointer"
@@ -1353,7 +1354,7 @@ export const BaseGeralView: React.FC = () => {
                   Limpar Toda a Base Geral?
                 </h3>
                 <p className="text-xs text-[#D4C3B3] mt-1">
-                  Esta ação removerá todas as <strong className="text-[#F7EFE5]">{(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')}</strong> caixas cadastradas na Base Geral.
+                  Esta ação removerá todas as <strong className="text-[#F7EFE5]">{isCaixasBaseReady ? (caixasBaseStats?.total ?? totalCaixasBase).toLocaleString('pt-BR') : '—'}</strong> caixas cadastradas na Base Geral.
                   Lançamentos de produtividade já realizados nos separadores <strong className="text-[#F7EFE5]">não serão apagados</strong>.
                 </p>
               </div>

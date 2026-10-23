@@ -12,6 +12,12 @@ export class CaixasFreshness {
     now?: () => number;
   }) {}
 
+  invalidate(): void {
+    this.nextProbe = 0;
+    this.nextValidation = 0;
+    this.lastError = null;
+  }
+
   ensure(force = false): Promise<void> {
     if (this.inFlight) return this.inFlight;
     const now = this.operations.now?.() ?? Date.now();
@@ -30,7 +36,10 @@ export class CaixasFreshness {
         this.nextProbe = now + 5_000;
       } catch (error) {
         this.lastError = error;
-        this.nextProbe = now + 15_000; // Evita tempestade de tentativas em falhas da nuvem.
+        const code = (error as { code?: string })?.code;
+        const needsRestore = code === 'CAIXAS_SNAPSHOT_MISMATCH' || code === 'CAIXAS_RECOVERY_REQUIRED';
+        // Divergência determinística não deve repetir centenas de leituras a cada atualização da tela.
+        this.nextProbe = now + (needsRestore ? 300_000 : 15_000);
         throw error;
       } finally { this.inFlight = null; }
     });

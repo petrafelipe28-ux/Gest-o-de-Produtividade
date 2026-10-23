@@ -68,6 +68,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     lancamentos,
     caixasBase,
     totalCaixasBase,
+    isCaixasBaseReady,
     caixasBaseStats,
     separadores,
     supervisores,
@@ -2786,10 +2787,11 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   <span>Pedidos Pendentes</span>
                   <button
                     type="button"
-                    onClick={() => setTempPendentes(caixasBaseStats?.total || totalCaixasBase || 1250)}
+                    disabled={!isCaixasBaseReady}
+                    onClick={() => setTempPendentes(caixasBaseStats?.total ?? totalCaixasBase)}
                     className="text-[10px] text-[#E08B2B] hover:underline font-normal cursor-pointer"
                   >
-                    Usar Base CD ({(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')})
+                    Usar Base CD ({isCaixasBaseReady ? (caixasBaseStats?.total ?? totalCaixasBase).toLocaleString('pt-BR') : '—'})
                   </button>
                 </label>
                 <input

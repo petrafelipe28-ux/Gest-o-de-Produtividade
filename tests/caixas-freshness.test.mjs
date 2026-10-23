@@ -52,3 +52,16 @@ test('resposta atrasada da busca anterior não substitui a página atual',async(
   finishOld('busca-antiga');await pending;
   assert.deepEqual(applied,['pedido-atual']);
 });
+
+
+test('cópia divergente não repete leituras em cada atualização da tela e backup libera nova conferência', async()=>{
+  let now=0,reads=0,broken=true;
+  const sync=new CaixasFreshness({now:()=>now,probe:async()=>null,reload:async()=>{
+    reads++;if(broken)throw Object.assign(Error('Cópia divergente'),{code:'CAIXAS_SNAPSHOT_MISMATCH'});
+    return {revision:'1:restored',validated:true};
+  }});
+  await assert.rejects(sync.ensure(),/divergente/);
+  for(now=30_000;now<300_000;now+=30_000) await assert.rejects(sync.ensure(true),/divergente/);
+  assert.equal(reads,1);
+  broken=false;sync.invalidate();await sync.ensure();assert.equal(reads,2);
+});

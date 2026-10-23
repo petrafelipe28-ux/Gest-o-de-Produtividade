@@ -393,13 +393,13 @@ export async function migrarSnapshotLegadoCaixas(): Promise<any[]> {
   if (!db) throw new Error('Firestore indisponível.');
   const snapshot = await loadCaixasSnapshotFromFirestore();
   if (!snapshot || !snapshot.updatedAt || !Number.isFinite(Date.parse(snapshot.updatedAt))) {
-    throw new Error('Não há uma cópia compacta válida para recuperar a base sem leitura completa. Restaure a base no Upstash por uma exportação; nenhuma varredura automática foi realizada.');
+    throw Object.assign(new Error('Não há uma cópia compacta válida para recuperar a base sem leitura completa. Restaure a base no Upstash por uma exportação; nenhuma varredura automática foi realizada.'), { code: 'CAIXAS_RECOVERY_REQUIRED' });
   }
   // updatedAt é ISO UTC nas gravações do sistema. A sobreposição inclui o instante do snapshot.
   const changed = await getDocs(query(collection(db, 'caixas_base'),
     where('updatedAt', '>=', snapshot.updatedAt), orderBy('updatedAt'), limit(501)));
   if (changed.size > 500) {
-    throw new Error('Há mais de 500 alterações pendentes. A recuperação foi limitada para proteger as leituras; restaure uma exportação atualizada no Upstash.');
+    throw Object.assign(new Error('Há mais de 500 alterações pendentes. A recuperação foi limitada para proteger as leituras; restaure uma exportação atualizada no Upstash.'), { code: 'CAIXAS_RECOVERY_REQUIRED' });
   }
   const deleted = await getDoc(doc(db, '_cache_snapshots', 'deleted_caixas'));
   const deletedIds = new Set<string>(deleted.exists() ? deleted.data().ids || [] : []);
@@ -410,8 +410,17 @@ export async function migrarSnapshotLegadoCaixas(): Promise<any[]> {
   // Documentos encontrados na coleção oficial prevalecem, inclusive caixas recriadas.
   for (const item of changed.docs) map.set(item.id, { ...item.data(), id: item.id });
   const count = (await getCountFromServer(collection(db, 'caixas_base'))).data().count;
+  // Cópias antigas podem ter sido publicadas depois dos registros que não incluíram.
+  // Confere até 200 registros recentes, dentro do orçamento total de 500 documentos.
+  const remainingBudget = Math.min(200, 500 - changed.size);
+  if (count > map.size && count - map.size <= remainingBudget) {
+    const recent = await getDocs(query(collection(db, 'caixas_base'), orderBy('updatedAt', 'desc'), limit(remainingBudget)));
+    for (const item of recent.docs) map.set(item.id, { ...item.data(), id: item.id });
+  }
   if (map.size !== count) {
-    throw new Error('A cópia compacta não confere com o total oficial. Recuperação interrompida para evitar uma base incompleta; nenhuma leitura completa foi realizada.');
+    throw Object.assign(new Error(`A cópia compacta não confere com o total oficial (cópia: ${map.size}; Firebase: ${count}). Recuperação interrompida para evitar uma base incompleta; nenhuma leitura completa foi realizada.`), {
+      code: 'CAIXAS_SNAPSHOT_MISMATCH', snapshotCount: map.size, sourceCount: count
+    });
   }
   return Array.from(map.values());
 }
@@ -580,7 +589,7 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
   if (!db) return null;
 
   try {
-    const result: Record<string, any[]> = {};
+    const result: Record<string, any> = {};
 
     // 1. Supervisores (carrega todos os cadastros oficiais)
     result['supervisores'] = await carregarTodosSupervisoresFirestore();
@@ -597,15 +606,23 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
     // 3.8 Reinícios de Produtividade (Persistência permanente de zeragens)
     result['reinicios_produtividade'] = await carregarTodosReiniciosProdutividadeFirestore(500);
 
-    // O snapshot compacto é apenas cache: não pode substituir a coleção permanente.
-    result['caixas_base'] = options?.skipCaixasBaseIfHasLocal
-      ? []
-      : await carregarTodasCaixasFirestore();
+    // A recuperação das caixas é independente: uma cópia incompleta não apaga os demais cadastros.
+    try {
+      result['caixas_base'] = options?.skipCaixasBaseIfHasLocal ? [] : await carregarTodasCaixasFirestore();
+    } catch (error: any) {
+      result['caixas_base_status'] = {
+        ready: false,
+        error: error?.message || 'Recuperação de caixas indisponível.',
+        snapshotCount: error?.snapshotCount,
+        sourceCount: error?.sourceCount
+      };
+      console.error('Base Geral não recuperada; continuando os demais dados:', error);
+    }
 
     // 5. Lançamentos
     result['lancamentos'] = await carregarTodosLancamentosFirestore(options?.maxLancamentos || 2000);
 
-    console.log(`⚡ [Firestore Sincronização Concluída] Supervisores: ${result['supervisores'].length}, Separadores: ${result['separadores'].length}, Caixas: ${result['caixas_base'].length}, Lançamentos: ${result['lancamentos'].length}.`);
+    console.log(`⚡ [Firestore Sincronização Concluída] Supervisores: ${result['supervisores'].length}, Separadores: ${result['separadores'].length}, Caixas: ${(result['caixas_base'] || []).length}, Lançamentos: ${result['lancamentos'].length}.`);
     return result;
   } catch (error) {
     console.error('Error syncing from Firebase Firestore:', error);
