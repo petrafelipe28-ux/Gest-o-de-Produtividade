@@ -625,3 +625,32 @@ export async function salvarExclusoesIntervalos(
     campos
   );
 }
+
+
+// Base permanente no Upstash, isolada dos caches de 40 minutos.
+export async function loadDurableCaixasFromUpstash() {
+  const client = getRedisClient();
+  if (!client) return null;
+  try {
+    const { readCaixasSnapshot } = await import('./caixasUpstashCache');
+    return await readCaixasSnapshot(client);
+  } catch (error) { console.warn('Base durável Upstash indisponível:', error); return null; }
+}
+
+export async function saveDurableCaixasToUpstash(snapshot: import('./caixasUpstashCache').CaixasSnapshot, expectedRevision: string | null): Promise<boolean> {
+  const client = getRedisClient();
+  if (!client) return false;
+  try {
+    const { publishCaixasSnapshot } = await import('./caixasUpstashCache');
+    return await publishCaixasSnapshot(client, snapshot, expectedRevision);
+  } catch (error) { console.warn('Falha ao reconstruir base durável Upstash:', error); return false; }
+}
+
+export async function patchDurableCaixasInUpstash(before: string, after: string, items: any[], deletedIds: string[]): Promise<boolean> {
+  const client = getRedisClient();
+  if (!client) return false;
+  try {
+    const { patchCaixasSnapshot } = await import('./caixasUpstashCache');
+    return await patchCaixasSnapshot(client, before, after, items, deletedIds);
+  } catch (error) { console.warn('Patch Upstash não confirmado; próxima recarga validará a versão no Firebase:', error); return false; }
+}

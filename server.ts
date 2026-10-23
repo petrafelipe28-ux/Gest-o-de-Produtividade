@@ -1344,22 +1344,28 @@ app.post('/api/importar', handleImportCaixas);
 app.post('/api/import', handleImportCaixas);
 
 app.delete('/api/caixas_base/:id', async (req: Request, res: Response) => {
-  const { id } = req.params;
-  const success = await db.deleteCaixa(id);
-  if (!success) {
-    return res.status(404).json({ error: 'Caixa não encontrada' });
+  try {
+    const { id } = req.params;
+    const success = await db.deleteCaixa(id);
+    if (!success) return res.status(404).json({ error: 'Caixa não encontrada' });
+    await removeRedisCaixa(id);
+    invalidateCache(`Caixa ${id} excluída`);
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(503).json({ error: error?.message || 'Exclusão não confirmada.' });
   }
-  await removeRedisCaixa(id);
-  invalidateCache(`Caixa ${id} excluída`);
-  res.json({ success: true });
 });
 
 app.delete('/api/caixas_base', async (req: Request, res: Response) => {
-  db.clearAllCaixas();
-  await redisSet('caixas:lista', { total: 0, totalBase: 0, totalSeparadas: 0, totalPendentes: 0, data: [], caixas: [] }, DEFAULT_REDIS_TTL);
-  invalidateCache('Base geral de caixas limpa');
-  broadcastSSE('BASE_IMPORTED', { action: 'cleared' }, 'Supervisor');
-  res.json({ success: true, message: 'Base geral limpa com sucesso' });
+  try {
+    await db.clearAllCaixas();
+    await redisSet('caixas:lista', { total: 0, totalBase: 0, totalSeparadas: 0, totalPendentes: 0, data: [], caixas: [] }, DEFAULT_REDIS_TTL);
+    invalidateCache('Base geral de caixas limpa');
+    broadcastSSE('BASE_IMPORTED', { action: 'cleared' }, 'Supervisor');
+    res.json({ success: true, message: 'Base geral limpa com sucesso' });
+  } catch (error: any) {
+    res.status(503).json({ error: error?.message || 'Limpeza não confirmada.' });
+  }
 });
 
 // Endpoint de Diagnóstico e Monitoramento de Cache (Redis + Local)

@@ -324,8 +324,8 @@ class Database {
       console.warn('Notice loading from Upstash Redis:', upErr);
     }
 
-    // Confirma a base permanente mesmo quando o Redis contém um snapshot antigo.
-    // A leitura completa ocorre no boot; paginação e buscas usam a cópia recuperada.
+    // Valida a versão do Upstash com um documento no Firebase.
+    // Recupera a cópia compacta ou as alterações ausentes quando necessário.
     const synced = await this.initFirestoreSync(true);
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
@@ -371,10 +371,7 @@ class Database {
     try {
       console.log('🔥 [Firestore Sincronização Autoritativa] Consultando cadastros oficiais na nuvem...');
       const hasLocalCaixas = this.data.caixas_base && this.data.caixas_base.length >= 10000;
-      // BLINDAGEM TOTAL DE LEITURAS:
-      // Se já temos as caixas na memória/disco local (18.104 caixas), skipCaixasBaseIfHasLocal DEVE ser TRUE.
-      // Isso consome apenas leituras pontuais de supervisores (1-5), separadores (17) e lançamentos,
-      // evitando completamente ler os 20.800 documentos de caixas!
+      // Quando solicitado, valida a cópia permanente do Upstash sem varrer a coleção.
       const skipCaixas = hasLocalCaixas && !forceFull;
       const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: skipCaixas });
 
@@ -1279,24 +1276,22 @@ class Database {
     const index = this.data.caixas_base.findIndex(c => c.id === cleanId || c.caixa.toUpperCase() === cleanId.toUpperCase());
     if (index === -1) return false;
     const removed = this.data.caixas_base[index];
-    this.data.caixas_base.splice(index, 1);
+    await deleteDocumentFromFirestore('caixas_base', removed.id);
+    this.data.caixas_base = this.data.caixas_base.filter(c => c.id !== removed.id);
     this.cloudCaixasTotal = this.data.caixas_base.length;
     this.caixasCacheRevision++;
     this.persist();
-    await deleteDocumentFromFirestore('caixas_base', removed.id);
     await markCaixaDeletedInFirestore(removed.id, removed.caixa);
     return true;
   }
 
-  public clearAllCaixas(): void {
+  public async clearAllCaixas(): Promise<void> {
     const ids = this.data.caixas_base.map(c => c.id);
+    if (ids.length > 0) await batchDeleteFromFirestore('caixas_base', ids);
     this.data.caixas_base = [];
     this.cloudCaixasTotal = 0;
     this.caixasCacheRevision++;
     this.persist();
-    if (ids.length > 0) {
-      batchDeleteFromFirestore('caixas_base', ids);
-    }
   }
 
   // --- Lancamentos ---

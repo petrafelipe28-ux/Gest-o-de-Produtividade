@@ -14,8 +14,11 @@ import {
   startAfter, 
   where,
   documentId,
+  runTransaction,
   getCountFromServer 
 } from 'firebase/firestore';
+import { randomUUID } from 'node:crypto';
+import { loadDurableCaixasFromUpstash, saveDurableCaixasToUpstash, patchDurableCaixasInUpstash } from './redis';
 import fs from 'fs';
 import path from 'path';
 
@@ -53,8 +56,7 @@ export interface SyncOptions {
 
 /**
  * Realiza contagem nativa de documentos usando a agregação do Firestore (Count Aggregation).
- * IMPORTANTE: Consome estritamente 1 ÚNICA leitura no Firestore, mesmo para 15.000+ documentos,
- * eliminando qualquer leitura completa desnecessária com getDocs().
+ * A agregação evita baixar documentos individuais; a cobrança depende das entradas de índice lidas.
  */
 export async function getFirestoreCollectionCount(collectionName: string): Promise<number> {
   const db = getFirestoreDb();
@@ -291,6 +293,7 @@ export async function loadCaixasSnapshotFromFirestore(): Promise<{ items: any[];
     for (let i = 0; i < totalParts; i++) {
       const partRef = doc(db, '_cache_snapshots', `part_${i}`);
       const partSnap = await getDoc(partRef);
+      if (!partSnap.exists()) throw new Error('Parte ausente no snapshot compacto.');
       if (partSnap.exists()) {
         const pData = partSnap.data();
         if (Array.isArray(pData?.items)) {
@@ -299,6 +302,7 @@ export async function loadCaixasSnapshotFromFirestore(): Promise<{ items: any[];
       }
     }
 
+    if (allCaixas.length !== meta.totalItems) throw new Error('Contagem inválida no snapshot compacto.');
     if (allCaixas.length > 0) {
       console.log(`⚡ [Blindagem Boot] Recuperadas ${allCaixas.length} caixas do Firestore em apenas ${totalParts + 1} leituras!`);
       return { items: allCaixas, updatedAt: meta?.updatedAt };
@@ -319,8 +323,117 @@ export async function carregarNovasCaixasFirestore(afterDate: string): Promise<a
   return [];
 }
 
-/** Recupera a fonte permanente em páginas limitadas, sem depender do cache. */
+const CAIXAS_INITIAL_REVISION = 'initial-v2';
+
+async function getCaixasRevision(): Promise<string> {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore indisponível para validar a Base Geral.');
+  const snapshot = await getDoc(doc(db, 'config', 'caixas_base_revision'));
+  return snapshot.exists() ? snapshot.data().revision : CAIXAS_INITIAL_REVISION;
+}
+
+let caixasRecovery: Promise<any[]> | null = null;
+
+/** Upstash sem TTL; apenas mudanças ausentes são recuperadas no Firebase. */
 export async function carregarTodasCaixasFirestore(): Promise<any[]> {
+  if (caixasRecovery) return caixasRecovery;
+  caixasRecovery = (async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const cached = await loadDurableCaixasFromUpstash();
+      const before = await getCaixasRevision();
+      if (cached?.revision === before && cached.complete !== false) return cached.items;
+      const items = cached && cached.complete !== false
+        ? await recuperarMudancasCaixas(cached.items, cached.revision, before)
+        : await migrarSnapshotLegadoCaixas();
+      const after = await getCaixasRevision();
+      if (before !== after) continue; // Houve gravação durante a paginação: nunca publica mistura.
+      const persisted = await saveDurableCaixasToUpstash({ revision: after, items }, cached?.revision || null);
+      if (!persisted) console.warn('Base recuperada do Firebase; Upstash não confirmou persistência.');
+      return items;
+    }
+    throw new Error('Base em atualização. Tente recarregar novamente em instantes.');
+  })();
+  try { return await caixasRecovery; } finally { caixasRecovery = null; }
+}
+
+function revisionSequence(revision: string): number {
+  if (revision === CAIXAS_INITIAL_REVISION) return 0;
+  const sequence = Number(revision.split(':')[0]);
+  if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error('Versão da base inválida.');
+  return sequence;
+}
+
+/** Diário transacional: recupera somente lotes que não chegaram ao Upstash. */
+async function recuperarMudancasCaixas(items: any[], cachedRevision: string, targetRevision: string): Promise<any[]> {
+  const start = revisionSequence(cachedRevision);
+  const end = revisionSequence(targetRevision);
+  if (end <= start || end - start > 500) throw new Error('Recuperação limitada a 500 lotes de alterações. Restaure uma exportação atualizada no Upstash.');
+  const changes = await getDocs(query(collection(getFirestoreDb(), 'caixas_base_changes'),
+    where('sequence', '>', start), orderBy('sequence'), limit(501)));
+  const relevant = changes.docs.map(item => item.data()).filter(item => item.sequence <= end);
+  if (relevant.length !== end - start || relevant.some((item, index) => item.sequence !== start + index + 1)
+      || relevant.at(-1)?.revision !== targetRevision) {
+    throw new Error('Histórico de alterações incompleto. Nenhuma leitura completa foi realizada.');
+  }
+  const map = new Map(items.map(item => [item.id, item]));
+  for (const change of relevant) {
+    for (const item of change.items) map.set(item.id, { ...map.get(item.id), ...item });
+    for (const id of change.deletedIds) map.delete(id);
+  }
+  return Array.from(map.values());
+}
+
+/** Migração econômica: usa o snapshot compacto existente, nunca varre a coleção. */
+export async function migrarSnapshotLegadoCaixas(): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore indisponível.');
+  const snapshot = await loadCaixasSnapshotFromFirestore();
+  if (!snapshot || !snapshot.updatedAt || !Number.isFinite(Date.parse(snapshot.updatedAt))) {
+    throw new Error('Não há uma cópia compacta válida para recuperar a base sem leitura completa. Restaure a base no Upstash por uma exportação; nenhuma varredura automática foi realizada.');
+  }
+  // updatedAt é ISO UTC nas gravações do sistema. A sobreposição inclui o instante do snapshot.
+  const changed = await getDocs(query(collection(db, 'caixas_base'),
+    where('updatedAt', '>=', snapshot.updatedAt), orderBy('updatedAt'), limit(501)));
+  if (changed.size > 500) {
+    throw new Error('Há mais de 500 alterações pendentes. A recuperação foi limitada para proteger as leituras; restaure uma exportação atualizada no Upstash.');
+  }
+  const deleted = await getDoc(doc(db, '_cache_snapshots', 'deleted_caixas'));
+  const deletedIds = new Set<string>(deleted.exists() ? deleted.data().ids || [] : []);
+  const map = new Map<string, any>();
+  for (const item of snapshot.items) {
+    if (item.id && item.caixa && !deletedIds.has(item.id) && !deletedIds.has(item.caixa.trim().toUpperCase())) map.set(item.id, item);
+  }
+  // Documentos encontrados na coleção oficial prevalecem, inclusive caixas recriadas.
+  for (const item of changed.docs) map.set(item.id, { ...item.data(), id: item.id });
+  const count = (await getCountFromServer(collection(db, 'caixas_base'))).data().count;
+  if (map.size !== count) {
+    throw new Error('A cópia compacta não confere com o total oficial. Recuperação interrompida para evitar uma base incompleta; nenhuma leitura completa foi realizada.');
+  }
+  return Array.from(map.values());
+}
+
+/** Fonte e versão mudam juntas; queda no Redis fica detectável na próxima validação. */
+async function mutateCaixas(items: any[], deletedIds: string[] = []): Promise<void> {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Banco de dados Firestore não conectado.');
+  const versionRef = doc(db, 'config', 'caixas_base_revision');
+  const token = randomUUID();
+  const { before, after } = await runTransaction(db, async transaction => {
+    const version = await transaction.get(versionRef);
+    const before = version.exists() ? version.data().revision : CAIXAS_INITIAL_REVISION;
+    const sequence = revisionSequence(before) + 1;
+    const after = `${sequence}:${token}`;
+    for (const item of items) transaction.set(doc(db, 'caixas_base', item.id), item, { merge: true });
+    for (const id of deletedIds) transaction.delete(doc(db, 'caixas_base', id));
+    transaction.set(versionRef, { revision: after, updatedAt: new Date().toISOString() });
+    transaction.set(doc(db, 'caixas_base_changes', after), { sequence, revision: after, items, deletedIds });
+    return { before, after };
+  });
+  await patchDurableCaixasInUpstash(before, after, items, deletedIds);
+}
+
+/** Recupera a fonte permanente em páginas limitadas, sem depender do cache. */
+export async function lerColecaoCompletaCaixasFirestore(): Promise<any[]> {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firestore indisponível para recuperar a Base Geral.');
 
@@ -508,7 +621,8 @@ export async function saveDocumentToFirestore(collectionName: string, docId: str
     // Preserva o id permanentemente no documento
     const dataWithId = { ...data, id: docId };
     const cleaned = cleanForFirestore(dataWithId);
-    await setDoc(docRef, cleaned, { merge: true });
+    if (collectionName === 'caixas_base') await mutateCaixas([cleaned]);
+    else await setDoc(docRef, cleaned, { merge: true });
     console.log(`🔥 [Firestore] Documento ${docId} persistido com sucesso em [${collectionName}]`);
     return true;
   } catch (error: any) {
@@ -525,7 +639,8 @@ export async function deleteDocumentFromFirestore(collectionName: string, docId:
 
   try {
     const docRef = doc(db, collectionName, docId);
-    await deleteDoc(docRef);
+    if (collectionName === 'caixas_base') await mutateCaixas([], [docId]);
+    else await deleteDoc(docRef);
     console.log(`🔥 [Firestore] Documento ${docId} excluído permanentemente de [${collectionName}]`);
 
     // Para coleções de cadastro (separadores, supervisores), verifica se há registros remanescentes com esse id
@@ -553,12 +668,14 @@ export async function deleteDocumentFromFirestore(collectionName: string, docId:
 
 export async function batchDeleteFromFirestore(collectionName: string, docIds: string[]) {
   const db = getFirestoreDb();
-  if (!db || docIds.length === 0) return;
+  if (!db) throw new Error('Banco de dados Firestore não conectado.');
+  if (docIds.length === 0) return;
 
   try {
     const chunkSize = 400;
     for (let i = 0; i < docIds.length; i += chunkSize) {
       const chunk = docIds.slice(i, i + chunkSize);
+      if (collectionName === 'caixas_base') { await mutateCaixas([], chunk); continue; }
       const batch = writeBatch(db);
       for (const id of chunk) {
         const docRef = doc(db, collectionName, id);
@@ -569,6 +686,7 @@ export async function batchDeleteFromFirestore(collectionName: string, docIds: s
     console.log(`🔥 [Firestore] Batch deleted ${docIds.length} documents from [${collectionName}]`);
   } catch (error) {
     console.error(`Error in batch delete from Firestore ${collectionName}:`, error);
+    throw error;
   }
 }
 
@@ -582,6 +700,11 @@ export async function batchSaveToFirestore(collectionName: string, items: { id: 
     let saved = 0;
     for (let i = 0; i < items.length; i += chunkSize) {
       const chunk = items.slice(i, i + chunkSize);
+      if (collectionName === 'caixas_base') {
+        await mutateCaixas(chunk.map(item => cleanForFirestore(item)));
+        saved += chunk.length;
+        continue;
+      }
       const batch = writeBatch(db);
       for (const item of chunk) {
         const docRef = doc(db, collectionName, item.id);
