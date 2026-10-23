@@ -368,8 +368,9 @@ export const BaseGeralView: React.FC = () => {
       const res = await fetchCaixasBasePage({ page, pageSize, search: activeSearch, refresh: isRefresh });
       if (res) {
         setCurrentPage(res.page || page);
-        setServerTotal(res.total);
-        setServerTotalPages(res.totalPages || Math.max(1, Math.ceil(res.total / pageSize)));
+        const effectiveTotal = (!activeSearch || !activeSearch.trim()) && res.totalBase ? res.totalBase : res.total;
+        setServerTotal(effectiveTotal);
+        setServerTotalPages(res.totalPages || Math.max(1, Math.ceil(effectiveTotal / pageSize)));
       } else {
         setCurrentPage(page);
       }

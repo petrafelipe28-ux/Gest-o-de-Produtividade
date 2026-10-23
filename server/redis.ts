@@ -476,10 +476,34 @@ export async function invalidateRedisCaixas(motivo?: string): Promise<void> {
   if (!client) return;
 
   try {
-    await client.del('caixas:lista');
-    console.log(`🧹 [Upstash Redis] Cache caixas:lista invalidado (${motivo || 'Operação realizada'}).`);
+    const keysToDelete: string[] = ['caixas:lista'];
+
+    try {
+      const paginatedKeys = await client.keys('caixas:lista_base_*');
+      if (Array.isArray(paginatedKeys) && paginatedKeys.length > 0) {
+        keysToDelete.push(...paginatedKeys);
+      }
+    } catch {
+      // Fallback com scanStream se keys estiver desabilitado
+      try {
+        const stream = client.scanStream({ match: 'caixas:lista_base_*', count: 100 });
+        await new Promise<void>((resolve) => {
+          stream.on('data', (found: string[]) => {
+            if (found && found.length) keysToDelete.push(...found);
+          });
+          stream.on('end', () => resolve());
+          stream.on('error', () => resolve());
+        });
+      } catch {}
+    }
+
+    const uniqueKeys = Array.from(new Set(keysToDelete));
+    if (uniqueKeys.length > 0) {
+      await client.del(...uniqueKeys);
+      console.log(`🧹 [Upstash Redis] ${uniqueKeys.length} chaves de caixas invalidadas (${motivo || 'Operação realizada'}).`);
+    }
   } catch (err: any) {
-    console.warn('⚠️ [Upstash Redis] Erro ao invalidar caixas:lista:', err.message);
+    console.warn('⚠️ [Upstash Redis] Erro ao invalidar caixas:', err.message);
   }
 }
 

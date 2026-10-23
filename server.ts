@@ -1115,14 +1115,21 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
 
   // 1. Verifica Redis (Cache Hit) e Memória Local
   if (!isRefresh) {
-    const redisCached = await redisGet(redisKey);
-    if (redisCached) {
-      console.log(`⚡ [Redis Hit] Chave "${redisKey}" retornada do Redis para caixas_base.`);
-      return res.json(redisCached);
+    let cachedPayload: any = await redisGet(redisKey);
+    if (!cachedPayload) {
+      cachedPayload = myCache.get(cacheKey);
     }
-    const cached = myCache.get(cacheKey);
-    if (cached) {
-      return res.json(cached);
+    if (cachedPayload) {
+      // Sincroniza sempre os totais com o banco de dados autoritativo em tempo real
+      const currentStats = db.getCaixasBaseStats();
+      cachedPayload.totalBase = currentStats.total;
+      cachedPayload.totalSeparadas = currentStats.totalSeparadas;
+      cachedPayload.totalPendentes = currentStats.totalPendentes;
+      if (!search || !String(search).trim()) {
+        cachedPayload.total = currentStats.total;
+        cachedPayload.totalPages = Math.max(1, Math.ceil(currentStats.total / lim));
+      }
+      return res.json(cachedPayload);
     }
   }
 
