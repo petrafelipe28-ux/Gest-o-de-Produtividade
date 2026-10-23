@@ -293,9 +293,11 @@ class Database {
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
       const upstashState = await loadDatabaseStateFromUpstash();
-      if (upstashState && Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
-        this.data.caixas_base = upstashState.caixas_base;
-        this.cloudCaixasTotal = upstashState.caixas_base.length;
+      if (upstashState) {
+        if (Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
+          this.data.caixas_base = upstashState.caixas_base;
+          this.cloudCaixasTotal = upstashState.caixas_base.length;
+        }
         if (Array.isArray(upstashState.supervisores) && upstashState.supervisores.length > 0) {
           this.data.supervisores = upstashState.supervisores;
         }
@@ -427,6 +429,7 @@ class Database {
             }
           }
           this.data.separadores = Array.from(sepMap.values());
+          await saveSeparadoresToUpstash(this.data.separadores);
         }
 
         if (cloudData.caixas_base_status) this.caixasBaseStatus = cloudData.caixas_base_status;

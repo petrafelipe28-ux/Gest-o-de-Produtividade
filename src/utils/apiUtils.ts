@@ -1,3 +1,14 @@
+/** Converte falhas técnicas conhecidas em orientações para quem usa o sistema. */
+export function mensagemErroPortugues(value: unknown, fallback = 'Não foi possível concluir a operação. Tente novamente mais tarde.'): string {
+  const message = typeof value === 'string' ? value : '';
+  if (/quota.*exceed|resource.exhausted/i.test(message)) return 'O limite de leituras do Firebase foi atingido. A consulta está temporariamente indisponível. Aguarde a renovação da cota para tentar novamente.';
+  if (/permission.denied|insufficient permissions/i.test(message)) return 'O sistema não tem permissão para acessar esses dados. Entre em contato com o administrador.';
+  if (/failed to fetch|network request failed|network.error|client is offline/i.test(message)) return 'Não foi possível conectar ao serviço de dados. Verifique sua conexão e tente novamente.';
+  if (/deadline.exceeded|timed out|timeout/i.test(message)) return 'O serviço demorou para responder. Tente novamente mais tarde.';
+  if (/service unavailable|temporarily unavailable|internal server error/i.test(message)) return 'O serviço está temporariamente indisponível. Tente novamente mais tarde.';
+  return message || fallback;
+}
+
 export const CD_LAST_ACTIVITY_KEY = 'cd_last_activity_timestamp';
 export const CD_SESSION_EXPIRED_KEY = 'cd_session_expired';
 export const INACTIVITY_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutos
@@ -59,7 +70,7 @@ export async function safeFetchJson<T = any>(
             window.dispatchEvent(new CustomEvent('cd:session-expired'));
           }
         }
-        throw Object.assign(new Error(errorData.error || errorData.message || defaultErrorMessage), { status: response.status });
+        throw Object.assign(new Error(mensagemErroPortugues(errorData.error || errorData.message, defaultErrorMessage)), { status: response.status });
       } catch (e: any) {
         if (e.message && !e.message.includes('JSON')) throw e;
         throw new Error(`${defaultErrorMessage} (Código ${response.status})`);
@@ -69,7 +80,7 @@ export async function safeFetchJson<T = any>(
       if (text.includes('<!doctype') || text.includes('<html')) {
         throw new Error(`${defaultErrorMessage}. O servidor pode estar reinicializando.`);
       }
-      throw new Error(text || `${defaultErrorMessage} (Código ${response.status})`);
+      throw new Error(mensagemErroPortugues(text, `${defaultErrorMessage} (Código ${response.status})`));
     }
   }
 

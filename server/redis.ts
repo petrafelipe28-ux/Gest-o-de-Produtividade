@@ -167,9 +167,9 @@ export async function saveDatabaseStateToUpstash(state: {
   try {
     console.log(`⚡ [Upstash Redis] Salvando estado na nuvem (${state.caixas_base.length} caixas, ${state.separadores.length} separadores)...`);
     await client.set('upstash:caixas_base', JSON.stringify(state.caixas_base), 'EX', DEFAULT_REDIS_TTL);
-    await client.set('upstash:supervisores', JSON.stringify(state.supervisores), 'EX', DEFAULT_REDIS_TTL);
-    await client.set('upstash:separadores', JSON.stringify(state.separadores), 'EX', DEFAULT_REDIS_TTL);
-    await client.set('upstash:lancamentos', JSON.stringify(state.lancamentos), 'EX', DEFAULT_REDIS_TTL);
+    await client.set('upstash:supervisores', JSON.stringify(state.supervisores));
+    await client.set('upstash:separadores', JSON.stringify(state.separadores));
+    await client.set('upstash:lancamentos', JSON.stringify(state.lancamentos));
     await client.set('upstash:tempos_ociosos', JSON.stringify(state.tempos_ociosos), 'EX', DEFAULT_REDIS_TTL);
     if (Array.isArray(state.tempos_operacao)) {
       await client.set('upstash:tempos_operacao', JSON.stringify(state.tempos_operacao.slice(0, 1000)), 'EX', DEFAULT_REDIS_TTL);
@@ -196,7 +196,7 @@ export async function saveSeparadoresToUpstash(separadores: any[]): Promise<void
   const client = getRedisClient();
   if (!client) return;
   try {
-    await client.set('upstash:separadores', JSON.stringify(separadores), 'EX', DEFAULT_REDIS_TTL);
+    await client.set('upstash:separadores', JSON.stringify(separadores));
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Erro ao salvar separadores:', err.message);
   }
@@ -209,7 +209,7 @@ export async function saveSupervisoresToUpstash(supervisores: any[]): Promise<vo
   const client = getRedisClient();
   if (!client) return;
   try {
-    await client.set('upstash:supervisores', JSON.stringify(supervisores), 'EX', DEFAULT_REDIS_TTL);
+    await client.set('upstash:supervisores', JSON.stringify(supervisores));
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Erro ao salvar supervisores:', err.message);
   }
@@ -222,7 +222,7 @@ export async function saveLancamentosToUpstash(lancamentos: any[]): Promise<void
   const client = getRedisClient();
   if (!client) return;
   try {
-    await client.set('upstash:lancamentos', JSON.stringify(lancamentos), 'EX', DEFAULT_REDIS_TTL);
+    await client.set('upstash:lancamentos', JSON.stringify(lancamentos));
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Erro ao salvar lançamentos:', err.message);
   }
@@ -359,7 +359,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
 
   try {
     const rawCaixas = await client.get('upstash:caixas_base');
-    if (!rawCaixas) return null;
+
 
     const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawReinicios, rawSync] = await Promise.all([
       client.get('upstash:supervisores'),
@@ -372,7 +372,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
       client.get('upstash:last_sync')
     ]);
 
-    const caixas = JSON.parse(rawCaixas);
+    const caixas = rawCaixas ? JSON.parse(rawCaixas) : [];
     const supervisores = rawSups ? JSON.parse(rawSups) : [];
     const separadores = rawSeps ? JSON.parse(rawSeps) : [];
     const lancamentos = rawLancs ? JSON.parse(rawLancs) : [];

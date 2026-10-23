@@ -23,3 +23,8 @@ test('indisponibilidade 503 e falha de rede não são confundidas com 404', asyn
   globalThis.fetch = async () => { throw Error('offline'); };
   await assert.rejects(safeFetchJson('/api/caixas_base/537533658'), err => err.status !== 404 && /conexão/.test(err.message));
 });
+
+test('aviso de cota aparece em português e preserva o status HTTP',async()=>{
+ globalThis.fetch=async()=>Response.json({error:'Quota limit exceeded. Cause - Free daily read units per project'},{status:503});
+ await assert.rejects(safeFetchJson('/api/caixas_base'),error=>error.status===503 && /limite de leituras do Firebase/.test(error.message) && !/Quota/.test(error.message));
+});

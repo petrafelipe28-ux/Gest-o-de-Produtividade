@@ -188,3 +188,12 @@ test('inicialização parcial preserva cadastros e informa falha isolada das cai
   assert.equal(db.getFirebaseStatus().caixasBase.sourceCount,18085);
   assert.equal(writes,0);
 });
+
+test('boot carrega separadores do Upstash mesmo sem caixas e com Firebase indisponível', async () => {
+ const db=fresh();
+ globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({caixas_base:[],separadores:[{id:'s1',nome:'Operador',ativo:true}],lancamentos:[]});
+ globalThis.__caixasMocks.syncFromFirestore=async()=>null;
+ await db.initialize();
+ assert.equal(db.getFullDatabase().separadores.length,1);
+ assert.equal(db.getFullDatabase().separadores[0].id,'s1');
+});
