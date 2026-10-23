@@ -32,6 +32,7 @@ const fresh = () => {
   globalThis.__caixasMocks = {};
   const db = new instance.constructor();
   db.scheduleExcelWorkbookUpdate = () => {};
+  db.ensureCaixasAtualizadas = async () => {};
   return db;
 };
 
@@ -89,11 +90,11 @@ test('importação falha mantém base e valores anteriores; sucesso publica os n
 test('Recarregar usa coleção permanente, troca versão do cache e preserva base em falha', async () => {
   const db = fresh();
   const before = db.getCaixasBaseCacheVersion();
-  globalThis.__caixasMocks.carregarTodasCaixasFirestore = async () => [box('NEW', '537533658')];
+  globalThis.__caixasMocks.carregarSnapshotCaixas = async () => ({revision:'1:new',items:[box('NEW', '537533658')]});
   await db.recarregarCaixasBase();
   assert.notEqual(db.getCaixasBaseCacheVersion(), before);
   assert.equal(db.getCaixasBasePaginated({ search: '537533658' }).total, 1);
-  globalThis.__caixasMocks.carregarTodasCaixasFirestore = async () => { throw Error('unavailable'); };
+  globalThis.__caixasMocks.carregarSnapshotCaixas = async () => { throw Error('unavailable'); };
   await assert.rejects(db.recarregarCaixasBase(), /unavailable/);
   assert.equal(db.getCaixasBaseStats().total, 1);
 });
@@ -109,9 +110,9 @@ test('recarga concorrente preserva cadastro confirmado durante a leitura e compa
   const db = fresh();
   let finishRead;
   let reads = 0;
-  globalThis.__caixasMocks.carregarTodasCaixasFirestore = () => {
+  globalThis.__caixasMocks.carregarSnapshotCaixas = () => {
     reads++;
-    return new Promise(resolve => { finishRead = resolve; });
+    return new Promise(resolve => { finishRead = items => resolve({revision:'1:old',items}); });
   };
   const first = db.recarregarCaixasBase();
   const second = db.recarregarCaixasBase();
@@ -121,4 +122,51 @@ test('recarga concorrente preserva cadastro confirmado durante a leitura e compa
   assert.equal(reads, 1);
   assert.equal(db.getCaixasBaseStats().total, 2);
   assert.equal(db.getCaixasBasePaginated({ search: '537533658' }).data[0].itens, 7);
+});
+
+
+test('página posterior à última volta para a última página válida, inclusive base vazia', async () => {
+  const db=fresh();
+  db.mergeCaixasWithMemory(Array.from({length:51},(_,i)=>box(String(i))));
+  const result=db.getCaixasBasePaginated({limit:50,offset:100});
+  assert.equal(result.page,2);assert.equal(result.data.length,1);
+  await db.clearAllCaixas();
+  const empty=db.getCaixasBasePaginated({limit:50,offset:100});
+  assert.equal(empty.page,1);assert.equal(empty.total,0);assert.deepEqual(empty.data,[]);
+});
+
+test('sincronização por Upstash aplica alterações externas sem validar Firebase novamente', async () => {
+  const db=fresh();
+  globalThis.__caixasMocks.loadDurableCaixasFromUpstash=async()=>({revision:'2:new',items:[box('EXTERNAL','537533658')]});
+  globalThis.__caixasMocks.carregarSnapshotCaixas=()=>{throw Error('Consulta Firebase desnecessária');};
+  const result=await db.reloadCaixasSnapshot(false);
+  assert.equal(result.validated,false);
+  assert.equal(db.getCaixasBasePaginated({search:'537533658'}).total,1);
+  const version=db.getCaixasBaseCacheVersion();
+  await db.reloadCaixasSnapshot(false);
+  assert.equal(db.getCaixasBaseCacheVersion(),version);
+});
+
+test('limpeza e novo cadastro simultâneos respeitam a ordem e não perdem a nova caixa', async () => {
+  const db=fresh();await db.upsertCaixa(box('OLD'));
+  let finishDelete;
+  globalThis.__caixasMocks.batchDeleteFromFirestore=()=>new Promise(resolve=>{finishDelete=resolve;});
+  const clearing=db.clearAllCaixas();
+  const adding=db.upsertCaixa(box('NEW'));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(db.getCaixasBase()[0].caixa,'OLD');
+  finishDelete();await Promise.all([clearing,adding]);
+  assert.deepEqual(db.getCaixasBase().map(item=>item.caixa),['NEW']);
+});
+
+test('restauração aguarda persistência e não publica memória nem sucesso quando falha', async () => {
+  const db=fresh();await db.upsertCaixa(box('OLD'));
+  globalThis.__caixasMocks.batchSaveToFirestore=async()=>{throw Error('offline');};
+  await assert.rejects(db.restoreFullDatabase({caixas_base:[box('RESTORED')]}),/offline/);
+  assert.equal(db.getCaixasBase()[0].caixa,'OLD');
+  globalThis.__caixasMocks.batchSaveToFirestore=async(_,items)=>items.length;
+  globalThis.__caixasMocks.checkpointCaixasRestauradas=async()=>true;
+  const result=await db.restoreFullDatabase({caixas_base:[box('RESTORED')]});
+  assert.equal(result.success,true);
+  assert.equal(db.getCaixasBase()[0].caixa,'RESTORED');
 });

@@ -1,3 +1,4 @@
+import { CaixasFreshness } from './caixasFreshness';
 import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
@@ -50,12 +51,16 @@ import {
   saveCaixasSnapshotToFirestore,
   loadCaixasSnapshotFromFirestore,
   carregarTodasCaixasFirestore,
+  carregarSnapshotCaixas,
+  checkpointCaixasRestauradas,
   carregarNovasCaixasFirestore,
   markCaixaDeletedInFirestore,
   unmarkCaixaDeletedInFirestore
 } from './firebase';
 import { 
-  saveDatabaseStateToUpstash, 
+  saveDatabaseStateToUpstash,
+  getDurableCaixasRevision,
+  loadDurableCaixasFromUpstash, 
   loadDatabaseStateFromUpstash,
   saveSeparadoresToUpstash,
   saveSupervisoresToUpstash,
@@ -497,19 +502,36 @@ class Database {
     return this.initFirestoreSync(true);
   }
 
-  private caixasReloadPromise: Promise<void> | null = null;
+  private caixasReloadPromise: Promise<{ revision: string; validated: boolean }> | null = null;
+  private caixasCloudRevision: string | null = null;
+  private readonly caixasFreshness = new CaixasFreshness({
+    probe: () => getDurableCaixasRevision(),
+    reload: validate => this.reloadCaixasSnapshot(validate)
+  });
+
+  public async ensureCaixasAtualizadas(force = false): Promise<void> {
+    return this.caixasFreshness.ensure(force);
+  }
 
   public async recarregarCaixasBase(): Promise<void> {
+    await this.reloadCaixasSnapshot(true);
+  }
+
+  private async reloadCaixasSnapshot(validate: boolean): Promise<{ revision: string; validated: boolean }> {
     if (this.caixasReloadPromise) return this.caixasReloadPromise;
     this.caixasReloadPromise = (async () => {
       const originalByCode = new Map(this.data.caixas_base.map(c => [c.caixa.trim().toUpperCase(), c]));
       const originalIds = new Set(this.data.caixas_base.map(c => c.id));
-      const caixas = await carregarTodasCaixasFirestore();
+      let snapshot = validate ? null : await loadDurableCaixasFromUpstash();
+      const validated = !snapshot || snapshot.complete === false;
+      if (validated) snapshot = await carregarSnapshotCaixas();
+      if (!snapshot || snapshot.complete === false) throw new Error('Cópia de caixas indisponível.');
+      if (snapshot.revision === this.caixasCloudRevision) return { revision: snapshot.revision, validated };
       // Preserva gravações e exclusões locais que terminaram durante a leitura.
       const currentIds = new Set(this.data.caixas_base.map(c => c.id));
       const deletedIds = new Set([...originalIds].filter(id => !currentIds.has(id)));
       const merged = new Map<string, CaixaBase>();
-      for (const caixa of caixas) {
+      for (const caixa of snapshot.items) {
         if (!deletedIds.has(caixa.id)) merged.set(caixa.caixa.trim().toUpperCase(), caixa);
       }
       for (const caixa of this.data.caixas_base) {
@@ -519,13 +541,12 @@ class Database {
       }
       this.data.caixas_base = Array.from(merged.values());
       this.cloudCaixasTotal = this.data.caixas_base.length;
+      this.caixasCloudRevision = snapshot.revision;
       this.caixasCacheRevision++;
+      return { revision: snapshot.revision, validated };
     })();
-    try {
-      await this.caixasReloadPromise;
-    } finally {
-      this.caixasReloadPromise = null;
-    }
+    try { return await this.caixasReloadPromise; }
+    finally { this.caixasReloadPromise = null; }
   }
 
   public getFirebaseStatus() {
@@ -1049,10 +1070,10 @@ class Database {
     const total = list.length;
     const limit = options?.limit !== undefined ? Math.max(1, options.limit) : 50;
     const offset = options?.offset !== undefined ? Math.max(0, options.offset) : 0;
-    const page = Math.floor(offset / limit) + 1;
     const totalPages = Math.ceil(total / limit) || 1;
-
-    const pageData = list.slice(offset, offset + limit);
+    const page = Math.min(Math.floor(offset / limit) + 1, totalPages);
+    const effectiveOffset = (page - 1) * limit;
+    const pageData = list.slice(effectiveOffset, effectiveOffset + limit);
 
     // Estatísticas de separação em tempo real (0ms, em memória)
     const launchedBoxesSet = new Set(this.data.lancamentos.map(l => l.caixa.trim().toUpperCase()));
@@ -1103,6 +1124,7 @@ class Database {
   }
 
   public async findCaixaByCode(caixaCode: string): Promise<CaixaBase | undefined> {
+    await this.ensureCaixasAtualizadas();
     if (!caixaCode) return undefined;
     const clean = caixaCode.trim().toUpperCase();
 
@@ -1182,7 +1204,36 @@ class Database {
     });
   }
 
-  public async upsertCaixa(caixaData: Omit<CaixaBase, 'id' | 'updatedAt'>): Promise<{ caixa: CaixaBase; isNew: boolean }> {
+  private caixasWriteTail: Promise<void> = Promise.resolve();
+
+  private runCaixasWrite<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.caixasWriteTail.then(operation);
+    this.caixasWriteTail = result.then(() => {}, () => {});
+    return result;
+  }
+
+  public upsertCaixa(data: Omit<CaixaBase, 'id' | 'updatedAt'>): Promise<{ caixa: CaixaBase; isNew: boolean }> {
+    return this.runCaixasWrite(() => this.performUpsertCaixa(data));
+  }
+
+  public bulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number }> {
+    return this.runCaixasWrite(() => this.performBulkUpsertCaixas(rows));
+  }
+
+  public deleteCaixa(id: string): Promise<boolean> {
+    return this.runCaixasWrite(() => this.performDeleteCaixa(id));
+  }
+
+  public clearAllCaixas(): Promise<void> {
+    return this.runCaixasWrite(() => this.performClearAllCaixas());
+  }
+
+  public restoreFullDatabase(imported: Partial<DatabaseSchema>): Promise<{ success: boolean; restoredCounts: Record<string, number> }> {
+    return this.runCaixasWrite(() => this.performRestoreFullDatabase(imported));
+  }
+
+  private async performUpsertCaixa(caixaData: Omit<CaixaBase, 'id' | 'updatedAt'>): Promise<{ caixa: CaixaBase; isNew: boolean }> {
+    await this.ensureCaixasAtualizadas();
     const cleanCode = caixaData.caixa.trim().toUpperCase();
     const existing = this.data.caixas_base.find(c => c.caixa.trim().toUpperCase() === cleanCode);
     const savedCaixa: CaixaBase = {
@@ -1205,7 +1256,8 @@ class Database {
     return { caixa: savedCaixa, isNew: !existing };
   }
 
-  public async bulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number }> {
+  private async performBulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number }> {
+    await this.ensureCaixasAtualizadas();
     let inserted = 0;
     let updated = 0;
     const now = new Date().toISOString();
@@ -1271,7 +1323,8 @@ class Database {
     return { inserted, updated, total: this.data.caixas_base.length };
   }
 
-  public async deleteCaixa(id: string): Promise<boolean> {
+  private async performDeleteCaixa(id: string): Promise<boolean> {
+    await this.ensureCaixasAtualizadas();
     const cleanId = (id || '').trim();
     const index = this.data.caixas_base.findIndex(c => c.id === cleanId || c.caixa.toUpperCase() === cleanId.toUpperCase());
     if (index === -1) return false;
@@ -1285,7 +1338,8 @@ class Database {
     return true;
   }
 
-  public async clearAllCaixas(): Promise<void> {
+  private async performClearAllCaixas(): Promise<void> {
+    await this.ensureCaixasAtualizadas();
     const ids = this.data.caixas_base.map(c => c.id);
     if (ids.length > 0) await batchDeleteFromFirestore('caixas_base', ids);
     this.data.caixas_base = [];
@@ -3075,7 +3129,7 @@ if (
     return this.data;
   }
 
-  public restoreFullDatabase(imported: Partial<DatabaseSchema>): { success: boolean; restoredCounts: Record<string, number> } {
+  private async performRestoreFullDatabase(imported: Partial<DatabaseSchema>): Promise<{ success: boolean; restoredCounts: Record<string, number> }> {
     if (!imported || typeof imported !== 'object') {
       throw new Error('Conteúdo inválido para restauração de banco de dados');
     }
@@ -3094,15 +3148,22 @@ if (
       corte_metricas_data: imported.corte_metricas_data || this.data.corte_metricas_data || ''
     };
 
+    // Confirma as gravações antes de publicar sucesso e substituir a memória.
+    for (const collectionName of ['supervisores', 'separadores', 'caixas_base', 'lancamentos', 'tempos_ociosos'] as const) {
+      const records = newData[collectionName];
+      if (records.length > 0) {
+        const saved = await batchSaveToFirestore(collectionName, records);
+        if (saved !== records.length) throw new Error(`Restauração não confirmada: ${collectionName}.`);
+      }
+    }
+    if (Array.isArray(imported.caixas_base) && !await checkpointCaixasRestauradas(newData.caixas_base)) {
+      throw new Error('Gravações do backup concluídas, mas a cópia completa no Upstash não foi confirmada. Confira se o backup contém toda a Base Geral e tente novamente.');
+    }
     this.data = newData;
+    this.cloudCaixasTotal = newData.caixas_base.length;
+    this.caixasCloudRevision = null;
+    this.caixasCacheRevision++;
     this.persist();
-
-    // Direct synchronization of restored data to Firestore
-    if (this.data.supervisores.length > 0) batchSaveToFirestore('supervisores', this.data.supervisores);
-    if (this.data.separadores.length > 0) batchSaveToFirestore('separadores', this.data.separadores);
-    if (this.data.caixas_base.length > 0) batchSaveToFirestore('caixas_base', this.data.caixas_base);
-    if (this.data.lancamentos.length > 0) batchSaveToFirestore('lancamentos', this.data.lancamentos);
-    if (this.data.tempos_ociosos.length > 0) batchSaveToFirestore('tempos_ociosos', this.data.tempos_ociosos);
 
     return {
       success: true,

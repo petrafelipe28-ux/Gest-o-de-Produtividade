@@ -654,3 +654,14 @@ export async function patchDurableCaixasInUpstash(before: string, after: string,
     return await patchCaixasSnapshot(client, before, after, items, deletedIds);
   } catch (error) { console.warn('Patch Upstash não confirmado; próxima recarga validará a versão no Firebase:', error); return false; }
 }
+
+
+/** Consulta leve: só a versão, sem transferir novamente milhares de caixas. */
+export async function getDurableCaixasRevision(): Promise<string | null> {
+  const client = getRedisClient();
+  if (!client) return null;
+  try {
+    const { CAIXAS_DURABLE_KEY } = await import('./caixasUpstashCache');
+    return await client.hget(CAIXAS_DURABLE_KEY, '__revision');
+  } catch { return null; }
+}

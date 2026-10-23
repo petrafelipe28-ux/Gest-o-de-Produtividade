@@ -42,7 +42,7 @@ const result = await build({
 });
 const compiled = new URL('firebase.mjs', tempDir);
 await writeFile(compiled, result.outputFiles[0].text);
-const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore } = await import(compiled.href);
+const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas } = await import(compiled.href);
 beforeEach(() => { globalThis.__cache={}; globalThis.__readDoc=undefined; globalThis.__count=0; globalThis.__transactionFails=false; globalThis.__operations=[]; });
 const snap = data => ({exists:()=>true, data:()=>data});
 const box = (id, pedido=id) => ({id,caixa:id,pedido,itens:7,updatedAt:'2026-10-23T12:00:00.000Z'});
@@ -174,4 +174,17 @@ test('lacuna no diário não é interpretada como recuperação concluída', asy
   globalThis.__readDoc=()=>snap({revision:'3:third'});
   globalThis.__readCaixas=async()=>({docs:[{data:()=>({sequence:3,revision:'3:third',items:[],deletedIds:[]})}],size:1});
   await assert.rejects(loadOptimized(),/Histórico de alterações incompleto/);
+});
+
+
+test('backup completo confirmado cria a base durável sem ler os documentos individuais', async () => {
+  globalThis.__readDoc=()=>snap({revision:'3:backup'});
+  globalThis.__readCaixas=()=>{throw Error('Não deve varrer caixas_base');};
+  globalThis.__count=2;
+  let published;globalThis.__cache.save=snapshot=>{published=snapshot;return true;};
+  assert.equal(await checkpointCaixasRestauradas([box('A'),box('B')]),true);
+  assert.equal(published.revision,'3:backup');assert.equal(published.items.length,2);
+  published=undefined;globalThis.__count=3;
+  assert.equal(await checkpointCaixasRestauradas([box('A'),box('B')]),false);
+  assert.equal(published,undefined);
 });

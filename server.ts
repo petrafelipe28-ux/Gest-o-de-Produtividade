@@ -40,6 +40,9 @@ interface SSEClient {
 const sseClients = new Map<string, SSEClient>();
 
 function broadcastSSE(type: SSEMessage['type'], payload: any, sender: string = 'Sistema') {
+  if (type.startsWith('LANCAMENTO') || ['BASE_IMPORTED', 'CAIXA_UPDATED', 'CAIXA_DELETED', 'FULL_SYNC'].includes(type)) {
+    payload = { ...payload, baseStats: db.getCaixasBaseStats() };
+  }
   const message: SSEMessage = {
     type,
     payload,
@@ -271,6 +274,7 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
     }
 
     // 2. Cache Miss: Busca os dados na base autoritativa em memória (18.104 caixas) com zero custo de leituras
+    await db.ensureCaixasAtualizadas();
     let resultado: any = db.getCaixasPaginadasCursor(ultimoId, limite);
 
     // Se a base local estiver vazia por algum motivo extraordinário, consulta o Firestore como fallback
@@ -1087,6 +1091,16 @@ app.delete('/api/lancamentos/:id', async (req: Request, res: Response) => {
 });
 
 // --- CAIXAS BASE ---
+// Mantém as rotas existentes e centraliza a verificação leve de atualização.
+app.use(['/api/caixas_base', '/api/caixas_base_stats', '/api/caixas_base_check', '/api/caixas_base_export'], async (req, res, next) => {
+  try {
+    await db.ensureCaixasAtualizadas(req.query.refresh === 'true');
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  } catch (error: any) {
+    res.status(503).json({ error: error?.message || 'Não foi possível atualizar a Base Geral.' });
+  }
+});
 // Suporta Cache Redis (chave caixas:lista na listagem inicial, TTL 600s), com fallback transparente
 app.get('/api/caixas_base', async (req: Request, res: Response) => {
   try {
@@ -1108,15 +1122,7 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
     }
     const currPage = Math.floor(off / lim) + 1;
 
-    if (isRefresh) {
-      await db.recarregarCaixasBase();
-      invalidateCache('Base Geral recuperada do Firestore');
-    }
-    // Uma busca exata ausente em memória consulta a nuvem antes de retornar vazio.
-    const searchTerm = typeof search === 'string' ? search.trim() : '';
-    if (searchTerm && db.getCaixasBasePaginated({ search: searchTerm, limit: 1 }).total === 0) {
-      await db.findCaixaByCode(searchTerm);
-    }
+    // O middleware já sincronizou a base; refresh também ignora o cache da página.
     const cacheVersion = db.getCaixasBaseCacheVersion();
     const redisKey = `caixas:lista:${cacheVersion}:p${currPage}:l${lim}:o${off}:all${all || 'false'}:s${search || 'none'}`;
     const cacheKey = `${cacheVersion}:` + (all === 'true'
@@ -1129,7 +1135,7 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
       if (!cachedPayload) {
         cachedPayload = myCache.get(cacheKey);
       }
-      if (cachedPayload) {
+      if (cachedPayload && cacheVersion === db.getCaixasBaseCacheVersion()) {
         // Sincroniza sempre os totais com o banco de dados autoritativo em tempo real
         const currentStats = db.getCaixasBaseStats();
         cachedPayload.totalBase = currentStats.total;
@@ -1143,6 +1149,12 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
       }
     }
 
+    // Resultados vazios também usam o cache por versão; não repetem consultas a cada atualização da tela.
+    // Uma busca exata ausente em memória consulta a nuvem antes de retornar vazio.
+    const searchTerm = typeof search === 'string' ? search.trim() : '';
+    if (searchTerm && db.getCaixasBasePaginated({ search: searchTerm, limit: 1 }).total === 0) {
+      await db.findCaixaByCode(searchTerm);
+    }
     // Se explicitamente solicitado todos os registros (ex: exportação bruta)
     if (all === 'true') {
       let list = db.getCaixasBase();
@@ -1185,17 +1197,7 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
 });
 
 app.get('/api/caixas_base_stats', (req: Request, res: Response) => {
-  const isRefresh = req.query.refresh === 'true';
-  const cacheKey = 'caixas_base_stats';
-  if (!isRefresh) {
-    const cached = myCache.get(cacheKey);
-    if (cached) {
-      return res.json(cached);
-    }
-  }
-  const stats = db.getCaixasBaseStats();
-  myCache.set(cacheKey, stats, 1200);
-  res.json(stats);
+  res.json(db.getCaixasBaseStats());
 });
 
 app.get('/api/stats/firestore', async (req: Request, res: Response) => {
@@ -1350,6 +1352,7 @@ app.delete('/api/caixas_base/:id', async (req: Request, res: Response) => {
     if (!success) return res.status(404).json({ error: 'Caixa não encontrada' });
     await removeRedisCaixa(id);
     invalidateCache(`Caixa ${id} excluída`);
+    broadcastSSE('CAIXA_DELETED', { id });
     res.json({ success: true });
   } catch (error: any) {
     res.status(503).json({ error: error?.message || 'Exclusão não confirmada.' });
@@ -2288,13 +2291,14 @@ app.get('/api/network-storage/download-excel', (_req: Request, res: Response) =>
   }
 });
 
-app.post('/api/network-storage/restore', (req: Request, res: Response) => {
+app.post('/api/network-storage/restore', async (req: Request, res: Response) => {
   try {
     const { database, autor } = req.body;
     if (!database) {
       return res.status(400).json({ error: 'Nenhum dado fornecido para restauração' });
     }
-    const result = db.restoreFullDatabase(database);
+    const result = await db.restoreFullDatabase(database);
+    invalidateCache('Backup restaurado');
     broadcastSSE('FULL_SYNC', { action: 'database_restored' }, autor || 'Supervisor');
     res.json(result);
   } catch (err: any) {

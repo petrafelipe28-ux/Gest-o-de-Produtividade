@@ -332,16 +332,20 @@ async function getCaixasRevision(): Promise<string> {
   return snapshot.exists() ? snapshot.data().revision : CAIXAS_INITIAL_REVISION;
 }
 
-let caixasRecovery: Promise<any[]> | null = null;
+let caixasRecovery: Promise<import('./caixasUpstashCache').CaixasSnapshot> | null = null;
 
 /** Upstash sem TTL; apenas mudanças ausentes são recuperadas no Firebase. */
 export async function carregarTodasCaixasFirestore(): Promise<any[]> {
+  return (await carregarSnapshotCaixas()).items;
+}
+
+export async function carregarSnapshotCaixas(): Promise<import('./caixasUpstashCache').CaixasSnapshot> {
   if (caixasRecovery) return caixasRecovery;
   caixasRecovery = (async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
       const cached = await loadDurableCaixasFromUpstash();
       const before = await getCaixasRevision();
-      if (cached?.revision === before && cached.complete !== false) return cached.items;
+      if (cached?.revision === before && cached.complete !== false) return cached;
       const items = cached && cached.complete !== false
         ? await recuperarMudancasCaixas(cached.items, cached.revision, before)
         : await migrarSnapshotLegadoCaixas();
@@ -349,7 +353,7 @@ export async function carregarTodasCaixasFirestore(): Promise<any[]> {
       if (before !== after) continue; // Houve gravação durante a paginação: nunca publica mistura.
       const persisted = await saveDurableCaixasToUpstash({ revision: after, items }, cached?.revision || null);
       if (!persisted) console.warn('Base recuperada do Firebase; Upstash não confirmou persistência.');
-      return items;
+      return { revision: after, items };
     }
     throw new Error('Base em atualização. Tente recarregar novamente em instantes.');
   })();
@@ -410,6 +414,17 @@ export async function migrarSnapshotLegadoCaixas(): Promise<any[]> {
     throw new Error('A cópia compacta não confere com o total oficial. Recuperação interrompida para evitar uma base incompleta; nenhuma leitura completa foi realizada.');
   }
   return Array.from(map.values());
+}
+
+/** Usado somente após confirmar a gravação de TODOS os registros do backup. */
+export async function checkpointCaixasRestauradas(items: any[]): Promise<boolean> {
+  const unique = new Map(items.map(item => [item.id, cleanForFirestore(item)]));
+  if ([...unique.values()].some(item => !item.id || !item.caixa)) throw new Error('Backup de caixas inválido.');
+  const cached = await loadDurableCaixasFromUpstash();
+  const before = await getCaixasRevision();
+  const count = (await getCountFromServer(collection(getFirestoreDb(), 'caixas_base'))).data().count;
+  if (count !== unique.size || before !== await getCaixasRevision()) return false;
+  return saveDurableCaixasToUpstash({ revision: before, items: [...unique.values()] }, cached?.revision || null);
 }
 
 /** Fonte e versão mudam juntas; queda no Redis fica detectável na próxima validação. */

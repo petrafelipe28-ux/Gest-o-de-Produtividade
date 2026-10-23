@@ -1,3 +1,4 @@
+import { LatestRequest } from '../utils/latestRequest';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -31,6 +32,7 @@ export const BaseGeralView: React.FC = () => {
     caixasBase,
     totalCaixasBase,
     caixasBaseStats,
+    caixasBaseRevision,
     isCaixasLoading,
     fetchCaixasBasePage,
     lancamentos,
@@ -282,12 +284,7 @@ export const BaseGeralView: React.FC = () => {
         rota: formRota.trim() || undefined
       });
       setCurrentPage(1);
-      fetchCaixasBasePage({ page: 1, pageSize, search: searchTerm }).then(res => {
-        if (res) {
-          setServerTotal(res.total);
-          setServerTotalPages(res.totalPages);
-        }
-      });
+      await loadPage(1, searchTerm);
       setFeedback({
         message: `Caixa ${formCaixa.trim().toUpperCase()} salva na Base Geral com sucesso!`,
         type: 'success'
@@ -334,6 +331,7 @@ export const BaseGeralView: React.FC = () => {
       });
       setIsClearModalOpen(false);
       setCurrentPage(1);
+      setSearchTerm('');
       await loadPage(1, '');
       setTimeout(() => setFeedback(null), 4000);
     } catch (err: any) {
@@ -353,42 +351,66 @@ export const BaseGeralView: React.FC = () => {
   const [serverTotalPages, setServerTotalPages] = useState<number>(Math.max(1, Math.ceil((totalCaixasBase || 0) / 50)));
   const [isPageLoading, setIsPageLoading] = useState<boolean>(false);
 
-  // Sincroniza total de caixas e páginas sempre que totalCaixasBase for atualizado
-  useEffect(() => {
-    if (totalCaixasBase > 0) {
-      setServerTotal(totalCaixasBase);
-      setServerTotalPages(Math.max(1, Math.ceil(totalCaixasBase / pageSize)));
-    }
-  }, [totalCaixasBase, pageSize]);
+  const pageRequestRef = useRef(new LatestRequest());
 
   const loadPage = useCallback(async (page: number, searchVal?: string, isRefresh?: boolean) => {
+    const request = pageRequestRef.current.start();
     setIsPageLoading(true);
     try {
       const activeSearch = searchVal !== undefined ? searchVal : searchTerm;
       const res = await fetchCaixasBasePage({ page, pageSize, search: activeSearch, refresh: isRefresh });
+      if (!pageRequestRef.current.isCurrent(request)) return false;
       if (res) {
         setCurrentPage(res.page || page);
-        const effectiveTotal = (!activeSearch || !activeSearch.trim()) && res.totalBase ? res.totalBase : res.total;
+        const effectiveTotal = (!activeSearch || !activeSearch.trim()) && res.totalBase !== undefined ? res.totalBase : res.total;
         setServerTotal(effectiveTotal);
         setServerTotalPages(res.totalPages || Math.max(1, Math.ceil(effectiveTotal / pageSize)));
         return true;
       } else {
-        setCurrentPage(page);
         return false;
       }
     } catch (err: any) {
+      if (!pageRequestRef.current.isCurrent(request)) return false;
       console.error('Erro ao carregar página da base:', err);
       setFeedback({ message: err.message || 'Falha ao consultar a Base Geral.', type: 'error' });
       return false;
     } finally {
-      setIsPageLoading(false);
+      if (pageRequestRef.current.isCurrent(request)) setIsPageLoading(false);
     }
   }, [fetchCaixasBasePage, pageSize, searchTerm]);
 
-  // Carrega página 1 na inicialização garantindo array de dependências vazio [] para evitar loops
+  const latestPageRef = useRef({ currentPage, searchTerm, loadPage });
+  latestPageRef.current = { currentPage, searchTerm, loadPage };
+
+  // Busca com debounce: evita duas consultas pontuais para cada tecla digitada.
   useEffect(() => {
-    loadPage(1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const timer = window.setTimeout(() => { void latestPageRef.current.loadPage(1, searchTerm); }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
+
+  // Preserva página e filtro em importações, cadastros, exclusões e reconexão SSE.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const latest = latestPageRef.current;
+      void latest.loadPage(latest.currentPage, latest.searchTerm);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [caixasBaseRevision]);
+
+  useEffect(() => {
+    const updateVisiblePage = () => {
+      if (document.visibilityState !== 'visible') return;
+      const latest = latestPageRef.current;
+      void latest.loadPage(latest.currentPage, latest.searchTerm);
+    };
+    const interval = window.setInterval(updateVisiblePage, 30_000);
+    document.addEventListener('visibilitychange', updateVisiblePage);
+    window.addEventListener('focus', updateVisiblePage);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', updateVisiblePage);
+      window.removeEventListener('focus', updateVisiblePage);
+    };
   }, []);
 
   const handleManualRefresh = async () => {
@@ -403,7 +425,6 @@ export const BaseGeralView: React.FC = () => {
   const handleSearchChange = (val: string) => {
     setSearchTerm(val);
     setCurrentPage(1);
-    loadPage(1, val);
   };
 
   const handlePaginaAnterior = () => {
