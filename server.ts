@@ -1738,6 +1738,29 @@ app.get(
     }
   }
 );
+
+// Validação de permissões e auditoria para exportação de dados (CSV / Excel)
+app.post('/api/tempos-operacao/validar-exportacao', (req: Request, res: Response) => {
+  const { user_email, tipo_exportacao, formato } = req.body;
+  const email = (user_email as string) || (req.headers['x-user-email'] as string);
+
+  const requester = email ? db.getSupervisorByEmail(email) : null;
+  const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
+
+  if (reqLevel < 1) {
+    return res.status(403).json({
+      error: 'Permissão insuficiente para exportar dados do sistema.',
+      allowed: false
+    });
+  }
+
+  console.log(`[AUDIT] Exportação ${formato || 'CSV'} (${tipo_exportacao || 'dados'}) solicitada por ${requester?.name || 'Supervisor'} (${email || 'anônimo'}) em ${new Date().toISOString()}`);
+
+  return res.json({
+    allowed: true,
+    user: requester ? { name: requester.name, role: requester.role, cargo: requester.cargo } : null
+  });
+});
 app.post(
   '/api/tempos-operacao/excluir-intervalos',
   async (req: Request, res: Response) => {

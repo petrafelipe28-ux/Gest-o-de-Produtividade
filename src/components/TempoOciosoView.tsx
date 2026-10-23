@@ -40,7 +40,8 @@ import {
   Layers,
   RefreshCw,
   PowerOff,
-  RotateCcw
+  RotateCcw,
+  FileText
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { TempoOciosoModals } from './TempoOciosoModals';
@@ -164,6 +165,10 @@ export const TempoOciosoView: React.FC = () => {
 
   // Estado para exclusão de métricas antigas (Exclusivo Cargos de Maior Nível / Administrador)
   const [showExcluirAntigasModal, setShowExcluirAntigasModal] = useState<boolean>(false);
+
+  // Estados para exportação de CSV
+  const [isExportingPausasCsv, setIsExportingPausasCsv] = useState<boolean>(false);
+  const [isExportingBipesCsv, setIsExportingBipesCsv] = useState<boolean>(false);
 
   // Permissões Hierárquicas Oficiais
   const userLevel = currentSupervisor ? getHierarchyLevel(currentSupervisor.cargo, currentSupervisor.role, currentSupervisor.email) : 1;
@@ -633,6 +638,210 @@ export const TempoOciosoView: React.FC = () => {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Tempo Ocioso');
     XLSX.writeFile(wb, `TEMPO_OCIOSO_${filtroData === 'hoje' ? todayStr : 'RELATORIO'}.xlsx`);
+  };
+
+  // Helper universal para geração e download de arquivos CSV no padrão UTF-8 com BOM e separador ';'
+  const exportCsvFile = (
+    headers: string[],
+    rows: (string | number | undefined | null)[][],
+    filename: string
+  ) => {
+    const escapeCell = (val: string | number | undefined | null): string => {
+      if (val === null || val === undefined) return '""';
+      const str = String(val).replace(/"/g, '""');
+      return `"${str}"`;
+    };
+
+    const headerLine = headers.map(escapeCell).join(';');
+    const rowLines = rows.map((row) => row.map(escapeCell).join(';'));
+    const csvContent = '\uFEFF' + [headerLine, ...rowLines].join('\r\n');
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename.endsWith('.csv') ? filename : `${filename}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // Exportar dados filtrados de Pausas e Saídas em formato CSV (UTF-8 com BOM, delimitador ';')
+  const handleExportPausasCsv = async () => {
+    if (isExportingPausasCsv) return;
+
+    if (!filteredRecords || filteredRecords.length === 0) {
+      alert('Nenhum registro de pausa ou saída encontrado com os filtros selecionados para exportação.');
+      return;
+    }
+
+    setIsExportingPausasCsv(true);
+    try {
+      // Validação de permissões no backend
+      if (currentSupervisor?.email) {
+        try {
+          const authRes = await fetch('/api/tempos-operacao/validar-exportacao', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              user_email: currentSupervisor.email,
+              tipo_exportacao: 'Pausas e Saídas',
+              formato: 'CSV'
+            })
+          });
+          if (!authRes.ok) {
+            const authData = await authRes.json();
+            alert(authData.error || 'Acesso não autorizado para exportar dados.');
+            setIsExportingPausasCsv(false);
+            return;
+          }
+        } catch (err) {
+          console.warn('Verificação de permissão no backend offline:', err);
+        }
+      }
+
+      const headers = [
+        'Nº',
+        'Data',
+        'Colaborador',
+        'Tipo de Ocorrência',
+        'Motivo',
+        'Data e Hora de Início',
+        'Data e Hora de Retorno',
+        'Hora Início',
+        'Hora Retorno',
+        'Duração',
+        'Tolerância Permitida',
+        'Ociosidade (Excedente)',
+        'Status',
+        'Observação'
+      ];
+
+      const rows = filteredRecords.map((t, idx) => {
+        const tol = getToleranciaMinutos(t.tipo);
+        const dur = t.duracao_minutos || 0;
+        const ocioso = getMinutosOciososEfetivos(t);
+        const isEmAndamento = t.status === 'em_andamento';
+
+        return [
+          idx + 1,
+          t.data,
+          t.separador_nome,
+          t.tipo,
+          t.observacao ? `${t.tipo} - ${t.observacao}` : t.tipo,
+          `${t.data} ${formatTimeDisplay(t.hora_inicio)}`,
+          isEmAndamento || !t.hora_fim ? '' : `${t.data} ${formatTimeDisplay(t.hora_fim)}`,
+          formatTimeDisplay(t.hora_inicio),
+          isEmAndamento || !t.hora_fim ? '' : formatTimeDisplay(t.hora_fim),
+          isEmAndamento ? 'Em andamento' : `${dur} min`,
+          `${tol} min`,
+          ocioso === 0 ? '0 min (Dentro da tolerância)' : `+${ocioso} min excedentes`,
+          isEmAndamento ? 'Em andamento' : 'Finalizado',
+          t.observacao || ''
+        ];
+      });
+
+      let dataInicioStr = todayStr;
+      let dataFimStr = todayStr;
+      if (filtroData === 'hoje') {
+        dataInicioStr = todayStr;
+        dataFimStr = todayStr;
+      } else if (filtroData === 'custom' && customDataInicio) {
+        dataInicioStr = customDataInicio;
+        dataFimStr = customDataInicio;
+      } else if (filtroData === 'todos') {
+        const dates = filteredRecords.map((r) => r.data).filter(Boolean).sort();
+        if (dates.length > 0) {
+          dataInicioStr = dates[0];
+          dataFimStr = dates[dates.length - 1];
+        }
+      }
+
+      const filename = `pausas_saidas_${dataInicioStr}_a_${dataFimStr}.csv`;
+      exportCsvFile(headers, rows, filename);
+    } catch (err: any) {
+      console.error('Erro ao exportar CSV de Pausas e Saídas:', err);
+      alert('Ocorreu um erro ao gerar o arquivo CSV de Pausas e Saídas: ' + (err?.message || 'Falha inesperada'));
+    } finally {
+      setIsExportingPausasCsv(false);
+    }
+  };
+
+  // Exportar dados filtrados do Histórico de Bipes em formato CSV (UTF-8 com BOM, delimitador ';')
+  const handleExportHistoricoBipesCsv = async () => {
+    if (isExportingBipesCsv) return;
+
+    if (!relatorioBipes || !filteredSeparadoresBipes || filteredSeparadoresBipes.length === 0) {
+      alert('Nenhum dado de bipes encontrado com os filtros selecionados para exportação.');
+      return;
+    }
+
+    setIsExportingBipesCsv(true);
+    try {
+      // Validação de permissões no backend
+      if (currentSupervisor?.email) {
+        try {
+          const authRes = await fetch('/api/tempos-operacao/validar-exportacao', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              user_email: currentSupervisor.email,
+              tipo_exportacao: 'Histórico de Bipes',
+              formato: 'CSV'
+            })
+          });
+          if (!authRes.ok) {
+            const authData = await authRes.json();
+            alert(authData.error || 'Acesso não autorizado para exportar dados.');
+            setIsExportingBipesCsv(false);
+            return;
+          }
+        } catch (err) {
+          console.warn('Verificação de permissão no backend offline:', err);
+        }
+      }
+
+      const headers = [
+        'Nº',
+        'Separador',
+        'Produção Registrada',
+        'Intervalos Válidos',
+        'Ritmo Médio',
+        'Tempo entre Bipes',
+        'Pausas Descontadas',
+        'Intervalo Descontando Pausas',
+        'Dias com Atividade',
+        'Período Consultado',
+        'Data Início',
+        'Data Fim'
+      ];
+
+      const rows = filteredSeparadoresBipes.map((s, idx) => [
+        idx + 1,
+        formatNormalName(s.nomeOperador),
+        `${s.totalLotes} ${s.totalLotes === 1 ? 'lote' : 'lotes'}`,
+        `${s.totalIntervalosValidos} ${s.totalIntervalosValidos === 1 ? 'intervalo' : 'intervalos'}`,
+        s.mediaIntervaloFormatada,
+        s.totalTempoEntreBipesFormatado || '0 min',
+        s.totalPausasDescontadasFormatado || '0 min',
+        s.tempoAtivoTotalFormatado || '0 min',
+        s.diasComAtividade,
+        relatorioBipes.periodoLabel,
+        relatorioBipes.dataInicio,
+        relatorioBipes.dataFim
+      ]);
+
+      const inicio = relatorioBipes.dataInicio || todayStr;
+      const fim = relatorioBipes.dataFim || inicio;
+      const filename = `historico_bipes_${inicio}_a_${fim}.csv`;
+      exportCsvFile(headers, rows, filename);
+    } catch (err: any) {
+      console.error('Erro ao exportar CSV do Histórico de Bipes:', err);
+      alert('Ocorreu um erro ao gerar o arquivo CSV do Histórico de Bipes: ' + (err?.message || 'Falha inesperada'));
+    } finally {
+      setIsExportingBipesCsv(false);
+    }
   };
 
   // Export table Monitoramento de Confirmação de Lotes to Excel
@@ -1579,6 +1788,25 @@ export const TempoOciosoView: React.FC = () => {
                       {/* 7. Ações (Zerar Métricas e Encerrar Atividade) */}
                       <td className="px-4 py-2.5 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (currentSupervisor?.role !== 'administrador') {
+                                requireAdminAuth(() => {
+                                  setZerarTargetOperadorId(m.operadorId);
+                                  setShowZerarModal(true);
+                                }, 'A opção de zerar métricas de produtividade é restrita a administradores.');
+                              } else {
+                                setZerarTargetOperadorId(m.operadorId);
+                                setShowZerarModal(true);
+                              }
+                            }}
+                            aria-label={`Zerar métricas de ${m.nomeOperador}`}
+                            title={`Zerar métricas de ${m.nomeOperador} (Exclusivo Administrador)`}
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E1C2E] hover:bg-amber-600/20 text-[#D4C3B3] hover:text-amber-400 border border-[rgba(230,215,195,0.2)] hover:border-amber-500/35 transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                          </button>
 
                           {m.atividadeEncerrada ? (
                             <span
@@ -1671,6 +1899,21 @@ export const TempoOciosoView: React.FC = () => {
 
               <button
                 type="button"
+                onClick={handleExportPausasCsv}
+                disabled={isExportingPausasCsv}
+                className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                title="Exportar dados filtrados de Pausas e Saídas em formato CSV (UTF-8)"
+              >
+                {isExportingPausasCsv ? (
+                  <RefreshCw className="w-3.5 h-3.5 text-[#E08B2B] animate-spin" />
+                ) : (
+                  <FileText className="w-3.5 h-3.5 text-[#E08B2B]" />
+                )}
+                <span>{isExportingPausasCsv ? 'Exportando CSV...' : 'Exportar CSV'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   requireAdminAuth(() => {
                     setShowManualModal(true);
@@ -1708,6 +1951,21 @@ export const TempoOciosoView: React.FC = () => {
               >
                 <Download className="w-3.5 h-3.5 text-[#E08B2B]" />
                 <span>Exportar Excel</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportHistoricoBipesCsv}
+                disabled={isExportingBipesCsv}
+                className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                title="Exportar dados filtrados do Histórico de Bipes em formato CSV (UTF-8)"
+              >
+                {isExportingBipesCsv ? (
+                  <RefreshCw className="w-3.5 h-3.5 text-[#E08B2B] animate-spin" />
+                ) : (
+                  <FileText className="w-3.5 h-3.5 text-[#E08B2B]" />
+                )}
+                <span>{isExportingBipesCsv ? 'Exportando CSV...' : 'Exportar CSV'}</span>
               </button>
 
               {/* Botão "Excluir métricas antigas" - Apenas para cargos de maior nível (Nível 3 / Administrador) */}
@@ -2177,7 +2435,6 @@ export const TempoOciosoView: React.FC = () => {
                             {/* 1. Separador */}
                             <td className="px-2 py-3 whitespace-normal break-words align-top">
                               <div className="flex items-center gap-2">
-                              
                                 <div className="w-7 h-7 rounded-[7px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
                                   {sep.nomeOperador.charAt(0).toUpperCase()}
                                 </div>
@@ -2231,10 +2488,7 @@ export const TempoOciosoView: React.FC = () => {
                               )}
                             </td>
 
-                            {/* 5. Tempo entre Bipes Total */}
-                          
-
-                            {/* 8. Ação: Detalhamento */}
+                            {/* 5. Ação: Detalhamento */}
                             <td className="px-2 py-3 whitespace-normal break-words align-top text-right">
                               <button
                                 type="button"
@@ -2261,109 +2515,97 @@ export const TempoOciosoView: React.FC = () => {
                                         ({sep.intervalos.length} intervalos registrados no período)
                                       </span>
                                     </div>
-                                 
                                   </div>
 
- {sep.intervalos.length === 0 ? (
-  <div className="w-full rounded-[8px] border border-[rgba(230,215,195,0.12)]">
-    <div className="w-full p-4 text-white bg-[#231523] whitespace-normal break-words">
-      Nenhum intervalo encontrado para este separador no período.
-    </div>
-  </div>
-) : (
-  <div className="w-full min-w-0 rounded-[8px] border border-[rgba(230,215,195,0.12)]">
-    <table className="w-full table-fixed text-left text-xs bg-white text-[#2E1C2E]">
-      <colgroup>
-        <col style={{ width: '11%' }} />
-        <col style={{ width: '13%' }} />
-        <col style={{ width: '24%' }} />
-        <col style={{ width: '12%' }} />
-        <col style={{ width: '12%' }} />
-        <col style={{ width: '14%' }} />
-        <col style={{ width: '14%' }} />
-      </colgroup>
-
-      <thead className="bg-[#F2EBE2] text-[#2E1C2E] font-semibold text-[10px] uppercase">
-        <tr>
-          <th className="px-2 py-2 break-words">Data</th>
-          <th className="px-2 py-2 break-words">Separador</th>
-          <th className="px-2 py-2 break-words">Bipe anterior → seguinte</th>
-          <th className="px-2 py-2 break-words">Tempo entre bipes</th>
-          <th className="px-2 py-2 break-words">Pausas descontadas</th>
-          <th className="px-2 py-2 break-words">Intervalo descontando pausas</th>
-          <th className="px-2 py-2 break-words">Classificação</th>
-        </tr>
-      </thead>
-
-      <tbody className="divide-y divide-[#E8DED3]">
-        {sep.intervalos.map((it) => (
-          <tr key={it.id} className="hover:bg-[#F8F4EF]">
-            <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
-              {it.data}
-            </td>
-
-            <td className="px-2 py-2 align-top font-semibold whitespace-normal break-words">
-              {formatNormalName(sep.nomeOperador)}
-            </td>
-
-            <td className="px-2 py-2 align-top font-mono whitespace-normal">
-              <div className="flex flex-col gap-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-1">
-                  <span>{it.horarioBipeAnterior}</span>
-                  <span>→</span>
-                  <span className="font-bold">{it.horarioBipeSeguinte}</span>
-                </div>
-
-                {it.loteId && (
-                  <span className="block text-[10px] font-sans break-all">
-                    ({it.loteAnteriorId || 'Início'} → {it.loteId})
-                  </span>
-                )}
-              </div>
-            </td>
-
-            <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
-              {it.tempoEntreBipesFormatado || it.intervaloFormatado}
-            </td>
-
-            <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
-              {it.pausasDescontadasMs > 0
-                ? `-${it.pausasDescontadasFormatado}`
-                : '0 min'}
-            </td>
-
-            <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
-              {it.intervaloDescontadoFormatado || it.intervaloFormatado}
-              {it.classificacao === 'pausa_prolongada' ? ' (pausa)' : ''}
-            </td>
-
-            <td className="px-2 py-2 align-top whitespace-normal break-words">
-              <span
-                className={`inline-flex max-w-full items-start gap-1 px-2 py-1 rounded-[4px] text-[10px] whitespace-normal break-words ${
-                  it.classificacao === 'valido'
-                    ? 'bg-emerald-50 text-emerald-800'
-                    : 'bg-amber-50 text-amber-800'
-                }`}
-                title={it.motivoClassificacao}
-              >
-                {it.classificacao === 'valido' ? (
-                  <CheckCircle2 className="w-3 h-3 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-3 h-3 shrink-0" />
-                )}
-                <span className="min-w-0 break-words">
-                  {it.classificacao === 'valido'
-                    ? 'Válido para ritmo'
-                    : it.classificacaoLabel}
-                </span>
-              </span>
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  </div>
-)}                      
+                                  {sep.intervalos.length === 0 ? (
+                                    <div className="w-full rounded-[8px] border border-[rgba(230,215,195,0.12)]">
+                                      <div className="w-full p-4 text-[#F7EFE5] bg-[#231523] whitespace-normal break-words">
+                                        Nenhum intervalo encontrado para este separador no período.
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <div className="w-full min-w-0 rounded-[8px] border border-[rgba(230,215,195,0.12)]">
+                                      <table className="w-full table-fixed text-left text-xs bg-white text-[#2E1C2E]">
+                                        <colgroup>
+                                          <col style={{ width: '11%' }} />
+                                          <col style={{ width: '13%' }} />
+                                          <col style={{ width: '24%' }} />
+                                          <col style={{ width: '12%' }} />
+                                          <col style={{ width: '12%' }} />
+                                          <col style={{ width: '14%' }} />
+                                          <col style={{ width: '14%' }} />
+                                        </colgroup>
+                                        <thead className="bg-[#F2EBE2] text-[#2E1C2E] font-semibold text-[10px] uppercase">
+                                          <tr>
+                                            <th className="px-2 py-2 break-words">Data</th>
+                                            <th className="px-2 py-2 break-words">Separador</th>
+                                            <th className="px-2 py-2 break-words">Bipe anterior → seguinte</th>
+                                            <th className="px-2 py-2 break-words">Tempo entre bipes</th>
+                                            <th className="px-2 py-2 break-words">Pausas descontadas</th>
+                                            <th className="px-2 py-2 break-words">Intervalo descontando pausas</th>
+                                            <th className="px-2 py-2 break-words">Classificação</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody className="divide-y divide-[#E8DED3]">
+                                          {sep.intervalos.map((it) => (
+                                            <tr key={it.id} className="hover:bg-[#F8F4EF]">
+                                              <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
+                                                {it.data}
+                                              </td>
+                                              <td className="px-2 py-2 align-top font-semibold whitespace-normal break-words">
+                                                {formatNormalName(sep.nomeOperador)}
+                                              </td>
+                                              <td className="px-2 py-2 align-top font-mono whitespace-normal">
+                                                <div className="flex flex-col gap-1 min-w-0">
+                                                  <div className="flex flex-wrap items-center gap-1">
+                                                    <span>{it.horarioBipeAnterior}</span>
+                                                    <span>→</span>
+                                                    <span className="font-bold">{it.horarioBipeSeguinte}</span>
+                                                  </div>
+                                                  {it.loteId && (
+                                                    <span className="block text-[10px] font-sans break-all">
+                                                      ({it.loteAnteriorId || 'Início'} → {it.loteId})
+                                                    </span>
+                                                  )}
+                                                </div>
+                                              </td>
+                                              <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
+                                                {it.tempoEntreBipesFormatado || it.intervaloFormatado}
+                                              </td>
+                                              <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
+                                                {it.pausasDescontadasMs > 0 ? `-${it.pausasDescontadasFormatado}` : '0 min'}
+                                              </td>
+                                              <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
+                                                {it.intervaloDescontadoFormatado || it.intervaloFormatado}
+                                                {it.classificacao === 'pausa_prolongada' ? ' (pausa)' : ''}
+                                              </td>
+                                              <td className="px-2 py-2 align-top whitespace-normal break-words">
+                                                <span
+                                                  className={`inline-flex max-w-full items-start gap-1 px-2 py-1 rounded-[4px] text-[10px] whitespace-normal break-words ${
+                                                    it.classificacao === 'valido'
+                                                      ? 'bg-emerald-50 text-emerald-800'
+                                                      : 'bg-amber-50 text-amber-800'
+                                                  }`}
+                                                  title={it.motivoClassificacao}
+                                                >
+                                                  {it.classificacao === 'valido' ? (
+                                                    <CheckCircle2 className="w-3 h-3 shrink-0" />
+                                                  ) : (
+                                                    <AlertCircle className="w-3 h-3 shrink-0" />
+                                                  )}
+                                                  <span className="min-w-0 break-words">
+                                                    {it.classificacao === 'valido'
+                                                      ? 'Válido para ritmo'
+                                                      : it.classificacaoLabel}
+                                                  </span>
+                                                </span>
+                                              </td>
+                                            </tr>
+                                          ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                  )}
                                 </div>
                               </td>
                             </tr>
