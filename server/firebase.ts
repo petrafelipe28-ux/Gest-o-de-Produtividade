@@ -613,6 +613,12 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
     // 2. Separadores (carrega todos os colaboradores oficiais)
     result['separadores'] = await carregarTodosSeparadoresFirestore();
 
+    // Um único documento preserva o corte histórico após reinícios do servidor.
+    try {
+      const controle = await getDoc(doc(db, 'config', 'metricas_controle'));
+      if (controle.exists()) result['corte_metricas_data'] = controle.data().corte_metricas_data;
+    } catch (error) { console.warn('Não foi possível conferir corte de métricas; preservando cópia local.', error); }
+
     // 3. Tempos Ociosos
     result['tempos_ociosos'] = await carregarTodosTemposOciososFirestore();
 

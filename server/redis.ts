@@ -160,6 +160,8 @@ export async function saveDatabaseStateToUpstash(state: {
   tempos_operacao?: any[];
   config_tempos_operacao?: any;
   reinicios_produtividade?: any[];
+  corte_metricas_data?: string;
+  exclusoes_metricas_antigas?: any[];
 }): Promise<boolean> {
   const client = getRedisClient();
   if (!client) return false;
@@ -175,11 +177,12 @@ export async function saveDatabaseStateToUpstash(state: {
       await client.set('upstash:tempos_operacao', JSON.stringify(state.tempos_operacao.slice(0, 1000)), 'EX', DEFAULT_REDIS_TTL);
     }
     if (Array.isArray(state.reinicios_produtividade)) {
-      await client.set('upstash:reinicios_produtividade', JSON.stringify(state.reinicios_produtividade.slice(0, 100)), 'EX', DEFAULT_REDIS_TTL);
+      await client.set('upstash:reinicios_produtividade', JSON.stringify(state.reinicios_produtividade));
     }
     if (state.config_tempos_operacao) {
       await client.set('upstash:config_tempos_operacao', JSON.stringify(state.config_tempos_operacao), 'EX', DEFAULT_REDIS_TTL);
     }
+    await client.set('upstash:metricas_controle', JSON.stringify({ corte_metricas_data: state.corte_metricas_data || '', exclusoes_metricas_antigas: state.exclusoes_metricas_antigas || [] }));
     await client.set('upstash:last_sync', new Date().toISOString(), 'EX', DEFAULT_REDIS_TTL);
     console.log('✅ [Upstash Redis] Estado salvo com sucesso no cluster Upstash!');
     return true;
@@ -352,6 +355,8 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
   tempos_operacao?: any[];
   config_tempos_operacao?: any;
   reinicios_produtividade?: any[];
+  corte_metricas_data?: string;
+  exclusoes_metricas_antigas?: any[];
   last_sync?: string;
 } | null> {
   const client = getRedisClient();
@@ -361,7 +366,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
     const rawCaixas = await client.get('upstash:caixas_base');
 
 
-    const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawReinicios, rawSync] = await Promise.all([
+    const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawReinicios, rawSync, rawControle] = await Promise.all([
       client.get('upstash:supervisores'),
       client.get('upstash:separadores'),
       client.get('upstash:lancamentos'),
@@ -369,9 +374,11 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
       client.get('upstash:tempos_operacao'),
       client.get('upstash:config_tempos_operacao'),
       client.get('upstash:reinicios_produtividade'),
-      client.get('upstash:last_sync')
+      client.get('upstash:last_sync'),
+      client.get('upstash:metricas_controle')
     ]);
 
+    const controle = rawControle ? JSON.parse(rawControle) : {};
     const caixas = rawCaixas ? JSON.parse(rawCaixas) : [];
     const supervisores = rawSups ? JSON.parse(rawSups) : [];
     const separadores = rawSeps ? JSON.parse(rawSeps) : [];
@@ -391,6 +398,8 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
       tempos_operacao,
       config_tempos_operacao,
       reinicios_produtividade,
+      corte_metricas_data: controle.corte_metricas_data || '',
+      exclusoes_metricas_antigas: controle.exclusoes_metricas_antigas || [],
       last_sync: rawSync || undefined
     };
   } catch (err: any) {
@@ -541,7 +550,7 @@ export async function saveReiniciosToUpstash(reinicios: any[]): Promise<void> {
   const client = getRedisClient();
   if (!client || !Array.isArray(reinicios)) return;
   try {
-    await client.set('metricas:reinicios', JSON.stringify(reinicios), 'EX', 86400 * 30);
+    await client.set('metricas:reinicios', JSON.stringify(reinicios));
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Erro ao salvar reinicios em cache:', err.message);
   }

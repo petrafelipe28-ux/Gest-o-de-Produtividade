@@ -197,3 +197,13 @@ test('boot carrega separadores do Upstash mesmo sem caixas e com Firebase indisp
  assert.equal(db.getFullDatabase().separadores.length,1);
  assert.equal(db.getFullDatabase().separadores[0].id,'s1');
 });
+
+test('reinício preserva zeragem e corte de métricas sem caixas nem Firebase', async()=>{
+ const db=fresh();
+ globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({caixas_base:[],corte_metricas_data:'2026-10-23',exclusoes_metricas_antigas:[{id:'audit'}],reinicios_produtividade:[{id:'r1',tipoEscopo:'todos',dataInicio:'2026-10-23',dataFim:'2026-10-23',timestampReinicioMs:123}]});
+ globalThis.__caixasMocks.syncFromFirestore=async()=>null;
+ await db.initialize();
+ assert.equal(db.getReinicioAtivo('operador','2026-10-23').id,'r1');
+ assert.equal(db.getFullDatabase().corte_metricas_data,'2026-10-23');
+ assert.equal(db.getFullDatabase().exclusoes_metricas_antigas[0].id,'audit');
+});

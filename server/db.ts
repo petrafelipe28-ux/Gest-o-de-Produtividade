@@ -319,6 +319,8 @@ class Database {
         if (Array.isArray(upstashState.tempos_operacao)) {
           this.data.tempos_operacao = upstashState.tempos_operacao;
         }
+        if (upstashState.corte_metricas_data) this.data.corte_metricas_data = upstashState.corte_metricas_data;
+        if (Array.isArray(upstashState.exclusoes_metricas_antigas)) this.data.exclusoes_metricas_antigas = upstashState.exclusoes_metricas_antigas;
         if (Array.isArray(upstashState.reinicios_produtividade)) {
           this.data.reinicios_produtividade = upstashState.reinicios_produtividade;
         }
@@ -432,6 +434,7 @@ class Database {
           await saveSeparadoresToUpstash(this.data.separadores);
         }
 
+        if (cloudData.corte_metricas_data && cloudData.corte_metricas_data > (this.data.corte_metricas_data || '')) this.data.corte_metricas_data = cloudData.corte_metricas_data;
         if (cloudData.caixas_base_status) this.caixasBaseStatus = cloudData.caixas_base_status;
         // 3. Substitui a base pelo resultado confirmado da coleção permanente.
         if (!skipCaixas && Array.isArray(cloudData.caixas_base)) {
@@ -2074,7 +2077,7 @@ class Database {
     const recordsToday = this.data.tempos_operacao.filter(t => {
       if (!t.timestampConfirmacao) return false;
       const tBr = getBrazilLocalTime(new Date(t.timestampConfirmacao));
-      return tBr.date === targetDate;
+      return tBr.date === targetDate && (!this.data.corte_metricas_data || tBr.date >= this.data.corte_metricas_data);
     });
 
     // Agrupa por operadorId
@@ -2097,7 +2100,7 @@ class Database {
     const recordsLancamentosToday = (this.data.lancamentos || []).filter(l => {
       if (!l.data) return false;
       const tBr = getBrazilLocalTime(new Date(l.data));
-      return tBr.date === targetDate;
+      return tBr.date === targetDate && (!this.data.corte_metricas_data || tBr.date >= this.data.corte_metricas_data);
     });
 
     const activeSeparadores = this.data.separadores.filter(s => s.ativo);
@@ -2665,6 +2668,7 @@ class Database {
       await saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000));
       await saveDatabaseStateToUpstash(this.data);
       await saveDocumentToFirestore('exclusoes_metricas_antigas', auditRecord.id, auditRecord);
+      await saveDocumentToFirestore('config', 'metricas_controle', { corte_metricas_data: this.data.corte_metricas_data });
     } catch (err) {
       console.warn('Aviso sincronizando exclusão de métricas antigas no Upstash/Firestore:', err);
     }
