@@ -664,6 +664,26 @@ function cleanForFirestore(obj: any): any {
   return cleaned;
 }
 
+/** Exclui somente tempos no escopo solicitado; nunca consulta caixas ou lançamentos. */
+export async function excluirTemposOperacaoFirestore(filtro: { inicio?: string; fimExclusivo: string; operadorId?: string }): Promise<number> {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firebase indisponível. Exclusão não confirmada.');
+  if (!Number.isFinite(Date.parse(filtro.fimExclusivo)) || (filtro.inicio && !Number.isFinite(Date.parse(filtro.inicio)))) throw new Error('Período de exclusão inválido.');
+  let total = 0;
+  while (true) {
+    const constraints: any[] = [where('timestampConfirmacao', '<', filtro.fimExclusivo)];
+    if (filtro.inicio) constraints.push(where('timestampConfirmacao', '>=', filtro.inicio));
+    if (filtro.operadorId) constraints.push(where('operadorId', '==', filtro.operadorId));
+    const page = await getDocs(query(collection(db, 'tempos_operacao'), ...constraints, limit(400)));
+    if (page.docs.length === 0) return total;
+    const batch = writeBatch(db);
+    for (const record of page.docs) batch.delete(record.ref);
+    await batch.commit();
+    total += page.docs.length;
+    if (page.docs.length < 400) return total;
+  }
+}
+
 export async function saveDocumentToFirestore(collectionName: string, docId: string, data: any): Promise<boolean> {
   const db = getFirestoreDb();
   if (!db) {

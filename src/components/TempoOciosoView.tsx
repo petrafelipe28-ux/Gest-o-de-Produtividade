@@ -1014,7 +1014,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
 
     if (!window.confirm(
       `Zerar as métricas de ${alvo} referentes a ${periodoTexto}?\n\n` +
-      'Os bipes e picklists originais serão preservados.'
+      'Os registros de tempo do período serão apagados definitivamente. Caixas, pedidos e lançamentos operacionais serão preservados.'
     )) {
       return;
     }

@@ -207,3 +207,22 @@ test('reinício preserva zeragem e corte de métricas sem caixas nem Firebase', 
  assert.equal(db.getFullDatabase().corte_metricas_data,'2026-10-23');
  assert.equal(db.getFullDatabase().exclusoes_metricas_antigas[0].id,'audit');
 });
+
+test('zerar remove tempos do escopo e confirma Firebase e Upstash sem tocar lançamentos',async()=>{
+ const db=fresh();const state=db.getFullDatabase();
+ state.separadores=[{id:'s1',nome:'Operador',ativo:true}];
+ const now=Date.now();
+ state.tempos_operacao=[{id:'old',operadorId:'s1',timestampConfirmacao:new Date(now-10000).toISOString()},{id:'other',operadorId:'s2',timestampConfirmacao:new Date(now-10000).toISOString()},{id:'new',operadorId:'s1',timestampConfirmacao:new Date(now+60000).toISOString()}];
+ state.lancamentos=[{id:'production'}];let deleted,cache;
+ globalThis.__caixasMocks.excluirTemposOperacaoFirestore=async filtro=>{deleted=filtro;return 1;};
+ globalThis.__caixasMocks.saveDocumentToFirestore=async()=>true;
+ globalThis.__caixasMocks.confirmarExclusaoMetricasUpstash=async tempos=>{cache=tempos.map(t=>t.id);};
+ await db.reiniciarMetricasProdutividade({colaboradorId:'s1',periodo:'hoje',adminEmail:'test',adminNome:'test'});
+ assert.equal(deleted.operadorId,'s1');assert.deepEqual(cache,['other','new']);
+ assert.deepEqual(state.lancamentos,[{id:'production'}]);
+ globalThis.__caixasMocks.excluirTemposOperacaoFirestore=async()=>{throw Error('quota');};
+ await assert.rejects(db.reiniciarMetricasProdutividade({colaboradorId:'s1',periodo:'hoje',adminEmail:'test',adminNome:'test'}),/quota/);
+ globalThis.__caixasMocks.excluirTemposOperacaoFirestore=async()=>0;
+ globalThis.__caixasMocks.confirmarExclusaoMetricasUpstash=async()=>{throw Error('cache indisponível');};
+ await assert.rejects(db.reiniciarMetricasProdutividade({colaboradorId:'s1',periodo:'hoje',adminEmail:'test',adminNome:'test'}),/cache indisponível/);
+});

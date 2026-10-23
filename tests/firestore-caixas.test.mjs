@@ -35,14 +35,14 @@ const result = await build({
              if(globalThis.__transactionFails) throw Error('permission-denied');
              globalThis.__operations=operations; return result;
            };
-           export const deleteDoc=()=>{}; export const writeBatch=()=>{};
+           export const deleteDoc=()=>{}; export const writeBatch=()=>({delete:ref=>globalThis.__deletedRefs.push(ref),commit:async()=>{if(globalThis.__deleteFails)throw Error('permission-denied');}});
            export const where=(field,op,value)=>({field,op,value}); export const getCountFromServer=()=>({data:()=>({count:globalThis.__count})});`
     }));
   }}]
 });
 const compiled = new URL('firebase.mjs', tempDir);
 await writeFile(compiled, result.outputFiles[0].text);
-const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas, syncFromFirestore } = await import(compiled.href);
+const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas, syncFromFirestore, excluirTemposOperacaoFirestore } = await import(compiled.href);
 const realNow = Date.now;
 let clock = realNow();
 beforeEach(() => { clock += 24 * 60 * 60_000; Date.now = () => clock; globalThis.__cache={}; globalThis.__readDoc=undefined; globalThis.__count=0; globalThis.__transactionFails=false; globalThis.__operations=[]; });
@@ -226,4 +226,19 @@ test('falha nas caixas não descarta supervisores, separadores e lançamentos', 
   assert.equal(result.lancamentos[0].id,'LAN');
   assert.equal(result.caixas_base,undefined);
   assert.match(result.caixas_base_status.error,/cópia compacta válida/);
+});
+
+test('exclusão física consulta só tempos no período e propaga falha de confirmação',async()=>{
+ globalThis.__deletedRefs=[];globalThis.__deleteFails=false;
+ let captured;
+ globalThis.__readCaixas=async q=>{captured=q;return {docs:[{id:'tempo',ref:'tempos_operacao/tempo'}]};};
+ const filtro={inicio:'2026-10-23T03:00:00.000Z',fimExclusivo:'2026-10-24T03:00:00.000Z',operadorId:'s1'};
+ assert.equal(await excluirTemposOperacaoFirestore(filtro),1);
+ assert.equal(captured.name,'tempos_operacao');
+ assert.ok(captured.constraints.some(c=>c.field==='operadorId'&&c.value==='s1'));
+ assert.ok(captured.constraints.some(c=>c.field==='timestampConfirmacao'&&c.op==='<'&&c.value===filtro.fimExclusivo));
+ assert.deepEqual(globalThis.__deletedRefs,['tempos_operacao/tempo']);
+ globalThis.__deleteFails=true;
+ await assert.rejects(excluirTemposOperacaoFirestore(filtro),/permission-denied/);
+ globalThis.__deleteFails=false;
 });

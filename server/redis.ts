@@ -320,6 +320,16 @@ export async function getOperadorEstadoAtividade(operadorId: string): Promise<Es
 /**
  * Salva o histórico de tempos de operação (intervalos entre lotes) no Upstash
  */
+/** A exclusão exige confirmação do cache, sem engolir erro de persistência. */
+export async function confirmarExclusaoMetricasUpstash(tempos: any[], reinicios: any[], controle: any): Promise<void> {
+  const client = getRedisClient();
+  if (!client) throw new Error('Upstash indisponível. Exclusão ainda não confirmada no cache.');
+  await client.set('upstash:tempos_operacao', JSON.stringify(tempos));
+  await client.set('upstash:reinicios_produtividade', JSON.stringify(reinicios));
+  await client.set('metricas:reinicios', JSON.stringify(reinicios));
+  await client.set('upstash:metricas_controle', JSON.stringify(controle));
+}
+
 export async function saveTemposOperacaoToUpstash(tempos: any[]): Promise<void> {
   const client = getRedisClient();
   if (!client) return;

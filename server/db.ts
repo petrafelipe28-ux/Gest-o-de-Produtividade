@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
 import {
+  confirmarExclusaoMetricasUpstash,
   carregarExclusoesIntervalos,
   salvarExclusoesIntervalos
 } from './redis';
@@ -52,6 +53,7 @@ import {
   loadCaixasSnapshotFromFirestore,
   carregarTodasCaixasFirestore,
   carregarSnapshotCaixas,
+  excluirTemposOperacaoFirestore,
   checkpointCaixasRestauradas,
   carregarNovasCaixasFirestore,
   markCaixaDeletedInFirestore,
@@ -2392,7 +2394,20 @@ class Database {
       criadoEm: nowIso
     };
 
-    // 1. Armazena no estado do banco
+    // O marcador preserva o corte dos relatórios derivados de lançamentos operacionais.
+    // Os tempos originais são removidos fisicamente, antes de confirmar sucesso.
+    await excluirTemposOperacaoFirestore({
+      inicio: new Date(`${dataInicio}T00:00:00-03:00`).toISOString(),
+      fimExclusivo: new Date(nowMs + 1).toISOString(),
+      operadorId: params.colaboradorId === 'todos' ? undefined : params.colaboradorId
+    });
+    await saveDocumentToFirestore('reinicios_produtividade', reinicioRecord.id, reinicioRecord);
+    this.data.tempos_operacao = (this.data.tempos_operacao || []).filter(record => {
+      const timestamp = Date.parse(record.timestampConfirmacao);
+      const day = getBrazilLocalTime(new Date(timestamp)).date;
+      return !(timestamp <= nowMs && day >= dataInicio && day <= dataFim &&
+        (params.colaboradorId === 'todos' || record.operadorId === params.colaboradorId));
+    });
     this.data.reinicios_produtividade.unshift(reinicioRecord);
 
     // 2. Limpa cache de último bipe e encerramento para os colaboradores afetados
@@ -2411,21 +2426,10 @@ class Database {
       }
     }
 
-    // 3. Salva no Firestore permanentemente
-    try {
-      await saveDocumentToFirestore('reinicios_produtividade', reinicioRecord.id, reinicioRecord);
-      console.log(`🔥 [Firestore] Registro de reinício ${reinicioRecord.id} salvo permanentemente.`);
-    } catch (err) {
-      console.error('🔥 [Firestore] Erro salvando reinício de métricas no Firestore:', err);
-    }
-
-    // 4. Salva no Upstash Redis
-    try {
-      await saveReiniciosToUpstash(this.data.reinicios_produtividade.slice(0, 100));
-      await saveDatabaseStateToUpstash(this.data);
-    } catch (err) {
-      console.warn('⚠️ [Redis] Erro salvando reinícios no Upstash:', err);
-    }
+    await confirmarExclusaoMetricasUpstash(this.data.tempos_operacao, this.data.reinicios_produtividade, {
+      corte_metricas_data: this.data.corte_metricas_data || '',
+      exclusoes_metricas_antigas: this.data.exclusoes_metricas_antigas || []
+    });
 
     this.persist();
     return reinicioRecord;
@@ -2616,6 +2620,9 @@ class Database {
 
     const previa = this.getPreviaExclusaoMetricasAntigas(params.dataCorte);
 
+    await excluirTemposOperacaoFirestore({ fimExclusivo: new Date(`${params.dataCorte}T00:00:00-03:00`).toISOString() });
+    await saveDocumentToFirestore('config', 'metricas_controle', { corte_metricas_data: this.data.corte_metricas_data && this.data.corte_metricas_data > params.dataCorte ? this.data.corte_metricas_data : params.dataCorte });
+
     // 1. Purga fisicamente tempos_operacao anteriores à data de corte
     const antesCount = (this.data.tempos_operacao || []).length;
     this.data.tempos_operacao = (this.data.tempos_operacao || []).filter(t => {
@@ -2663,15 +2670,12 @@ class Database {
     // 5. Persiste localmente
     this.persist();
 
-    // 6. Sincroniza Upstash e Firestore de forma resiliente
-    try {
-      await saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000));
-      await saveDatabaseStateToUpstash(this.data);
-      await saveDocumentToFirestore('exclusoes_metricas_antigas', auditRecord.id, auditRecord);
-      await saveDocumentToFirestore('config', 'metricas_controle', { corte_metricas_data: this.data.corte_metricas_data });
-    } catch (err) {
-      console.warn('Aviso sincronizando exclusão de métricas antigas no Upstash/Firestore:', err);
-    }
+    // Falha de persistência retorna erro, nunca sucesso aparente.
+    await saveDocumentToFirestore('exclusoes_metricas_antigas', auditRecord.id, auditRecord);
+    await confirmarExclusaoMetricasUpstash(this.data.tempos_operacao, this.data.reinicios_produtividade || [], {
+      corte_metricas_data: this.data.corte_metricas_data,
+      exclusoes_metricas_antigas: this.data.exclusoes_metricas_antigas
+    });
 
     return {
       success: true,
