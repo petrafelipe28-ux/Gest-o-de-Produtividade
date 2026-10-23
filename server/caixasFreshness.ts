@@ -3,6 +3,7 @@ export class CaixasFreshness {
   private inFlight: Promise<void> | null = null;
   private nextProbe = 0;
   private nextValidation = 0;
+  private nextForcedValidation = 0;
   private knownRevision: string | null = null;
   private lastError: unknown = null;
 
@@ -26,11 +27,14 @@ export class CaixasFreshness {
     this.inFlight = Promise.resolve().then(async () => {
       try {
         const revision = await this.operations.probe();
-        const validate = force || now >= this.nextValidation;
+        const validate = (force && now >= this.nextForcedValidation) || now >= this.nextValidation;
         if (validate || (revision !== null && revision !== this.knownRevision)) {
           const loaded = await this.operations.reload(validate);
           this.knownRevision = loaded.revision;
-          if (loaded.validated) this.nextValidation = now + 60_000;
+          if (loaded.validated) {
+            this.nextValidation = now + 15 * 60_000;
+            this.nextForcedValidation = now + 5 * 60_000;
+          }
         }
         this.lastError = null;
         this.nextProbe = now + 5_000;
@@ -39,7 +43,8 @@ export class CaixasFreshness {
         const code = (error as { code?: string })?.code;
         const needsRestore = code === 'CAIXAS_SNAPSHOT_MISMATCH' || code === 'CAIXAS_RECOVERY_REQUIRED';
         // Divergência determinística não deve repetir centenas de leituras a cada atualização da tela.
-        this.nextProbe = now + (needsRestore ? 300_000 : 15_000);
+        const quotaExceeded = String(code || '').includes('resource-exhausted');
+        this.nextProbe = now + (quotaExceeded ? 6 * 60 * 60_000 : needsRestore ? 60 * 60_000 : 60_000);
         throw error;
       } finally { this.inFlight = null; }
     });

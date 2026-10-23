@@ -333,6 +333,8 @@ async function getCaixasRevision(): Promise<string> {
 }
 
 let caixasRecovery: Promise<import('./caixasUpstashCache').CaixasSnapshot> | null = null;
+let caixasRecoveryBlockedUntil = 0;
+let caixasRecoveryError: any = null;
 
 /** Upstash sem TTL; apenas mudanças ausentes são recuperadas no Firebase. */
 export async function carregarTodasCaixasFirestore(): Promise<any[]> {
@@ -341,6 +343,8 @@ export async function carregarTodasCaixasFirestore(): Promise<any[]> {
 
 export async function carregarSnapshotCaixas(): Promise<import('./caixasUpstashCache').CaixasSnapshot> {
   if (caixasRecovery) return caixasRecovery;
+  // Protege também boot e sincronização manual, que não passam por CaixasFreshness.
+  if (Date.now() < caixasRecoveryBlockedUntil) throw caixasRecoveryError;
   caixasRecovery = (async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
       const cached = await loadDurableCaixasFromUpstash();
@@ -357,7 +361,19 @@ export async function carregarSnapshotCaixas(): Promise<import('./caixasUpstashC
     }
     throw new Error('Base em atualização. Tente recarregar novamente em instantes.');
   })();
-  try { return await caixasRecovery; } finally { caixasRecovery = null; }
+  try {
+    const snapshot = await caixasRecovery;
+    caixasRecoveryError = null;
+    caixasRecoveryBlockedUntil = 0;
+    return snapshot;
+  } catch (error: any) {
+    caixasRecoveryError = error;
+    const code = String(error?.code || '');
+    const quota = code.includes('resource-exhausted');
+    const incomplete = code === 'CAIXAS_SNAPSHOT_MISMATCH' || code === 'CAIXAS_RECOVERY_REQUIRED';
+    caixasRecoveryBlockedUntil = Date.now() + (quota ? 6 * 60 * 60_000 : incomplete ? 60 * 60_000 : 60_000);
+    throw error;
+  } finally { caixasRecovery = null; }
 }
 
 function revisionSequence(revision: string): number {

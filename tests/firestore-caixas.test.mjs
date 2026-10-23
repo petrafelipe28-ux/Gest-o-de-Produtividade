@@ -43,7 +43,10 @@ const result = await build({
 const compiled = new URL('firebase.mjs', tempDir);
 await writeFile(compiled, result.outputFiles[0].text);
 const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas, syncFromFirestore } = await import(compiled.href);
-beforeEach(() => { globalThis.__cache={}; globalThis.__readDoc=undefined; globalThis.__count=0; globalThis.__transactionFails=false; globalThis.__operations=[]; });
+const realNow = Date.now;
+let clock = realNow();
+beforeEach(() => { clock += 24 * 60 * 60_000; Date.now = () => clock; globalThis.__cache={}; globalThis.__readDoc=undefined; globalThis.__count=0; globalThis.__transactionFails=false; globalThis.__operations=[]; });
+after(() => { Date.now = realNow; });
 const snap = data => ({exists:()=>true, data:()=>data});
 const box = (id, pedido=id) => ({id,caixa:id,pedido,itens:7,updatedAt:'2026-10-23T12:00:00.000Z'});
 const legacy = (items, extra={}) => ref => {
@@ -124,6 +127,9 @@ test('migração bloqueia mais de 500 mudanças e divergência do total', async 
   globalThis.__readDoc=legacy([box('OLD')]);
   globalThis.__readCaixas=async()=>({docs:[],size:501});
   await assert.rejects(loadOptimized(),/mais de 500/);
+  globalThis.__readCaixas=async()=>{ throw Error('Nova leitura bloqueada deveria usar erro anterior'); };
+  await assert.rejects(loadOptimized(),/mais de 500/);
+  clock += 3600001;
   globalThis.__readCaixas=async()=>({docs:[],size:0}); globalThis.__count=99;
   await assert.rejects(loadOptimized(),/não confere/);
 });

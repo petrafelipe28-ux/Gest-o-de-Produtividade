@@ -12,7 +12,7 @@ async function compile(entry,name){
 const {CaixasFreshness}=await compile('server/caixasFreshness.ts','freshness.mjs');
 const {LatestRequest}=await compile('src/utils/latestRequest.ts','requests.mjs');
 
-test('muitos leitores compartilham a validação e só voltam ao Firebase após um minuto',async()=>{
+test('muitos leitores compartilham a validação e só voltam ao Firebase após quinze minutos',async()=>{
   let now=0,probes=0,validations=0;
   const sync=new CaixasFreshness({now:()=>now,probe:async()=>{probes++;return '1:stable';},reload:async validate=>{if(validate)validations++;return {revision:'1:stable',validated:validate};}});
   await Promise.all(Array.from({length:20},()=>sync.ensure()));
@@ -20,7 +20,8 @@ test('muitos leitores compartilham a validação e só voltam ao Firebase após 
   now=4000;await sync.ensure(true);assert.equal(validations,1);
   now=5000;await sync.ensure();assert.equal(probes,2);assert.equal(validations,1);
   now=59000;await sync.ensure();assert.equal(validations,1);
-  now=65000;await sync.ensure();assert.equal(validations,2);
+  now=65000;await sync.ensure();assert.equal(validations,1);
+  now=900000;await sync.ensure();assert.equal(validations,2);
 });
 
 test('revisão nova no Upstash recarrega cópia sem repetir validação Firebase',async()=>{
@@ -35,13 +36,14 @@ test('falha tem backoff e nunca fica marcada como sincronização bem sucedida',
   const sync=new CaixasFreshness({now:()=>now,probe:async()=>null,reload:async()=>{calls++;if(fail)throw Error('offline');return {revision:'1:ok',validated:true};}});
   await assert.rejects(sync.ensure(),/offline/);
   now=10000;await assert.rejects(sync.ensure(),/offline/);assert.equal(calls,1);
-  fail=false;now=16000;await sync.ensure();assert.equal(calls,2);
+  fail=false;now=61000;await sync.ensure();assert.equal(calls,2);
 });
 
 test('Recarregar explicitamente valida a fonte após a janela de chamadas repetidas',async()=>{
   let now=0;const calls=[];
   const sync=new CaixasFreshness({now:()=>now,probe:async()=> '1:same',reload:async validate=>{calls.push(validate);return{revision:'1:same',validated:validate};}});
-  await sync.ensure();now=6000;await sync.ensure(true);assert.deepEqual(calls,[true,true]);
+  await sync.ensure();now=6000;await sync.ensure(true);assert.deepEqual(calls,[true]);
+  now=300000;await sync.ensure(true);assert.deepEqual(calls,[true,true]);
 });
 
 test('resposta atrasada da busca anterior não substitui a página atual',async()=>{
@@ -61,7 +63,15 @@ test('cópia divergente não repete leituras em cada atualização da tela e bac
     return {revision:'1:restored',validated:true};
   }});
   await assert.rejects(sync.ensure(),/divergente/);
-  for(now=30_000;now<300_000;now+=30_000) await assert.rejects(sync.ensure(true),/divergente/);
+  for(now=30_000;now<3600_000;now+=30_000) await assert.rejects(sync.ensure(true),/divergente/);
   assert.equal(reads,1);
   broken=false;sync.invalidate();await sync.ensure();assert.equal(reads,2);
 });
+
+ test('cota esgotada bloqueia novas leituras por seis horas mesmo com recarregar', async()=>{
+ let now=0,calls=0;
+ const sync=new CaixasFreshness({now:()=>now,probe:async()=>{calls++;throw Object.assign(Error('quota'),{code:'resource-exhausted'});},reload:async()=>{throw Error('não deve carregar');}});
+ await assert.rejects(sync.ensure(),/quota/);
+ now=3600000;await assert.rejects(sync.ensure(true),/quota/);assert.equal(calls,1);
+ now=21600000;await assert.rejects(sync.ensure(),/quota/);assert.equal(calls,2);
+ });
