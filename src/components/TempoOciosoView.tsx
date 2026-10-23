@@ -419,7 +419,7 @@ export const TempoOciosoView: React.FC = () => {
 
   // Filters State
   const todayStr = getSaoPauloNow().dateStr;
-  const [filtroData, setFiltroData] = useState<'hoje' | 'todos' | 'custom'>('hoje');
+  const [filtroData, setFiltroData] = useState<'hoje' | 'custom'>('hoje');
   const [customDataInicio, setCustomDataInicio] = useState<string>(todayStr);
   const [filtroSeparador, setFiltroSeparador] = useState<string>('todos');
   const [filtroTipo, setFiltroTipo] = useState<string>('todos');
@@ -496,8 +496,10 @@ export const TempoOciosoView: React.FC = () => {
   // Filtered records for history table
   const filteredRecords = useMemo(() => {
     return temposOciosos.filter(t => {
-      if (filtroData === 'hoje' && t.data !== todayStr) return false;
-      if (filtroData === 'custom' && t.data !== customDataInicio) return false;
+  const dataSelecionada =
+  filtroData === 'hoje' ? todayStr : customDataInicio;
+
+if (!dataSelecionada || t.data !== dataSelecionada) return false;
       if (filtroSeparador !== 'todos' && t.separador_id !== filtroSeparador) return false;
       if (filtroTipo !== 'todos' && t.tipo !== filtroTipo) return false;
       if (filtroStatus !== 'todos' && t.status !== filtroStatus) return false;
@@ -523,8 +525,10 @@ export const TempoOciosoView: React.FC = () => {
     }>();
     
     const recordsParaCalculo = temposOciosos.filter(t => {
-      if (filtroData === 'hoje' && t.data !== todayStr) return false;
-      if (filtroData === 'custom' && t.data !== customDataInicio) return false;
+      const dataSelecionada =
+  filtroData === 'hoje' ? todayStr : customDataInicio;
+
+if (!dataSelecionada || t.data !== dataSelecionada) return false;
       return true;
     });
 
@@ -2002,17 +2006,7 @@ export const TempoOciosoView: React.FC = () => {
                 >
                   Hoje
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setFiltroData('todos')}
-                  className={`px-2.5 py-1 rounded-[4px] font-semibold transition-all cursor-pointer ${
-                    filtroData === 'todos'
-                      ? 'bg-[#E08B2B] text-[#140C14] font-bold'
-                      : 'text-[#D4C3B3] hover:text-[#F7EFE5]'
-                  }`}
-                >
-                  Todos os Dias
-                </button>
+              
                 <button
                   type="button"
                   onClick={() => setFiltroData('custom')}
