@@ -94,6 +94,7 @@ interface AppContextType {
   lancamentos: Lancamento[];
   caixasBase: CaixaBase[];
   totalCaixasBase: number;
+  isCaixasBaseReady: boolean;
   caixasBaseStats: CaixasBaseStats;
   separadores: Separador[];
   temposOciosos: TempoOcioso[];
@@ -286,11 +287,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [lancamentos, setLancamentos] = useState<Lancamento[]>([]);
   const [caixasBase, setCaixasBase] = useState<CaixaBase[]>([]);
-  const [totalCaixasBase, setTotalCaixasBase] = useState<number>(12056);
+  const [totalCaixasBase, setTotalCaixasBase] = useState<number>(0);
+  const [isCaixasBaseReady, setIsCaixasBaseReady] = useState(false);
   const [caixasBaseStats, setCaixasBaseStats] = useState<CaixasBaseStats>({
-    total: 12056,
+    total: 0,
     totalSeparadas: 0,
-    totalPendentes: 12056
+    totalPendentes: 0
   });
   const [separadores, setSeparadores] = useState<Separador[]>([]);
   const [temposOciosos, setTemposOciosos] = useState<TempoOcioso[]>([]);
@@ -635,8 +637,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (caixasRes.ok) {
         const json = await caixasRes.json();
         setCaixasBase(json.data || []);
-        const total = json.totalBase || json.total || 12056;
+        const total = json.totalBase ?? json.total;
+        if (typeof total !== 'number' || !Number.isFinite(total) || total < 0) throw new Error('Contagem da base indisponível.');
         setTotalCaixasBase(total);
+        setIsCaixasBaseReady(true);
         setCaixasBaseStats({
           total,
           totalSeparadas: json.totalSeparadas || 0,
@@ -693,8 +697,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (res.ok) {
         const json: CaixasBasePageResponse = await res.json();
         setCaixasBase(json.data || []);
-        const totalBase = json.totalBase !== undefined ? json.totalBase : (json.total || 12056);
+        const totalBase = json.totalBase ?? (!params.search?.trim() ? json.total : undefined);
+        if (typeof totalBase !== 'number' || !Number.isFinite(totalBase) || totalBase < 0) throw new Error('Contagem da base indisponível.');
         setTotalCaixasBase(totalBase);
+        setIsCaixasBaseReady(true);
         setCaixasBaseStats({
           total: totalBase,
           totalSeparadas: json.totalSeparadas || 0,
@@ -1775,6 +1781,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lancamentos,
         caixasBase,
         totalCaixasBase,
+        isCaixasBaseReady,
         caixasBaseStats,
         separadores,
         temposOciosos,
