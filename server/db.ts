@@ -339,7 +339,17 @@ class Database {
 
     // Valida a versão do Upstash com um documento no Firebase.
     // Recupera a cópia compacta ou as alterações ausentes quando necessário.
-    const synced = await this.initFirestoreSync(true);
+    // Liberação operacional solicitada: não certifica a cópia nem consulta a coleção.
+    if (process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE !== 'false' && this.data.caixas_base.length > 0) {
+      this.caixasBaseStatus = {
+        ready: true,
+        validated: false,
+        mode: 'unverified-cache',
+        warning: 'Base liberada a partir do cache, sem validação de completude ou atualização.',
+        snapshotCount: this.data.caixas_base.length
+      };
+    }
+    const synced = await this.initFirestoreSync(this.caixasBaseStatus.mode !== 'unverified-cache');
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
     if (synced) await saveDatabaseStateToUpstash(this.data);
@@ -347,7 +357,7 @@ class Database {
   }
 
   private cloudCaixasTotal: number = 0;
-  private caixasBaseStatus: { ready: boolean; error?: string; snapshotCount?: number; sourceCount?: number } = { ready: false };
+  private caixasBaseStatus: { validated?: boolean; mode?: 'unverified-cache'; warning?: string; ready: boolean; error?: string; snapshotCount?: number; sourceCount?: number } = { ready: false };
 
   public async carregarDadosIniciais(): Promise<void> {
     return;
@@ -386,7 +396,7 @@ class Database {
       console.log('🔥 [Firestore Sincronização Autoritativa] Consultando cadastros oficiais na nuvem...');
       const hasLocalCaixas = this.data.caixas_base && this.data.caixas_base.length >= 10000;
       // Quando solicitado, valida a cópia permanente do Upstash sem varrer a coleção.
-      const skipCaixas = hasLocalCaixas && !forceFull;
+      const skipCaixas = this.caixasBaseStatus.mode === 'unverified-cache' || (hasLocalCaixas && !forceFull);
       const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: skipCaixas });
 
       if (cloudData) {
@@ -442,7 +452,7 @@ class Database {
         if (cloudData.caixas_base_status) this.caixasBaseStatus = cloudData.caixas_base_status;
         // 3. Substitui a base pelo resultado confirmado da coleção permanente.
         if (!skipCaixas && Array.isArray(cloudData.caixas_base)) {
-          this.caixasBaseStatus = { ready: true };
+          this.caixasBaseStatus = { ready: true, validated: true };
           this.data.caixas_base = cloudData.caixas_base;
           this.cloudCaixasTotal = this.data.caixas_base.length;
           this.caixasCacheRevision++;
@@ -523,10 +533,13 @@ class Database {
   });
 
   public async ensureCaixasAtualizadas(force = false): Promise<void> {
+    // Não consome leituras de validação enquanto a liberação excepcional estiver ativa.
+    if (this.caixasBaseStatus.mode === 'unverified-cache') return;
     return this.caixasFreshness.ensure(force);
   }
 
   public async recarregarCaixasBase(): Promise<void> {
+    if (this.caixasBaseStatus.mode === 'unverified-cache') return;
     await this.reloadCaixasSnapshot(true);
   }
 
@@ -554,7 +567,7 @@ class Database {
       }
       this.data.caixas_base = Array.from(merged.values());
       this.cloudCaixasTotal = this.data.caixas_base.length;
-      this.caixasBaseStatus = { ready: true };
+      this.caixasBaseStatus = { ready: true, validated: true };
       this.caixasCloudRevision = snapshot.revision;
       this.caixasCacheRevision++;
       return { revision: snapshot.revision, validated };
