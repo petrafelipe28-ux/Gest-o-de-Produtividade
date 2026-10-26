@@ -1,3 +1,4 @@
+import { CAIXAS_CHANGES_KEY, mergeConfirmedCaixas, persistConfirmedCaixas } from './caixasConfirmedChanges';
 import 'dotenv/config';
 import Redis from 'ioredis';
 import fs from 'node:fs';
@@ -39,7 +40,7 @@ export function getRedisClient(): Redis | null {
       maxRetriesPerRequest: 2,
       connectTimeout: 8000,
       lazyConnect: true,
-      tls: isUpstash || redisUrl.startsWith('rediss://') ? { rejectUnauthorized: false } : undefined,
+      tls: isUpstash || redisUrl.startsWith('rediss://') ? { rejectUnauthorized: true } : undefined,
       retryStrategy(times) {
         if (times > 5) {
           console.warn('⚠️ [Upstash Redis] Falhas repetidas de reconexão.');
@@ -412,7 +413,8 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
     ]);
 
     const controle = rawControle ? JSON.parse(rawControle) : {};
-    const caixas = rawCaixas ? JSON.parse(rawCaixas) : [];
+    const rawChanges = await client.hvals(CAIXAS_CHANGES_KEY);
+    const caixas = mergeConfirmedCaixas(rawCaixas ? JSON.parse(rawCaixas) : [], rawChanges);
     const supervisores = rawSups ? JSON.parse(rawSups) : [];
     const separadores = rawSeps ? JSON.parse(rawSeps) : [];
     const lancamentos = rawLancs ? JSON.parse(rawLancs) : [];
@@ -737,4 +739,8 @@ export async function getDurableCaixasRevision(): Promise<string | null> {
     const { CAIXAS_DURABLE_KEY } = await import('./caixasUpstashCache');
     return await client.hget(CAIXAS_DURABLE_KEY, '__revision');
   } catch { return null; }
+}
+
+export async function confirmarAlteracoesCaixasUpstash(items: any[], deleted: any[] = []): Promise<void> {
+  await persistConfirmedCaixas(getRedisClient(), items, deleted);
 }

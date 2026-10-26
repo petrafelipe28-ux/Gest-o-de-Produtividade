@@ -25,6 +25,7 @@ function fake(initial = {}) {
   const data = new Map(Object.entries(initial)), writes = [];
   globalThis.__redisRegressionClient = {
     get: async key => data.get(key) ?? null,
+    hvals: async () => [],
     set: async (...args) => { writes.push(args); data.set(args[0], args[1]); return 'OK'; }
   };
   return {data, writes};

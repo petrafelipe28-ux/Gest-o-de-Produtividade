@@ -1,3 +1,4 @@
+import { confirmarAlteracoesCaixasUpstash } from './redis';
 import { CaixasFreshness } from './caixasFreshness';
 import fs from 'fs';
 import path from 'path';
@@ -1346,6 +1347,7 @@ class Database {
     // Só publica a mudança na memória após a confirmação da gravação permanente.
     await saveDocumentToFirestore('caixas_base', savedCaixa.id, savedCaixa);
     await unmarkCaixaDeletedInFirestore(savedCaixa.id, cleanCode);
+    await confirmarAlteracoesCaixasUpstash([savedCaixa]);
     this.data.caixas_base = [savedCaixa, ...this.data.caixas_base.filter(c => c.caixa.trim().toUpperCase() !== cleanCode)];
     this.cloudCaixasTotal = this.data.caixas_base.length;
     this.caixasCacheRevision++;
@@ -1408,6 +1410,7 @@ class Database {
     if (toSave.length > 0) {
       const saved = await batchSaveToFirestore('caixas_base', toSave);
       if (saved !== toSave.length) throw new Error('A importação não foi confirmada integralmente pelo Firestore.');
+      await confirmarAlteracoesCaixasUpstash(toSave);
       const changed = new Map(toSave.map(c => [c.caixa.trim().toUpperCase(), c]));
       this.data.caixas_base = [
         ...changed.values(),
@@ -1427,6 +1430,7 @@ class Database {
     if (index === -1) return false;
     const removed = this.data.caixas_base[index];
     await deleteDocumentFromFirestore('caixas_base', removed.id);
+    await confirmarAlteracoesCaixasUpstash([], [removed]);
     this.data.caixas_base = this.data.caixas_base.filter(c => c.id !== removed.id);
     this.cloudCaixasTotal = this.data.caixas_base.length;
     this.caixasCacheRevision++;
@@ -1438,7 +1442,10 @@ class Database {
   private async performClearAllCaixas(): Promise<void> {
     await this.ensureCaixasAtualizadas();
     const ids = this.data.caixas_base.map(c => c.id);
-    if (ids.length > 0) await batchDeleteFromFirestore('caixas_base', ids);
+    if (ids.length > 0) {
+      await batchDeleteFromFirestore('caixas_base', ids);
+      await confirmarAlteracoesCaixasUpstash([], this.data.caixas_base);
+    }
     this.data.caixas_base = [];
     this.cloudCaixasTotal = 0;
     this.caixasCacheRevision++;
@@ -3340,4 +3347,3 @@ if (
 }
 
 export const db = new Database();
-
