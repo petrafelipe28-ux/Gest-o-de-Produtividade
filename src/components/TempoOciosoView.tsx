@@ -754,6 +754,12 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
       } else if (filtroData === 'custom' && customDataInicio) {
         dataInicioStr = customDataInicio;
         dataFimStr = customDataInicio;
+      } else {
+        const dates = filteredRecords.map((r) => r.data).filter(Boolean).sort();
+        if (dates.length > 0) {
+          dataInicioStr = dates[0];
+          dataFimStr = dates[dates.length - 1];
+        }
       }
 
       const filename = `pausas_saidas_${dataInicioStr}_a_${dataFimStr}.csv`;
@@ -1014,7 +1020,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
 
     if (!window.confirm(
       `Zerar as métricas de ${alvo} referentes a ${periodoTexto}?\n\n` +
-      'Os registros de tempo do período serão apagados definitivamente. Caixas, pedidos e lançamentos operacionais serão preservados.'
+      'Os bipes e picklists originais serão preservados.'
     )) {
       return;
     }
@@ -1786,7 +1792,25 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                       {/* 7. Ações (Zerar Métricas e Encerrar Atividade) */}
                       <td className="px-4 py-2.5 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (currentSupervisor?.role !== 'administrador') {
+                                requireAdminAuth(() => {
+                                  setZerarTargetOperadorId(m.operadorId);
+                                  setShowZerarModal(true);
+                                }, 'A opção de zerar métricas de produtividade é restrita a administradores.');
+                              } else {
+                                setZerarTargetOperadorId(m.operadorId);
+                                setShowZerarModal(true);
+                              }
+                            }}
+                            aria-label={`Zerar métricas de ${m.nomeOperador}`}
+                            title={`Zerar métricas de ${m.nomeOperador} (Exclusivo Administrador)`}
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E1C2E] hover:bg-amber-600/20 text-[#D4C3B3] hover:text-amber-400 border border-[rgba(230,215,195,0.2)] hover:border-amber-500/35 transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                          </button>
 
                           {m.atividadeEncerrada ? (
                             <span

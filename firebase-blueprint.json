@@ -132,6 +132,34 @@
         "totalParts": { "type": "number" },
         "updatedAt": { "type": "string" }
       }
+    },
+    "caixas_base_changes": {
+      "title": "Alteração em Caixa Base",
+      "description": "Registro de alterações, inserções e exclusões em caixas para sincronização incremental",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "caixa": { "type": "string" },
+        "tipo": { "type": "string" },
+        "data": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "motivo": { "type": "string" },
+        "autor": { "type": "string" }
+      },
+      "required": ["tipo"]
+    },
+    "zeragens_metricas": {
+      "title": "Zeragem de Métricas",
+      "description": "Auditoria de zeragens de métricas e produtividade",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "periodo": { "type": "string" },
+        "dataInicio": { "type": "string" },
+        "dataFim": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "adminEmail": { "type": "string" }
+      }
     }
   }
 }

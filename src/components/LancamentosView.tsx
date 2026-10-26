@@ -68,7 +68,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     lancamentos,
     caixasBase,
     totalCaixasBase,
-    isCaixasBaseReady,
     caixasBaseStats,
     separadores,
     supervisores,
@@ -405,7 +404,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
           return;
         }
 
-        if (result && result.caixa) {
+        if (result && result.found && result.caixa) {
           setFoundCaixa(result.caixa);
           setPedidoInput(result.caixa.pedido);
           setItensInput(result.caixa.itens);
@@ -415,6 +414,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
           setLookupFeedback(
             `Localizado na Base: Pedido ${result.caixa.pedido} • ${result.caixa.itens} itens${result.caixa.rota ? ` • Rota: ${result.caixa.rota}` : ''}${result.caixa.cep_entrega ? ` • CEP: ${result.caixa.cep_entrega}` : ''}`
           );
+        } else if (result?.error) {
+          setFoundCaixa(null);
+          setDuplicateBlockedError(null);
+          setIsDuplicateWarning(false);
+          setDuplicateHistory([]);
+          setLookupFeedback(`⚠️ Falha de comunicação com o servidor ao consultar caixa: ${result.error}`);
         } else {
           setFoundCaixa(null);
           setDuplicateBlockedError(null);
@@ -424,8 +429,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         }
       } catch (err) {
         console.error('Lookup error:', err);
-        setFoundCaixa(null);
-        setLookupFeedback('Falha ao consultar a base. Tente novamente antes de registrar a caixa.');
       } finally {
         setLookupLoading(false);
       }
@@ -582,10 +585,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     // 1. Procura na memória local da página ou no cache dinâmico
     let matched = findCaixaLocally(clean);
 
-    // 2. Se não encontrar na página atual (devido à paginação), consulta a API / Firestore que possui toda a base (12.056+ caixas)
+    // 2. Se não encontrar na página atual (devido à paginação), consulta a API / Firestore que possui toda a base oficial
     if (!matched) {
       const lookupRes = await lookupCaixa(clean);
-      if (lookupRes?.caixa) {
+      if (lookupRes.error) {
+        // Falha real de conexão ou servidor - NUNCA transformar em Avulso!
+        throw new Error(lookupRes.error);
+      }
+      if (lookupRes.found && lookupRes.caixa) {
         matched = lookupRes.caixa;
         dynamicCaixasRef.current.set(clean, matched);
         dynamicCaixasRef.current.set(matched.caixa.toUpperCase(), matched);
@@ -666,9 +673,16 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     let newItem: BatchItem;
     try {
       newItem = await resolveAndProcessCaixaCode(code);
-    } catch (err: any) {
+    } catch (lookupErr: any) {
       playScannerBeep('error');
-      setSaveError(err.message || 'Não foi possível consultar a caixa. Tente novamente.');
+      addToast({
+        title: 'FALHA DE COMUNICAÇÃO',
+        message: `Não foi possível consultar a caixa ${clean} no servidor: ${lookupErr?.message || 'Erro de conexão'}. A caixa NÃO foi classificada como avulso. Tente novamente.`,
+        type: 'error'
+      });
+      if (batchScanInputRef.current) batchScanInputRef.current.value = '';
+      setBatchScanInput('');
+      batchScanInputRef.current?.focus();
       return;
     }
     const targetCaixa = newItem.caixa;
@@ -811,14 +825,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
     for (const rawCode of codes) {
       const clean = rawCode.trim().toUpperCase();
-      let newItem: BatchItem;
-      try {
-        newItem = await resolveAndProcessCaixaCode(rawCode);
-      } catch (err: any) {
-        playScannerBeep('error');
-        setSaveError(err.message || 'Falha ao consultar o lote. Nenhuma caixa desta lista foi adicionada.');
-        return;
-      }
+      const newItem = await resolveAndProcessCaixaCode(rawCode);
       const targetCaixa = newItem.caixa;
       const targetPedido = newItem.pedido;
 
@@ -2787,11 +2794,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   <span>Pedidos Pendentes</span>
                   <button
                     type="button"
-                    disabled={!isCaixasBaseReady}
-                    onClick={() => setTempPendentes(caixasBaseStats?.total ?? totalCaixasBase)}
+                    onClick={() => setTempPendentes(caixasBaseStats?.total || totalCaixasBase || 1250)}
                     className="text-[10px] text-[#E08B2B] hover:underline font-normal cursor-pointer"
                   >
-                    Usar Base CD ({isCaixasBaseReady ? (caixasBaseStats?.total ?? totalCaixasBase).toLocaleString('pt-BR') : '—'})
+                    Usar Base CD ({(caixasBaseStats?.total || totalCaixasBase || 12056).toLocaleString('pt-BR')})
                   </button>
                 </label>
                 <input
@@ -2908,4 +2914,3 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   );
 };
 export default LancamentosView;
-

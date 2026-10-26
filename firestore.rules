@@ -175,6 +175,16 @@ service cloud.firestore {
       allow read, write: if true;
     }
 
+    match /caixas_base_changes/{changeId} {
+      allow read: if true;
+      allow create, update: if true;
+      allow delete: if false; // Preservação permanente para auditoria e histórico de mudanças
+    }
+
+    match /zeragens_metricas/{zeragemId} {
+      allow read, write: if true;
+    }
+
     // Bloqueia qualquer outra coleção ou caminho não autorizado
     match /{document=**} {
       allow read, write: if false;
