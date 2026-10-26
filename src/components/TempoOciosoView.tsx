@@ -2487,18 +2487,18 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                                     </div>
                                   </div>
 
-                                  {/* Resumo visual do lote: os extremos dependem do vínculo explícito das picklists. */}
+                                  {/* Resumo do último lote confirmado no período selecionado. */}
                                   <section aria-label="Resumo das picklists do lote" className="rounded-xl border border-white/10 bg-[#231523] p-4">
                                     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                                       <span className="text-sm font-semibold text-white">Picklists do lote</span>
-                                      <span className="text-xs text-white/60">Nenhum lote identificado</span>
+                                      <span className="text-xs text-white/60">{sep.ultimoLoteConfirmado ? new Date(sep.ultimoLoteConfirmado.confirmadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : 'Nenhum lote identificado'}</span>
                                     </div>
                                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                      {['Maior picklist do lote', 'Menor picklist do lote'].map((titulo) => (
+                                      {[{ titulo: 'Maior picklist do lote', valor: sep.ultimoLoteConfirmado?.maiorItens }, { titulo: 'Menor picklist do lote', valor: sep.ultimoLoteConfirmado?.menorItens }].map(({ titulo, valor }) => (
                                         <div key={titulo} className="rounded-lg border border-white/10 bg-[#1A0E1A] px-4 py-3">
                                           <p className="text-xs font-medium text-white/70">{titulo}</p>
-                                          <p className="mt-2 text-2xl font-semibold tracking-tight text-white">—</p>
-                                          <p className="mt-1 text-xs text-white/60">Sem dados do lote</p>
+                                          <p className="mt-2 text-2xl font-semibold tracking-tight text-white">{valor != null ? `${valor.toLocaleString('pt-BR')} itens` : '—'}</p>
+                                          <p className="mt-1 text-xs text-white/60">{sep.ultimoLoteConfirmado ? (sep.ultimoLoteConfirmado.quantidadePicklists === 1 ? 'Picklist única' : `${sep.ultimoLoteConfirmado.quantidadePicklists} picklists no lote`) : 'Sem dados do lote'}</p>
                                         </div>
                                       ))}
                                     </div>

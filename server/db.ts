@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { resumirLotesConfirmados } from './lotePicklists';
 import { CaixasFreshness } from './caixasFreshness';
 import fs from 'fs';
 import path from 'path';
@@ -1448,6 +1450,8 @@ class Database {
     const entryDate = entry.data ? new Date(entry.data).toISOString() : now.toISOString();
 
     const newLancamento: Lancamento = {
+      loteConfirmacaoId: randomUUID(),
+      loteConfirmadoEm: now.toISOString(),
       id: `lanc_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
       data: entryDate,
       separador_id: entry.separador_id,
@@ -1507,6 +1511,7 @@ class Database {
     const now = new Date();
 
     // Sets to prevent duplicates inside the batch itself
+    const loteConfirmacaoId = randomUUID();
     const batchCaixasSeen = new Set<string>();
     const batchPedidosSeen = new Set<string>();
 
@@ -1577,6 +1582,8 @@ class Database {
       const entryDate = entry.data ? new Date(entry.data).toISOString() : now.toISOString();
 
       const newLancamento: Lancamento = {
+        loteConfirmacaoId,
+        loteConfirmadoEm: now.toISOString(),
         id: `lanc_${Date.now()}_${Math.floor(Math.random() * 1000000)}`,
         data: entryDate,
         separador_id: entry.separador_id,
@@ -2965,7 +2972,17 @@ if (
         motivoSemDados = 'Sem intervalos válidos no período';
       }
 
+      const lotesConfirmados = resumirLotesConfirmados(opLancamentosPeriodo);
+      // Não reutiliza um grupo antigo quando o lançamento mais recente não tem vínculo.
+      const ultimoRegistro = [...opLancamentosPeriodo].sort((a, b) =>
+        Date.parse(b.createdAt || b.data) - Date.parse(a.createdAt || a.data))[0];
+      const ultimoLoteConfirmado = ultimoRegistro?.loteConfirmacaoId
+        ? lotesConfirmados.find(l => l.id === ultimoRegistro.loteConfirmacaoId)
+        : undefined;
+
       separadoresResumo.push({
+        lotesConfirmados,
+        ultimoLoteConfirmado,
         operadorId: sep.id,
         nomeOperador: sep.nome,
         totalLotes,

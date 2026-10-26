@@ -51,6 +51,8 @@ export interface CaixasBasePageResponse {
 }
 
 export interface Lancamento {
+  loteConfirmacaoId?: string;
+  loteConfirmadoEm?: string;
   id: string;
   data: string; // ISO date string
   separador_id: string;
@@ -229,7 +231,17 @@ export interface DetalheIntervaloBipe {
   motivoClassificacao?: string;
 }
 
+export interface ResumoLoteConfirmado {
+  id: string;
+  confirmadoEm: string;
+  quantidadePicklists: number;
+  maiorItens: number | null;
+  menorItens: number | null;
+}
+
 export interface ResumoHistoricoBipesSeparador {
+  lotesConfirmados?: ResumoLoteConfirmado[];
+  ultimoLoteConfirmado?: ResumoLoteConfirmado;
   operadorId: string;
   nomeOperador: string;
   totalLotes: number;
