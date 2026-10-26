@@ -160,6 +160,8 @@ export async function saveDatabaseStateToUpstash(state: {
   tempos_operacao?: any[];
   config_tempos_operacao?: any;
   reinicios_produtividade?: any[];
+  corte_metricas_data?: string;
+  exclusoes_metricas_antigas?: any[];
 }): Promise<boolean> {
   const client = getRedisClient();
   if (!client) return false;
@@ -198,11 +200,12 @@ export async function saveDatabaseStateToUpstash(state: {
       await client.set('upstash:tempos_operacao', JSON.stringify(state.tempos_operacao.slice(0, 1000)));
     }
     if (Array.isArray(state.reinicios_produtividade)) {
-      await client.set('upstash:reinicios_produtividade', JSON.stringify(state.reinicios_produtividade.slice(0, 100)));
+      await client.set('upstash:reinicios_produtividade', JSON.stringify(state.reinicios_produtividade));
     }
     if (state.config_tempos_operacao) {
       await client.set('upstash:config_tempos_operacao', JSON.stringify(state.config_tempos_operacao));
     }
+    await client.set('upstash:metricas_controle', JSON.stringify({ corte_metricas_data: state.corte_metricas_data || '', exclusoes_metricas_antigas: state.exclusoes_metricas_antigas || [] }));
     await client.set('upstash:last_sync', new Date().toISOString());
     console.log('✅ [Upstash Redis] Estado salvo com sucesso de forma PERMANENTE no cluster Upstash!');
     return true;
@@ -340,6 +343,16 @@ export async function getOperadorEstadoAtividade(operadorId: string): Promise<Es
 /**
  * Salva o histórico de tempos de operação (intervalos entre lotes) no Upstash
  */
+/** A exclusão exige confirmação do cache, sem engolir erro de persistência. */
+export async function confirmarExclusaoMetricasUpstash(tempos: any[], reinicios: any[], controle: any): Promise<void> {
+  const client = getRedisClient();
+  if (!client) throw new Error('Upstash indisponível. Exclusão ainda não confirmada no cache.');
+  await client.set('upstash:tempos_operacao', JSON.stringify(tempos));
+  await client.set('upstash:reinicios_produtividade', JSON.stringify(reinicios));
+  await client.set('metricas:reinicios', JSON.stringify(reinicios));
+  await client.set('upstash:metricas_controle', JSON.stringify(controle));
+}
+
 export async function saveTemposOperacaoToUpstash(tempos: any[]): Promise<void> {
   const client = getRedisClient();
   if (!client) return;
@@ -375,6 +388,8 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
   tempos_operacao?: any[];
   config_tempos_operacao?: any;
   reinicios_produtividade?: any[];
+  corte_metricas_data?: string;
+  exclusoes_metricas_antigas?: any[];
   last_sync?: string;
 } | null> {
   const client = getRedisClient();
@@ -382,9 +397,9 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
 
   try {
     const rawCaixas = await client.get('upstash:caixas_base');
-    if (!rawCaixas) return null;
 
-    const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawReinicios, rawSync] = await Promise.all([
+
+    const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawReinicios, rawSync, rawControle] = await Promise.all([
       client.get('upstash:supervisores'),
       client.get('upstash:separadores'),
       client.get('upstash:lancamentos'),
@@ -392,10 +407,12 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
       client.get('upstash:tempos_operacao'),
       client.get('upstash:config_tempos_operacao'),
       client.get('upstash:reinicios_produtividade'),
-      client.get('upstash:last_sync')
+      client.get('upstash:last_sync'),
+      client.get('upstash:metricas_controle')
     ]);
 
-    const caixas = JSON.parse(rawCaixas);
+    const controle = rawControle ? JSON.parse(rawControle) : {};
+    const caixas = rawCaixas ? JSON.parse(rawCaixas) : [];
     const supervisores = rawSups ? JSON.parse(rawSups) : [];
     const separadores = rawSeps ? JSON.parse(rawSeps) : [];
     const lancamentos = rawLancs ? JSON.parse(rawLancs) : [];
@@ -414,6 +431,8 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
       tempos_operacao,
       config_tempos_operacao,
       reinicios_produtividade,
+      corte_metricas_data: controle.corte_metricas_data || '',
+      exclusoes_metricas_antigas: controle.exclusoes_metricas_antigas || [],
       last_sync: rawSync || undefined
     };
   } catch (err: any) {
@@ -596,7 +615,7 @@ export async function saveReiniciosToUpstash(reinicios: any[]): Promise<void> {
   const client = getRedisClient();
   if (!client || !Array.isArray(reinicios)) return;
   try {
-    await client.set('metricas:reinicios', JSON.stringify(reinicios), 'EX', 86400 * 30);
+    await client.set('metricas:reinicios', JSON.stringify(reinicios));
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Erro ao salvar reinicios em cache:', err.message);
   }
@@ -679,4 +698,43 @@ export async function salvarExclusoesIntervalos(
     'cd:produtividade:intervalos-excluidos:v1',
     campos
   );
+}
+
+// Base permanente no Upstash, isolada dos caches de 40 minutos.
+export async function loadDurableCaixasFromUpstash() {
+  const client = getRedisClient();
+  if (!client) return null;
+  try {
+    const { readCaixasSnapshot } = await import('./caixasUpstashCache');
+    return await readCaixasSnapshot(client);
+  } catch (error) { console.warn('Base durável Upstash indisponível:', error); return null; }
+}
+
+export async function saveDurableCaixasToUpstash(snapshot: import('./caixasUpstashCache').CaixasSnapshot, expectedRevision: string | null): Promise<boolean> {
+  const client = getRedisClient();
+  if (!client) return false;
+  try {
+    const { publishCaixasSnapshot } = await import('./caixasUpstashCache');
+    return await publishCaixasSnapshot(client, snapshot, expectedRevision);
+  } catch (error) { console.warn('Falha ao reconstruir base durável Upstash:', error); return false; }
+}
+
+export async function patchDurableCaixasInUpstash(before: string, after: string, items: any[], deletedIds: string[]): Promise<boolean> {
+  const client = getRedisClient();
+  if (!client) return false;
+  try {
+    const { patchCaixasSnapshot } = await import('./caixasUpstashCache');
+    return await patchCaixasSnapshot(client, before, after, items, deletedIds);
+  } catch (error) { console.warn('Patch Upstash não confirmado; próxima recarga validará a versão no Firebase:', error); return false; }
+}
+
+
+/** Consulta leve: só a versão, sem transferir novamente milhares de caixas. */
+export async function getDurableCaixasRevision(): Promise<string | null> {
+  const client = getRedisClient();
+  if (!client) return null;
+  try {
+    const { CAIXAS_DURABLE_KEY } = await import('./caixasUpstashCache');
+    return await client.hget(CAIXAS_DURABLE_KEY, '__revision');
+  } catch { return null; }
 }
