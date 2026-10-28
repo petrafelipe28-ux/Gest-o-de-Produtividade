@@ -57,6 +57,8 @@ export function getRedisClient(): Redis | null {
 
     redisClient.on('ready', () => {
       isRedisConnected = true;
+      void applyLegacyCaixaExpiry(redisClient!).catch((err) =>
+        console.warn('⚠️ [Upstash Redis] Prazo das cópias antigas pendente:', err.message));
     });
 
     redisClient.on('error', (err) => {
@@ -445,6 +447,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
  */
 // Keep compatibility with existing code/ID aliases without writing identical keys twice.
 const INDEX_BATCH_COMMANDS = 100;
+const CAIXA_INDEX_TTL_SECONDS = 48 * 60 * 60;
 const INDEX_BATCH_BYTES = 256 * 1024;
 async function writeCaixaIndexes(client: Redis, items: any[]): Promise<void> {
   let pipeline = client.pipeline();
@@ -473,12 +476,49 @@ async function writeCaixaIndexes(client: Redis, items: any[]): Promise<void> {
     for (const key of keys) {
       const size = Buffer.byteLength(key) + Buffer.byteLength(value);
       if (count && (count >= INDEX_BATCH_COMMANDS || bytes + size > INDEX_BATCH_BYTES)) await flush();
-      pipeline.set(key, value);
+      pipeline.set(key, value, 'EX', CAIXA_INDEX_TTL_SECONDS);
       count++;
       bytes += size;
     }
   }
   await flush();
+}
+
+// One-time incremental migration of disposable aliases only. No Firebase reads.
+const CAIXA_EXPIRY_MIGRATION = 'upstash:migrations:caixa_indexes_ttl_48h:v1';
+let caixaExpiryMigrationRunning = false;
+const EXPIRE_LEGACY_CAIXAS = `
+local changed = 0
+for _, key in ipairs(KEYS) do
+  if string.sub(key, 1, 6) == 'caixa:' and redis.call('TTL', key) == -1 then
+    changed = changed + redis.call('EXPIRE', key, ARGV[1])
+  end
+end
+return changed
+`;
+async function applyLegacyCaixaExpiry(client: Redis): Promise<void> {
+  if (caixaExpiryMigrationRunning) return;
+  caixaExpiryMigrationRunning = true;
+  try {
+    if (await client.get(CAIXA_EXPIRY_MIGRATION)) return;
+    // Do not expire old aliases if the permanent bootstrap list is absent/empty.
+    if (await client.strlen('upstash:caixas_base') <= 2) return;
+    let cursor = '0';
+    do {
+      const [next, found] = await client.scan(cursor, 'MATCH', 'caixa:*', 'COUNT', 100);
+      cursor = next;
+      const keys = found.filter(key => key.startsWith('caixa:'));
+      for (let i = 0; i < keys.length; i += 100) {
+        const batch = keys.slice(i, i + 100);
+        await client.eval(EXPIRE_LEGACY_CAIXAS, batch.length, ...batch, CAIXA_INDEX_TTL_SECONDS);
+      }
+      // Pace the one-time maintenance; normal requests continue while it runs.
+      if (cursor !== '0') await new Promise(resolve => setTimeout(resolve, 50));
+    } while (cursor !== '0');
+    await client.set(CAIXA_EXPIRY_MIGRATION, new Date().toISOString());
+  } finally {
+    caixaExpiryMigrationRunning = false;
+  }
 }
 
 const SAVE_BASE_IF_CHANGED = `
@@ -532,7 +572,7 @@ export async function lookupRedisCaixa(codeOrId: string): Promise<any | null> {
 }
 
 /**
- * Atualização em lote no Upstash Redis de forma permanente
+ * Atualização em lote dos índices temporários de caixas (48 horas)
  */
 export async function updateRedisCaixasLote(caixasItems: any[]): Promise<void> {
   if (!Array.isArray(caixasItems) || caixasItems.length === 0) return;

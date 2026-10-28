@@ -11,9 +11,9 @@ const end = source.indexOf('/**\n * Invalida todas', start);
 const code = stripTypeScriptTypes(source.slice(start, end).replaceAll('export ', ''));
 function load(client) {
   const context = vm.createContext({ Buffer, console: { log() {}, warn() {} },
-    getRedisClient: () => client });
+    setTimeout, getRedisClient: () => client });
   vm.runInContext(code, context);
-  return vm.runInContext('({writeCaixaIndexes, updateRedisCaixa, invalidateRedisCaixas})', context);
+  return vm.runInContext('({writeCaixaIndexes, updateRedisCaixa, invalidateRedisCaixas, applyLegacyCaixaExpiry})', context);
 }
 function fake() {
   const batches = [], deleted = [];
@@ -21,12 +21,12 @@ function fake() {
     del: async (...keys) => { deleted.push(keys); },
     pipeline() {
       const commands = [];
-      return { set(key, value) { commands.push([key, value]); },
+      return { set(...args) { commands.push(args); },
         async exec() { batches.push(commands); return commands.map(() => [null, 'OK']); } };
     }
   };
 }
-test('numeric code is written once per alias, with bounded batches and no TTL', async () => {
+test('numeric code is written once per alias, with bounded batches and 48-hour TTL', async () => {
   const client = fake();
   const rows = Array.from({ length: 1001 }, (_, i) => ({ id: `cx_${i}`, caixa: String(i) }));
   await load(client).writeCaixaIndexes(client, rows);
@@ -34,7 +34,7 @@ test('numeric code is written once per alias, with bounded batches and no TTL', 
   assert.equal(writes.length, 2002);
   assert.ok(client.batches.every(batch => batch.length <= 100));
   assert.equal(new Set(writes.map(([key]) => key)).size, 2002);
-  assert.ok(writes.every(args => args.length === 2));
+  assert.ok(writes.every(args => args.length === 4 && args[2] === 'EX' && args[3] === 172800));
 });
 test('large payloads trigger byte limit before command limit', async () => {
   const client = fake();
@@ -76,4 +76,35 @@ test('invalidation follows empty SCAN pages and bounds deletion, never uses KEYS
   assert.deepEqual(cursors, ['0', '10']);
   assert.equal(client.deleted.flat().length, 252);
   assert.ok(client.deleted.every(keys => keys.length <= 100));
+});
+test('legacy migration scans only aliases once and bounds batches', async () => {
+  const calls = [], marker = new Map();
+  const client = { get: async key => marker.get(key), strlen: async () => 10000,
+    scan: async (...args) => { calls.push(args); return ['0',
+      [...Array.from({length: 201}, (_, i) => `caixa:code:${i}`), 'upstash:caixas_base']]; },
+    eval: async (_script, count, ...args) => {
+      assert.ok(count <= 100);
+      assert.ok(args.slice(0, count).every(key => key.startsWith('caixa:')));
+      assert.equal(args.at(-1), 172800);
+      calls.push(count);
+    }, set: async (key, value) => marker.set(key, value) };
+  const api = load(client);
+  await api.applyLegacyCaixaExpiry(client);
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls[0], ['0', 'MATCH', 'caixa:*', 'COUNT', 100]);
+  await api.applyLegacyCaixaExpiry(client);
+  assert.equal(calls.length, 4);
+});
+test('legacy migration preserves aliases without bootstrap list and retries after errors', async () => {
+  let scans = 0, markers = 0, length = 0;
+  const client = { get: async () => null, strlen: async () => length,
+    scan: async () => { scans++; throw new Error('offline'); }, set: async () => markers++ };
+  const api = load(client);
+  await api.applyLegacyCaixaExpiry(client);
+  assert.equal(scans, 0);
+  length = 1000;
+  await assert.rejects(api.applyLegacyCaixaExpiry(client), /offline/);
+  await assert.rejects(api.applyLegacyCaixaExpiry(client), /offline/);
+  assert.equal(scans, 2);
+  assert.equal(markers, 0);
 });

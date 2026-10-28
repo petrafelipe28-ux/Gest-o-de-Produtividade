@@ -9,7 +9,7 @@ library = ctypes.util.find_library('lua5.4')
 
 @unittest.skipUnless(library, 'Lua 5.4 shared library unavailable')
 class SnapshotTest(unittest.TestCase):
-    def run_lua(self, assertions):
+    def run_lua(self, assertions, script_name="SAVE_BASE_IF_CHANGED"):
         lua = ctypes.CDLL(library)
         lua.luaL_newstate.restype = ctypes.c_void_p
         lua.luaL_openlibs.argtypes = [ctypes.c_void_p]
@@ -19,12 +19,14 @@ class SnapshotTest(unittest.TestCase):
         lua.lua_tolstring.restype = ctypes.c_char_p
         lua.lua_close.argtypes = [ctypes.c_void_p]
         source = (pathlib.Path(__file__).parent.parent / 'server/redis.ts').read_text()
-        script = re.search(r'const SAVE_BASE_IF_CHANGED = `(.*?)`;', source, re.S).group(1)
+        script = re.search(rf'const {script_name} = `(.*?)`;', source, re.S).group(1)
         program = '''
 local data, writes, ttl = {}, 0, {}
 redis = {call = function(cmd, key, value)
   if cmd == 'GET' then return data[key] end
   if cmd == 'SET' then data[key] = value; ttl[key] = nil; writes = writes + 1; return 'OK' end
+  if cmd == 'TTL' then return ttl[key] or (data[key] and -1 or -2) end
+  if cmd == 'EXPIRE' then ttl[key] = tonumber(value); return 1 end
   if cmd == 'PERSIST' then ttl[key] = nil; return 1 end
   error('Unexpected command: '..cmd)
 end}
@@ -42,6 +44,17 @@ local function save(value)
             self.assertEqual(status, 0, lua.lua_tolstring(state, -1, None))
         finally:
             lua.lua_close(state)
+
+    def test_alias_expiry_preserves_existing_deadlines_and_canonical_keys(self):
+        self.run_lua("""
+KEYS = {'caixa:code:1', 'caixa:cx_2', 'upstash:caixas_base', 'caixa:gone'}
+data['caixa:code:1'] = 'box'; data['caixa:cx_2'] = 'box'
+data['upstash:caixas_base'] = 'base'; ttl['caixa:cx_2'] = 123
+assert(save('172800') == 1)
+assert(ttl['caixa:code:1'] == 172800 and ttl['caixa:cx_2'] == 123)
+assert(ttl['upstash:caixas_base'] == nil and ttl['caixa:gone'] == nil)
+assert(save('172800') == 0)
+""", 'EXPIRE_LEGACY_CAIXAS')
 
     def test_unchanged_preserves_backup_and_removes_ttl(self):
         self.run_lua("""
