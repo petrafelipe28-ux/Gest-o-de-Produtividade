@@ -399,13 +399,14 @@ export const Header: React.FC<HeaderProps> = ({
             <Database className="w-4 h-4" />
             <span>Base Geral de Caixas</span>
             <span
+              title={isCaixasBaseReady ? 'Total de caixas da base' : 'Quantidade do último snapshot disponível; carregamento da base pendente'}
               className={`nav-badge text-[11px] font-mono px-1.5 py-0.5 rounded ${
                 activeTab === 'base'
                   ? 'font-bold'
                   : 'bg-white/60 dark:bg-[#231523] text-[#23121E] dark:text-[#F7EFE5] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)] font-semibold'
               }`}
             >
-              {isCaixasBaseReady ? totalCaixasBase.toLocaleString('pt-BR') : '—'}
+              {isCaixasBaseReady || totalCaixasBase > 0 ? totalCaixasBase.toLocaleString('pt-BR') : '—'}
             </span>
           </button>
 

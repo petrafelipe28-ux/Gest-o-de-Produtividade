@@ -647,6 +647,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           totalPendentes: json.totalPendentes !== undefined ? json.totalPendentes : total - (json.totalSeparadas || 0)
         });
       }
+      // Status reads cached metadata only; never scan Firebase just to render a badge.
+      if (!caixasRes.ok) {
+        try {
+          const statusResponse = await fetch('/api/firebase/status');
+          if (statusResponse.ok) {
+            const status = await statusResponse.json();
+            const knownTotal = status.caixasBase?.ready
+              ? status.counts?.caixas_base
+              : status.caixasBase?.snapshotCount;
+            if (typeof knownTotal === 'number' && Number.isInteger(knownTotal) && knownTotal >= 0) {
+              setTotalCaixasBase(knownTotal);
+            }
+          }
+        } catch (error) {
+          console.warn('Contagem em cache indisponível:', error);
+        }
+      }
       if (sepRes.ok) {
         const data = await sepRes.json();
         setSeparadores(Array.isArray(data) ? data : (data.data || []));
