@@ -2511,15 +2511,46 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                                     </div>
                                   </div>
 
+                                  <div className="rounded-lg bg-white p-3 sm:p-4 text-[#2E1C2E] space-y-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#77717C]">
+                                      <span>Último lote confirmado no período</span>
+                                      <span>{sep.ultimoLoteConfirmado ? new Date(sep.ultimoLoteConfirmado.confirmadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : 'Sem identificação de lote'}</span>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" aria-label="Picklists do mesmo lote">
+                                      {[{ titulo: 'Maior picklist', valor: sep.ultimoLoteConfirmado?.maiorItens }, { titulo: 'Menor picklist', valor: sep.ultimoLoteConfirmado?.menorItens }].map(({ titulo, valor }) => (
+                                        <div key={titulo} className="rounded-md border border-[#E8E4E8] bg-white px-4 py-3">
+                                          <p className="text-xs font-semibold">{titulo}</p>
+                                          <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums">{valor != null ? <>{valor.toLocaleString('pt-BR')} <span className="text-2xl">{valor === 1 ? 'item' : 'itens'}</span></> : '—'}</p>
+                                          <p className="mt-1 text-[11px] text-[#77717C]">{sep.ultimoLoteConfirmado ? (valor == null ? 'Quantidade de itens indisponível' : sep.ultimoLoteConfirmado.quantidadePicklists === 1 ? 'Picklist única neste lote' : `${sep.ultimoLoteConfirmado.quantidadePicklists} picklists no mesmo lote`) : 'Disponível nas novas confirmações'}</p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                    <p className="text-[11px] text-[#77717C]">Comparação por quantidade de itens dentro da mesma confirmação. Os cartões mudam a cada novo lote.</p>
+                                    {(sep.lotesConfirmados?.length ?? 0) > 0 && (
+                                      <details className="rounded-md border border-[#E8E4E8] text-xs">
+                                        <summary className="cursor-pointer px-3 py-2 font-medium">Histórico de lotes do período ({sep.lotesConfirmados!.length})</summary>
+                                        <div className="max-h-56 overflow-auto">
+                                          <table className="w-full min-w-[380px] text-left text-xs">
+                                            <thead className="bg-[#F5F3F4]"><tr><th className="p-3">Confirmação</th><th className="p-3">Picklists</th><th className="p-3">Maior</th><th className="p-3">Menor</th></tr></thead>
+                                            <tbody className="divide-y divide-[#EEE9ED]">{sep.lotesConfirmados!.map(lote => <tr key={lote.id}>
+                                              <td className="p-3">{new Date(lote.confirmadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</td>
+                                              <td className="p-3">{lote.quantidadePicklists}</td>
+                                              <td className="p-3">{lote.maiorItens != null ? `${lote.maiorItens.toLocaleString('pt-BR')} itens` : '—'}</td>
+                                              <td className="p-3">{lote.menorItens != null ? `${lote.menorItens.toLocaleString('pt-BR')} itens` : '—'}</td>
+                                            </tr>)}</tbody>
+                                          </table>
+                                        </div>
+                                      </details>
+                                    )}
                                   {sep.intervalos.length === 0 ? (
                                     <div className="w-full rounded-[8px] border border-[rgba(230,215,195,0.12)]">
-                                      <div className="w-full p-4 text-[#F7EFE5] bg-[#231523] whitespace-normal break-words">
+                                      <div className="w-full p-4 text-[#77717C] bg-[#F5F3F4] whitespace-normal break-words">
                                         Nenhum intervalo encontrado para este separador no período.
                                       </div>
                                     </div>
                                   ) : (
-                                    <div className="w-full min-w-0 rounded-[8px] border border-[rgba(230,215,195,0.12)]">
-                                      <table className="w-full table-fixed text-left text-xs bg-white text-[#2E1C2E]">
+                                    <div className="w-full min-w-0 overflow-x-auto rounded-md border border-[#E8E4E8]">
+                                      <table className="w-full min-w-[760px] table-fixed text-left text-xs bg-white text-[#2E1C2E]">
                                         <colgroup>
                                           <col style={{ width: '11%' }} />
                                           <col style={{ width: '13%' }} />
@@ -2529,7 +2560,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                                           <col style={{ width: '14%' }} />
                                           <col style={{ width: '14%' }} />
                                         </colgroup>
-                                        <thead className="bg-[#F2EBE2] text-[#2E1C2E] font-semibold text-[10px] uppercase">
+                                        <thead className="bg-[#F5F3F4] text-[#2E1C2E] font-semibold text-[10px] uppercase">
                                           <tr>
                                             <th className="px-2 py-2 break-words">Data</th>
                                             <th className="px-2 py-2 break-words">Separador</th>
@@ -2600,6 +2631,8 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                                       </table>
                                     </div>
                                   )}
+                                    <p className="border-t border-[#EEE9ED] pt-3 text-[11px] text-[#77717C]">O intervalo entre bipes não representa, sozinho, o tempo de execução do lote nem o tempo ocioso.</p>
+                                  </div>
                                 </div>
                               </td>
                             </tr>
