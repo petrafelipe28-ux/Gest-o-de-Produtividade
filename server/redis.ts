@@ -172,14 +172,11 @@ export async function saveDatabaseStateToUpstash(state: {
     
     // Proteção: apenas sobrescreve upstash:caixas_base se houver registros válidos
     if (Array.isArray(state.caixas_base) && state.caixas_base.length > 0) {
-      try {
-        const existing = await client.get('upstash:caixas_base');
-        if (existing && existing.length > 10 && existing !== '[]') {
-          await client.set('upstash:caixas_base:backup_latest', existing);
-        }
-      } catch {}
-      // Persistência PERMANENTE sem TTL (não expira após 40 minutos)
-      await client.set('upstash:caixas_base', JSON.stringify(state.caixas_base));
+      // Compare and rotate on the server: no multi-megabyte GET/backup round trip.
+      // One fixed backup, unchanged snapshots do not replace the previous version.
+      await client.eval(SAVE_BASE_IF_CHANGED, 2,
+        'upstash:caixas_base', 'upstash:caixas_base:backup_latest',
+        JSON.stringify(state.caixas_base));
     } else {
       console.log('⚡ [Upstash Redis] state.caixas_base vazio em memória: preservando base existente no Upstash.');
     }
@@ -446,35 +443,66 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
 /**
  * Atualiza uma caixa individualmente no Upstash Redis de forma permanente
  */
+// Keep compatibility with existing code/ID aliases without writing identical keys twice.
+const INDEX_BATCH_COMMANDS = 100;
+const INDEX_BATCH_BYTES = 256 * 1024;
+async function writeCaixaIndexes(client: Redis, items: any[]): Promise<void> {
+  let pipeline = client.pipeline();
+  let count = 0;
+  let bytes = 0;
+  const flush = async () => {
+    if (!count) return;
+    const results = await pipeline.exec();
+    if (!results || results.length !== count) throw new Error('Lote de índices não confirmado.');
+    for (const [error] of results) if (error) throw error;
+    pipeline = client.pipeline();
+    count = 0;
+    bytes = 0;
+  };
+  for (const item of items) {
+    if (!item) continue;
+    const id = item.id || item._id;
+    const code = item.caixa || item.codigo;
+    const keys = new Set<string>();
+    if (id) keys.add(`caixa:${id}`);
+    if (code) {
+      keys.add(`caixa:code:${code}`);
+      keys.add(`caixa:code:${String(code).trim().toUpperCase()}`);
+    }
+    const value = JSON.stringify(item);
+    for (const key of keys) {
+      const size = Buffer.byteLength(key) + Buffer.byteLength(value);
+      if (count && (count >= INDEX_BATCH_COMMANDS || bytes + size > INDEX_BATCH_BYTES)) await flush();
+      pipeline.set(key, value);
+      count++;
+      bytes += size;
+    }
+  }
+  await flush();
+}
+
+const SAVE_BASE_IF_CHANGED = `
+local previous = redis.call('GET', KEYS[1])
+if previous == ARGV[1] then
+  redis.call('PERSIST', KEYS[1])
+  return 0
+end
+if previous and string.len(previous) > 10 and previous ~= '[]' then
+  redis.call('SET', KEYS[2], previous)
+end
+redis.call('SET', KEYS[1], ARGV[1])
+return 1
+`;
+
 export async function updateRedisCaixa(caixaItem: any): Promise<void> {
   if (!caixaItem) return;
   const client = getRedisClient();
   if (!client) return;
 
   try {
-    const itemId = caixaItem.id || caixaItem._id;
-    const itemCode = caixaItem.caixa || caixaItem.codigo;
-
-    // Persiste permanentemente sem expiração (NO TTL)
-    if (itemId) await client.set(`caixa:${itemId}`, JSON.stringify(caixaItem));
-    if (itemCode) {
-      await client.set(`caixa:code:${itemCode}`, JSON.stringify(caixaItem));
-      await client.set(`caixa:code:${String(itemCode).trim().toUpperCase()}`, JSON.stringify(caixaItem));
-    }
-
-    const cachedLista = await redisGet<any>('caixas:lista');
-    if (cachedLista && Array.isArray(cachedLista.caixas)) {
-      const idx = cachedLista.caixas.findIndex(
-        (c: any) => (itemId && c.id === itemId) || (itemCode && (c.caixa === itemCode || c.codigo === itemCode))
-      );
-      if (idx >= 0) {
-        cachedLista.caixas[idx] = { ...cachedLista.caixas[idx], ...caixaItem, updatedAt: new Date().toISOString() };
-      } else {
-        cachedLista.caixas.unshift({ ...caixaItem, updatedAt: new Date().toISOString() });
-        if (cachedLista.caixas.length > 100) cachedLista.caixas.pop();
-      }
-      await redisSet('caixas:lista', cachedLista, DEFAULT_REDIS_TTL);
-    }
+    await writeCaixaIndexes(client, [caixaItem]);
+    // Derived page only; rebuilding it avoids a read/modify/write race and extra traffic.
+    await client.del('caixas:lista');
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Falha ao atualizar caixa:', err.message);
   }
@@ -512,18 +540,8 @@ export async function updateRedisCaixasLote(caixasItems: any[]): Promise<void> {
   if (!client) return;
 
   try {
-    const pipeline = client.pipeline();
-    for (const item of caixasItems) {
-      const id = item.id || item._id;
-      const code = item.caixa || item.codigo;
-      if (id) pipeline.set(`caixa:${id}`, JSON.stringify(item));
-      if (code) {
-        pipeline.set(`caixa:code:${code}`, JSON.stringify(item));
-        pipeline.set(`caixa:code:${String(code).trim().toUpperCase()}`, JSON.stringify(item));
-      }
-    }
-    await pipeline.exec();
-    await redisDel('caixas:lista');
+    await writeCaixaIndexes(client, caixasItems);
+    await client.del('caixas:lista');
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Falha no lote:', err.message);
   }
@@ -552,32 +570,17 @@ export async function invalidateRedisCaixas(motivo?: string): Promise<void> {
   if (!client) return;
 
   try {
-    const keysToDelete: string[] = ['caixas:lista'];
-
-    try {
-      const paginatedKeys = await client.keys('caixas:lista_base_*');
-      if (Array.isArray(paginatedKeys) && paginatedKeys.length > 0) {
-        keysToDelete.push(...paginatedKeys);
+    await client.del('caixas:lista');
+    let cursor = '0';
+    do {
+      const [next, keys] = await client.scan(cursor, 'MATCH', 'caixas:lista_base_*', 'COUNT', 100);
+      cursor = next;
+      // SCAN COUNT is a hint, so also bound the deletion batches.
+      for (let i = 0; i < keys.length; i += 100) {
+        await client.del(...keys.slice(i, i + 100));
       }
-    } catch {
-      // Fallback com scanStream se keys estiver desabilitado
-      try {
-        const stream = client.scanStream({ match: 'caixas:lista_base_*', count: 100 });
-        await new Promise<void>((resolve) => {
-          stream.on('data', (found: string[]) => {
-            if (found && found.length) keysToDelete.push(...found);
-          });
-          stream.on('end', () => resolve());
-          stream.on('error', () => resolve());
-        });
-      } catch {}
-    }
-
-    const uniqueKeys = Array.from(new Set(keysToDelete));
-    if (uniqueKeys.length > 0) {
-      await client.del(...uniqueKeys);
-      console.log(`🧹 [Upstash Redis] ${uniqueKeys.length} chaves de caixas invalidadas (${motivo || 'Operação realizada'}).`);
-    }
+    } while (cursor !== '0');
+    console.log(`🧹 [Upstash Redis] Páginas de caixas invalidadas (${motivo || 'Operação realizada'}).`);
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Erro ao invalidar caixas:', err.message);
   }
