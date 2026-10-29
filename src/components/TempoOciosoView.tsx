@@ -1024,6 +1024,37 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
       XLSX.utils.book_append_sheet(wb, wsDetalhe, 'Detalhamento de Intervalos');
     }
 
+    
+const picklistsPorLoteRows = filteredSeparadoresBipes.flatMap(s =>
+  (s.lotesConfirmados ?? []).map(lote => ({
+    'Separador': formatNormalName(s.nomeOperador),
+    'Lote Confirmado (ID)': lote.id,
+    'Data da Confirmação': lote.confirmadoEm,
+    'Quantidade de Picklists': lote.quantidadePicklists,
+    'Maior Picklist (Itens)': lote.maiorItens ?? '—',
+    'Menor Picklist (Itens)': lote.menorItens ?? '—'
+  }))
+);
+
+if (picklistsPorLoteRows.length > 0) {
+  const wsPicklists = XLSX.utils.json_to_sheet(picklistsPorLoteRows);
+
+  wsPicklists['!cols'] = [
+    { wch: 25 },
+    { wch: 36 },
+    { wch: 28 },
+    { wch: 25 },
+    { wch: 25 },
+    { wch: 25 }
+  ];
+
+  XLSX.utils.book_append_sheet(
+    wb,
+    wsPicklists,
+    'Picklists por Lote'
+  );
+}
+
     XLSX.writeFile(wb, `HISTORICO_BIPES_${relatorioBipes.periodo || 'CONSULTA'}_${todayStr}.xlsx`);
   };
 
