@@ -11,7 +11,6 @@ import {
   carregarExclusoesIntervalos,
   salvarExclusoesIntervalos
 } from './redis';
-
 import {
   Supervisor, 
   Separador, 

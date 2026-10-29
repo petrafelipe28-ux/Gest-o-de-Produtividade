@@ -151,7 +151,9 @@ export const TempoOciosoView: React.FC = () => {
     updateConfigTemposOperacao,
     fetchHistoricoBipes,
     encerrarAtividade
-  } = useApp();
+  } = useApp()
+
+  const todayStr = getSaoPauloNow().dateStr;
 
   // Estados para encerramento de atividade de separadores
   const [isZerandoMetricas, setIsZerandoMetricas] = useState(false);
@@ -418,7 +420,6 @@ export const TempoOciosoView: React.FC = () => {
   const [editingRecord, setEditingRecord] = useState<TempoOcioso | null>(null);
 
   // Filters State
-  const todayStr = getSaoPauloNow().dateStr;
   const [filtroData, setFiltroData] = useState<'hoje' | 'custom'>('hoje');
   const [customDataInicio, setCustomDataInicio] = useState<string>(todayStr);
   const [filtroSeparador, setFiltroSeparador] = useState<string>('todos');
@@ -954,22 +955,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
       alert('Nenhum dado de bipes disponível para exportação.');
       return;
     }
-const calcularExtremosPicklist = (
-  lotes: ResumoLoteConfirmado[] = []
-) => {
-  const maiores = lotes
-    .map(l => l.maiorItens)
-    .filter((v): v is number => v !== null && Number.isFinite(v));
 
-  const menores = lotes
-    .map(l => l.menorItens)
-    .filter((v): v is number => v !== null && Number.isFinite(v));
-
-  return {
-    maior: maiores.length ? Math.max(...maiores) : '—',
-    menor: menores.length ? Math.min(...menores) : '—'
-  };
-};
 
     const resumoRows = filteredSeparadoresBipes.map((s, idx) => ({
       'Nº': idx + 1,
