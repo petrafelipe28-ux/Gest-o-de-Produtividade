@@ -2333,8 +2333,11 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                   </span>
                 </div>
 
+<<<<<<< HEAD
+=======
 
 
+>>>>>>> 42beb4405c88a11a2f7717f94169bae209bc3b07
                 <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
                   <span className="text-[11px] text-[#D4C3B3]">Intervalos Válidos:</span>
                   <span className="font-mono font-bold text-xs text-[#F7EFE5]">
@@ -2562,11 +2565,6 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                                                     <span>→</span>
                                                     <span className="font-bold">{it.horarioBipeSeguinte}</span>
                                                   </div>
-                                                  {it.loteId && (
-                                                    <span className="block text-[10px] font-sans break-all">
-                                                      ({it.loteAnteriorId || 'Início'} → {it.loteId})
-                                                    </span>
-                                                  )}
                                                 </div>
                                               </td>
                                               <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
