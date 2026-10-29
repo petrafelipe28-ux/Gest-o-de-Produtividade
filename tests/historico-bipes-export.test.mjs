@@ -110,5 +110,5 @@ test('restored UI keeps honest empty state for older records with no lot associa
   const html = renderToStaticMarkup(React.createElement(History,{sep:separator({lotesConfirmados:[]})}));
   assert.match(html,/Disponível nas novas confirmações/);
   assert.match(html,/Nenhum intervalo encontrado/);
-  assert.doesNotMatch(html,/<details/);
+  assert.match(html,/<details/); assert.match(html,/Histórico de lotes do período \(0\)/); assert.match(html,/Média por picklist/); assert.match(html,/Nenhum lote confirmado/);
 });
