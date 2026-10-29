@@ -15,6 +15,11 @@ export function resumirLotesConfirmados(registros: Lancamento[]) {
       id: grupo[0].loteConfirmacaoId!,
       confirmadoEm: grupo[0].loteConfirmadoEm!,
       quantidadePicklists: grupo.length,
+      
+totalItens: quantidades.length === grupo.length
+  ? quantidades.reduce((soma, itens) => soma + itens, 0)
+  : null,
+
       maiorItens: quantidades.length === grupo.length ? Math.max(...quantidades) : null,
       menorItens: quantidades.length === grupo.length ? Math.min(...quantidades) : null
     };

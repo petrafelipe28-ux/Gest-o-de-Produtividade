@@ -235,6 +235,7 @@ export interface ResumoLoteConfirmado {
   id: string;
   confirmadoEm: string;
   quantidadePicklists: number;
+  totalItens?: number | null;
   maiorItens: number | null;
   menorItens: number | null;
 }
