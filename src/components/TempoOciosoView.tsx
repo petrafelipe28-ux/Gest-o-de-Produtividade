@@ -439,6 +439,7 @@ export const TempoOciosoView: React.FC = () => {
   const [relatorioBipes, setRelatorioBipes] = useState<RelatorioHistoricoBipesResponse | null>(null);
   const [isLoadingBipes, setIsLoadingBipes] = useState<boolean>(false);
   const [expandedSeparadorBipesIds, setExpandedSeparadorBipesIds] = useState<Set<string>>(new Set());
+  const [selectedLoteIdBySep, setSelectedLoteIdBySep] = useState<Record<string, string>>({});
 
   const toggleExpandSeparadorBipes = (id: string) => {
     setExpandedSeparadorBipesIds(prev => {
@@ -1842,28 +1843,9 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                         )}
                       </td>
 
-                      {/* 7. Ações (Zerar Métricas e Encerrar Atividade) */}
+                      {/* 7. Ações (Encerrar Atividade) */}
                       <td className="px-4 py-2.5 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (currentSupervisor?.role !== 'administrador') {
-                                requireAdminAuth(() => {
-                                  setZerarTargetOperadorId(m.operadorId);
-                                  setShowZerarModal(true);
-                                }, 'A opção de zerar métricas de produtividade é restrita a administradores.');
-                              } else {
-                                setZerarTargetOperadorId(m.operadorId);
-                                setShowZerarModal(true);
-                              }
-                            }}
-                            aria-label={`Zerar métricas de ${m.nomeOperador}`}
-                            title={`Zerar métricas de ${m.nomeOperador} (Exclusivo Administrador)`}
-                            className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E1C2E] hover:bg-amber-600/20 text-[#D4C3B3] hover:text-amber-400 border border-[rgba(230,215,195,0.2)] hover:border-amber-500/35 transition-colors cursor-pointer"
-                          >
-                            <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
-                          </button>
 
                           {m.atividadeEncerrada ? (
                             <span
@@ -2404,15 +2386,6 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                   </span>
                 </div>
 
-                {effectiveRelatorioBipes.totalCaixasGeral !== undefined && effectiveRelatorioBipes.totalCaixasGeral > 0 && (
-                  <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
-                    <span className="text-[11px] text-[#D4C3B3]">Produção Geral:</span>
-                    <span className="font-mono font-bold text-xs text-amber-300">
-                      {effectiveRelatorioBipes.totalCaixasGeral} cx • {effectiveRelatorioBipes.totalItensGeral ?? 0} it
-                    </span>
-                  </div>
-                )}
-
                 <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
                   <span className="text-[11px] text-[#D4C3B3]">Intervalos Válidos:</span>
                   <span className="font-mono font-bold text-xs text-[#F7EFE5]">
@@ -2549,73 +2522,97 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                           </tr>
 
                           {/* Detalhamento Expandido dos Intervalos do Separador */}
-                          {isExpanded && (
-                            <tr>
-                              <td colSpan={5} className="p-0 bg-[#FDFBF7] border-b border-[#E8DED3]">
-                                <div className="p-4 space-y-3">
-                                  {/* Resumo do Último Lote Confirmado: Maior e Menor Picklist */}
-                                  <div className="space-y-2">
-                                    <div className="flex items-center justify-between text-xs text-[#6B7280]">
-                                      <span className="font-medium text-[#4B5563]">
-                                        Último lote confirmado no período
-                                      </span>
-                                      <span className="text-xs text-[#6B7280] font-mono">
-                                        {sep.ultimoLoteConfirmado
-                                          ? `Lote ${sep.ultimoLoteConfirmado.id.slice(0, 8)} • ${new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(sep.ultimoLoteConfirmado.confirmadoEm))}`
-                                          : 'Sem identificação de lote'}
-                                      </span>
-                                    </div>
+                          {isExpanded && (() => {
+                            const loteAtivo = (sep.lotesConfirmados && selectedLoteIdBySep[sep.operadorId]
+                              ? sep.lotesConfirmados.find(l => l.id === selectedLoteIdBySep[sep.operadorId])
+                              : undefined) || sep.ultimoLoteConfirmado || sep.lotesConfirmados?.[0];
 
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                      {/* Card Maior Picklist */}
-                                      <div className="bg-white rounded-lg p-4 border border-[#E5E7EB] shadow-xs flex flex-col justify-between">
-                                        <span className="text-xs font-semibold text-[#1F2937]">
-                                          Maior picklist
+                            return (
+                              <tr>
+                                <td colSpan={5} className="p-0 bg-[#F8F9FA] border-b border-[#E5E7EB]">
+                                  <div className="p-4 space-y-3">
+                                    {/* Resumo do Último Lote Confirmado: Maior e Menor Picklist */}
+                                    <div className="space-y-2">
+                                      <div className="flex items-center justify-between text-xs text-[#4B5563]">
+                                        <span className="font-semibold text-[#374151]">
+                                          Último lote confirmado no período
                                         </span>
-                                        <div className="my-2">
-                                          <span className="font-mono font-bold text-2xl text-[#111827]">
-                                            {sep.ultimoLoteConfirmado && typeof sep.ultimoLoteConfirmado.maiorItens === 'number'
-                                              ? `${sep.ultimoLoteConfirmado.maiorItens} it`
-                                              : '—'}
-                                          </span>
-                                        </div>
-                                        <span className="text-xs text-[#6B7280]">
-                                          {sep.ultimoLoteConfirmado && typeof sep.ultimoLoteConfirmado.maiorItens === 'number'
-                                            ? `Maior volume do lote (${sep.ultimoLoteConfirmado.quantidadePicklists} picklists)`
-                                            : 'Disponível nas novas confirmações'}
-                                        </span>
+                                        {loteAtivo ? (
+                                          <div className="flex items-center gap-1.5 text-xs text-[#4B5563]">
+                                            {sep.lotesConfirmados && sep.lotesConfirmados.length > 1 ? (
+                                              <select
+                                                value={loteAtivo.id}
+                                                onChange={(e) => setSelectedLoteIdBySep(prev => ({ ...prev, [sep.operadorId]: e.target.value }))}
+                                                className="bg-white border border-gray-300 rounded px-2 py-0.5 text-xs text-gray-700 font-sans cursor-pointer focus:outline-hidden"
+                                                title="Selecione um lote confirmado para ver o histórico de maior e menor picklist"
+                                              >
+                                                {sep.lotesConfirmados.map(lote => (
+                                                  <option key={lote.id} value={lote.id}>
+                                                    Lote {lote.id.slice(0, 8)} • {new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(lote.confirmadoEm))} ({lote.quantidadePicklists} {lote.quantidadePicklists === 1 ? 'picklist' : 'picklists'})
+                                                  </option>
+                                                ))}
+                                              </select>
+                                            ) : (
+                                              <span>
+                                                Lote <span className="font-mono text-gray-800">{loteAtivo.id.slice(0, 8)}</span> • <span className="font-mono text-gray-800">{new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(loteAtivo.confirmadoEm))}</span>
+                                              </span>
+                                            )}
+                                          </div>
+                                        ) : (
+                                          <span className="text-xs text-[#6B7280]">Sem identificação de lote</span>
+                                        )}
                                       </div>
 
-                                      {/* Card Menor Picklist */}
-                                      <div className="bg-white rounded-lg p-4 border border-[#E5E7EB] shadow-xs flex flex-col justify-between">
-                                        <span className="text-xs font-semibold text-[#1F2937]">
-                                          Menor picklist
-                                        </span>
-                                        <div className="my-2">
-                                          <span className="font-mono font-bold text-2xl text-[#111827]">
-                                            {sep.ultimoLoteConfirmado && typeof sep.ultimoLoteConfirmado.menorItens === 'number'
-                                              ? `${sep.ultimoLoteConfirmado.menorItens} it`
-                                              : '—'}
+                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                        {/* Card Maior Picklist */}
+                                        <div className="bg-white rounded-lg p-4 border border-[#E5E7EB] shadow-xs flex flex-col justify-between">
+                                          <span className="text-xs font-semibold text-[#1F2937]">
+                                            Maior picklist
+                                          </span>
+                                          <div className="my-2">
+                                            <span className="font-mono font-bold text-2xl text-[#111827]">
+                                              {loteAtivo && typeof loteAtivo.maiorItens === 'number'
+                                                ? `${loteAtivo.maiorItens} it`
+                                                : '—'}
+                                            </span>
+                                          </div>
+                                          <span className="text-xs text-[#6B7280]">
+                                            {loteAtivo && typeof loteAtivo.maiorItens === 'number'
+                                              ? `Maior volume do lote (${loteAtivo.quantidadePicklists} picklists)`
+                                              : 'Disponível nas novas confirmações'}
                                           </span>
                                         </div>
-                                        <span className="text-xs text-[#6B7280]">
-                                          {sep.ultimoLoteConfirmado && typeof sep.ultimoLoteConfirmado.menorItens === 'number'
-                                            ? `Menor volume do lote (${sep.ultimoLoteConfirmado.quantidadePicklists} picklists)`
-                                            : 'Disponível nas novas confirmações'}
-                                        </span>
+
+                                        {/* Card Menor Picklist */}
+                                        <div className="bg-white rounded-lg p-4 border border-[#E5E7EB] shadow-xs flex flex-col justify-between">
+                                          <span className="text-xs font-semibold text-[#1F2937]">
+                                            Menor picklist
+                                          </span>
+                                          <div className="my-2">
+                                            <span className="font-mono font-bold text-2xl text-[#111827]">
+                                              {loteAtivo && typeof loteAtivo.menorItens === 'number'
+                                                ? `${loteAtivo.menorItens} it`
+                                                : '—'}
+                                            </span>
+                                          </div>
+                                          <span className="text-xs text-[#6B7280]">
+                                            {loteAtivo && typeof loteAtivo.menorItens === 'number'
+                                              ? `Menor volume do lote (${loteAtivo.quantidadePicklists} picklists)`
+                                              : 'Disponível nas novas confirmações'}
+                                          </span>
+                                        </div>
                                       </div>
+
+                                      <p className="text-xs text-[#6B7280]">
+                                        Comparação por quantidade de itens dentro da mesma confirmação. Os cartões mudam a cada novo lote.
+                                      </p>
                                     </div>
 
-                                    <p className="text-xs text-[#6B7280]">
-                                      Comparação por quantidade de itens dentro da mesma confirmação. Os cartões mudam a cada novo lote.
-                                    </p>
-                                  </div>
-
-                                  {sep.intervalos.length === 0 ? (
-                                    <div className="w-full rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-4 text-xs text-[#4B5563] whitespace-normal break-words">
-                                      Nenhum intervalo encontrado para este separador no período.
-                                    </div>
-                                  ) : (
+                                    {sep.intervalos.length === 0 ? (
+                                      <div className="w-full rounded-lg border border-[#E5E7EB] bg-white p-4 text-xs text-[#4B5563] shadow-xs whitespace-normal break-words">
+                                        Nenhum intervalo encontrado para este separador no período.
+                                      </div>
+                                    ) : (
                                     <div className="w-full min-w-0 rounded-lg border border-[#E5E7EB] overflow-hidden shadow-xs">
                                       <table className="w-full table-fixed text-left text-xs bg-white text-[#2E1C2E]">
                                         <colgroup>
@@ -2696,7 +2693,8 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                                 </div>
                               </td>
                             </tr>
-                          )}
+                            );
+                          })()}
                         </React.Fragment>
                       );
                     })}

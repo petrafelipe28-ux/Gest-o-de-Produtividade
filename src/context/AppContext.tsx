@@ -98,7 +98,6 @@ interface AppContextType {
   caixasBaseRevision: number;
   isCaixasBaseReady: boolean;
   caixasBaseStats: CaixasBaseStats;
-  caixasBaseRevision?: string;
   separadores: Separador[];
   temposOciosos: TempoOcioso[];
   
@@ -1816,7 +1815,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         caixasBaseRevision,
         isCaixasBaseReady,
         caixasBaseStats,
-        caixasBaseRevision: 'v2',
         separadores,
         temposOciosos,
         isLoading,

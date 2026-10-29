@@ -2091,6 +2091,20 @@ class Database {
     return this.data.config_tempos_operacao;
   }
 
+  public async registrarConfirmacaoLote(params: {
+    operadorId: string;
+    nomeOperador: string;
+    loteId: string;
+    customTimestamp?: string;
+  }): Promise<TempoOperacao> {
+    const tempo = await this.prepararConfirmacaoLote(params);
+    if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
+    this.data.tempos_operacao.unshift(tempo);
+    const nowMs = params.customTimestamp ? new Date(params.customTimestamp).getTime() : Date.now();
+    await setOperadorUltimoBip(params.operadorId, nowMs, params.loteId);
+    return tempo;
+  }
+
   private async prepararConfirmacaoLote(params: {
     operadorId: string;
     nomeOperador: string;
