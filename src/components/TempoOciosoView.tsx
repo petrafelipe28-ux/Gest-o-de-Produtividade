@@ -440,7 +440,6 @@ export const TempoOciosoView: React.FC = () => {
   const [relatorioBipes, setRelatorioBipes] = useState<RelatorioHistoricoBipesResponse | null>(null);
   const [isLoadingBipes, setIsLoadingBipes] = useState<boolean>(false);
   const [expandedSeparadorBipesIds, setExpandedSeparadorBipesIds] = useState<Set<string>>(new Set());
-  const [selectedLoteIdBySep, setSelectedLoteIdBySep] = useState<Record<string, string>>({});
 
   const toggleExpandSeparadorBipes = (id: string) => {
     setExpandedSeparadorBipesIds(prev => {
@@ -949,111 +948,82 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     XLSX.writeFile(wb, `CONFIRMACOES_RITMO_${todayStr}.xlsx`);
   };
 
-  // Exportar Histórico de Bipes (Resumo e Detalhamento de Intervalos) para Excel
+  // Exportar somente o resumo e as picklists por lote dos filtros selecionados.
   const handleExportHistoricoBipesExcel = () => {
     if (!relatorioBipes || !filteredSeparadoresBipes.length) {
       alert('Nenhum dado de bipes disponível para exportação.');
       return;
     }
 
+    const horarioRegistrado = (hora?: string) => {
+      const value = hora?.trim();
+      return value && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value) ? value : undefined;
+    };
+    const instanteIntervalo = (intervalo: DetalheIntervaloBipe) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(intervalo.data || '')) return -Infinity;
+      const hora = horarioRegistrado(intervalo.horarioBipeSeguinte)
+        || horarioRegistrado(intervalo.horarioBipeAnterior) || '00:00:00';
+      const timestamp = Date.parse(`${intervalo.data}T${hora.length === 5 ? `${hora}:00` : hora}-03:00`);
+      return Number.isFinite(timestamp) ? timestamp : -Infinity;
+    };
 
-    const resumoRows = filteredSeparadoresBipes.map((s, idx) => ({
-      'Nº': idx + 1,
-      'Separador': formatNormalName(s.nomeOperador),
-      'Lotes Bipados': s.totalLotes,
-      'Caixas Processadas': s.totalCaixas || 0,
-      'Itens Processados': s.totalItens || 0,
-      'Intervalos Registrados': s.totalIntervalosValidos,
-      'Ritmo Médio entre Bipes': s.mediaIntervaloFormatada,
-      'Tempo entre Bipes Total': s.totalTempoEntreBipesFormatado || '0 min',
-      'Pausas Descontadas Total': s.totalPausasDescontadasFormatado || '0 min',
-      'Intervalo Descontando Pausas (Ativo)': s.tempoAtivoTotalFormatado || '0 min',
-      'Dias com Atividade': s.diasComAtividade,
-      'Período Consultado': relatorioBipes.periodoLabel,
-      'Data Início': relatorioBipes.dataInicio,
-      'Data Fim': relatorioBipes.dataFim,
-   'Maior Picklist': (() => {
-  const valores = (s.lotesConfirmados ?? [])
-    .map(lote => lote.maiorItens)
-    .filter((valor): valor is number =>
-      typeof valor === 'number' && Number.isFinite(valor)
-    );
-
-  return valores.length ? Math.max(...valores) : '—';
-})(),
-
-'Menor Picklist': (() => {
-  const valores = (s.lotesConfirmados ?? [])
-    .map(lote => lote.menorItens)
-    .filter((valor): valor is number =>
-      typeof valor === 'number' && Number.isFinite(valor)
-    );
-
-  return valores.length ? Math.min(...valores) : '—';
-})()
-    }));
-
-    const detalheRows: any[] = [];
-    let detIdx = 1;
-    for (const s of filteredSeparadoresBipes) {
-      for (const it of s.intervalos) {
-        detalheRows.push({
-          'Nº': detIdx++,
-          'Data': it.data,
-          'Separador': formatNormalName(s.nomeOperador),
-          'Lote / Caixa Anterior': it.loteAnteriorId || '—',
-          'Horário Bipe Anterior': it.horarioBipeAnterior,
-          'Lote / Caixa Bipado': it.loteId || '—',
-          'Horário Bipe Seguinte': it.horarioBipeSeguinte,
-          'Tempo entre Bipes': it.tempoEntreBipesFormatado || it.intervaloFormatado,
-          'Pausas Descontadas': it.pausasDescontadasFormatado || '0 min',
-          'Intervalo Descontando Pausas': it.intervaloDescontadoFormatado || it.intervaloFormatado,
-          'Classificação': it.classificacaoLabel,
-          'Considerado na Média': it.entraNaMedia ? 'SIM' : 'NÃO',
-          'Motivo / Deduções': it.motivoClassificacao
-        });
-      }
-    }
+    const resumoRows = filteredSeparadoresBipes.map((s, idx) => {
+      // Compare data + hora, sem depender da ordem da API nem alterar o histórico.
+      // Os dois horários sempre vêm do mesmo intervalo; não estimamos o próximo bipe.
+      const ultimoIntervalo = (s.intervalos ?? []).reduce<DetalheIntervaloBipe | undefined>((latest, intervalo) => {
+        const timestamp = instanteIntervalo(intervalo);
+        return timestamp > (latest ? instanteIntervalo(latest) : -Infinity) ? intervalo : latest;
+      }, undefined);
+      return {
+        'Nº': idx + 1,
+        'Separador': formatNormalName(s.nomeOperador),
+        'Lotes Bipados': s.totalLotes,
+        'Caixas Processadas': s.totalCaixas || 0,
+        'Itens Processados': s.totalItens || 0,
+        'Intervalos Registrados': s.totalIntervalosValidos,
+        'Ritmo Médio entre Bipes': s.mediaIntervaloFormatada,
+        'Horário do Último Bipe': horarioRegistrado(ultimoIntervalo?.horarioBipeAnterior) ?? '—',
+        'Horário do Bipe Seguinte': horarioRegistrado(ultimoIntervalo?.horarioBipeSeguinte) ?? '—',
+        'Dias com Atividade': s.diasComAtividade,
+        'Período Consultado': relatorioBipes.periodoLabel,
+        'Data Início': relatorioBipes.dataInicio,
+        'Data Fim': relatorioBipes.dataFim,
+        'Maior Picklist': (() => {
+          const valores = (s.lotesConfirmados ?? []).map(lote => lote.maiorItens)
+            .filter((valor): valor is number => typeof valor === 'number' && Number.isFinite(valor));
+          return valores.length ? Math.max(...valores) : '—';
+        })(),
+        'Menor Picklist': (() => {
+          const valores = (s.lotesConfirmados ?? []).map(lote => lote.menorItens)
+            .filter((valor): valor is number => typeof valor === 'number' && Number.isFinite(valor));
+          return valores.length ? Math.min(...valores) : '—';
+        })()
+      };
+    });
 
     const wb = XLSX.utils.book_new();
     const wsResumo = XLSX.utils.json_to_sheet(resumoRows);
+    wsResumo['!cols'] = [6, 28, 14, 18, 18, 20, 26, 24, 24, 18, 28, 14, 14, 18, 18].map(wch => ({ wch }));
     XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo por Separador');
 
-    if (detalheRows.length > 0) {
-      const wsDetalhe = XLSX.utils.json_to_sheet(detalheRows);
-      XLSX.utils.book_append_sheet(wb, wsDetalhe, 'Detalhamento de Intervalos');
-    }
-
-    
-const picklistsPorLoteRows = filteredSeparadoresBipes.flatMap(s =>
-  (s.lotesConfirmados ?? []).map(lote => ({
-    'Separador': formatNormalName(s.nomeOperador),
-    'Lote Confirmado (ID)': lote.id,
-    'Data da Confirmação': lote.confirmadoEm,
-    'Quantidade de Picklists': lote.quantidadePicklists,
-    'Maior Picklist (Itens)': lote.maiorItens ?? '—',
-    'Menor Picklist (Itens)': lote.menorItens ?? '—'
-  }))
-);
-
-if (picklistsPorLoteRows.length > 0) {
-  const wsPicklists = XLSX.utils.json_to_sheet(picklistsPorLoteRows);
-
-  wsPicklists['!cols'] = [
-    { wch: 25 },
-    { wch: 36 },
-    { wch: 28 },
-    { wch: 25 },
-    { wch: 25 },
-    { wch: 25 }
-  ];
-
-  XLSX.utils.book_append_sheet(
-    wb,
-    wsPicklists,
-    'Picklists por Lote'
-  );
-}
+    const picklistsPorLoteRows = filteredSeparadoresBipes.flatMap(s =>
+      (s.lotesConfirmados ?? []).map(lote => ({
+        'Separador': formatNormalName(s.nomeOperador),
+        'Lote Confirmado (ID)': lote.id,
+        'Data da Confirmação': lote.confirmadoEm,
+        'Quantidade de Picklists': lote.quantidadePicklists,
+        'Total de Itens do Lote': lote.totalItens ?? '—',
+        'Maior Picklist (Itens)': lote.maiorItens ?? '—',
+        'Menor Picklist (Itens)': lote.menorItens ?? '—'
+      }))
+    );
+    // A segunda aba permanece disponível com cabeçalhos mesmo sem lotes identificados.
+    const wsPicklists = XLSX.utils.json_to_sheet(picklistsPorLoteRows, {
+      header: ['Separador', 'Lote Confirmado (ID)', 'Data da Confirmação', 'Quantidade de Picklists',
+        'Total de Itens do Lote', 'Maior Picklist (Itens)', 'Menor Picklist (Itens)']
+    });
+    wsPicklists['!cols'] = [25, 36, 28, 25, 25, 25, 25].map(wch => ({ wch }));
+    XLSX.utils.book_append_sheet(wb, wsPicklists, 'Picklists por Lote');
 
     XLSX.writeFile(wb, `HISTORICO_BIPES_${relatorioBipes.periodo || 'CONSULTA'}_${todayStr}.xlsx`);
   };
@@ -2573,99 +2543,61 @@ if (picklistsPorLoteRows.length > 0) {
                           </tr>
 
                           {/* Detalhamento Expandido dos Intervalos do Separador */}
-                          {isExpanded && (() => {
-                            const loteAtivo = (sep.lotesConfirmados && selectedLoteIdBySep[sep.operadorId]
-                              ? sep.lotesConfirmados.find(l => l.id === selectedLoteIdBySep[sep.operadorId])
-                              : undefined) || sep.ultimoLoteConfirmado || sep.lotesConfirmados?.[0];
-
-                            return (
-                              <tr>
-                                <td colSpan={5} className="p-0 bg-[#F8F9FA] border-b border-[#E5E7EB]">
-                                  <div className="p-4 space-y-3">
-                                    {/* Resumo do Último Lote Confirmado: Maior e Menor Picklist */}
-                                    <div className="space-y-2">
-                                      <div className="flex items-center justify-between text-xs text-[#4B5563]">
-                                        <span className="font-semibold text-[#374151]">
-                                          Último lote confirmado no período
-                                        </span>
-                                        {loteAtivo ? (
-                                          <div className="flex items-center gap-1.5 text-xs text-[#4B5563]">
-                                            {sep.lotesConfirmados && sep.lotesConfirmados.length > 1 ? (
-                                              <select
-                                                value={loteAtivo.id}
-                                                onChange={(e) => setSelectedLoteIdBySep(prev => ({ ...prev, [sep.operadorId]: e.target.value }))}
-                                                className="bg-white border border-gray-300 rounded px-2 py-0.5 text-xs text-gray-700 font-sans cursor-pointer focus:outline-hidden"
-                                                title="Selecione um lote confirmado para ver o histórico de maior e menor picklist"
-                                              >
-                                                {sep.lotesConfirmados.map(lote => (
-                                                  <option key={lote.id} value={lote.id}>
-                                                    Lote {lote.id.slice(0, 8)} • {new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(lote.confirmadoEm))} ({lote.quantidadePicklists} {lote.quantidadePicklists === 1 ? 'picklist' : 'picklists'})
-                                                  </option>
-                                                ))}
-                                              </select>
-                                            ) : (
-                                              <span>
-                                                Lote <span className="font-mono text-gray-800">{loteAtivo.id.slice(0, 8)}</span> • <span className="font-mono text-gray-800">{new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(loteAtivo.confirmadoEm))}</span>
-                                              </span>
-                                            )}
-                                          </div>
-                                        ) : (
-                                          <span className="text-xs text-[#6B7280]">Sem identificação de lote</span>
-                                        )}
-                                      </div>
-
-                                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                        {/* Card Maior Picklist */}
-                                        <div className="bg-white rounded-lg p-4 border border-[#E5E7EB] shadow-xs flex flex-col justify-between">
-                                          <span className="text-xs font-semibold text-[#1F2937]">
-                                            Maior picklist
-                                          </span>
-                                          <div className="my-2">
-                                            <span className="font-mono font-bold text-2xl text-[#111827]">
-                                              {loteAtivo && typeof loteAtivo.maiorItens === 'number'
-                                                ? `${loteAtivo.maiorItens} it`
-                                                : '—'}
-                                            </span>
-                                          </div>
-                                          <span className="text-xs text-[#6B7280]">
-                                            {loteAtivo && typeof loteAtivo.maiorItens === 'number'
-                                              ? `Maior volume do lote (${loteAtivo.quantidadePicklists} picklists)`
-                                              : 'Disponível nas novas confirmações'}
-                                          </span>
-                                        </div>
-
-                                        {/* Card Menor Picklist */}
-                                        <div className="bg-white rounded-lg p-4 border border-[#E5E7EB] shadow-xs flex flex-col justify-between">
-                                          <span className="text-xs font-semibold text-[#1F2937]">
-                                            Menor picklist
-                                          </span>
-                                          <div className="my-2">
-                                            <span className="font-mono font-bold text-2xl text-[#111827]">
-                                              {loteAtivo && typeof loteAtivo.menorItens === 'number'
-                                                ? `${loteAtivo.menorItens} it`
-                                                : '—'}
-                                            </span>
-                                          </div>
-                                          <span className="text-xs text-[#6B7280]">
-                                            {loteAtivo && typeof loteAtivo.menorItens === 'number'
-                                              ? `Menor volume do lote (${loteAtivo.quantidadePicklists} picklists)`
-                                              : 'Disponível nas novas confirmações'}
-                                          </span>
-                                        </div>
-                                      </div>
-
-                                      <p className="text-xs text-[#6B7280]">
-                                        Comparação por quantidade de itens dentro da mesma confirmação. Os cartões mudam a cada novo lote.
-                                      </p>
+                          {isExpanded && (
+                            <tr>
+                              <td colSpan={5} className="p-0 bg-[#1A0E1A]/95 border-b border-[rgba(230,215,195,0.15)]">
+                                <div className="p-3 pl-6 space-y-3">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-bold text-[#E08B2B]">
+                                        Detalhamento de Intervalos: {formatNormalName(sep.nomeOperador)}
+                                      </span>
+                                      <span className="text-[#B8A898]">
+                                        ({sep.intervalos.length} intervalos registrados no período)
+                                      </span>
                                     </div>
+                                  </div>
 
-                                    {sep.intervalos.length === 0 ? (
-                                      <div className="w-full rounded-lg border border-[#E5E7EB] bg-white p-4 text-xs text-[#4B5563] shadow-xs whitespace-normal break-words">
+                                  <div className="rounded-lg bg-white p-3 sm:p-4 text-[#2E1C2E] space-y-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#77717C]">
+                                      <span>Último lote confirmado no período</span>
+                                      <span>{sep.ultimoLoteConfirmado ? new Date(sep.ultimoLoteConfirmado.confirmadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : 'Sem identificação de lote'}</span>
+                                    </div>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" aria-label="Picklists do mesmo lote">
+                                      {[{ titulo: 'Maior picklist', valor: sep.ultimoLoteConfirmado?.maiorItens }, { titulo: 'Menor picklist', valor: sep.ultimoLoteConfirmado?.menorItens }].map(({ titulo, valor }) => (
+                                        <div key={titulo} className="rounded-md border border-[#E8E4E8] bg-white px-4 py-3">
+                                          <p className="text-xs font-semibold">{titulo}</p>
+                                          <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums">{valor != null ? <>{valor.toLocaleString('pt-BR')} <span className="text-2xl">{valor === 1 ? 'item' : 'itens'}</span></> : '—'}</p>
+                                          <p className="mt-1 text-[11px] text-[#77717C]">{sep.ultimoLoteConfirmado ? (valor == null ? 'Quantidade de itens indisponível' : sep.ultimoLoteConfirmado.quantidadePicklists === 1 ? 'Picklist única neste lote' : `${sep.ultimoLoteConfirmado.quantidadePicklists} picklists no mesmo lote`) : 'Disponível nas novas confirmações'}</p>
+                                        </div>
+                                      ))}
+                                    </div>
+                                    <p className="text-[11px] text-[#77717C]">Comparação por quantidade de itens dentro da mesma confirmação. Os cartões mudam a cada novo lote.</p>
+                                    {(sep.lotesConfirmados?.length ?? 0) > 0 && (
+                                      <details className="rounded-md border border-[#E8E4E8] text-xs">
+                                        <summary className="cursor-pointer px-3 py-2 font-medium">Histórico de lotes do período ({sep.lotesConfirmados!.length})</summary>
+                                        <div className="max-h-56 overflow-auto">
+                                          <table className="w-full min-w-[380px] text-left text-xs">
+                                            <thead className="bg-[#F5F3F4]"><tr><th className="p-3">Confirmação</th><th className="p-3">Picklists</th><th className="p-3">Maior</th><th className="p-3">Menor</th></tr></thead>
+                                            <tbody className="divide-y divide-[#EEE9ED]">{sep.lotesConfirmados!.map(lote => <tr key={lote.id}>
+                                              <td className="p-3">{new Date(lote.confirmadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</td>
+                                              <td className="p-3">{lote.quantidadePicklists}</td>
+                                              <td className="p-3">{lote.maiorItens != null ? `${lote.maiorItens.toLocaleString('pt-BR')} itens` : '—'}</td>
+                                              <td className="p-3">{lote.menorItens != null ? `${lote.menorItens.toLocaleString('pt-BR')} itens` : '—'}</td>
+                                            </tr>)}</tbody>
+                                          </table>
+                                        </div>
+                                      </details>
+                                    )}
+                                  {sep.intervalos.length === 0 ? (
+                                    <div className="w-full rounded-[8px] border border-[rgba(230,215,195,0.12)]">
+                                      <div className="w-full p-4 text-[#77717C] bg-[#F5F3F4] whitespace-normal break-words">
                                         Nenhum intervalo encontrado para este separador no período.
                                       </div>
-                                    ) : (
-                                    <div className="w-full min-w-0 rounded-lg border border-[#E5E7EB] overflow-hidden shadow-xs">
-                                      <table className="w-full table-fixed text-left text-xs bg-white text-[#2E1C2E]">
+                                    </div>
+                                  ) : (
+                                    <div className="w-full min-w-0 overflow-x-auto rounded-md border border-[#E8E4E8]">
+                                      <table className="w-full min-w-[760px] table-fixed text-left text-xs bg-white text-[#2E1C2E]">
                                         <colgroup>
                                           <col style={{ width: '11%' }} />
                                           <col style={{ width: '13%' }} />
@@ -2675,7 +2607,7 @@ if (picklistsPorLoteRows.length > 0) {
                                           <col style={{ width: '14%' }} />
                                           <col style={{ width: '14%' }} />
                                         </colgroup>
-                                        <thead className="bg-[#F2EBE2] text-[#2E1C2E] font-semibold text-[10px] uppercase">
+                                        <thead className="bg-[#F5F3F4] text-[#2E1C2E] font-semibold text-[10px] uppercase">
                                           <tr>
                                             <th className="px-2 py-2 break-words">Data</th>
                                             <th className="px-2 py-2 break-words">Separador</th>
@@ -2702,6 +2634,7 @@ if (picklistsPorLoteRows.length > 0) {
                                                     <span>→</span>
                                                     <span className="font-bold">{it.horarioBipeSeguinte}</span>
                                                   </div>
+
                                                 </div>
                                               </td>
                                               <td className="px-2 py-2 align-top font-mono whitespace-normal break-words">
@@ -2741,11 +2674,12 @@ if (picklistsPorLoteRows.length > 0) {
                                       </table>
                                     </div>
                                   )}
+                                    <p className="border-t border-[#EEE9ED] pt-3 text-[11px] text-[#77717C]">O intervalo entre bipes não representa, sozinho, o tempo de execução do lote nem o tempo ocioso.</p>
+                                  </div>
                                 </div>
                               </td>
                             </tr>
-                            );
-                          })()}
+                          )}
                         </React.Fragment>
                       );
                     })}
