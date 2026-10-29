@@ -101,9 +101,9 @@ test('restored UI keeps latest-lot cards and collapsible rows for every lot, wit
   const s = separator(); s.ultimoLoteConfirmado = s.lotesConfirmados[0];
   const html = renderToStaticMarkup(React.createElement(History,{sep:s}));
   assert.match(html,/Histórico de lotes do período \(2\)/);
-  assert.match(html,/<details /); assert.doesNotMatch(html,/<details[^>]* open/);
+  assert.match(html,/<details[^>]*open/);
   assert.match(html,/Maior picklist/); assert.match(html,/Menor picklist/);
-  assert.match(html,/13/); assert.match(html,/15/);
+  assert.match(html,/13/); assert.match(html,/Total de itens/); assert.match(html,/Média por picklist/); assert.match(html,/6,67/); assert.match(html,/>20</); assert.match(html,/>10</);
   assert.doesNotMatch(html,/<select|lot-1|lot-2/);
 });
 test('restored UI keeps honest empty state for older records with no lot association', () => {

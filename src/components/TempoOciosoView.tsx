@@ -2574,16 +2574,16 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                                     </div>
                                     <p className="text-[11px] text-[#77717C]">Comparação por quantidade de itens dentro da mesma confirmação. Os cartões mudam a cada novo lote.</p>
                                     {(sep.lotesConfirmados?.length ?? 0) > 0 && (
-                                      <details className="rounded-md border border-[#E8E4E8] text-xs">
+                                      <details open className="rounded-md border border-[#E8E4E8] text-xs">
                                         <summary className="cursor-pointer px-3 py-2 font-medium">Histórico de lotes do período ({sep.lotesConfirmados!.length})</summary>
                                         <div className="max-h-56 overflow-auto">
                                           <table className="w-full min-w-[380px] text-left text-xs">
-                                            <thead className="bg-[#F5F3F4]"><tr><th className="p-3">Confirmação</th><th className="p-3">Picklists</th><th className="p-3">Maior</th><th className="p-3">Menor</th></tr></thead>
+                                            <thead className="bg-[#F5F3F4]"><tr><th className="p-3">Confirmação</th><th className="p-3">Picklists</th><th className="p-3">Total de itens</th><th className="p-3">Média por picklist</th></tr></thead>
                                             <tbody className="divide-y divide-[#EEE9ED]">{sep.lotesConfirmados!.map(lote => <tr key={lote.id}>
                                               <td className="p-3">{new Date(lote.confirmadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</td>
                                               <td className="p-3">{lote.quantidadePicklists}</td>
-                                              <td className="p-3">{lote.maiorItens != null ? `${lote.maiorItens.toLocaleString('pt-BR')} itens` : '—'}</td>
-                                              <td className="p-3">{lote.menorItens != null ? `${lote.menorItens.toLocaleString('pt-BR')} itens` : '—'}</td>
+                                              <td className="p-3">{typeof lote.totalItens === 'number' && Number.isFinite(lote.totalItens) ? lote.totalItens.toLocaleString('pt-BR') : '—'}</td>
+                                              <td className="p-3">{typeof lote.totalItens === 'number' && Number.isFinite(lote.totalItens) && Number.isFinite(lote.quantidadePicklists) && lote.quantidadePicklists > 0 ? (lote.totalItens / lote.quantidadePicklists).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : '—'}</td>
                                             </tr>)}</tbody>
                                           </table>
                                         </div>
