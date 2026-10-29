@@ -29,6 +29,7 @@ await (await import('node:fs/promises')).writeFile(compiled, result.outputFiles[
 const { db: instance } = await import(pathToFileURL(compiled.pathname).href);
 const box = (code, pedido = code) => ({ id: `cx_${code}`, caixa: code, pedido, itens: 7, data_captacao: '2026-10-22', updatedAt: '2026-10-23T00:00:00Z' });
 const fresh = () => {
+  process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE = 'false';
   globalThis.__caixasMocks = {};
   const db = new instance.constructor();
   db.scheduleExcelWorkbookUpdate = () => {};

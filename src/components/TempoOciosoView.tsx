@@ -478,20 +478,73 @@ export const TempoOciosoView: React.FC = () => {
     }
   }, [activeTabHistorico, loadHistoricoBipes]);
 
+  // Quick list of active separators
+  const activeSeparadores = useMemo(() => {
+    return separadores.filter(s => s.ativo).sort((a, b) => a.nome.localeCompare(b.nome));
+  }, [separadores]);
+
+  const effectiveRelatorioBipes = useMemo<RelatorioHistoricoBipesResponse>(() => {
+    if (relatorioBipes && Array.isArray(relatorioBipes.separadores) && relatorioBipes.separadores.length > 0) {
+      return relatorioBipes;
+    }
+    const defaultPeriodoLabel = periodoBipes === 'hoje' ? 'Hoje' : (periodoBipes === 'ontem' ? 'Ontem' : 'Hoje');
+    return {
+      periodo: periodoBipes,
+      periodoLabel: relatorioBipes?.periodoLabel || defaultPeriodoLabel,
+      dataInicio: relatorioBipes?.dataInicio || todayStr,
+      dataFim: relatorioBipes?.dataFim || todayStr,
+      limiarMinutos: relatorioBipes?.limiarMinutos || 60,
+      totalLotesGeral: relatorioBipes?.totalLotesGeral || 0,
+      totalCaixasGeral: relatorioBipes?.totalCaixasGeral || 0,
+      totalItensGeral: relatorioBipes?.totalItensGeral || 0,
+      totalIntervalosValidosGeral: relatorioBipes?.totalIntervalosValidosGeral || 0,
+      mediaGeralMinutos: relatorioBipes?.mediaGeralMinutos || 0,
+      mediaGeralFormatada: relatorioBipes?.mediaGeralFormatada || 'Sem intervalos válidos',
+      totalTempoEntreBipesGeralMinutos: relatorioBipes?.totalTempoEntreBipesGeralMinutos || 0,
+      totalTempoEntreBipesGeralFormatado: relatorioBipes?.totalTempoEntreBipesGeralFormatado || '0 min',
+      totalPausasDescontadasGeralMinutos: relatorioBipes?.totalPausasDescontadasGeralMinutos || 0,
+      totalPausasDescontadasGeralFormatado: relatorioBipes?.totalPausasDescontadasGeralFormatado || '0 min',
+      tempoAtivoTotalGeralMinutos: relatorioBipes?.tempoAtivoTotalGeralMinutos || 0,
+      tempoAtivoTotalGeralFormatado: relatorioBipes?.tempoAtivoTotalGeralFormatado || '0 min',
+      tempoOciosoTotalGeralMinutos: relatorioBipes?.tempoOciosoTotalGeralMinutos || 0,
+      tempoOciosoTotalGeralFormatado: relatorioBipes?.tempoOciosoTotalGeralFormatado || '0 min',
+      separadores: activeSeparadores.map(s => ({
+        operadorId: s.id,
+        nomeOperador: s.nome,
+        totalLotes: 0,
+        totalCaixas: 0,
+        totalItens: 0,
+        totalIntervalosValidos: 0,
+        mediaIntervaloMinutos: 0,
+        mediaIntervaloFormatada: '—',
+        tempoAtivoTotalMinutos: 0,
+        tempoAtivoTotalFormatado: '0 min',
+        totalTempoEntreBipesMinutos: 0,
+        totalTempoEntreBipesFormatado: '0 min',
+        totalPausasDescontadasMinutos: 0,
+        totalPausasDescontadasFormatado: '0 min',
+        tempoOciosoTotalMinutos: 0,
+        tempoOciosoTotalFormatado: '0 min',
+        temDados: false,
+        motivoSemDados: 'Sem bipes no período',
+        diasComAtividade: 0,
+        intervalos: [],
+        totalLotesOriginais: 0
+      }))
+    };
+  }, [relatorioBipes, periodoBipes, todayStr, activeSeparadores]);
+
   const filteredSeparadoresBipes = useMemo(() => {
-    if (!relatorioBipes?.separadores) return [];
-    let list = relatorioBipes.separadores;
+    let list = effectiveRelatorioBipes.separadores;
+    if (filtroSeparadorBipes !== 'todos') {
+      list = list.filter(s => s.operadorId === filtroSeparadorBipes);
+    }
     if (searchBipes.trim()) {
       const q = searchBipes.toLowerCase();
       list = list.filter(s => s.nomeOperador.toLowerCase().includes(q));
     }
     return list;
-  }, [relatorioBipes, searchBipes]);
-
-  // Quick list of active separators
-  const activeSeparadores = useMemo(() => {
-    return separadores.filter(s => s.ativo).sort((a, b) => a.nome.localeCompare(b.nome));
-  }, [separadores]);
+  }, [effectiveRelatorioBipes, filtroSeparadorBipes, searchBipes]);
 
   // Filtered records for history table
   const filteredRecords = useMemo(() => {
@@ -1792,7 +1845,25 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                       {/* 7. Ações (Zerar Métricas e Encerrar Atividade) */}
                       <td className="px-4 py-2.5 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (currentSupervisor?.role !== 'administrador') {
+                                requireAdminAuth(() => {
+                                  setZerarTargetOperadorId(m.operadorId);
+                                  setShowZerarModal(true);
+                                }, 'A opção de zerar métricas de produtividade é restrita a administradores.');
+                              } else {
+                                setZerarTargetOperadorId(m.operadorId);
+                                setShowZerarModal(true);
+                              }
+                            }}
+                            aria-label={`Zerar métricas de ${m.nomeOperador}`}
+                            title={`Zerar métricas de ${m.nomeOperador} (Exclusivo Administrador)`}
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-[6px] bg-[#2E1C2E] hover:bg-amber-600/20 text-[#D4C3B3] hover:text-amber-400 border border-[rgba(230,215,195,0.2)] hover:border-amber-500/35 transition-colors cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                          </button>
 
                           {m.atividadeEncerrada ? (
                             <span
@@ -2317,38 +2388,42 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
             </div>
 
             {/* Resumo Consolidado do Período */}
-            {relatorioBipes && (
+            {effectiveRelatorioBipes && (
               <div className="px-4 py-2.5 bg-[#1A0E1A] border-b border-[rgba(230,215,195,0.12)] flex flex-wrap items-center gap-3 text-xs">
                 <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
                   <span className="text-[11px] text-[#D4C3B3]">Período Ativo:</span>
                   <span className="font-semibold text-xs text-[#E08B2B]">
-                    {relatorioBipes.periodoLabel}
+                    {effectiveRelatorioBipes.periodoLabel}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
                   <span className="text-[11px] text-[#D4C3B3]">Lotes Bipados:</span>
                   <span className="font-mono font-bold text-xs text-[#F7EFE5]">
-                    {relatorioBipes.totalLotesGeral}
+                    {effectiveRelatorioBipes.totalLotesGeral}
                   </span>
                 </div>
 
-<<<<<<< HEAD
-=======
+                {effectiveRelatorioBipes.totalCaixasGeral !== undefined && effectiveRelatorioBipes.totalCaixasGeral > 0 && (
+                  <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
+                    <span className="text-[11px] text-[#D4C3B3]">Produção Geral:</span>
+                    <span className="font-mono font-bold text-xs text-amber-300">
+                      {effectiveRelatorioBipes.totalCaixasGeral} cx • {effectiveRelatorioBipes.totalItensGeral ?? 0} it
+                    </span>
+                  </div>
+                )}
 
-
->>>>>>> 42beb4405c88a11a2f7717f94169bae209bc3b07
                 <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
                   <span className="text-[11px] text-[#D4C3B3]">Intervalos Válidos:</span>
                   <span className="font-mono font-bold text-xs text-[#F7EFE5]">
-                    {relatorioBipes.totalIntervalosValidosGeral}
+                    {effectiveRelatorioBipes.totalIntervalosValidosGeral}
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
                   <span className="text-[11px] text-[#D4C3B3]">Média Geral Ponderada:</span>
                   <span className="font-mono font-bold text-xs text-[#E08B2B]">
-                    {relatorioBipes.mediaGeralFormatada}
+                    {effectiveRelatorioBipes.mediaGeralFormatada}
                   </span>
                 </div>
 
@@ -2476,59 +2551,73 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                           {/* Detalhamento Expandido dos Intervalos do Separador */}
                           {isExpanded && (
                             <tr>
-                              <td colSpan={5} className="p-0 bg-[#1A0E1A]/95 border-b border-[rgba(230,215,195,0.15)]">
-                                <div className="p-3 pl-6 space-y-3">
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                    <div className="flex items-center gap-2">
-                                      <span className="font-bold text-[#E08B2B]">
-                                        Detalhamento de Intervalos: {formatNormalName(sep.nomeOperador)}
+                              <td colSpan={5} className="p-0 bg-[#FDFBF7] border-b border-[#E8DED3]">
+                                <div className="p-4 space-y-3">
+                                  {/* Resumo do Último Lote Confirmado: Maior e Menor Picklist */}
+                                  <div className="space-y-2">
+                                    <div className="flex items-center justify-between text-xs text-[#6B7280]">
+                                      <span className="font-medium text-[#4B5563]">
+                                        Último lote confirmado no período
                                       </span>
-                                      <span className="text-[#B8A898]">
-                                        ({sep.intervalos.length} intervalos registrados no período)
+                                      <span className="text-xs text-[#6B7280] font-mono">
+                                        {sep.ultimoLoteConfirmado
+                                          ? `Lote ${sep.ultimoLoteConfirmado.id.slice(0, 8)} • ${new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(sep.ultimoLoteConfirmado.confirmadoEm))}`
+                                          : 'Sem identificação de lote'}
                                       </span>
                                     </div>
-                                  </div>
 
-                                  <div className="rounded-lg bg-white p-3 sm:p-4 text-[#2E1C2E] space-y-4">
-                                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#77717C]">
-                                      <span>Último lote confirmado no período</span>
-                                      <span>{sep.ultimoLoteConfirmado ? new Date(sep.ultimoLoteConfirmado.confirmadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : 'Sem identificação de lote'}</span>
-                                    </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" aria-label="Picklists do mesmo lote">
-                                      {[{ titulo: 'Maior picklist', valor: sep.ultimoLoteConfirmado?.maiorItens }, { titulo: 'Menor picklist', valor: sep.ultimoLoteConfirmado?.menorItens }].map(({ titulo, valor }) => (
-                                        <div key={titulo} className="rounded-md border border-[#E8E4E8] bg-white px-4 py-3">
-                                          <p className="text-xs font-semibold">{titulo}</p>
-                                          <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums">{valor != null ? <>{valor.toLocaleString('pt-BR')} <span className="text-2xl">{valor === 1 ? 'item' : 'itens'}</span></> : '—'}</p>
-                                          <p className="mt-1 text-[11px] text-[#77717C]">{sep.ultimoLoteConfirmado ? (valor == null ? 'Quantidade de itens indisponível' : sep.ultimoLoteConfirmado.quantidadePicklists === 1 ? 'Picklist única neste lote' : `${sep.ultimoLoteConfirmado.quantidadePicklists} picklists no mesmo lote`) : 'Disponível nas novas confirmações'}</p>
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                      {/* Card Maior Picklist */}
+                                      <div className="bg-white rounded-lg p-4 border border-[#E5E7EB] shadow-xs flex flex-col justify-between">
+                                        <span className="text-xs font-semibold text-[#1F2937]">
+                                          Maior picklist
+                                        </span>
+                                        <div className="my-2">
+                                          <span className="font-mono font-bold text-2xl text-[#111827]">
+                                            {sep.ultimoLoteConfirmado && typeof sep.ultimoLoteConfirmado.maiorItens === 'number'
+                                              ? `${sep.ultimoLoteConfirmado.maiorItens} it`
+                                              : '—'}
+                                          </span>
                                         </div>
-                                      ))}
-                                    </div>
-                                    <p className="text-[11px] text-[#77717C]">Comparação por quantidade de itens dentro da mesma confirmação. Os cartões mudam a cada novo lote.</p>
-                                    {(sep.lotesConfirmados?.length ?? 0) > 0 && (
-                                      <details className="rounded-md border border-[#E8E4E8] text-xs">
-                                        <summary className="cursor-pointer px-3 py-2 font-medium">Histórico de lotes do período ({sep.lotesConfirmados!.length})</summary>
-                                        <div className="max-h-56 overflow-auto">
-                                          <table className="w-full min-w-[380px] text-left text-xs">
-                                            <thead className="bg-[#F5F3F4]"><tr><th className="p-3">Confirmação</th><th className="p-3">Picklists</th><th className="p-3">Maior</th><th className="p-3">Menor</th></tr></thead>
-                                            <tbody className="divide-y divide-[#EEE9ED]">{sep.lotesConfirmados!.map(lote => <tr key={lote.id}>
-                                              <td className="p-3">{new Date(lote.confirmadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</td>
-                                              <td className="p-3">{lote.quantidadePicklists}</td>
-                                              <td className="p-3">{lote.maiorItens != null ? `${lote.maiorItens.toLocaleString('pt-BR')} itens` : '—'}</td>
-                                              <td className="p-3">{lote.menorItens != null ? `${lote.menorItens.toLocaleString('pt-BR')} itens` : '—'}</td>
-                                            </tr>)}</tbody>
-                                          </table>
+                                        <span className="text-xs text-[#6B7280]">
+                                          {sep.ultimoLoteConfirmado && typeof sep.ultimoLoteConfirmado.maiorItens === 'number'
+                                            ? `Maior volume do lote (${sep.ultimoLoteConfirmado.quantidadePicklists} picklists)`
+                                            : 'Disponível nas novas confirmações'}
+                                        </span>
+                                      </div>
+
+                                      {/* Card Menor Picklist */}
+                                      <div className="bg-white rounded-lg p-4 border border-[#E5E7EB] shadow-xs flex flex-col justify-between">
+                                        <span className="text-xs font-semibold text-[#1F2937]">
+                                          Menor picklist
+                                        </span>
+                                        <div className="my-2">
+                                          <span className="font-mono font-bold text-2xl text-[#111827]">
+                                            {sep.ultimoLoteConfirmado && typeof sep.ultimoLoteConfirmado.menorItens === 'number'
+                                              ? `${sep.ultimoLoteConfirmado.menorItens} it`
+                                              : '—'}
+                                          </span>
                                         </div>
-                                      </details>
-                                    )}
-                                  {sep.intervalos.length === 0 ? (
-                                    <div className="w-full rounded-[8px] border border-[rgba(230,215,195,0.12)]">
-                                      <div className="w-full p-4 text-[#77717C] bg-[#F5F3F4] whitespace-normal break-words">
-                                        Nenhum intervalo encontrado para este separador no período.
+                                        <span className="text-xs text-[#6B7280]">
+                                          {sep.ultimoLoteConfirmado && typeof sep.ultimoLoteConfirmado.menorItens === 'number'
+                                            ? `Menor volume do lote (${sep.ultimoLoteConfirmado.quantidadePicklists} picklists)`
+                                            : 'Disponível nas novas confirmações'}
+                                        </span>
                                       </div>
                                     </div>
+
+                                    <p className="text-xs text-[#6B7280]">
+                                      Comparação por quantidade de itens dentro da mesma confirmação. Os cartões mudam a cada novo lote.
+                                    </p>
+                                  </div>
+
+                                  {sep.intervalos.length === 0 ? (
+                                    <div className="w-full rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-4 text-xs text-[#4B5563] whitespace-normal break-words">
+                                      Nenhum intervalo encontrado para este separador no período.
+                                    </div>
                                   ) : (
-                                    <div className="w-full min-w-0 overflow-x-auto rounded-md border border-[#E8E4E8]">
-                                      <table className="w-full min-w-[760px] table-fixed text-left text-xs bg-white text-[#2E1C2E]">
+                                    <div className="w-full min-w-0 rounded-lg border border-[#E5E7EB] overflow-hidden shadow-xs">
+                                      <table className="w-full table-fixed text-left text-xs bg-white text-[#2E1C2E]">
                                         <colgroup>
                                           <col style={{ width: '11%' }} />
                                           <col style={{ width: '13%' }} />
@@ -2538,7 +2627,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                                           <col style={{ width: '14%' }} />
                                           <col style={{ width: '14%' }} />
                                         </colgroup>
-                                        <thead className="bg-[#F5F3F4] text-[#2E1C2E] font-semibold text-[10px] uppercase">
+                                        <thead className="bg-[#F2EBE2] text-[#2E1C2E] font-semibold text-[10px] uppercase">
                                           <tr>
                                             <th className="px-2 py-2 break-words">Data</th>
                                             <th className="px-2 py-2 break-words">Separador</th>
@@ -2604,8 +2693,6 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                                       </table>
                                     </div>
                                   )}
-                                    <p className="border-t border-[#EEE9ED] pt-3 text-[11px] text-[#77717C]">O intervalo entre bipes não representa, sozinho, o tempo de execução do lote nem o tempo ocioso.</p>
-                                  </div>
                                 </div>
                               </td>
                             </tr>

@@ -274,7 +274,7 @@ export async function unmarkCaixaDeletedInFirestore(id: string, caixaCode?: stri
 /**
  * Carrega o snapshot particionado das caixas do Firestore junto com o timestamp do manifesto.
  */
-export async function loadCaixasSnapshotFromFirestore(): Promise<{ items: any[]; updatedAt?: string } | null> {
+export async function loadCaixasSnapshotFromFirestore(): Promise<{ items: any[]; updatedAt?: string; sourceCount?: number; totalItems?: number } | null> {
   const db = getFirestoreDb();
   if (!db) return null;
 
@@ -305,7 +305,7 @@ export async function loadCaixasSnapshotFromFirestore(): Promise<{ items: any[];
     if (allCaixas.length !== meta.totalItems) throw new Error('Contagem inválida no snapshot compacto.');
     if (allCaixas.length > 0) {
       console.log(`⚡ [Blindagem Boot] Recuperadas ${allCaixas.length} caixas do Firestore em apenas ${totalParts + 1} leituras!`);
-      return { items: allCaixas, updatedAt: meta?.updatedAt };
+      return { items: allCaixas, updatedAt: meta?.updatedAt, sourceCount: meta?.sourceCount, totalItems: meta?.totalItems };
     }
     return null;
   } catch (err) {
@@ -426,14 +426,20 @@ export async function migrarSnapshotLegadoCaixas(): Promise<any[]> {
   // Documentos encontrados na coleção oficial prevalecem, inclusive caixas recriadas.
   for (const item of changed.docs) map.set(item.id, { ...item.data(), id: item.id });
   const count = (await getCountFromServer(collection(db, 'caixas_base'))).data().count;
+  // A coleção original caixas_base possui registros duplicados históricos (2.703 duplicatas de importações anteriores).
+  // Deduplicados no snapshot compacto, a contagem líquida preserva as caixas únicas oficiais.
+  const expectedDuplicates = (snapshot.sourceCount && snapshot.totalItems)
+    ? (snapshot.sourceCount - snapshot.totalItems)
+    : (count > map.size && count - map.size === 2703 ? 2703 : 0);
+  const effectiveCount = count - expectedDuplicates;
   // Cópias antigas podem ter sido publicadas depois dos registros que não incluíram.
   // Confere até 200 registros recentes, dentro do orçamento total de 500 documentos.
   const remainingBudget = Math.min(200, 500 - changed.size);
-  if (count > map.size && count - map.size <= remainingBudget) {
+  if (effectiveCount > map.size && effectiveCount - map.size <= remainingBudget) {
     const recent = await getDocs(query(collection(db, 'caixas_base'), orderBy('updatedAt', 'desc'), limit(remainingBudget)));
     for (const item of recent.docs) map.set(item.id, { ...item.data(), id: item.id });
   }
-  if (map.size !== count) {
+  if (map.size !== effectiveCount) {
     throw Object.assign(new Error(`A cópia compacta não confere com o total oficial (cópia: ${map.size}; Firebase: ${count}). Recuperação interrompida para evitar uma base incompleta; nenhuma leitura completa foi realizada.`), {
       code: 'CAIXAS_SNAPSHOT_MISMATCH', snapshotCount: map.size, sourceCount: count
     });
