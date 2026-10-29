@@ -906,7 +906,7 @@ app.get('/api/lancamentos', (req: Request, res: Response) => {
 });
 
 app.post('/api/lancamentos', async (req: Request, res: Response) => {
-  const { separador_id, caixa, pedido, itens, autor, autor_email, data, observacoes } = req.body;
+  const { separador_id, caixa, pedido, itens, autor, autor_email, data, observacoes, confirmacaoId } = req.body;
 
   if (!separador_id || !caixa) {
     return res.status(400).json({ error: 'Separador e Caixa são obrigatórios' });
@@ -922,7 +922,8 @@ app.post('/api/lancamentos', async (req: Request, res: Response) => {
       autor_email: autor_email || 'supervisor@cdlog.com',
       data,
       observacoes
-    });
+    }, confirmacaoId);
+    if (result.replayed) return res.status(201).json(result);
 
     // Atualização cirúrgica do cache no Redis
     await updateRedisCaixa({
@@ -970,7 +971,7 @@ app.post('/api/lancamentos', async (req: Request, res: Response) => {
 
 // Batch Lancamentos for multiple beeped picklists at once
 app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
-  const { entries, autor, autor_email } = req.body;
+  const { entries, autor, autor_email, confirmacaoId } = req.body;
   if (!Array.isArray(entries) || entries.length === 0) {
     return res.status(400).json({ error: 'Nenhum lançamento fornecido para o lote' });
   }
@@ -982,7 +983,8 @@ app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
       autor_email: autor_email || 'supervisor@cdlog.com'
     }));
 
-    const result = await db.bulkAddLancamentos(formattedEntries);
+    const result = await db.bulkAddLancamentos(formattedEntries, confirmacaoId);
+    if (result.replayed) return res.status(201).json(result);
 
     // Atualização cirúrgica em lote no Redis sem invalidar caixas:lista
     await updateRedisCaixasLote(result.lancamentos.map(l => ({
@@ -1023,7 +1025,7 @@ app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
 
     res.status(201).json(result);
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Erro ao registrar lote de lançamentos' });
+    res.status(err.statusCode || 500).json({ error: err.message || 'Erro ao registrar lote de lançamentos' });
   }
 });
 
@@ -2447,4 +2449,5 @@ async function startServer() {
 }
 
 startServer();
+
 

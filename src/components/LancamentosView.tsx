@@ -910,7 +910,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         lancamentosRef.current = [...res.lancamentos, ...lancamentosRef.current];
       }
 
-      playScannerBeep('success');
+      playScannerBeep(res.totalInserted > 0 ? 'success' : 'error');
       const sep = separadores.find(s => s.id === sepId);
       const sepName = sep ? sep.nome : 'Separador';
 
@@ -923,7 +923,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       }
 
       setSaveSuccess(
-        `Lote de ${res.totalInserted || payload.length} caixas gravado com sucesso para ${sepName}.`
+        res.totalInserted > 0 ? `Lote de ${res.totalInserted} caixas gravado com sucesso para ${sepName}.` : 'Nenhuma caixa nova foi gravada. Todas as entradas já estavam registradas.'
       );
 
       batchItemsRef.current = [];
@@ -2914,3 +2914,4 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   );
 };
 export default LancamentosView;
+

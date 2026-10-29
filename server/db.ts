@@ -1,3 +1,4 @@
+import { confirmationIdentity, getLancamentoConfirmation, commitLancamentoConfirmation } from './lancamentoConfirmation';
 import { confirmarAlteracoesCaixasUpstash } from './redis';
 import { randomUUID } from 'node:crypto';
 import { resumirLotesConfirmados } from './lotePicklists';
@@ -1495,7 +1496,82 @@ class Database {
     });
   }
 
-  public async addLancamento(entry: {
+  private lancamentosWriteTail: Promise<void> = Promise.resolve();
+
+  private runLancamentosWrite<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.lancamentosWriteTail.then(operation);
+    this.lancamentosWriteTail = result.then(() => {}, () => {});
+    return result;
+  }
+
+  public addLancamento(entry: Parameters<Database['performAddLancamento']>[0], confirmacaoId?: string) {
+    return this.runLancamentosWrite(() => this.performAddLancamento(entry, confirmacaoId));
+  }
+
+  public bulkAddLancamentos(entries: Parameters<Database['performBulkAddLancamentos']>[0], confirmacaoId?: string) {
+    return this.runLancamentosWrite(() => this.performBulkAddLancamentos(entries, confirmacaoId));
+  }
+
+  private async publishConfirmedLancamentos(lancamentos: Lancamento[], tempos: TempoOperacao[]) {
+    for (const item of lancamentos) {
+      if (!this.data.lancamentos.some(l => l.id === item.id)) this.data.lancamentos.push(item);
+    }
+    if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
+    const novosTempos = tempos.filter(tempo => !this.data.tempos_operacao.some(t => t.id === tempo.id));
+    for (const tempo of novosTempos) this.data.tempos_operacao.unshift(tempo);
+    this.persist();
+    // Firebase is already committed. Cache failure must not turn a saved lot into
+    // a failed confirmation or invite the operator to submit it as a new lot.
+    await Promise.allSettled([
+      saveLancamentosToUpstash(this.data.lancamentos),
+      saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000)),
+      ...novosTempos.map(async tempo => {
+        const timestamp = Date.parse(tempo.timestampConfirmacao);
+        if (this.data.tempos_operacao.some(t => t.operadorId === tempo.operadorId && Date.parse(t.timestampConfirmacao) > timestamp)) return;
+        const estado = this.getEstadoAtividadeOperador(tempo.operadorId);
+        if (estado?.status === 'encerrado' && Date.parse(estado.updatedAt) > timestamp) return;
+        if (estado?.status === 'encerrado') {
+          await this.reabrirAtividadeOperador(tempo.operadorId, tempo.nomeOperador);
+        }
+        await setOperadorUltimoBip(tempo.operadorId, Date.parse(tempo.timestampConfirmacao), tempo.loteId);
+      })
+    ]);
+  }
+
+  private async confirmLancamentos<T>(identity: { id: string; fingerprint: string }, rows: Lancamento[], response: T) {
+    const porOperador = [...new Map(rows.map(row => [row.separador_id, row])).values()];
+    // Read legacy Redis fallback before the transaction; no side effects while staging.
+    const prepared = new Map<string, TempoOperacao>();
+    for (const row of porOperador) {
+      prepared.set(row.separador_id, await this.prepararConfirmacaoLote({
+        operadorId: row.separador_id, nomeOperador: row.separador_nome,
+        loteId: identity.id, customTimestamp: row.loteConfirmadoEm
+      }));
+    }
+    const committed = await commitLancamentoConfirmation(identity, rows, response, async previous => {
+      const tempos: TempoOperacao[] = [];
+      for (const row of porOperador) {
+        const prev = previous.get(row.separador_id);
+        const tempo = prev ? await this.prepararConfirmacaoLote({
+          operadorId: row.separador_id, nomeOperador: row.separador_nome,
+          loteId: identity.id, customTimestamp: row.loteConfirmadoEm
+        }, { timestamp: Date.parse(prev.timestampConfirmacao), loteId: prev.loteId }) : prepared.get(row.separador_id)!;
+        tempos.push({ ...tempo, id: `top_${identity.id}_${tempos.length}` });
+      }
+      return tempos;
+    });
+    if (committed.replayed) {
+      const receipt = await getLancamentoConfirmation(identity);
+      if (!receipt) throw new Error('Confirmação indisponível. Tente novamente com o mesmo lote.');
+      await this.publishConfirmedLancamentos(receipt.response.lancamentos || [receipt.response.lancamento].filter(Boolean), receipt.tempos);
+      return { ...receipt.response, replayed: true };
+    }
+    await this.publishConfirmedLancamentos(rows, committed.tempos);
+    return { ...committed.response, replayed: false };
+  }
+
+
+  private async performAddLancamento(entry: {
     separador_id: string;
     caixa: string;
     pedido?: string;
@@ -1504,7 +1580,13 @@ class Database {
     autor_email: string;
     data?: string;
     observacoes?: string;
-  }): Promise<{ lancamento: Lancamento; isDuplicateWarning: boolean; previousLaunchCount: number }> {
+  }, confirmacaoId?: string) {
+    const identity = confirmationIdentity('single', entry, confirmacaoId);
+    const receipt = await getLancamentoConfirmation(identity);
+    if (receipt) {
+      await this.publishConfirmedLancamentos([receipt.response.lancamento], receipt.tempos);
+      return { ...receipt.response, replayed: true };
+    }
     const sep = this.getSeparadorById(entry.separador_id);
     const separador_nome = sep ? sep.nome : 'Separador Desconhecido';
     const cleanCaixa = entry.caixa.trim().toUpperCase();
@@ -1541,9 +1623,9 @@ class Database {
     const entryDate = entry.data ? new Date(entry.data).toISOString() : now.toISOString();
 
     const newLancamento: Lancamento = {
-      loteConfirmacaoId: randomUUID(),
+      loteConfirmacaoId: identity.id,
       loteConfirmadoEm: now.toISOString(),
-      id: `lanc_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+      id: `lanc_${randomUUID()}`,
       data: entryDate,
       separador_id: entry.separador_id,
       separador_nome,
@@ -1556,32 +1638,12 @@ class Database {
       createdAt: now.toISOString()
     };
 
-    this.data.lancamentos.push(newLancamento);
-    
-    // Grava de forma assíncrona/concorrente no Firestore e no Upstash sem atrasar o retorno da bipagem
-    Promise.all([
-      saveDocumentToFirestore('lancamentos', newLancamento.id, newLancamento),
-      saveLancamentosToUpstash(this.data.lancamentos)
-    ]).catch(err => console.warn('Aviso salvando lançamento na nuvem:', err));
-
-    // Registra tempo ocioso e intervalo entre lotes confirmados
-    this.registrarConfirmacaoLote({
-      operadorId: entry.separador_id,
-      nomeOperador: separador_nome,
-      loteId: cleanCaixa,
-      customTimestamp: entryDate
-    }).catch(err => console.warn('Aviso ao registrar intervalo entre lotes:', err));
-
-    this.persist();
-
-    return {
-      lancamento: newLancamento,
-      isDuplicateWarning,
-      previousLaunchCount: previousLaunches.length
-    };
+    return this.confirmLancamentos(identity, [newLancamento], {
+      lancamento: newLancamento, isDuplicateWarning, previousLaunchCount: previousLaunches.length
+    });
   }
 
-  public async bulkAddLancamentos(entries: {
+  private async performBulkAddLancamentos(entries: {
     separador_id: string;
     caixa: string;
     pedido?: string;
@@ -1590,19 +1652,23 @@ class Database {
     autor_email: string;
     data?: string;
     observacoes?: string;
-  }[]): Promise<{ 
-    lancamentos: Lancamento[]; 
-    totalInserted: number; 
-    duplicatesCount: number;
-    rejectedDuplicates: Array<{ caixa: string; pedido: string; motivo: string; originalId?: string }>;
-  }> {
+  }[], confirmacaoId?: string) {
+    if (!entries.length || entries.length > 498) {
+      throw Object.assign(new Error('Informe de 1 a 498 picklists por confirmação.'), { statusCode: 400 });
+    }
+    const identity = confirmationIdentity('batch', entries, confirmacaoId);
+    const receipt = await getLancamentoConfirmation(identity);
+    if (receipt) {
+      await this.publishConfirmedLancamentos(receipt.response.lancamentos, receipt.tempos);
+      return { ...receipt.response, replayed: true };
+    }
     const results: Lancamento[] = [];
     const rejectedDuplicates: Array<{ caixa: string; pedido: string; motivo: string; originalId?: string }> = [];
     let duplicatesCount = 0;
     const now = new Date();
 
     // Sets to prevent duplicates inside the batch itself
-    const loteConfirmacaoId = randomUUID();
+    const loteConfirmacaoId = identity.id;
     const batchCaixasSeen = new Set<string>();
     const batchPedidosSeen = new Set<string>();
 
@@ -1675,7 +1741,7 @@ class Database {
       const newLancamento: Lancamento = {
         loteConfirmacaoId,
         loteConfirmadoEm: now.toISOString(),
-        id: `lanc_${Date.now()}_${Math.floor(Math.random() * 1000000)}`,
+        id: `lanc_${randomUUID()}`,
         data: entryDate,
         separador_id: entry.separador_id,
         separador_nome,
@@ -1688,30 +1754,12 @@ class Database {
         createdAt: now.toISOString()
       };
 
-      this.data.lancamentos.push(newLancamento);
       results.push(newLancamento);
     }
 
-    this.persist();
-    if (results.length > 0) {
-      await batchSaveToFirestore('lancamentos', results);
-
-      // Registra intervalo entre confirmações de lotes para cada bip realizado
-      for (const resItem of results) {
-        this.registrarConfirmacaoLote({
-          operadorId: resItem.separador_id,
-          nomeOperador: resItem.separador_nome,
-          loteId: resItem.caixa,
-          customTimestamp: resItem.data
-        }).catch(err => console.warn('Aviso ao registrar intervalo no lote bulk:', err));
-      }
-    }
-    return { 
-      lancamentos: results, 
-      totalInserted: results.length, 
-      duplicatesCount,
-      rejectedDuplicates
-    };
+    return this.confirmLancamentos(identity, results, {
+      lancamentos: results, totalInserted: results.length, duplicatesCount, rejectedDuplicates
+    });
   }
 
   public async updateLancamento(id: string, updates: Partial<{ separador_id: string; caixa: string; pedido: string; itens: number; observacoes: string }>): Promise<Lancamento | null> {
@@ -2043,13 +2091,12 @@ class Database {
     return this.data.config_tempos_operacao;
   }
 
-  public async registrarConfirmacaoLote(params: {
+  private async prepararConfirmacaoLote(params: {
     operadorId: string;
     nomeOperador: string;
     loteId: string;
     customTimestamp?: string;
-  }): Promise<TempoOperacao> {
-    if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
+  }, previous?: { timestamp: number; loteId?: string }): Promise<TempoOperacao> {
     
     const nowMs = params.customTimestamp ? new Date(params.customTimestamp).getTime() : Date.now();
     const boundaries = getSaoPauloDayBoundaries(nowMs);
@@ -2058,22 +2105,13 @@ class Database {
     const estadoAtividade = this.getEstadoAtividadeOperador(params.operadorId);
     const estavaEncerrado = Boolean(estadoAtividade && estadoAtividade.status === 'encerrado');
 
-    if (estavaEncerrado) {
-      // Reabre automaticamente a atividade com status ativo
-      await this.reabrirAtividadeOperador(params.operadorId, params.nomeOperador);
-      // Conforme regra operacional:
-      // "No próximo bipe, reabra automaticamente a atividade e inicie um novo intervalo.
-      // O período entre o encerramento e esse novo bipe não deve entrar na média nem na ociosidade."
-    }
+    let prevRecord = estavaEncerrado ? null : (previous || await getOperadorUltimoBip(params.operadorId));
 
-    // 2. Busca último bipe registrado no Redis individual para este operador
-    let prevRecord = estavaEncerrado ? null : await getOperadorUltimoBip(params.operadorId);
-    
     // Se não encontrou no Redis e não estava encerrado, busca no histórico em memória daquele operador hoje
     if (!prevRecord && !estavaEncerrado) {
-      const recent = this.data.tempos_operacao.find(t => 
+      const recent = [...(this.data.tempos_operacao || [])].sort((a, b) => Date.parse(b.timestampConfirmacao) - Date.parse(a.timestampConfirmacao)).find(t => 
         t.operadorId === params.operadorId && 
-        t.timestampConfirmacao.startsWith(boundaries.dateStr)
+        getSaoPauloDayBoundaries(Date.parse(t.timestampConfirmacao)).dateStr === boundaries.dateStr
       );
       if (recent) {
         prevRecord = { timestamp: new Date(recent.timestampConfirmacao).getTime(), loteId: recent.loteId };
@@ -2096,9 +2134,9 @@ class Database {
       // Valida se o bipe anterior ocorreu no mesmo dia operacional em São Paulo
       if (prevDateStr === boundaries.dateStr && nowMs > prevRecord.timestamp) {
         // Encontra se houve retorno antecipado durante o almoço (bipe entre 13:00 e 14:07)
-        const opBipesToday = this.data.tempos_operacao.filter(t => 
+        const opBipesToday = (this.data.tempos_operacao || []).filter(t => 
           t.operadorId === params.operadorId && 
-          t.timestampConfirmacao.startsWith(boundaries.dateStr)
+          getSaoPauloDayBoundaries(Date.parse(t.timestampConfirmacao)).dateStr === boundaries.dateStr
         ).map(t => new Date(t.timestampConfirmacao).getTime());
 
         let primeiroBipeAlmocoMs: number | null = null;
@@ -2123,10 +2161,7 @@ class Database {
       }
     }
 
-    // 3. Atualiza timestamp do último bipe no Redis para a próxima confirmação
-    setOperadorUltimoBip(params.operadorId, nowMs, params.loteId).catch(console.warn);
-
-    // 4. Cria registro de tempo de operação
+    // Prepara o registro; publicação e avanço do cursor ocorrem somente após o commit.
     const prevTimestampIso = (prevRecord && prevRecord.timestamp > 0) ? new Date(prevRecord.timestamp).toISOString() : null;
     const record: TempoOperacao = {
       id: `top_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
@@ -2140,14 +2175,6 @@ class Database {
       pausaDetectada: false, // Regras automáticas substituem antigo limite manual
       createdAt: new Date().toISOString()
     };
-
-    this.data.tempos_operacao.unshift(record);
-
-    // Salva de forma não-bloqueante no Upstash e Firestore
-    Promise.all([
-      saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000)),
-      saveDocumentToFirestore('tempos_operacao', record.id, record)
-    ]).catch(err => console.warn('Aviso salvando tempo de operação:', err));
 
     return record;
   }
@@ -2845,19 +2872,25 @@ class Database {
 
       const bipesMap = new Map<string, RawBipe>();
 
+      const confirmedByBox = new Map((this.data.lancamentos || [])
+        .filter(l => l.separador_id === sep.id && l.loteConfirmacaoId && l.loteConfirmadoEm)
+        .map(l => [l.caixa, l]));
+      const confirmationIds = new Set([...confirmedByBox.values()].map(l => l.loteConfirmacaoId));
+
       // A. Coleta dos lançamentos
       if (Array.isArray(this.data.lancamentos)) {
         for (const lanc of this.data.lancamentos) {
           if (lanc.separador_id !== sep.id || !lanc.data) continue;
-          const dt = getBrazilLocalTime(new Date(lanc.data));
+          const confirmationTime = lanc.loteConfirmadoEm || lanc.data;
+          const dt = getBrazilLocalTime(new Date(confirmationTime));
           if (this.data.corte_metricas_data && dt.date < this.data.corte_metricas_data) continue;
           if (dt.date >= startDate && dt.date <= endDate) {
-            const ts = new Date(lanc.data).getTime();
+            const ts = new Date(confirmationTime).getTime();
             if (!isNaN(ts) && ts > 0) {
-              const key = `${lanc.caixa || lanc.pedido}_${Math.floor(ts / 2000)}`;
+              const key = lanc.loteConfirmacaoId ? `confirmed:${lanc.loteConfirmacaoId}` : `${lanc.caixa || lanc.pedido}_${Math.floor(ts / 2000)}`;
               bipesMap.set(key, {
                 id: lanc.id,
-                loteId: lanc.caixa || lanc.pedido || 'Lote',
+                loteId: lanc.loteConfirmacaoId || lanc.caixa || lanc.pedido || 'Lote',
                 timestamp: ts,
                 dateStr: dt.date,
                 timeStr: dt.time
@@ -2876,7 +2909,8 @@ class Database {
           if (dt.date >= startDate && dt.date <= endDate) {
             const ts = new Date(top.timestampConfirmacao).getTime();
             if (!isNaN(ts) && ts > 0) {
-              const key = `${top.loteId}_${Math.floor(ts / 2000)}`;
+              const confirmationId = confirmationIds.has(top.loteId) ? top.loteId : confirmedByBox.get(top.loteId)?.loteConfirmacaoId;
+              const key = confirmationId ? `confirmed:${confirmationId}` : `${top.loteId}_${Math.floor(ts / 2000)}`;
               if (!bipesMap.has(key)) {
                 bipesMap.set(key, {
                   id: top.id,
@@ -3364,4 +3398,5 @@ if (
 }
 
 export const db = new Database();
+
 

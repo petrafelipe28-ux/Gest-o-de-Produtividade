@@ -36,7 +36,14 @@ const fresh = () => {
   return db;
 };
 
-test('boot recupera caixa permanente mesmo com cache antigo e mais de 10 mil caixas', async () => {
+test('boot recupera caixa permanente mesmo com cache antigo e mais de 10 mil caixas', async (t) => {
+  // This test exercises validated recovery, not the explicitly enabled cache-only mode.
+  const previousMode = process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE;
+  process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE = 'false';
+  t.after(() => {
+    if (previousMode === undefined) delete process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE;
+    else process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE = previousMode;
+  });
   const db = fresh();
   const old = Array.from({length: 10001}, (_, i) => box(String(i)));
   const missing = box('1636864694', '537533658');
@@ -226,3 +233,4 @@ test('zerar remove tempos do escopo e confirma Firebase e Upstash sem tocar lan�
  globalThis.__caixasMocks.confirmarExclusaoMetricasUpstash=async()=>{throw Error('cache indisponível');};
  await assert.rejects(db.reiniciarMetricasProdutividade({colaboradorId:'s1',periodo:'hoje',adminEmail:'test',adminNome:'test'}),/cache indisponível/);
 });
+

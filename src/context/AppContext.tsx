@@ -1,3 +1,4 @@
+import { pendingConfirmationId, completeConfirmation } from '../utils/pendingConfirmation';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Supervisor, 
@@ -94,6 +95,7 @@ interface AppContextType {
   lancamentos: Lancamento[];
   caixasBase: CaixaBase[];
   totalCaixasBase: number;
+  caixasBaseRevision: number;
   isCaixasBaseReady: boolean;
   caixasBaseStats: CaixasBaseStats;
   separadores: Separador[];
@@ -287,6 +289,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [lancamentos, setLancamentos] = useState<Lancamento[]>([]);
   const [caixasBase, setCaixasBase] = useState<CaixaBase[]>([]);
+  const [caixasBaseRevision, setCaixasBaseRevision] = useState(0);
   const [totalCaixasBase, setTotalCaixasBase] = useState<number>(0);
   const [isCaixasBaseReady, setIsCaixasBaseReady] = useState(false);
   const [caixasBaseStats, setCaixasBaseStats] = useState<CaixasBaseStats>({
@@ -863,6 +866,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
 
               case 'CAIXA_UPDATED': {
+                setCaixasBaseRevision(revision => revision + 1);
                 const updatedCaixa = sse.payload;
                 setCaixasBase(prev => {
                   const idx = prev.findIndex(c => c.caixa === updatedCaixa.caixa);
@@ -1321,6 +1325,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     recordActivity();
     const supervisor = currentSupervisor || (supervisores.length > 0 ? supervisores[0] : FELIPE_PETRA_SUPERVISOR);
 
+    const confirmationPayload = { data, autor: supervisor.name, autor_email: supervisor.email };
+    const confirmacaoId = pendingConfirmationId('single', confirmationPayload);
+
     const result = await safeFetchJson<{
       lancamento: Lancamento;
       isDuplicateWarning: boolean;
@@ -1331,6 +1338,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          confirmacaoId,
           ...data,
           autor: supervisor.name,
           autor_email: supervisor.email
@@ -1345,6 +1353,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return [result.lancamento, ...prev];
     });
 
+    completeConfirmation('single', confirmacaoId);
     return result;
   };
 
@@ -1361,6 +1370,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     recordActivity();
     const supervisor = currentSupervisor || (supervisores.length > 0 ? supervisores[0] : FELIPE_PETRA_SUPERVISOR);
 
+    const confirmationPayload = { entries, autor: supervisor.name, autor_email: supervisor.email };
+    const confirmacaoId = pendingConfirmationId('batch', confirmationPayload);
+
     const result = await safeFetchJson<{
       lancamentos: Lancamento[];
       totalInserted: number;
@@ -1371,6 +1383,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          confirmacaoId,
           entries,
           autor: supervisor.name,
           autor_email: supervisor.email
@@ -1387,6 +1400,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
+    completeConfirmation('batch', confirmacaoId);
     return result;
   };
 
@@ -1798,6 +1812,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         lancamentos,
         caixasBase,
         totalCaixasBase,
+        caixasBaseRevision,
         isCaixasBaseReady,
         caixasBaseStats,
         separadores,
@@ -1854,3 +1869,4 @@ export const useApp = () => {
   }
   return context;
 };
+
