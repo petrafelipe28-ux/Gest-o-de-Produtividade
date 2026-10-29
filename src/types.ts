@@ -264,6 +264,8 @@ export interface ResumoHistoricoBipesSeparador {
   intervalos: DetalheIntervaloBipe[];
   reinicioAplicado?: { data: string; admin: string; periodo: string };
   totalLotesOriginais?: number;
+  maiorPicklist?: number;
+menorPicklist?: number;
 }
 
 export interface RelatorioHistoricoBipesResponse {

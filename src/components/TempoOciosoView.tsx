@@ -954,6 +954,22 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
       alert('Nenhum dado de bipes disponível para exportação.');
       return;
     }
+const calcularExtremosPicklist = (
+  lotes: ResumoLoteConfirmado[] = []
+) => {
+  const maiores = lotes
+    .map(l => l.maiorItens)
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+
+  const menores = lotes
+    .map(l => l.menorItens)
+    .filter((v): v is number => v !== null && Number.isFinite(v));
+
+  return {
+    maior: maiores.length ? Math.max(...maiores) : '—',
+    menor: menores.length ? Math.min(...menores) : '—'
+  };
+};
 
     const resumoRows = filteredSeparadoresBipes.map((s, idx) => ({
       'Nº': idx + 1,
@@ -970,7 +986,25 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
       'Período Consultado': relatorioBipes.periodoLabel,
       'Data Início': relatorioBipes.dataInicio,
       'Data Fim': relatorioBipes.dataFim,
-      'Nota': 'O tempo entre confirmações não representa necessariamente tempo parado.'
+   'Maior Picklist': (() => {
+  const valores = (s.lotesConfirmados ?? [])
+    .map(lote => lote.maiorItens)
+    .filter((valor): valor is number =>
+      typeof valor === 'number' && Number.isFinite(valor)
+    );
+
+  return valores.length ? Math.max(...valores) : '—';
+})(),
+
+'Menor Picklist': (() => {
+  const valores = (s.lotesConfirmados ?? [])
+    .map(lote => lote.menorItens)
+    .filter((valor): valor is number =>
+      typeof valor === 'number' && Number.isFinite(valor)
+    );
+
+  return valores.length ? Math.min(...valores) : '—';
+})()
     }));
 
     const detalheRows: any[] = [];

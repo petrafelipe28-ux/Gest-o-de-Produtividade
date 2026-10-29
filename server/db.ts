@@ -3111,7 +3111,7 @@ if (
         motivoSemDados = 'Sem intervalos válidos no período';
       }
 
-      const lotesConfirmados = resumirLotesConfirmados(opLancamentosPeriodo);
+    const lotesConfirmados = resumirLotesConfirmados(opLancamentosPeriodo);
       // Não reutiliza um grupo antigo quando o lançamento mais recente não tem vínculo.
       const ultimoRegistro = [...opLancamentosPeriodo].sort((a, b) =>
         Date.parse(b.createdAt || b.data) - Date.parse(a.createdAt || a.data))[0];
