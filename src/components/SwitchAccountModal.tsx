@@ -176,7 +176,17 @@ export const SwitchAccountModal: React.FC<SwitchAccountModalProps> = ({
                 ) : (
                   filteredSupervisores.map(sup => {
                     const isCurrent = currentSupervisor?.id === sup.id;
-                    const isGestor = sup.cargo === 'Gestor Logístico' || sup.role === 'administrador';
+                   
+const cargo = (sup.cargo || '').trim().toLowerCase();
+
+const seloCargo =
+  cargo === 'gestor logístico' ||
+  cargo === 'gestor logistico' ||
+  cargo === 'gestor'
+    ? 'GESTOR'
+    : cargo.includes('líder') || cargo.includes('lider')
+      ? 'LÍDER'
+      : null;
 
                     return (
                       <button
@@ -206,11 +216,13 @@ export const SwitchAccountModal: React.FC<SwitchAccountModalProps> = ({
                                   Conta Atual
                                 </span>
                               )}
-                              {isGestor && (
-                                <span className="text-[9px] uppercase font-mono px-1.5 py-0.2 rounded bg-[#6B1D2F] text-white font-bold">
-                                  Gestor
-                                </span>
-                              )}
+                             
+{seloCargo && (
+  <span className="text-[9px] uppercase font-mono px-1.5 py-0.5 rounded bg-[#6B1D2F] text-white font-bold">
+    {seloCargo}
+  </span>
+)}
+
                             </div>
                             <div className="flex items-center gap-2 text-[11px] text-[#23121E]/80 dark:text-[#D4C3B3] mt-0.5 font-medium truncate">
                               <span className="text-[#6B1D2F] dark:text-[#E08B2B] font-bold">

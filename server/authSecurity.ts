@@ -12,18 +12,12 @@ export const MASTER_ADMIN_EMAIL = 'petrafelipe28@gmail.com';
 
 // Funções Padrão do CD (visíveis para todos os níveis operacionais)
 export const STANDARD_CARGOS = [
-  'Jovem Aprendiz',
   'Colaborador',
-  'Supervisor de Logística',
-  'Supervisora de Expedição',
-  'Líder Operacional de Logística',
-  'Líder de Turno',
-  'Coordenador de Armazém e CD',
-  'Gerente de Operações / CD',
-  'Analista de Produtividade & WMS',
-  'Encarregado de Recebimento e Separação',
-  'Outro...'
+  'Jovem Aprendiz',
+  'Analista de Dados',
+  'Outro...',
 ];
+
 
 // Funções de Nível Superior (Estritamente restritas e exclusivas para Gestor / Master)
 export const SUPERIOR_CARGOS = [

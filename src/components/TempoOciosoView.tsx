@@ -1046,6 +1046,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     wsPicklists['!cols'] = [25, 36, 28, 25, 25, 28, 25, 25].map(wch => ({ wch }));
     XLSX.utils.book_append_sheet(wb, wsPicklists, 'Picklists por Lote');
 
+
     XLSX.writeFile(wb, `HISTORICO_BIPES_${relatorioBipes.periodo || 'CONSULTA'}_${todayStr}.xlsx`);
   };
 

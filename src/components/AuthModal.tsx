@@ -40,18 +40,11 @@ const ADMIN_MASTER_KEY = 'Vdaxis2018';
 
 // Funções Padrão disponíveis para qualquer colaborador
 const STANDARD_CARGOS = [
-  'Líder Logístico',
-  'Supervisor de Logística',
-  'Supervisora de Expedição',
-  'Líder Operacional de Logística',
-  'Líder de Turno',
-  'Coordenador de Armazém e CD',
-  'Gerente de Operações / CD',
-  'Analista de Produtividade & WMS',
-  'Encarregado de Recebimento e Separação',
   'Colaborador',
   'Jovem Aprendiz',
+  'Analista de Dados',
   'Outro...'
+];
 ];
 
 // Funções de Nível Superior - Exclusivas de Líder/Gestor Logístico e Administrador Geral
@@ -139,10 +132,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Register state
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
-  const [regCargoSelect, setRegCargoSelect] = useState('Supervisor de Logística');
+  const [regCargoSelect, setRegCargoSelect] = useState('Colaborador');
   const [regCargoCustom, setRegCargoCustom] = useState('');
   const [regTurno, setRegTurno] = useState<Supervisor['turno']>('Manhã');
-  const [regRole, setRegRole] = useState<Supervisor['role']>('supervisor');
+  const [regRole, setRegRole] = useState<Supervisor['role']>('supervisor')
   const [regColor, setRegColor] = useState('#6B1D2F');
   const [regPassword, setRegPassword] = useState('');
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
