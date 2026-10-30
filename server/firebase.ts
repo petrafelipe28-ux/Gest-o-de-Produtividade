@@ -2,7 +2,8 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import { 
   getFirestore, 
   collection, 
-  getDocs, 
+  getDocs,
+  getDocsFromServer, 
   doc, 
   getDoc, 
   setDoc, 
@@ -52,6 +53,8 @@ export function getFirestoreDb() {
 export interface SyncOptions {
   skipCaixasBaseIfHasLocal?: boolean;
   maxLancamentos?: number;
+  recoverAllLancamentos?: boolean;
+  skipLancamentos?: boolean;
 }
 
 /**
@@ -531,6 +534,30 @@ export async function carregarTodosSeparadoresFirestore(): Promise<any[]> {
   }
 }
 
+/** Recuperação apenas de lançamentos; nunca consulta caixas_base. Falhas não viram lista vazia. */
+export async function recuperarLancamentosFirestore(month?: string): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firebase indisponível para recuperar lançamentos.');
+  const col = collection(db, 'lancamentos');
+  let constraints: any[] = [orderBy(documentId())];
+  if (month) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('Mês inválido.');
+    const [year, m] = month.split('-').map(Number);
+    const next = m === 12 ? `${year + 1}-01` : `${year}-${String(m + 1).padStart(2, '0')}`;
+    constraints = [where('data', '>=', month), where('data', '<', next), orderBy('data'), orderBy(documentId())];
+  }
+  const rows: any[] = [];
+  let cursor: any;
+  do {
+    const page = await getDocsFromServer(query(col, ...constraints, ...(cursor ? [startAfter(cursor)] : []), limit(500)));
+    for (const item of page.docs) if (!item.id.startsWith('_')) rows.push({ ...item.data(), id: item.id });
+    if (page.size < 500) break;
+    cursor = page.docs[page.docs.length - 1];
+  } while (true);
+  if (new Set(rows.map(r => r.id)).size !== rows.length) throw new Error('IDs duplicados na recuperação dos lançamentos.');
+  return rows;
+}
+
 export async function carregarTodosLancamentosFirestore(maxCount: number = 2000): Promise<any[]> {
   const db = getFirestoreDb();
   if (!db) return [];
@@ -648,9 +675,11 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
     }
 
     // 5. Lançamentos
-    result['lancamentos'] = await carregarTodosLancamentosFirestore(options?.maxLancamentos || 2000);
+    if (!options?.skipLancamentos) result['lancamentos'] = options?.recoverAllLancamentos
+      ? await recuperarLancamentosFirestore()
+      : await carregarTodosLancamentosFirestore(options?.maxLancamentos || 2000);
 
-    console.log(`⚡ [Firestore Sincronização Concluída] Supervisores: ${result['supervisores'].length}, Separadores: ${result['separadores'].length}, Caixas: ${(result['caixas_base'] || []).length}, Lançamentos: ${result['lancamentos'].length}.`);
+    console.log(`⚡ [Firestore Sincronização Concluída] Supervisores: ${result['supervisores'].length}, Separadores: ${result['separadores'].length}, Caixas: ${(result['caixas_base'] || []).length}, Lançamentos: ${result['lancamentos']?.length ?? 'indisponíveis'}.`);
     return result;
   } catch (error) {
     console.error('Error syncing from Firebase Firestore:', error);

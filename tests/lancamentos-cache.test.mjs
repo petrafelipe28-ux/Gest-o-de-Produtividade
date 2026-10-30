@@ -1,0 +1,77 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { transformSync } from 'esbuild';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+const result = await build({ entryPoints:['server/lancamentosCache.ts'],bundle:true,platform:'node',format:'esm',write:false });
+const {loadLancamentosPartitions:load,saveLancamentosPartitions:save,LANCAMENTOS_MANIFEST:manifest,LANCAMENTOS_CACHE_TTL:ttl}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
+function fake(initial={}) {
+  const data=new Map(Object.entries(initial)), deadlines=new Map(), calls=[];
+  const client={get:async k=>data.get(k)??null,set:async(k,v,...args)=>{
+    calls.push([k,...args]); if(args.includes('NX')&&data.has(k))return null;
+    data.set(k,v); if(args.includes('EX'))deadlines.set(k,args[args.indexOf('EX')+1]); return 'OK';
+  },eval:async(script,n,key,legacy,expected,next,seconds)=>{
+    if((data.get(key)??'')!==expected)return 0;
+    const retained=new Set(JSON.parse(next).parts.map(p=>p.key));
+    for(const p of JSON.parse(data.get(key)||'{"parts":[]}').parts)if(!retained.has(p.key))deadlines.set(p.key,60);
+    data.set(key,next); if(data.has(legacy)&&!deadlines.has(legacy))deadlines.set(legacy,seconds);return 1;
+  }};
+  return {client,data,deadlines,calls};
+}
+const rows=[{id:'a',data:'2026-09-30T23:00:00Z'},{id:'b',data:'2026-10-30T10:00:00Z'}];
+test('migration publishes monthly parts before manifest, retains legacy for seven days',async()=>{
+  const f=fake({'upstash:lancamentos':JSON.stringify(rows)});
+  assert.deepEqual(await load(f.client,()=>{throw Error('unexpected Firebase read')}),rows);
+  await save(f.client,rows); const parts=JSON.parse(f.data.get(manifest)).parts;
+  assert.equal(parts.length,2); for(const p of parts){assert.ok(f.data.has(p.key));assert.equal(f.deadlines.get(p.key),ttl);}
+  assert.equal(f.deadlines.get('upstash:lancamentos'),ttl);assert.equal(f.deadlines.has(manifest),false);
+});
+test('unchanged partitions keep their deadline; replaced generations live only 60 seconds',async()=>{
+  const f=fake();await load(f.client,()=>[]);await save(f.client,rows);
+  const old=JSON.parse(f.data.get(manifest)).parts;
+  f.deadlines.set(old[0].key,100);await save(f.client,[rows[0],{...rows[1],itens:12}]);
+  assert.equal(f.deadlines.get(old[0].key),100);assert.equal(f.deadlines.get(old[1].key),60);
+});
+test('only missing month is recovered, never whole history or boxes',async()=>{
+  const f=fake();await load(f.client,()=>[]);await save(f.client,rows);
+  const p=JSON.parse(f.data.get(manifest)).parts[0];f.data.delete(p.key);const calls=[];
+  assert.deepEqual(await load(f.client,async month=>{calls.push(month);return [rows[0]]}),rows);
+  assert.deepEqual(calls,['2026-09']);await save(f.client,rows);assert.equal(f.deadlines.get(p.key),ttl);
+});
+test('quota failure does not overwrite manifest or return partial history',async()=>{
+  const f=fake();await load(f.client,()=>[]);await save(f.client,rows);const original=f.data.get(manifest);
+  f.data.delete(JSON.parse(original).parts[1].key);
+  await assert.rejects(load(f.client,async()=>{throw Error('RESOURCE_EXHAUSTED')}),/RESOURCE_EXHAUSTED/);
+  assert.equal(f.data.get(manifest),original);
+});
+test('stale publisher is rejected and cannot replace another instance',async()=>{
+  const f=fake();await load(f.client,()=>[]);f.data.set(manifest,'{"version":1,"parts":[]}');
+  await assert.rejects(save(f.client,rows),/outra instância/);assert.equal(f.calls.length,0);
+});
+test('legacy records without dates remain durable; duplicate IDs are rejected',async()=>{
+  const f=fake();await load(f.client,()=>[]);await save(f.client,[{id:'old'}]);
+  const p=JSON.parse(f.data.get(manifest)).parts[0];assert.equal(p.month,'sem-data');assert.equal(f.deadlines.has(p.key),false);
+  await assert.rejects(save(f.client,[rows[0],rows[0]]),/duplicados/);
+});
+
+const firebaseSource=readFileSync('server/firebase.ts','utf8');
+const recoveryStart=firebaseSource.indexOf('export async function recuperarLancamentosFirestore');
+const recoveryEnd=firebaseSource.indexOf('export async function carregarTodosLancamentosFirestore',recoveryStart);
+const recoveryCode=transformSync(firebaseSource.slice(recoveryStart,recoveryEnd).replace('export async','async'),{loader:'ts'}).code;
+function recoveryFixture(fail=false) {
+  const queries=[];let page=0;
+  const ctx={getFirestoreDb:()=>({}),collection:(db,name)=>{assert.equal(name,'lancamentos');return name},
+    documentId:()=>'__name__',orderBy:(...args)=>['order',...args],where:(...args)=>['where',...args],
+    startAfter:doc=>['after',doc.id],limit:n=>['limit',n],query:(...args)=>args,
+    getDocsFromServer:async q=>{queries.push(q);page++;if(fail&&page===2)throw Error('quota');
+      const count=page===1?500:3;return {size:count,docs:Array.from({length:count},(_,i)=>({id:`${page}-${i}`,data:()=>({data:'2026-12-01'})}))};}};
+  const run=vm.runInNewContext(recoveryCode+'\nrecuperarLancamentosFirestore;',ctx);return {run,queries};
+}
+test('Firebase recovery paginates beyond 500 and respects December month boundaries',async()=>{
+  const f=recoveryFixture();const rows=await f.run('2026-12');assert.equal(rows.length,503);assert.equal(f.queries.length,2);
+  assert.ok(JSON.stringify(f.queries[0]).includes('2027-01'));assert.ok(JSON.stringify(f.queries[1]).includes('1-499'));
+});
+test('Firebase pagination failure never returns the successful first page as complete',async()=>{
+  await assert.rejects(recoveryFixture(true).run('2026-12'),/quota/);
+});

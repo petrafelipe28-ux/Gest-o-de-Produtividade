@@ -26,6 +26,7 @@ const result = await build({
            export const startAfter=(cursor)=>({cursor});
            export const query=(name,...constraints)=>({name,constraints});
            export const getDocs=(query)=>globalThis.__readCaixas(query);
+           export const getDocsFromServer=getDocs;
            export const doc=(_,name,id)=>({name,id});
            export const getDoc=(ref)=>globalThis.__readDoc?.(ref) ?? { exists:()=>false };
            export const setDoc=()=>{};
@@ -242,3 +243,4 @@ test('exclusão física consulta só tempos no período e propaga falha de confi
  await assert.rejects(excluirTemposOperacaoFirestore(filtro),/permission-denied/);
  globalThis.__deleteFails=false;
 });
+

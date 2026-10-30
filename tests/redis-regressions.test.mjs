@@ -26,6 +26,7 @@ function fake(initial = {}) {
   globalThis.__redisRegressionClient = {
     get: async key => data.get(key) ?? null,
     hvals: async () => [],
+    eval: async (script,n,key,legacy,expected,next) => { if ((data.get(key) ?? '') !== expected) return 0; data.set(key,next); return 1; },
     set: async (...args) => { writes.push(args); data.set(args[0], args[1]); return 'OK'; }
   };
   return {data, writes};
@@ -43,6 +44,7 @@ test('persistência mantém TTL ausente, todos os reinícios e cache anterior v�
   const previous = JSON.stringify([{id:'old', caixa:'1'}]);
   const {data, writes} = fake({'upstash:caixas_base':previous});
   const reinicios = Array.from({length:105}, (_,i)=>({id:String(i)}));
+  await redis.loadDatabaseStateFromUpstash();
   await redis.saveDatabaseStateToUpstash({caixas_base:[], separadores:[], supervisores:[],
     lancamentos:[], tempos_ociosos:[], reinicios_produtividade:reinicios,
     corte_metricas_data:'2026-10-23', exclusoes_metricas_antigas:[{id:'a'}]});
@@ -51,7 +53,7 @@ test('persistência mantém TTL ausente, todos os reinícios e cache anterior v�
   assert.equal(JSON.parse(data.get('upstash:metricas_controle')).corte_metricas_data,'2026-10-23');
   assert.ok(writes.every(args=>args.length===2));
   await redis.saveReiniciosToUpstash(reinicios);
-  assert.equal(writes.at(-1).length,2);
+  assert.deepEqual(writes.at(-1).slice(2),['EX',172800]);
 });
 test('exclusão exige confirmação do Redis e propaga indisponibilidade', async () => {
   fake();
@@ -60,3 +62,4 @@ test('exclusão exige confirmação do Redis e propaga indisponibilidade', async
   globalThis.__redisRegressionClient = null;
   await assert.rejects(redis.confirmarExclusaoMetricasUpstash([],[],{}), /indisponível/);
 });
+

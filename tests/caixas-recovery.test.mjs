@@ -235,3 +235,14 @@ test('zerar remove tempos do escopo e confirma Firebase e Upstash sem tocar lan�
  await assert.rejects(db.reiniciarMetricasProdutividade({colaboradorId:'s1',periodo:'hoje',adminEmail:'test',adminNome:'test'}),/cache indisponível/);
 });
 
+
+
+test('expired history recovery failure preserves cadastros and blocks partial publication/confirmation', async()=>{
+ const db=fresh();let writes=0, options;
+ globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({caixas_base:[],separadores:[{id:'s1',nome:'Operador',ativo:true}],lancamentosRecoveryError:'RESOURCE_EXHAUSTED'});
+ globalThis.__caixasMocks.syncFromFirestore=async opts=>{options=opts;return {separadores:[],caixas_base:[]};};
+ globalThis.__caixasMocks.saveDatabaseStateToUpstash=async()=>{writes++;};
+ assert.equal(await db.initialize(),false); assert.equal(options.skipLancamentos,true);assert.equal(writes,0);
+ assert.equal(db.getSeparadores().length,1);assert.throws(()=>db.getLancamentos(),/indisponível/);
+ await assert.rejects(db.addLancamento({}),/indisponível/);
+});

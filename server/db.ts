@@ -297,10 +297,12 @@ class Database {
   public async initialize(): Promise<boolean> {
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
     
+    this.lancamentosRecoveryBlocked = true;
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
       const upstashState = await loadDatabaseStateFromUpstash();
       if (upstashState) {
+        this.lancamentosCacheRecoveryError = Boolean(upstashState.lancamentosRecoveryError);
         if (Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
           this.data.caixas_base = upstashState.caixas_base;
           this.cloudCaixasTotal = upstashState.caixas_base.length;
@@ -319,6 +321,8 @@ class Database {
         }
         if (Array.isArray(upstashState.lancamentos)) {
           this.data.lancamentos = upstashState.lancamentos;
+          this.lancamentosCacheLoaded = true;
+          this.lancamentosRecoveryBlocked = false;
         }
         if (Array.isArray(upstashState.tempos_ociosos)) {
           this.data.tempos_ociosos = upstashState.tempos_ociosos;
@@ -355,10 +359,16 @@ class Database {
     const synced = await this.initFirestoreSync(this.caixasBaseStatus.mode !== 'unverified-cache');
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
-    if (synced) await saveDatabaseStateToUpstash(this.data);
-    return synced;
+    if (synced && !this.lancamentosRecoveryBlocked) await saveDatabaseStateToUpstash(this.data);
+    return synced && !this.lancamentosRecoveryBlocked;
   }
 
+  private lancamentosCacheRecoveryError = false;
+  private lancamentosCacheLoaded = false;
+  private lancamentosRecoveryBlocked = false;
+  private requireLancamentosReady(): void {
+    if (this.lancamentosRecoveryBlocked) throw Object.assign(new Error('Histórico de lançamentos indisponível. Aguarde a recuperação antes de confirmar novos lotes.'), { status: 503, statusCode: 503 });
+  }
   private cloudCaixasTotal: number = 0;
   private caixasBaseStatus: { validated?: boolean; mode?: 'unverified-cache'; warning?: string; ready: boolean; error?: string; snapshotCount?: number; sourceCount?: number } = { ready: false };
 
@@ -400,7 +410,7 @@ class Database {
       const hasLocalCaixas = this.data.caixas_base && this.data.caixas_base.length >= 10000;
       // Quando solicitado, valida a cópia permanente do Upstash sem varrer a coleção.
       const skipCaixas = this.caixasBaseStatus.mode === 'unverified-cache' || (hasLocalCaixas && !forceFull);
-      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: skipCaixas });
+      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: skipCaixas, recoverAllLancamentos: !this.lancamentosCacheLoaded, skipLancamentos: this.lancamentosCacheRecoveryError });
 
       if (cloudData) {
         // 1. Supervisores: preserva contas locais e combina com Firestore para NUNCA perder novas contas
@@ -462,6 +472,7 @@ class Database {
         }
 
         // 4. Lançamentos:
+        if (Array.isArray(cloudData.lancamentos)) { this.lancamentosCacheLoaded = true; this.lancamentosRecoveryBlocked = false; }
         if (Array.isArray(cloudData.lancamentos) && cloudData.lancamentos.length > 0) {
           const lancMap = new Map<string, Lancamento>();
           for (const l of this.data.lancamentos) {
@@ -525,6 +536,15 @@ class Database {
   }
 
   public async forceReloadFromFirestore(): Promise<boolean> {
+    if (this.lancamentosRecoveryBlocked) {
+      const cached = await loadDatabaseStateFromUpstash();
+      this.lancamentosCacheRecoveryError = Boolean(cached?.lancamentosRecoveryError);
+      if (Array.isArray(cached?.lancamentos)) {
+        this.data.lancamentos = cached.lancamentos;
+        this.lancamentosCacheLoaded = true;
+        this.lancamentosRecoveryBlocked = false;
+      }
+    }
     return this.initFirestoreSync(true);
   }
 
@@ -587,6 +607,7 @@ class Database {
       firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
       lastSync: this.lastFirebaseSync,
       caixasBase: this.caixasBaseStatus,
+      lancamentosCache: { ready: !this.lancamentosRecoveryBlocked, retentionDays: 7, partition: 'month', recoveryFailed: this.lancamentosCacheRecoveryError },
       counts: {
         lancamentos: this.data.lancamentos.length,
         separadores: this.data.separadores.length,
@@ -1456,6 +1477,7 @@ class Database {
 
   // --- Lancamentos ---
   public getLancamentos(): Lancamento[] {
+    this.requireLancamentosReady();
     // Sort latest first
     return [...this.data.lancamentos].sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime());
   }
@@ -1498,7 +1520,7 @@ class Database {
   private lancamentosWriteTail: Promise<void> = Promise.resolve();
 
   private runLancamentosWrite<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.lancamentosWriteTail.then(operation);
+    const result = this.lancamentosWriteTail.then(() => { this.requireLancamentosReady(); return operation(); });
     this.lancamentosWriteTail = result.then(() => {}, () => {});
     return result;
   }
@@ -1778,6 +1800,7 @@ class Database {
 
     this.persist();
     await saveDocumentToFirestore('lancamentos', item.id, item);
+    await saveLancamentosToUpstash(this.data.lancamentos);
     return item;
   }
 
@@ -1787,6 +1810,7 @@ class Database {
     this.data.lancamentos.splice(index, 1);
     this.persist();
     await deleteDocumentFromFirestore('lancamentos', id);
+    await saveLancamentosToUpstash(this.data.lancamentos);
     return true;
   }
 
@@ -1805,6 +1829,7 @@ class Database {
     if (deletedIds.length > 0) {
       this.persist();
       await Promise.all(deletedIds.map(did => deleteDocumentFromFirestore('lancamentos', did)));
+      await saveLancamentosToUpstash(this.data.lancamentos);
     }
     return { deletedCount: deletedIds.length, deletedIds };
   }
@@ -1835,6 +1860,7 @@ class Database {
     if (updated.length > 0) {
       this.persist();
       await batchSaveToFirestore('lancamentos', updated);
+      await saveLancamentosToUpstash(this.data.lancamentos);
     }
     return { updatedCount: updated.length, updated };
   }
@@ -2209,6 +2235,7 @@ class Database {
   }
 
   public getMetricasProdutividadeOperadores(dataReferencia?: string): MetricasProdutividadeOperador[] {
+    this.requireLancamentosReady();
     if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
     const brNow = getBrazilLocalTime();
     const targetDate = dataReferencia || brNow.date;
@@ -2835,6 +2862,7 @@ class Database {
     operadorId?: string;
     limiarMinutos?: number;
   }): RelatorioHistoricoBipesResponse {
+    this.requireLancamentosReady();
     const limiar = params.limiarMinutos && params.limiarMinutos >= 5
       ? params.limiarMinutos
       : (this.getConfigTemposOperacao().limiarPausaProlongadaMinutos || 60);
