@@ -827,7 +827,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
   };
 
   // Exportar dados filtrados do Histórico de Bipes em formato CSV (UTF-8 com BOM, delimitador ';')
-  const handleExportHistoricoBipesCsv = async () => {
+  const handleExportHistoricoBipesCsv = async (porLote = false) => {
     if (isExportingBipesCsv) return;
 
     if (!relatorioBipes || !filteredSeparadoresBipes || filteredSeparadoresBipes.length === 0) {
@@ -858,6 +858,24 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         } catch (err) {
           console.warn('Verificação de permissão no backend offline:', err);
         }
+      }
+
+      if (porLote) {
+        const headers = ['Separador', 'Lote Confirmado (ID)', 'Data da Confirmação',
+          'Quantidade de Picklists', 'Total de Itens do Lote', 'Média de Itens por Picklist',
+          'Maior Picklist (Itens)', 'Menor Picklist (Itens)'];
+        const rows = filteredSeparadoresBipes.flatMap(s => (s.lotesConfirmados ?? []).map(lote => [
+          formatNormalName(s.nomeOperador), lote.id, lote.confirmadoEm, lote.quantidadePicklists,
+          lote.totalItens ?? '—',
+          typeof lote.totalItens === 'number' && Number.isFinite(lote.totalItens)
+            && Number.isFinite(lote.quantidadePicklists) && lote.quantidadePicklists > 0
+            ? Number((lote.totalItens / lote.quantidadePicklists).toFixed(2)).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : '—',
+          lote.maiorItens ?? '—', lote.menorItens ?? '—'
+        ]));
+        const inicio = relatorioBipes.dataInicio || todayStr;
+        const fim = relatorioBipes.dataFim || inicio;
+        exportCsvFile(headers, rows, `picklists_por_lote_${inicio}_a_${fim}.csv`);
+        return;
       }
 
       const headers = [
@@ -1013,6 +1031,9 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         'Data da Confirmação': lote.confirmadoEm,
         'Quantidade de Picklists': lote.quantidadePicklists,
         'Total de Itens do Lote': lote.totalItens ?? '—',
+        'Média de Itens por Picklist': typeof lote.totalItens === 'number' && Number.isFinite(lote.totalItens)
+          && Number.isFinite(lote.quantidadePicklists) && lote.quantidadePicklists > 0
+          ? Number((lote.totalItens / lote.quantidadePicklists).toFixed(2)) : '—',
         'Maior Picklist (Itens)': lote.maiorItens ?? '—',
         'Menor Picklist (Itens)': lote.menorItens ?? '—'
       }))
@@ -1020,9 +1041,9 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     // A segunda aba permanece disponível com cabeçalhos mesmo sem lotes identificados.
     const wsPicklists = XLSX.utils.json_to_sheet(picklistsPorLoteRows, {
       header: ['Separador', 'Lote Confirmado (ID)', 'Data da Confirmação', 'Quantidade de Picklists',
-        'Total de Itens do Lote', 'Maior Picklist (Itens)', 'Menor Picklist (Itens)']
+        'Total de Itens do Lote', 'Média de Itens por Picklist', 'Maior Picklist (Itens)', 'Menor Picklist (Itens)']
     });
-    wsPicklists['!cols'] = [25, 36, 28, 25, 25, 25, 25].map(wch => ({ wch }));
+    wsPicklists['!cols'] = [25, 36, 28, 25, 25, 28, 25, 25].map(wch => ({ wch }));
     XLSX.utils.book_append_sheet(wb, wsPicklists, 'Picklists por Lote');
 
     XLSX.writeFile(wb, `HISTORICO_BIPES_${relatorioBipes.periodo || 'CONSULTA'}_${todayStr}.xlsx`);
@@ -2007,7 +2028,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 type="button"
                 onClick={handleExportHistoricoBipesExcel}
                 className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                title="Exportar planilha Excel completa com resumo e detalhamento de intervalos"
+                title="Exportar Excel com Resumo por Separador e Picklists por Lote"
               >
                 <Download className="w-3.5 h-3.5 text-[#E08B2B]" />
                 <span>Exportar Excel</span>
@@ -2015,7 +2036,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
 
               <button
                 type="button"
-                onClick={handleExportHistoricoBipesCsv}
+                onClick={() => handleExportHistoricoBipesCsv()}
                 disabled={isExportingBipesCsv}
                 className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                 title="Exportar dados filtrados do Histórico de Bipes em formato CSV (UTF-8)"
@@ -2026,6 +2047,21 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                   <FileText className="w-3.5 h-3.5 text-[#E08B2B]" />
                 )}
                 <span>{isExportingBipesCsv ? 'Exportando CSV...' : 'Exportar CSV'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleExportHistoricoBipesCsv(true)}
+                disabled={isExportingBipesCsv}
+                className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#F7EFE5] border border-[rgba(230,215,195,0.2)] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                title="Exportar todos os lotes do período com total, média, maior e menor picklist"
+              >
+                {isExportingBipesCsv ? (
+                  <RefreshCw className="w-3.5 h-3.5 text-[#E08B2B] animate-spin" />
+                ) : (
+                  <FileText className="w-3.5 h-3.5 text-[#E08B2B]" />
+                )}
+                <span>{isExportingBipesCsv ? 'Exportando CSV...' : 'CSV por lote'}</span>
               </button>
 
               {/* Botão "Excluir métricas antigas" - Apenas para cargos de maior nível (Nível 3 / Administrador) */}
