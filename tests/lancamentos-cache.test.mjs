@@ -12,6 +12,7 @@ function fake(initial={}) {
     calls.push([k,...args]); if(args.includes('NX')&&data.has(k))return null;
     data.set(k,v); if(args.includes('EX'))deadlines.set(k,args[args.indexOf('EX')+1]); return 'OK';
   },eval:async(script,n,key,legacy,expected,next,seconds)=>{
+    if(n===1){if(data.has(key)&&(!deadlines.has(key)||deadlines.get(key)>legacy))deadlines.set(key,legacy);return 1;}
     if((data.get(key)??'')!==expected)return 0;
     const retained=new Set(JSON.parse(next).parts.map(p=>p.key));
     for(const p of JSON.parse(data.get(key)||'{"parts":[]}').parts)if(!retained.has(p.key))deadlines.set(p.key,60);
@@ -20,10 +21,10 @@ function fake(initial={}) {
   return {client,data,deadlines,calls};
 }
 const rows=[{id:'a',data:'2026-09-30T23:00:00Z'},{id:'b',data:'2026-10-30T10:00:00Z'}];
-test('migration publishes monthly parts before manifest, retains legacy for seven days',async()=>{
+test('migration publishes monthly parts before manifest, retains legacy for 48 hours',async()=>{
   const f=fake({'upstash:lancamentos':JSON.stringify(rows)});
   assert.deepEqual(await load(f.client,()=>{throw Error('unexpected Firebase read')}),rows);
-  await save(f.client,rows); const parts=JSON.parse(f.data.get(manifest)).parts;
+  await save(f.client,rows); const parts=JSON.parse(f.data.get(manifest)).parts;assert.equal(ttl,172800);
   assert.equal(parts.length,2); for(const p of parts){assert.ok(f.data.has(p.key));assert.equal(f.deadlines.get(p.key),ttl);}
   assert.equal(f.deadlines.get('upstash:lancamentos'),ttl);assert.equal(f.deadlines.has(manifest),false);
 });
@@ -59,14 +60,14 @@ const firebaseSource=readFileSync('server/firebase.ts','utf8');
 const recoveryStart=firebaseSource.indexOf('export async function recuperarLancamentosFirestore');
 const recoveryEnd=firebaseSource.indexOf('export async function carregarTodosLancamentosFirestore',recoveryStart);
 const recoveryCode=transformSync(firebaseSource.slice(recoveryStart,recoveryEnd).replace('export async','async'),{loader:'ts'}).code;
-function recoveryFixture(fail=false) {
+function recoveryFixture(fail=false, code=recoveryCode, collectionName='lancamentos') {
   const queries=[];let page=0;
-  const ctx={getFirestoreDb:()=>({}),collection:(db,name)=>{assert.equal(name,'lancamentos');return name},
+  const ctx={getFirestoreDb:()=>({}),collection:(db,name)=>{assert.equal(name,collectionName);return name},
     documentId:()=>'__name__',orderBy:(...args)=>['order',...args],where:(...args)=>['where',...args],
     startAfter:doc=>['after',doc.id],limit:n=>['limit',n],query:(...args)=>args,
     getDocsFromServer:async q=>{queries.push(q);page++;if(fail&&page===2)throw Error('quota');
       const count=page===1?500:3;return {size:count,docs:Array.from({length:count},(_,i)=>({id:`${page}-${i}`,data:()=>({data:'2026-12-01'})}))};}};
-  const run=vm.runInNewContext(recoveryCode+'\nrecuperarLancamentosFirestore;',ctx);return {run,queries};
+  const run=vm.runInNewContext(code+'\nrecuperarLancamentosFirestore;',ctx);return {run,queries};
 }
 test('Firebase recovery paginates beyond 500 and respects December month boundaries',async()=>{
   const f=recoveryFixture();const rows=await f.run('2026-12');assert.equal(rows.length,503);assert.equal(f.queries.length,2);
@@ -74,4 +75,22 @@ test('Firebase recovery paginates beyond 500 and respects December month boundar
 });
 test('Firebase pagination failure never returns the successful first page as complete',async()=>{
   await assert.rejects(recoveryFixture(true).run('2026-12'),/quota/);
+});
+
+test('loading existing monthly keys caps old TTL without renewing shorter deadlines',async()=>{
+ const f=fake();await load(f.client,()=>[]);await save(f.client,rows);
+ const parts=JSON.parse(f.data.get(manifest)).parts;
+ f.deadlines.set(parts[0].key,604800);f.deadlines.set(parts[1].key,45);
+ await load(f.client,()=>{throw Error('unexpected recovery')});
+ assert.equal(f.deadlines.get(parts[0].key),172800);assert.equal(f.deadlines.get(parts[1].key),45);
+});
+
+const resetStart=firebaseSource.indexOf('export async function recuperarReiniciosFirestore');
+const resetEnd=firebaseSource.indexOf('export async function carregarTodosReiniciosProdutividadeFirestore',resetStart);
+const resetCode=transformSync(firebaseSource.slice(resetStart,resetEnd).replace('export async','async').replace('recuperarReiniciosFirestore','recuperarLancamentosFirestore'),{loader:'ts'}).code;
+test('reset recovery paginates all records beyond the old 500 limit',async()=>{
+ const f=recoveryFixture(false,resetCode,'reinicios_produtividade');assert.equal((await f.run()).length,503);assert.equal(f.queries.length,2);
+});
+test('reset pagination failure rejects instead of losing reset markers',async()=>{
+ await assert.rejects(recoveryFixture(true,resetCode,'reinicios_produtividade').run(),/quota/);
 });

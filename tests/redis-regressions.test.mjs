@@ -9,6 +9,7 @@ const result = await build({
   entryPoints: ['server/redis.ts'], bundle: true, platform: 'node', format: 'esm',
   packages: 'external', write: false,
   plugins: [{ name: 'mock-connection-only', setup(b) {
+    b.onLoad({filter:/server\/firebase\.ts$/},()=>({loader:'js',contents:'export const recuperarReiniciosFirestore=()=>globalThis.__recoverResets(); export const recuperarLancamentosFirestore=()=>{throw Error("Unexpected recovery")};'}));
     b.onLoad({ filter: /server\/redis\.ts$/ }, async ({path}) => {
       const source = await readFile(path, 'utf8');
       const start = source.indexOf('export function getRedisClient()');
@@ -22,12 +23,12 @@ const file = new URL('redis.mjs', dir);
 await writeFile(file, result.outputFiles[0].text);
 const redis = await import(file.href);
 function fake(initial = {}) {
-  const data = new Map(Object.entries(initial)), writes = [];
+  const data = new Map(Object.entries({'upstash:reinicios_produtividade':'[]',...initial})), writes = [];
   globalThis.__redisRegressionClient = {
     get: async key => data.get(key) ?? null,
     hvals: async () => [],
     eval: async (script,n,key,legacy,expected,next) => { if ((data.get(key) ?? '') !== expected) return 0; data.set(key,next); return 1; },
-    set: async (...args) => { writes.push(args); data.set(args[0], args[1]); return 'OK'; }
+    set: async (...args) => { writes.push(args); if(args.includes('NX')&&data.has(args[0]))return null; data.set(args[0], args[1]); return 'OK'; }
   };
   return {data, writes};
 }
@@ -51,7 +52,8 @@ test('persistência mantém TTL ausente, todos os reinícios e cache anterior v�
   assert.equal(data.get('upstash:caixas_base'), previous);
   assert.equal(JSON.parse(data.get('upstash:reinicios_produtividade')).length,105);
   assert.equal(JSON.parse(data.get('upstash:metricas_controle')).corte_metricas_data,'2026-10-23');
-  assert.ok(writes.every(args=>args.length===2));
+  assert.deepEqual(writes.find(args=>args[0]==='upstash:reinicios_produtividade').slice(2),['EX',172800]);
+  assert.equal(writes.find(args=>args[0]==='upstash:metricas_controle').length,2);
   await redis.saveReiniciosToUpstash(reinicios);
   assert.deepEqual(writes.at(-1).slice(2),['EX',172800]);
 });
@@ -63,3 +65,16 @@ test('exclusão exige confirmação do Redis e propaga indisponibilidade', async
   await assert.rejects(redis.confirmarExclusaoMetricasUpstash([],[],{}), /indisponível/);
 });
 
+
+test('expired resets recover completely and receive 48-hour TTL',async()=>{
+ const f=fake();f.data.delete('upstash:reinicios_produtividade');
+ globalThis.__recoverResets=async()=>Array.from({length:600},(_,i)=>({id:String(i)}));
+ const state=await redis.loadDatabaseStateFromUpstash();assert.equal(state.reinicios_produtividade.length,600);
+ assert.deepEqual(f.writes.find(w=>w[0]==='upstash:reinicios_produtividade').slice(2),['EX',172800,'NX']);
+});
+test('reset recovery error preserves cadastros and never caches an empty successful result',async()=>{
+ const f=fake({'upstash:separadores':'[{"id":"s"}]'});f.data.delete('upstash:reinicios_produtividade');
+ globalThis.__recoverResets=async()=>{throw Error('quota')};
+ const state=await redis.loadDatabaseStateFromUpstash();assert.equal(state.reiniciosRecoveryError,'quota');
+ assert.equal(state.reinicios_produtividade,undefined);assert.equal(state.separadores[0].id,'s');assert.equal(f.writes.length,0);
+});

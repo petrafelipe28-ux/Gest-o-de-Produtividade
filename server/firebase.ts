@@ -55,6 +55,7 @@ export interface SyncOptions {
   maxLancamentos?: number;
   recoverAllLancamentos?: boolean;
   skipLancamentos?: boolean;
+  skipReinicios?: boolean;
 }
 
 /**
@@ -614,6 +615,21 @@ export async function carregarTodosTemposOperacaoFirestore(maxRecords: number = 
   }
 }
 
+export async function recuperarReiniciosFirestore(): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firebase indisponível para recuperar zeragens.');
+  const rows: any[] = [];
+  let cursor: any;
+  do {
+    const page = await getDocsFromServer(query(collection(db, 'reinicios_produtividade'),
+      orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(500)));
+    for (const item of page.docs) if (!item.id.startsWith('_')) rows.push({ ...item.data(), id: item.id });
+    if (page.size < 500) break;
+    cursor = page.docs[page.docs.length - 1];
+  } while (true);
+  return rows;
+}
+
 export async function carregarTodosReiniciosProdutividadeFirestore(maxRecords: number = 500): Promise<any[]> {
   const db = getFirestoreDb();
   if (!db) return [];
@@ -659,7 +675,7 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
     result['tempos_operacao'] = await carregarTodosTemposOperacaoFirestore(1000);
 
     // 3.8 Reinícios de Produtividade (Persistência permanente de zeragens)
-    result['reinicios_produtividade'] = await carregarTodosReiniciosProdutividadeFirestore(500);
+    if (!options?.skipReinicios) result['reinicios_produtividade'] = await recuperarReiniciosFirestore();
 
     // A recuperação das caixas é independente: uma cópia incompleta não apaga os demais cadastros.
     try {

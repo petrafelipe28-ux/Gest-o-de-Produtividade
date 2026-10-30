@@ -298,11 +298,13 @@ class Database {
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
     
     this.lancamentosRecoveryBlocked = true;
+    this.reiniciosRecoveryBlocked = true;
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
       const upstashState = await loadDatabaseStateFromUpstash();
       if (upstashState) {
         this.lancamentosCacheRecoveryError = Boolean(upstashState.lancamentosRecoveryError);
+        this.reiniciosCacheRecoveryError = Boolean(upstashState.reiniciosRecoveryError);
         if (Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
           this.data.caixas_base = upstashState.caixas_base;
           this.cloudCaixasTotal = upstashState.caixas_base.length;
@@ -334,6 +336,7 @@ class Database {
         if (Array.isArray(upstashState.exclusoes_metricas_antigas)) this.data.exclusoes_metricas_antigas = upstashState.exclusoes_metricas_antigas;
         if (Array.isArray(upstashState.reinicios_produtividade)) {
           this.data.reinicios_produtividade = upstashState.reinicios_produtividade;
+          this.reiniciosRecoveryBlocked = false;
         }
         if (upstashState.config_tempos_operacao && typeof upstashState.config_tempos_operacao.limiarPausaProlongadaMinutos === 'number') {
           this.data.config_tempos_operacao = upstashState.config_tempos_operacao;
@@ -359,15 +362,17 @@ class Database {
     const synced = await this.initFirestoreSync(this.caixasBaseStatus.mode !== 'unverified-cache');
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
-    if (synced && !this.lancamentosRecoveryBlocked) await saveDatabaseStateToUpstash(this.data);
-    return synced && !this.lancamentosRecoveryBlocked;
+    if (synced && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked) await saveDatabaseStateToUpstash(this.data);
+    return synced && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
   }
 
+  private reiniciosRecoveryBlocked = false;
+  private reiniciosCacheRecoveryError = false;
   private lancamentosCacheRecoveryError = false;
   private lancamentosCacheLoaded = false;
   private lancamentosRecoveryBlocked = false;
   private requireLancamentosReady(): void {
-    if (this.lancamentosRecoveryBlocked) throw Object.assign(new Error('Histórico de lançamentos indisponível. Aguarde a recuperação antes de confirmar novos lotes.'), { status: 503, statusCode: 503 });
+    if (this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) throw Object.assign(new Error('Histórico de lançamentos ou zeragens indisponível. Aguarde a recuperação antes de confirmar novos lotes.'), { status: 503, statusCode: 503 });
   }
   private cloudCaixasTotal: number = 0;
   private caixasBaseStatus: { validated?: boolean; mode?: 'unverified-cache'; warning?: string; ready: boolean; error?: string; snapshotCount?: number; sourceCount?: number } = { ready: false };
@@ -410,7 +415,7 @@ class Database {
       const hasLocalCaixas = this.data.caixas_base && this.data.caixas_base.length >= 10000;
       // Quando solicitado, valida a cópia permanente do Upstash sem varrer a coleção.
       const skipCaixas = this.caixasBaseStatus.mode === 'unverified-cache' || (hasLocalCaixas && !forceFull);
-      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: skipCaixas, recoverAllLancamentos: !this.lancamentosCacheLoaded, skipLancamentos: this.lancamentosCacheRecoveryError });
+      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: skipCaixas, recoverAllLancamentos: !this.lancamentosCacheLoaded, skipLancamentos: this.lancamentosCacheRecoveryError, skipReinicios: this.reiniciosCacheRecoveryError });
 
       if (cloudData) {
         // 1. Supervisores: preserva contas locais e combina com Firestore para NUNCA perder novas contas
@@ -508,7 +513,8 @@ class Database {
           this.data.tempos_operacao = Array.from(topMap.values());
         }
 
-        // 7. Reinícios de Produtividade (Persistência permanente de zeragens):
+        // 7. Zeragens recuperadas integralmente; a ausência do cache não desfaz os cortes.
+        if (Array.isArray(cloudData.reinicios_produtividade)) this.reiniciosRecoveryBlocked = false;
         if (Array.isArray(cloudData.reinicios_produtividade) && cloudData.reinicios_produtividade.length > 0) {
           const rMap = new Map<string, RegistroReinicioProdutividade>();
           if (Array.isArray(this.data.reinicios_produtividade)) {
@@ -536,9 +542,14 @@ class Database {
   }
 
   public async forceReloadFromFirestore(): Promise<boolean> {
-    if (this.lancamentosRecoveryBlocked) {
+    if (this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) {
       const cached = await loadDatabaseStateFromUpstash();
       this.lancamentosCacheRecoveryError = Boolean(cached?.lancamentosRecoveryError);
+      this.reiniciosCacheRecoveryError = Boolean(cached?.reiniciosRecoveryError);
+      if (Array.isArray(cached?.reinicios_produtividade)) {
+        this.data.reinicios_produtividade = cached.reinicios_produtividade;
+        this.reiniciosRecoveryBlocked = false;
+      }
       if (Array.isArray(cached?.lancamentos)) {
         this.data.lancamentos = cached.lancamentos;
         this.lancamentosCacheLoaded = true;
@@ -607,7 +618,8 @@ class Database {
       firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
       lastSync: this.lastFirebaseSync,
       caixasBase: this.caixasBaseStatus,
-      lancamentosCache: { ready: !this.lancamentosRecoveryBlocked, retentionDays: 7, partition: 'month', recoveryFailed: this.lancamentosCacheRecoveryError },
+      lancamentosCache: { ready: !this.lancamentosRecoveryBlocked, retentionDays: 2, partition: 'month', recoveryFailed: this.lancamentosCacheRecoveryError },
+      reiniciosCache: { ready: !this.reiniciosRecoveryBlocked, retentionHours: 48, recoveryFailed: this.reiniciosCacheRecoveryError },
       counts: {
         lancamentos: this.data.lancamentos.length,
         separadores: this.data.separadores.length,

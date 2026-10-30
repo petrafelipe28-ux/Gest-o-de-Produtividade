@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto';
 
-export const LANCAMENTOS_CACHE_TTL = 7 * 24 * 60 * 60;
+export const LANCAMENTOS_CACHE_TTL = 48 * 60 * 60;
 export const REINICIOS_CACHE_TTL = 2 * 24 * 60 * 60;
 export const LANCAMENTOS_MANIFEST = 'upstash:lancamentos:months:v1';
+const CAP_TTL = `local ttl = redis.call('TTL', KEYS[1])
+if ttl == -1 or ttl > tonumber(ARGV[1]) then return redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+return 0`;
 const LEGACY = 'upstash:lancamentos';
 type Entry = { month: string; key: string; count: number };
 const baselines = new WeakMap<object, string | null>();
@@ -18,7 +21,8 @@ if current ~= '' then
   end
 end
 redis.call('SET', KEYS[1], ARGV[2])
-if redis.call('TTL', KEYS[2]) == -1 then redis.call('EXPIRE', KEYS[2], ARGV[3]) end
+local legacyTTL = redis.call('TTL', KEYS[2])
+if legacyTTL == -1 or legacyTTL > tonumber(ARGV[3]) then redis.call('EXPIRE', KEYS[2], ARGV[3]) end
 return 1`;
 
 function decode(raw: string): any[] {
@@ -48,6 +52,7 @@ export async function loadLancamentosPartitions(client: any, recoverMonth: (mont
     if (!part.key.startsWith('upstash:lancamentos:month:') || !/^(\d{4}-(0[1-9]|1[0-2])|sem-data)$/.test(part.month)) throw new Error('Partição inválida.');
     const cached = await client.get(part.key);
     if (cached !== null) {
+      if (part.month !== 'sem-data') await client.eval(CAP_TTL, 1, part.key, LANCAMENTOS_CACHE_TTL);
       const items = decode(cached);
       if (items.length !== part.count || items.some(r => monthOf(r) !== part.month)) throw new Error('Partição de lançamentos incompleta.');
       rows.push(...items);

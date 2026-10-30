@@ -58,7 +58,7 @@ export function getRedisClient(): Redis | null {
 
     redisClient.on('ready', () => {
       isRedisConnected = true;
-      void redisClient!.eval("if redis.call('TTL', KEYS[1]) == -1 then return redis.call('EXPIRE', KEYS[1], ARGV[1]) end return 0", 1, 'metricas:reinicios', REINICIOS_CACHE_TTL).catch(err => console.warn('Prazo do cache de reinícios pendente:', err.message));
+      void redisClient!.eval("for _, key in ipairs(KEYS) do local ttl = redis.call('TTL', key); if ttl == -1 or ttl > tonumber(ARGV[1]) then redis.call('EXPIRE', key, ARGV[1]) end end return 1", 2, 'metricas:reinicios', 'upstash:reinicios_produtividade', REINICIOS_CACHE_TTL).catch(err => console.warn('Prazo do cache de reinícios pendente:', err.message));
       void applyLegacyCaixaExpiry(redisClient!).catch((err) =>
         console.warn('⚠️ [Upstash Redis] Prazo das cópias antigas pendente:', err.message));
     });
@@ -202,7 +202,7 @@ export async function saveDatabaseStateToUpstash(state: {
       await client.set('upstash:tempos_operacao', JSON.stringify(state.tempos_operacao.slice(0, 1000)));
     }
     if (Array.isArray(state.reinicios_produtividade)) {
-      await client.set('upstash:reinicios_produtividade', JSON.stringify(state.reinicios_produtividade));
+      await client.set('upstash:reinicios_produtividade', JSON.stringify(state.reinicios_produtividade), 'EX', REINICIOS_CACHE_TTL);
     }
     if (state.config_tempos_operacao) {
       await client.set('upstash:config_tempos_operacao', JSON.stringify(state.config_tempos_operacao));
@@ -244,7 +244,7 @@ export async function saveSupervisoresToUpstash(supervisores: any[]): Promise<vo
 }
 
 /**
- * Salva lançamentos em partições mensais de cache com prazo de 7 dias
+ * Salva lançamentos em partições mensais de cache com prazo de 48 horas
  */
 export async function saveLancamentosToUpstash(lancamentos: any[]): Promise<void> {
   const client = getRedisClient();
@@ -350,7 +350,7 @@ export async function confirmarExclusaoMetricasUpstash(tempos: any[], reinicios:
   const client = getRedisClient();
   if (!client) throw new Error('Upstash indisponível. Exclusão ainda não confirmada no cache.');
   await client.set('upstash:tempos_operacao', JSON.stringify(tempos));
-  await client.set('upstash:reinicios_produtividade', JSON.stringify(reinicios));
+  await client.set('upstash:reinicios_produtividade', JSON.stringify(reinicios), 'EX', REINICIOS_CACHE_TTL);
   await client.set('metricas:reinicios', JSON.stringify(reinicios), 'EX', REINICIOS_CACHE_TTL);
   await client.set('upstash:metricas_controle', JSON.stringify(controle));
 }
@@ -381,6 +381,20 @@ export async function saveConfigTemposOperacaoToUpstash(config: any): Promise<vo
 /**
  * Carrega o estado da base de dados salvo no Upstash Redis
  */
+async function loadReiniciosSnapshot(client: any): Promise<string> {
+  const cached = await client.get('upstash:reinicios_produtividade');
+  if (cached !== null) return cached;
+  const { recuperarReiniciosFirestore } = await import('./firebase');
+  const rows = await recuperarReiniciosFirestore();
+  const payload = JSON.stringify(rows);
+  // Do not overwrite a newer reset written while recovery was in progress.
+  const stored = await client.set('upstash:reinicios_produtividade', payload, 'EX', REINICIOS_CACHE_TTL, 'NX');
+  if (stored) return payload;
+  const newer = await client.get('upstash:reinicios_produtividade');
+  if (newer === null) throw new Error('Cache de zeragens mudou durante a recuperação.');
+  return newer;
+}
+
 export async function loadDatabaseStateFromUpstash(): Promise<{
   caixas_base?: any[];
   supervisores?: any[];
@@ -394,6 +408,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
   exclusoes_metricas_antigas?: any[];
   last_sync?: string;
   lancamentosRecoveryError?: string;
+  reiniciosRecoveryError?: string;
 } | null> {
   const client = getRedisClient();
   if (!client) return null;
@@ -403,6 +418,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
 
 
     let lancamentosRecoveryError: string | undefined;
+    let reiniciosRecoveryError: string | undefined;
     const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawReinicios, rawSync, rawControle] = await Promise.all([
       client.get('upstash:supervisores'),
       client.get('upstash:separadores'),
@@ -413,7 +429,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
       client.get('upstash:tempos_ociosos'),
       client.get('upstash:tempos_operacao'),
       client.get('upstash:config_tempos_operacao'),
-      client.get('upstash:reinicios_produtividade'),
+      loadReiniciosSnapshot(client).catch((error: any) => { reiniciosRecoveryError = error?.message || 'Falha ao recuperar zeragens'; return null; }),
       client.get('upstash:last_sync'),
       client.get('upstash:metricas_controle')
     ]);
@@ -427,15 +443,16 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
     const tempos_ociosos = rawTempos ? JSON.parse(rawTempos) : [];
     const tempos_operacao = rawOperacao ? JSON.parse(rawOperacao) : [];
     const config_tempos_operacao = rawConfig ? JSON.parse(rawConfig) : null;
-    const reinicios_produtividade = rawReinicios ? JSON.parse(rawReinicios) : [];
+    const reinicios_produtividade = rawReinicios ? JSON.parse(rawReinicios) : undefined;
 
-    console.log(`⚡ [Upstash Redis] Estado recuperado da nuvem: ${caixas.length} caixas, ${separadores.length} separadores, ${supervisores.length} supervisores, ${tempos_operacao.length} tempos de operação, ${reinicios_produtividade.length} reinícios.`);
+    console.log(`⚡ [Upstash Redis] Estado recuperado da nuvem: ${caixas.length} caixas, ${separadores.length} separadores, ${supervisores.length} supervisores, ${tempos_operacao.length} tempos de operação, ${reinicios_produtividade?.length ?? 0} reinícios.`);
     return {
       caixas_base: caixas,
       supervisores,
       separadores,
       lancamentos,
       lancamentosRecoveryError,
+      reiniciosRecoveryError,
       tempos_ociosos,
       tempos_operacao,
       config_tempos_operacao,
@@ -683,7 +700,7 @@ export async function loadReiniciosFromUpstash(): Promise<any[] | null> {
   try {
     const raw = await client.get('metricas:reinicios');
     if (raw) return JSON.parse(raw);
-    const durable = await client.get('upstash:reinicios_produtividade');
+    const durable = await loadReiniciosSnapshot(client);
     if (!durable) return null;
     await client.set('metricas:reinicios', durable, 'EX', REINICIOS_CACHE_TTL);
     return JSON.parse(durable);

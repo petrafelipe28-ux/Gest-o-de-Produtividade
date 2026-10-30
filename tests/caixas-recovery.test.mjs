@@ -184,7 +184,7 @@ test('inicialização parcial preserva cadastros e informa falha isolada das cai
   const db=fresh();let writes=0;
   globalThis.__caixasMocks.syncFromFirestore=async()=>({
     separadores:[{id:'SEP',nome:'Operador',ativo:true}],
-    lancamentos:[{id:'LAN',caixa:'123'}],
+    lancamentos:[{id:'LAN',caixa:'123'}], reinicios_produtividade:[],
     caixas_base_status:{ready:false,error:'Cópia divergente',snapshotCount:18084,sourceCount:18085}
   });
   globalThis.__caixasMocks.saveDatabaseStateToUpstash=async()=>{writes++;};
@@ -245,4 +245,15 @@ test('expired history recovery failure preserves cadastros and blocks partial pu
  assert.equal(await db.initialize(),false); assert.equal(options.skipLancamentos,true);assert.equal(writes,0);
  assert.equal(db.getSeparadores().length,1);assert.throws(()=>db.getLancamentos(),/indisponível/);
  await assert.rejects(db.addLancamento({}),/indisponível/);
+});
+
+test('expired reset cache failure never reactivates pre-reset productivity',async()=>{
+ const db=fresh();let opts,writes=0;
+ globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({lancamentos:[],reiniciosRecoveryError:'quota',separadores:[{id:'s',nome:'S',ativo:true}]});
+ globalThis.__caixasMocks.syncFromFirestore=async options=>{opts=options;return {lancamentos:[],separadores:[]};};
+ globalThis.__caixasMocks.saveDatabaseStateToUpstash=async()=>{writes++;};
+ assert.equal(await db.initialize(),false);assert.equal(opts.skipReinicios,true);assert.equal(writes,0);
+ assert.equal(db.getFirebaseStatus().reiniciosCache.ready,false);
+ assert.throws(()=>db.getMetricasProdutividadeOperadores(),/zeragens indisponível/);
+ await assert.rejects(db.addLancamento({}),/zeragens indisponível/);
 });
