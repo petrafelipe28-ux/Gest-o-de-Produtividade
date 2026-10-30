@@ -45,7 +45,7 @@ const STANDARD_CARGOS = [
   'Analista de Dados',
   'Outro...'
 ];
-];
+
 
 // Funções de Nível Superior - Exclusivas de Líder/Gestor Logístico e Administrador Geral
 const SUPERIOR_ROLES = [
