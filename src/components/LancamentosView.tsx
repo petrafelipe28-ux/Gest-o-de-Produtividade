@@ -1357,7 +1357,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     onChange={e => setBatchSeparadorId(e.target.value)}
                     className="w-full pl-9 pr-4 py-2.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-sm font-semibold text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] transition-colors cursor-pointer"
                   >
-                    <option value="">-- Selecione ({activeSeparadores.length} Ativos) --</option>
+                    <option value="" disabled hidden aria-label="Selecione o separador"></option>
                     {activeSeparadores.map(sep => (
                       <option key={sep.id} value={sep.id}>
                         {sep.nome}
