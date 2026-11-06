@@ -2375,6 +2375,24 @@ class Database {
       });
     }
 
+    const historico = this.getRelatorioHistoricoBipes({ dataInicio: targetDate, dataFim: targetDate });
+    const porOperador = new Map(historico.separadores.map(s => [s.operadorId, s]));
+    for (const metrica of result) {
+      const resumo = porOperador.get(metrica.operadorId);
+      if (!resumo) continue;
+      metrica.totalLotesHoje = resumo.totalLotes;
+      metrica.totalCaixasHoje = resumo.totalCaixas;
+      metrica.totalItensHoje = resumo.totalItens;
+      metrica.intervalosConsiderados = resumo.totalIntervalosValidos;
+      metrica.mediaIntervaloMinutos = resumo.mediaIntervaloMinutos;
+      metrica.mediaIntervaloFormatada = resumo.mediaIntervaloFormatada;
+      metrica.tempoAtivoTotalMinutos = resumo.tempoAtivoTotalMinutos;
+      metrica.tempoAtivoTotalFormatado = resumo.tempoAtivoTotalFormatado;
+      const ultimo = resumo.lotesConfirmados?.[0]?.confirmadoEm;
+      if (ultimo && (!metrica.ultimoBipTimestamp || Date.parse(ultimo) > Date.parse(metrica.ultimoBipTimestamp))) {
+        metrica.ultimoBipTimestamp = ultimo;
+      }
+    }
     return result.sort((a, b) => b.totalLotesHoje - a.totalLotesHoje);
   }
 
@@ -2867,6 +2885,17 @@ class Database {
     return this.data.exclusoes_metricas_antigas || [];
   }
 
+  private intervaloAposCorte(timestamp: number): boolean {
+    const corte = this.data.corte_metricas_data;
+    if (!corte || getBrazilLocalTime(new Date(timestamp)).date >= corte) return true;
+    const auditorias = (this.data.exclusoes_metricas_antigas || [])
+      .filter(a => a.dataCorte === corte)
+      .map(a => Date.parse(a.dataOperacao || a.criadoEm))
+      .filter(Number.isFinite);
+    // Sem auditoria não há como distinguir dado antigo de novo: preserva o bloqueio.
+    return auditorias.length > 0 && timestamp > Math.max(...auditorias);
+  }
+
   public getRelatorioHistoricoBipes(params: {
     periodo?: PeriodoHistoricoBipes;
     dataInicio: string;
@@ -2936,7 +2965,6 @@ class Database {
           if (lanc.separador_id !== sep.id || !lanc.data) continue;
           const confirmationTime = lanc.loteConfirmadoEm || lanc.data;
           const dt = getBrazilLocalTime(new Date(confirmationTime));
-          if (this.data.corte_metricas_data && dt.date < this.data.corte_metricas_data) continue;
           if (dt.date >= startDate && dt.date <= endDate) {
             const ts = new Date(confirmationTime).getTime();
             if (!isNaN(ts) && ts > 0) {
@@ -2958,7 +2986,6 @@ class Database {
         for (const top of this.data.tempos_operacao) {
           if (top.operadorId !== sep.id || !top.timestampConfirmacao) continue;
           const dt = getBrazilLocalTime(new Date(top.timestampConfirmacao));
-          if (this.data.corte_metricas_data && dt.date < this.data.corte_metricas_data) continue;
           if (dt.date >= startDate && dt.date <= endDate) {
             const ts = new Date(top.timestampConfirmacao).getTime();
             if (!isNaN(ts) && ts > 0) {
@@ -3032,6 +3059,9 @@ if (
 ) {
   continue;
 }
+          // Excluir métricas não apaga produção. Não recria intervalos apagados;
+          // confirmações posteriores à exclusão podem gerar novos intervalos.
+          if (!this.intervaloAposCorte(prev.timestamp) || !this.intervaloAposCorte(curr.timestamp)) continue;
           const rawDiffMs = curr.timestamp - prev.timestamp;
           if (rawDiffMs <= 0) continue;
 
@@ -3126,12 +3156,12 @@ if (
 
       // Lançamentos no período consultado
       let opLancamentosPeriodo = (this.data.lancamentos || []).filter(l => {
-        if (!l.data || l.separador_id !== sep.id) return false;
-        const dStr = getBrazilLocalTime(new Date(l.data)).date;
+        if (!(l.loteConfirmadoEm || l.data) || l.separador_id !== sep.id) return false;
+        const dStr = getBrazilLocalTime(new Date(l.loteConfirmadoEm || l.data)).date;
         return dStr >= startDate && dStr <= endDate;
       });
       if (reinicioSep) {
-        opLancamentosPeriodo = opLancamentosPeriodo.filter(l => new Date(l.data).getTime() >= reinicioSep!.timestampReinicioMs);
+        opLancamentosPeriodo = opLancamentosPeriodo.filter(l => new Date(l.loteConfirmadoEm || l.data).getTime() >= reinicioSep!.timestampReinicioMs);
       }
       const totalCaixas = opLancamentosPeriodo.length;
       const totalItens = opLancamentosPeriodo.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
@@ -3451,5 +3481,6 @@ if (
 }
 
 export const db = new Database();
+
 
 
