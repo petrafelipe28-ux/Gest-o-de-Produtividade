@@ -109,6 +109,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const [batchItems, setBatchItems] = useState<BatchItem[]>([]);
   const [batchObs, setBatchObs] = useState('');
   const [batchScanning, setBatchScanning] = useState(false);
+  const pendingScansRef = useRef(new Map<string, { id: string; error?: string }>());
+  const [pendingScans, setPendingScans] = useState<Array<{ code: string; id: string; error?: string }>>([]);
+  const publishPendingScans = () => setPendingScans(Array.from(pendingScansRef.current, ([code, value]) => ({ code, ...value })));
+
   const [lastScannedFeedback, setLastScannedFeedback] = useState<{
     caixa: string;
     itens: number;
@@ -580,7 +584,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
   const resolveAndProcessCaixaCode = async (rawCode: string): Promise<BatchItem> => {
     const clean = rawCode.trim().toUpperCase();
-    const jaLancada = lancamentosSet.has(clean);
+    let jaLancada = lancamentosSet.has(clean);
 
     // 1. Procura na memória local da página ou no cache dinâmico
     let matched = findCaixaLocally(clean);
@@ -592,6 +596,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         // Falha real de conexão ou servidor - NUNCA transformar em Avulso!
         throw new Error(lookupRes.error);
       }
+      jaLancada = jaLancada || Boolean(lookupRes.jaLancada);
       if (lookupRes.found && lookupRes.caixa) {
         matched = lookupRes.caixa;
         dynamicCaixasRef.current.set(clean, matched);
@@ -656,7 +661,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const handleAddBatchCode = async (rawCode: string) => {
     const now = Date.now();
     const code = String(rawCode || '').replace(/[\x00-\x1F\x7F]/g, '').trim();
-    if (!code) return;
+    if (!code || saving) return;
 
     const clean = code.toUpperCase();
 
@@ -664,27 +669,48 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     if (!sepId) {
       playScannerBeep('error');
       setSaveError('Selecione o separador de pedidos responsável antes de bipar.');
-      if (batchScanInputRef.current) batchScanInputRef.current.value = '';
-      setBatchScanInput('');
       return;
     }
 
-    // Resolve o código consultando localmente e via API/Firestore em toda a Base Geral
+    // Repetições conhecidas são respondidas antes de qualquer chamada de rede.
+    const queued = findDuplicateInBatch(clean);
+    const saved = findDuplicateInDb(clean);
+    if (queued || saved || pendingScansRef.current.has(clean)) {
+      playScannerBeep('error');
+      setFlashDuplicateAlert(true);
+      const original = queued || saved;
+      if (original) {
+        const duplicate: BatchItem = {
+          tempId: crypto.randomUUID(), caixa: original.caixa, pedido: original.pedido,
+          itens: original.itens, origem: queued?.origem || 'base', jaLancada: true
+        };
+        batchItemsRef.current = [duplicate, ...batchItemsRef.current];
+        setBatchItems(batchItemsRef.current);
+      }
+      setDuplicateBlockedError({ caixa: original?.caixa || clean, pedido: original?.pedido || 'Em consulta',
+        detalhes: original ? 'Código duplicado identificado na fila ou nos lançamentos já carregados.' : 'Este código já está sendo consultado. Aguarde o resultado.' });
+      return;
+    }
+
+    const scanId = crypto.randomUUID();
+    pendingScansRef.current.set(clean, { id: scanId });
+    publishPendingScans();
+    // A resposta só pertence à fila se a consulta não foi removida/limpa.
     let newItem: BatchItem;
     try {
       newItem = await resolveAndProcessCaixaCode(code);
     } catch (lookupErr: any) {
+      if (pendingScansRef.current.get(clean)?.id !== scanId) return;
+      const message = lookupErr?.message || 'Falha na consulta. Tente novamente.';
+      pendingScansRef.current.set(clean, { id: scanId, error: message });
+      publishPendingScans();
       playScannerBeep('error');
-      addToast({
-        title: 'FALHA DE COMUNICAÇÃO',
-        message: `Não foi possível consultar a caixa ${clean} no servidor: ${lookupErr?.message || 'Erro de conexão'}. A caixa NÃO foi classificada como avulso. Tente novamente.`,
-        type: 'error'
-      });
-      if (batchScanInputRef.current) batchScanInputRef.current.value = '';
-      setBatchScanInput('');
-      batchScanInputRef.current?.focus();
+      addToast({ title: 'FALHA DE COMUNICAÇÃO', message: `Caixa ${clean}: ${message}. Não foi registrada como avulsa.`, type: 'error' });
       return;
     }
+    if (pendingScansRef.current.get(clean)?.id !== scanId) return;
+    pendingScansRef.current.delete(clean);
+    publishPendingScans();
     const targetCaixa = newItem.caixa;
     const targetPedido = newItem.pedido;
 
@@ -709,8 +735,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
       setLastScannedFeedback(null);
       setSaveSuccess(null);
-      if (batchScanInputRef.current) batchScanInputRef.current.value = '';
-      setBatchScanInput('');
       batchScanInputRef.current?.focus();
       return;
     }
@@ -720,7 +744,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     // 3. CHECAGEM DE DUPLICIDADE CONTRA A FILA ATUAL (LOTE PENDENTE)
     const duplicateInBatch = findDuplicateInBatch(clean, targetPedido) || findDuplicateInBatch(targetCaixa, targetPedido);
 
-    if (duplicateInDb || duplicateInBatch) {
+    if (duplicateInDb || duplicateInBatch || newItem.jaLancada) {
       // SOM DE ERRO INDUSTRIAL NO LEITOR
       playScannerBeep('error');
       setFlashDuplicateAlert(true);
@@ -760,8 +784,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       setSaveSuccess(null);
 
       // Limpa o input no DOM e no state para o operador continuar bipando o próximo pedido
-      if (batchScanInputRef.current) batchScanInputRef.current.value = '';
-      setBatchScanInput('');
       batchScanInputRef.current?.focus();
       return;
     }
@@ -782,8 +804,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       itens: newItem.itens,
       found: newItem.origem === 'base'
     });
-    if (batchScanInputRef.current) batchScanInputRef.current.value = '';
-    setBatchScanInput('');
     batchScanInputRef.current?.focus();
     setTimeout(() => setLastScannedFeedback(null), 3500);
   };
@@ -871,12 +891,18 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   };
 
   const handleClearBatch = () => {
+    pendingScansRef.current.clear();
+    publishPendingScans();
     batchItemsRef.current = [];
     setBatchItems([]);
     setLastScannedFeedback(null);
   };
 
   const handleConfirmBatchLaunch = async () => {
+    if (saving || pendingScansRef.current.size > 0) {
+      setSaveError('Aguarde as consultas e resolva ou remova as caixas com erro antes de confirmar.');
+      return;
+    }
     if (batchItems.length === 0) {
       setSaveError('Nenhum picklist na fila para lançar. Bipe ao menos uma caixa antes de confirmar.');
       return;
@@ -1565,7 +1591,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     )}
                   </div>
 
-                  {batchItems.length > 0 && (
+                  {(batchItems.length > 0 || pendingScans.length > 0) && (
                     <button
                       type="button"
                       onClick={handleClearBatch}
@@ -1578,7 +1604,27 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 </div>
 
                 <div className="max-h-60 overflow-y-auto">
-                  {batchItems.length === 0 ? (
+                  <div aria-live="polite">
+                    {pendingScans.map(scan => (
+                      <div key={scan.id} className="px-3 py-2 border-b border-current/10 flex items-center gap-3 text-sm">
+                        <span className="font-mono font-semibold">{scan.code}</span>
+                        <span className={scan.error ? 'text-red-600' : 'text-amber-600'}>
+                          {scan.error ? 'Consulta falhou — não confirmado' : 'Consultando dados…'}
+                        </span>
+                        {scan.error && <button type="button" className="underline" onClick={() => {
+                          pendingScansRef.current.delete(scan.code);
+                          publishPendingScans();
+                          void handleAddBatchCode(scan.code);
+                        }}>Tentar novamente</button>}
+                        <button type="button" className="ml-auto underline" onClick={() => {
+                          pendingScansRef.current.delete(scan.code);
+                          publishPendingScans();
+                        }}>Remover</button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {batchItems.length === 0 && pendingScans.length === 0 ? (
                     <div className="py-6 text-center text-[#D4C3B3] text-xs">
                       <Barcode className="w-6 h-6 mx-auto text-[#D4C3B3]/50 mb-1" />
                       <p className="font-medium text-[#F7EFE5]">Nenhum picklist na fila</p>
@@ -1702,7 +1748,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   <button
                     type="button"
                     onClick={handleConfirmBatchLaunch}
-                    disabled={saving || batchItems.length === 0}
+                    disabled={saving || pendingScans.length > 0 || batchItems.length === 0}
                     className="btn-confirmar-lote w-full sm:w-auto px-5 py-2 rounded-[6px] font-extrabold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-md"
                   >
                     {saving ? (
@@ -2914,4 +2960,5 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   );
 };
 export default LancamentosView;
+
 
