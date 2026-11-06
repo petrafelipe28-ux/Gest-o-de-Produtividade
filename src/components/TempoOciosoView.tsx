@@ -1046,7 +1046,6 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     wsPicklists['!cols'] = [25, 36, 28, 25, 25, 28, 25, 25].map(wch => ({ wch }));
     XLSX.utils.book_append_sheet(wb, wsPicklists, 'Picklists por Lote');
 
-
     XLSX.writeFile(wb, `HISTORICO_BIPES_${relatorioBipes.periodo || 'CONSULTA'}_${todayStr}.xlsx`);
   };
 
@@ -1792,7 +1791,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                         ) : !temMultiplosBipes ? (
                           <span className="text-xs text-[#B8A898] italic">1º lote (sem intervalo)</span>
                         ) : m.intervalosConsiderados === 0 ? (
-                          <span className="text-xs text-[#B8A898] italic">{m.totalLotesHoje} lotes — sem intervalos válidos para a média</span>
+                          <span className="text-xs text-[#B8A898] italic">Sem intervalos válidos</span>
                         ) : (
                           <div>
                             <span className="font-mono font-bold text-sm text-[#E08B2B]">
@@ -2559,8 +2558,10 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                             <td className="px-2 py-3 whitespace-normal break-words align-top">
                               {sep.totalLotes === 0 ? (
                                 <span className="text-xs text-[#B8A898]">—</span>
-                              ) : sep.totalLotes === 1 || sep.totalIntervalosValidos === 0 ? (
-                                <span className="text-[11px] text-[#B8A898] italic">Dados insuficientes</span>
+                              ) : sep.totalLotes === 1 ? (
+                                <span className="text-[11px] text-[#B8A898] italic">1º lote (sem intervalo)</span>
+                              ) : sep.totalIntervalosValidos === 0 ? (
+                                <span className="text-[11px] text-[#B8A898] italic">{sep.mediaIntervaloFormatada || 'Sem intervalos válidos'}</span>
                               ) : (
                                 <span className="font-mono font-bold text-xs text-[#E08B2B]">
                                   {sep.mediaIntervaloFormatada}
@@ -2614,27 +2615,18 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                                     <p className="text-[11px] text-[#77717C]">Comparação por quantidade de itens dentro da mesma confirmação. Os cartões mudam a cada novo lote.</p>
                                     {(
                                       <details open className="rounded-md border border-[#E8E4E8] text-xs">
-                                        <summary className="cursor-pointer px-3 py-2 font-medium">Histórico de lotes do período ({sep.lotesConfirmados?.length ?? 0})</summary><p className="px-3 pb-2 text-[11px] text-[#77717C]">Tempo bruto entre confirmações do mesmo dia, sem descontar pausas. Não representa ociosidade nem restaura intervalos excluídos.</p>
+                                        <summary className="cursor-pointer px-3 py-2 font-medium">Histórico de lotes do período ({sep.lotesConfirmados?.length ?? 0})</summary>
                                         <div className="max-h-56 overflow-auto">
                                           <table className="w-full min-w-[720px] text-left text-xs">
-                                            <thead className="sticky top-0 bg-[#F5F3F4]"><tr><th className="p-3">Confirmação</th><th className="p-3">Picklists</th><th className="p-3">Total de itens</th><th className="p-3">Média por picklist</th><th className="p-3">Maior picklist</th><th className="p-3">Menor picklist</th><th className="p-3">Desde o lote anterior (bruto)</th></tr></thead>
-                                            <tbody className="divide-y divide-[#EEE9ED]">{(sep.lotesConfirmados ?? []).map((lote, indice) => <tr key={lote.id}>
+                                            <thead className="sticky top-0 bg-[#F5F3F4]"><tr><th className="p-3">Confirmação</th><th className="p-3">Picklists</th><th className="p-3">Total de itens</th><th className="p-3">Média por picklist</th><th className="p-3">Maior picklist</th><th className="p-3">Menor picklist</th></tr></thead>
+                                            <tbody className="divide-y divide-[#EEE9ED]">{(sep.lotesConfirmados ?? []).map(lote => <tr key={lote.id}>
                                               <td className="p-3">{new Date(lote.confirmadoEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</td>
                                               <td className="p-3">{lote.quantidadePicklists}</td>
                                               <td className="p-3">{typeof lote.totalItens === 'number' && Number.isFinite(lote.totalItens) ? lote.totalItens.toLocaleString('pt-BR') : '—'}</td>
                                               <td className="p-3">{typeof lote.totalItens === 'number' && Number.isFinite(lote.totalItens) && Number.isFinite(lote.quantidadePicklists) && lote.quantidadePicklists > 0 ? (lote.totalItens / lote.quantidadePicklists).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : '—'}</td>
                                               <td className="p-3 font-semibold tabular-nums">{typeof lote.maiorItens === 'number' && Number.isFinite(lote.maiorItens) ? `${lote.maiorItens.toLocaleString('pt-BR')} ${lote.maiorItens === 1 ? 'item' : 'itens'}` : '—'}</td>
                                               <td className="p-3 font-semibold tabular-nums">{typeof lote.menorItens === 'number' && Number.isFinite(lote.menorItens) ? `${lote.menorItens.toLocaleString('pt-BR')} ${lote.menorItens === 1 ? 'item' : 'itens'}` : '—'}</td>
-                                            <td className="p-3 tabular-nums">{(() => {
-                                                const anterior = sep.lotesConfirmados?.[indice + 1];
-                                                if (!anterior) return '—';
-                                                const inicio = new Date(anterior.confirmadoEm), fim = new Date(lote.confirmadoEm);
-                                                const ms = fim.getTime() - inicio.getTime();
-                                                if (!Number.isFinite(ms) || ms <= 0 || inicio.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) !== fim.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })) return '—';
-                                                const segundos = Math.round(ms / 1000);
-                                                return `${Math.floor(segundos / 60)} min ${segundos % 60} s`;
-                                              })()}</td>
-                                            </tr>)}{!(sep.lotesConfirmados?.length) && <tr><td colSpan={7} className="p-3 text-[#77717C]">Nenhum lote confirmado para este separador no período selecionado.</td></tr>}</tbody>
+                                            </tr>)}{!(sep.lotesConfirmados?.length) && <tr><td colSpan={6} className="p-3 text-[#77717C]">Nenhum lote confirmado para este separador no período selecionado.</td></tr>}</tbody>
                                           </table>
                                         </div>
                                       </details>
