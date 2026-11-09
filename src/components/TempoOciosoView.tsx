@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   TipoTempoOcioso,
@@ -138,6 +138,7 @@ export const formatTimeDisplay = (timeStr?: string): string => {
 export const TempoOciosoView: React.FC = () => {
   const {
     separadores,
+    lancamentos,
     temposOciosos,
     iniciarTempoOcioso,
     finalizarTempoOcioso,
@@ -466,7 +467,9 @@ const mediaGeral = totalIntervalos > 0
     });
   };
 
+  const historicoRequestRef = useRef(0);
   const loadHistoricoBipes = useCallback(async () => {
+    const request = ++historicoRequestRef.current;
     setIsLoadingBipes(true);
     try {
       const dates = getPeriodoHistoricoBipesDates(periodoBipes, customDataBipes, customInicioBipes, customFimBipes);
@@ -476,13 +479,13 @@ const mediaGeral = totalIntervalos > 0
         dataFim: dates.dataFim,
         operadorId: filtroSeparadorBipes !== 'todos' ? filtroSeparadorBipes : undefined
       });
-      if (res) {
+      if (res && request === historicoRequestRef.current) {
         setRelatorioBipes(res);
       }
     } catch (err) {
       console.warn('Erro ao carregar histórico consolidado de bipes:', err);
     } finally {
-      setIsLoadingBipes(false);
+      if (request === historicoRequestRef.current) setIsLoadingBipes(false);
     }
   }, [periodoBipes, customDataBipes, customInicioBipes, customFimBipes, filtroSeparadorBipes, fetchHistoricoBipes]);
 
@@ -490,7 +493,7 @@ const mediaGeral = totalIntervalos > 0
     if (activeTabHistorico === 'bipes') {
       loadHistoricoBipes();
     }
-  }, [activeTabHistorico, loadHistoricoBipes]);
+  }, [activeTabHistorico, loadHistoricoBipes, lancamentos]);
 
   // Quick list of active separators
   const activeSeparadores = useMemo(() => {

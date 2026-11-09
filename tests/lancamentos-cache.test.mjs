@@ -94,3 +94,9 @@ test('reset recovery paginates all records beyond the old 500 limit',async()=>{
 test('reset pagination failure rejects instead of losing reset markers',async()=>{
  await assert.rejects(recoveryFixture(true,resetCode,'reinicios_produtividade').run(),/quota/);
 });
+test('pending mutation ignores all cache records without trying monthly recovery',async()=>{
+ const f=fake();await load(f.client,()=>[]);await save(f.client,rows);
+ let called=false;
+ assert.equal(await load(f.client,async()=>{called=true;return rows},true),undefined);
+ assert.equal(called,false);
+});

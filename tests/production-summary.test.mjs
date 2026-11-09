@@ -124,3 +124,44 @@ test('deleting one interval preserves production and does not bridge the gap',()
  assert.equal(m.totalLotesHoje,2);assert.equal(m.totalCaixasHoje,13);
  assert.equal(m.intervalosConsiderados,0);assert.equal(m.mediaIntervaloMinutos,0);
 });
+
+function mockLotDeletion(db, fail = false) {
+ globalThis.__caixasMocks.marcarMutacaoLancamentos=async()=> 'delete-token';
+ globalThis.__caixasMocks.publicarMutacaoLancamentos=async()=>{};
+ globalThis.__caixasMocks.excluirLancamentosConfirmados=async(ids,lotes)=>{
+  if(fail) throw Error('Firestore unavailable');
+  return db.getFullDatabase().tempos_operacao.filter(t=>lotes.some(l=>l.operadorId===t.operadorId&&l.loteId===t.loteId)).map(t=>({...t,loteExcluido:true}));
+ };
+}
+test('partial deletion recalculates lot items without deleting the confirmation',async()=>{
+ const db=makeReport();mockLotDeletion(db);
+ await db.deleteLancamento('l0');
+ const r=report(db);
+ assert.equal(r.totalLotes,2);assert.equal(r.totalCaixas,12);
+ const lote=r.lotesConfirmados.find(l=>l.id==='a');
+ assert.equal(lote.quantidadePicklists,5);assert.equal(lote.totalItens,145);
+});
+test('last-box deletion hides the confirmation and never bridges its interval',async()=>{
+ const db=makeReport();const d=db.getFullDatabase();
+ d.tempos_operacao=[{id:'tb',operadorId:'s1',loteId:'b',timestampConfirmacao:'2026-11-06T14:08:45Z'}];
+ d.lancamentos.push({id:'lc',separador_id:'s1',caixa:'cc',pedido:'pc',itens:1,data:'2026-11-06T15:00:00Z',loteConfirmacaoId:'c',loteConfirmadoEm:'2026-11-06T15:00:00Z'});
+ mockLotDeletion(db);
+ await db.bulkDeleteLancamentos(d.lancamentos.filter(l=>l.loteConfirmacaoId==='b').map(l=>l.id));
+ const r=report(db);
+ assert.equal(r.totalLotes,2);assert.equal(r.totalCaixas,7);
+ assert.equal(r.lotesConfirmados.some(l=>l.id==='b'),false);
+ assert.equal(r.intervalos.length,0);
+ assert.equal(db.getMetricasProdutividadeOperadores('2026-11-06')[0].totalLotesHoje,2);
+ assert.equal(d.tempos_operacao[0].loteExcluido,true);
+});
+test('failed deletion leaves memory unchanged and blocks unsafe follow-up',async()=>{
+ const db=makeReport();const before=JSON.stringify(db.getFullDatabase());mockLotDeletion(db,true);
+ await assert.rejects(db.deleteLancamento('l0'),/Firestore/);
+ assert.equal(JSON.stringify(db.getFullDatabase()),before);
+ await assert.rejects(db.deleteLancamento('l1'),/indisponível/);
+});
+test('already deleted identified confirmation cannot survive through old operation records',()=>{
+ const db=makeReport();const d=db.getFullDatabase();const id='deleted-confirmation-123';
+ d.tempos_operacao=[{id:`top_${id}_0`,loteId:id,operadorId:'s1',timestampConfirmacao:'2026-11-06T13:50:00Z'}];
+ const r=report(db);assert.equal(r.totalLotes,2);assert.equal(r.intervalos.length,0);
+});

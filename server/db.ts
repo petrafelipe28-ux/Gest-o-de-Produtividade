@@ -1,5 +1,5 @@
 import { confirmationIdentity, getLancamentoConfirmation, commitLancamentoConfirmation } from './lancamentoConfirmation';
-import { confirmarAlteracoesCaixasUpstash } from './redis';
+import { confirmarAlteracoesCaixasUpstash, marcarMutacaoLancamentos, publicarMutacaoLancamentos } from './redis';
 import { randomUUID } from 'node:crypto';
 import { resumirLotesConfirmados } from './lotePicklists';
 import { CaixasFreshness } from './caixasFreshness';
@@ -43,7 +43,8 @@ import {
 } from '../src/utils/dateUtils';
 import { hashPassword, FELIPE_DEFAULT_PASSWORD, ADMIN_MASTER_KEY } from './authSecurity';
 import { 
-  syncFromFirestore, 
+  syncFromFirestore,
+  excluirLancamentosConfirmados, 
   saveDocumentToFirestore, 
   deleteDocumentFromFirestore, 
   batchSaveToFirestore, 
@@ -303,6 +304,7 @@ class Database {
     try {
       const upstashState = await loadDatabaseStateFromUpstash();
       if (upstashState) {
+        this.lancamentosDirtyToken = upstashState.lancamentosDirtyToken;
         this.lancamentosCacheRecoveryError = Boolean(upstashState.lancamentosRecoveryError);
         this.reiniciosCacheRecoveryError = Boolean(upstashState.reiniciosRecoveryError);
         if (Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
@@ -365,10 +367,17 @@ class Database {
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
     const ready = synced && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
-    if (ready) await saveDatabaseStateToUpstash(this.data);
+    if (ready) {
+      await saveDatabaseStateToUpstash(this.data);
+      if (this.lancamentosDirtyToken) {
+        await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
+        this.lancamentosDirtyToken = undefined;
+      }
+    }
     return ready;
   }
 
+  private lancamentosDirtyToken: string | undefined;
   private lancamentosRecoveryBlocked = false;
   private reiniciosRecoveryBlocked = false;
   private lancamentosCacheRecoveryError = false;
@@ -542,7 +551,13 @@ class Database {
     this.reiniciosRecoveryBlocked = true;
     const synced = await this.initFirestoreSync(true);
     const ready = synced && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
-    if (ready) await saveDatabaseStateToUpstash(this.data);
+    if (ready) {
+      await saveDatabaseStateToUpstash(this.data);
+      if (this.lancamentosDirtyToken) {
+        await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
+        this.lancamentosDirtyToken = undefined;
+      }
+    }
     return ready;
   }
 
@@ -1523,7 +1538,7 @@ class Database {
     if (this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) {
       return Promise.reject(Object.assign(new Error("Histórico de lançamentos ou zeragens indisponível."), { status: 503, statusCode: 503 }));
     }
-    const result = this.lancamentosWriteTail.then(operation);
+    const result = this.lancamentosWriteTail.then(() => { this.requireLancamentosReady(); return operation(); });
     this.lancamentosWriteTail = result.then(() => {}, () => {});
     return result;
   }
@@ -1808,33 +1823,41 @@ class Database {
   }
 
   public async deleteLancamento(id: string): Promise<boolean> {
-    this.requireLancamentosReady();
-    const index = this.data.lancamentos.findIndex(l => l.id === id);
-    if (index === -1) return false;
-    this.data.lancamentos.splice(index, 1);
-    this.persist();
-    await deleteDocumentFromFirestore('lancamentos', id);
-    return true;
+    return (await this.bulkDeleteLancamentos([id])).deletedCount > 0;
   }
 
-  public async bulkDeleteLancamentos(ids: string[]): Promise<{ deletedCount: number; deletedIds: string[] }> {
-    this.requireLancamentosReady();
-    const idSet = new Set(ids);
-    const deletedIds: string[] = [];
-    
-    this.data.lancamentos = this.data.lancamentos.filter(l => {
-      if (idSet.has(l.id)) {
-        deletedIds.push(l.id);
-        return false;
+  public bulkDeleteLancamentos(ids: string[]): Promise<{ deletedCount: number; deletedIds: string[] }> {
+    return this.runLancamentosWrite(async () => {
+      this.requireLancamentosReady();
+      const selected = new Set(ids);
+      const removed = this.data.lancamentos.filter(l => selected.has(l.id));
+      const remaining = this.data.lancamentos.filter(l => !selected.has(l.id));
+      if (!removed.length) return { deletedCount: 0, deletedIds: [] };
+      const lotes = [...new Map(removed.filter(l => l.loteConfirmacaoId).map(l => [
+        JSON.stringify([l.separador_id, l.loteConfirmacaoId]), {operadorId:l.separador_id,loteId:l.loteConfirmacaoId!,timestampConfirmacao:l.loteConfirmadoEm || l.data}
+      ])).values()].filter(lote => !remaining.some(l => l.separador_id === lote.operadorId && l.loteConfirmacaoId === lote.loteId));
+      this.lancamentosDirtyToken = await marcarMutacaoLancamentos();
+      let marks: TempoOperacao[];
+      try {
+        marks = await excluirLancamentosConfirmados(removed.map(l => l.id), lotes);
+      } catch (error) {
+        this.lancamentosRecoveryBlocked = true;
+        throw error;
       }
-      return true;
-    });
-
-    if (deletedIds.length > 0) {
+      this.data.lancamentos = remaining;
+      const marked = new Map((marks || []).map(t => [t.id,t]));
+      this.data.tempos_operacao = this.data.tempos_operacao.map(t => marked.get(t.id) || t);
+      for (const t of marks || []) if (!this.data.tempos_operacao.some(x => x.id === t.id)) this.data.tempos_operacao.push(t);
       this.persist();
-      await Promise.all(deletedIds.map(did => deleteDocumentFromFirestore('lancamentos', did)));
-    }
-    return { deletedCount: deletedIds.length, deletedIds };
+      try {
+        await publicarMutacaoLancamentos(remaining, this.lancamentosDirtyToken, this.data.tempos_operacao);
+        this.lancamentosDirtyToken = undefined;
+      } catch (error) {
+        this.lancamentosRecoveryBlocked = true;
+        console.warn('Exclusão confirmada; cache precisa de recuperação:', error);
+      }
+      return {deletedCount:removed.length, deletedIds:removed.map(l => l.id)};
+    });
   }
 
   public async bulkUpdateLancamentos(ids: string[], updates: { separador_id?: string; observacoes?: string; itens?: number }): Promise<{ updatedCount: number; updated: Lancamento[] }> {
@@ -2237,6 +2260,14 @@ class Database {
     return list;
   }
 
+  private isDeletedConfirmation(t: TempoOperacao): boolean {
+    if (t.loteExcluido) return true;
+    // This ID is emitted only by confirmLancamentos for identified confirmations.
+    const prefix = `top_${t.loteId}_`;
+    const identified = Boolean(t.id?.startsWith(prefix) && /^\d+$/.test(t.id.slice(prefix.length)) && t.loteId?.length >= 16);
+    return identified && !this.data.lancamentos.some(l => l.loteConfirmacaoId === t.loteId && l.separador_id === t.operadorId);
+  }
+
   public getMetricasProdutividadeOperadores(dataReferencia?: string): MetricasProdutividadeOperador[] {
     this.requireLancamentosReady();
     const targetDate = dataReferencia || getBrazilLocalTime().date;
@@ -2250,7 +2281,7 @@ class Database {
         getBrazilLocalTime(new Date(encerradoMs)).date === targetDate && (!reinicioMs || encerradoMs >= reinicioMs));
       const candidatos = [
         ...(resumo.lotesConfirmados || []).map(l => Date.parse(l.confirmadoEm)),
-        ...(this.data.tempos_operacao || []).filter(t => t.operadorId === resumo.operadorId)
+        ...(this.data.tempos_operacao || []).filter(t => !this.isDeletedConfirmation(t) && t.operadorId === resumo.operadorId)
           .map(t => Date.parse(t.timestampConfirmacao))
       ].filter(ms => Number.isFinite(ms) && getBrazilLocalTime(new Date(ms)).date === targetDate && (!reinicioMs || ms >= reinicioMs));
       const ultimoMs = candidatos.reduce((a, b) => Math.max(a, b), 0);
@@ -2862,7 +2893,7 @@ class Database {
       // B. Coleta de tempos_operacao
       if (Array.isArray(this.data.tempos_operacao)) {
         for (const top of this.data.tempos_operacao) {
-          if (top.operadorId !== sep.id || !top.timestampConfirmacao) continue;
+          if (this.isDeletedConfirmation(top) || top.operadorId !== sep.id || !top.timestampConfirmacao) continue;
           const dt = getBrazilLocalTime(new Date(top.timestampConfirmacao));
           if (dt.date >= startDate && dt.date <= endDate) {
             const ts = new Date(top.timestampConfirmacao).getTime();
@@ -2937,6 +2968,9 @@ if (
   continue;
 }
           if (!this.intervaloAposCorte(prev.timestamp) || !this.intervaloAposCorte(curr.timestamp)) continue;
+          // Never bridge the time occupied by an explicitly deleted confirmation.
+          if ((this.data.tempos_operacao || []).some(t => this.isDeletedConfirmation(t) && t.operadorId === sep.id &&
+            Date.parse(t.timestampConfirmacao) > prev.timestamp && Date.parse(t.timestampConfirmacao) < curr.timestamp)) continue;
           const rawDiffMs = curr.timestamp - prev.timestamp;
           if (rawDiffMs <= 0) continue;
 

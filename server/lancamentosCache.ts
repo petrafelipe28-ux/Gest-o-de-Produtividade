@@ -38,9 +38,10 @@ function monthOf(row: any): string {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : 'sem-data';
 }
 
-export async function loadLancamentosPartitions(client: any, recoverMonth: (month: string) => Promise<any[]>): Promise<any[] | undefined> {
+export async function loadLancamentosPartitions(client: any, recoverMonth: (month: string) => Promise<any[]>, forceCanonical = false): Promise<any[] | undefined> {
   const raw = await client.get(LANCAMENTOS_MANIFEST);
   baselines.set(client, raw);
+  if (forceCanonical) return undefined;
   if (!raw) {
     const legacy = await client.get(LEGACY);
     return legacy === null ? undefined : decode(legacy);

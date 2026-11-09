@@ -170,6 +170,8 @@ export interface TempoOcioso {
 
 // Medição de Produtividade e Tempo Ocioso entre Lotes Bipados
 export interface TempoOperacao {
+  loteExcluido?: boolean; // Tombstone: prevents deleted confirmations and bridged intervals.
+
   id: string;
   operadorId: string;
   nomeOperador: string;
