@@ -342,12 +342,25 @@ export const TempoOciosoView: React.FC = () => {
     const totalLotes = metricasProdutividade.reduce((acc, m) => acc + (m.totalLotesHoje || 0), 0);
     const totalCaixas = metricasProdutividade.reduce((acc, m) => acc + (m.totalCaixasHoje || 0), 0);
     const totalItens = metricasProdutividade.reduce((acc, m) => acc + (m.totalItensHoje || 0), 0);
-    const validMetrics = metricasProdutividade.filter(m => m.intervalosConsiderados > 0);
-    let mediaGeral = 0;
-    if (validMetrics.length > 0) {
-      const sum = validMetrics.reduce((acc, m) => acc + m.mediaIntervaloMinutos, 0);
-      mediaGeral = Number((sum / validMetrics.length).toFixed(1));
-    }
+    
+const validMetrics = metricasProdutividade.filter(
+  m => m.intervalosConsiderados > 0
+);
+
+const totalIntervalos = validMetrics.reduce(
+  (acc, m) => acc + m.intervalosConsiderados,
+  0
+);
+
+const totalMinutos = validMetrics.reduce(
+  (acc, m) => acc + (m.tempoAtivoTotalMinutos || 0),
+  0
+);
+
+const mediaGeral = totalIntervalos > 0
+  ? totalMinutos / totalIntervalos
+  : 0;
+
 
     const formatInterval = (min: number) => {
       if (min <= 0) return '0 min';

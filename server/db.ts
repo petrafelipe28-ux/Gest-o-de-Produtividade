@@ -2245,12 +2245,34 @@ class Database {
       return s > 0 ? `${m}m ${s}s` : `${m}m`;
     };
 
-    // Filtra lançamentos do dia para calcular caixas e itens processados pelo separador
-    const recordsLancamentosToday = (this.data.lancamentos || []).filter(l => {
-      if (!l.data) return false;
-      const tBr = getBrazilLocalTime(new Date(l.data));
-      return tBr.date === targetDate && (!corteValido || tBr.date >= corteValido);
-    });
+    
+const recordsLancamentosToday = (this.data.lancamentos || []).filter(l => {
+  const dataReferencia = l.loteConfirmadoEm || l.data;
+
+  if (!dataReferencia) return false;
+
+  const dataLancamento = new Date(dataReferencia);
+
+  if (Number.isNaN(dataLancamento.getTime())) return false;
+
+  const tBr = getBrazilLocalTime(dataLancamento);
+
+  return tBr.date === targetDate &&
+    (!corteValido || tBr.date >= corteValido);
+});
+
+
+const relatorioDoDia = this.getRelatorioHistoricoBipes({
+  periodo: 'data_especifica',
+  dataInicio: targetDate,
+  dataFim: targetDate
+});
+
+
+const resumoPorOperador = new Map(
+  relatorioDoDia.separadores.map(s => [s.operadorId, s] as const)
+);
+
 
     const activeSeparadores = this.data.separadores.filter(s => s.ativo);
     const result: MetricasProdutividadeOperador[] = [];
@@ -2271,7 +2293,16 @@ class Database {
       // Lançamentos de caixas e itens do separador hoje
       let opLancamentos = recordsLancamentosToday.filter(l => l.separador_id === sep.id);
       if (reinicio) {
-        opLancamentos = opLancamentos.filter(l => new Date(l.data).getTime() >= reinicio.timestampReinicioMs);
+
+opLancamentos = opLancamentos.filter(l => {
+  const dataReferencia = l.loteConfirmadoEm || l.data;
+  if (!dataReferencia) return false;
+
+  const timestamp = new Date(dataReferencia).getTime();
+
+  return Number.isFinite(timestamp) &&
+    timestamp >= reinicio.timestampReinicioMs;
+});
       }
       const totalCaixasHoje = opLancamentos.length;
       const totalItensHoje = opLancamentos.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
@@ -2314,15 +2345,43 @@ class Database {
       ops.sort((a, b) => new Date(a.timestampConfirmacao).getTime() - new Date(b.timestampConfirmacao).getTime());
 
       // Se há múltiplos bipes e algum bipe subsequente tem tempoOciosoMs zerado, calcula o intervalo real entre confirmações consecutivas
-      for (let i = 1; i < ops.length; i++) {
-        if (!ops[i].tempoOciosoMs || ops[i].tempoOciosoMs <= 0) {
-          const tPrev = new Date(ops[i - 1].timestampConfirmacao).getTime();
-          const tCurr = new Date(ops[i].timestampConfirmacao).getTime();
-          if (tCurr > tPrev) {
-            ops[i].tempoOciosoMs = calcularTempoAtivoIntervalo(tPrev, tCurr);
-          }
-        }
-      }
+      
+for (let i = 1; i < ops.length; i++) {
+  if (!ops[i].tempoOciosoMs || ops[i].tempoOciosoMs <= 0) {
+    const tPrev = new Date(ops[i - 1].timestampConfirmacao).getTime();
+    const tCurr = new Date(ops[i].timestampConfirmacao).getTime();
+
+    if (tCurr > tPrev) {
+      ops[i].tempoOciosoMs = calcularTempoAtivoIntervalo(tPrev, tCurr);
+    }
+  }
+}
+
+const totalLotes = Math.max(ops.length, lotesConfirmados.length);
+
+// Utiliza os intervalos calculados pelo Histórico de Bipes
+const resumoDoDia = resumoPorOperador.get(sep.id);
+
+const intervalosValidos =
+  resumoDoDia?.intervalos.filter(it => it.entraNaMedia) ?? [];
+
+const intervalosConsiderados = intervalosValidos.length;
+
+const somaMsValidos = intervalosValidos.reduce(
+  (acc, intervalo) => acc + intervalo.intervaloDescontadoMs,
+  0
+);
+
+const mediaIntervaloMinutos = intervalosConsiderados > 0
+  ? somaMsValidos / intervalosConsiderados / 60000
+  : 0;
+
+const tempoAtivoTotalMinutos = somaMsValidos / 60000;
+
+const tempoAtivoTotalFormatado =
+  resumoDoDia?.tempoAtivoTotalFormatado ?? '0 min';
+
+
 
       const totalLotes = Math.max(ops.length, lotesConfirmados.length);
 
@@ -2378,7 +2437,8 @@ class Database {
         totalItensHoje,
         intervalosConsiderados,
         mediaIntervaloMinutos,
-        mediaIntervaloFormatada: intervalosConsiderados > 0 ? formatIntervalo(mediaIntervaloMinutos) : 'Sem intervalos válidos',
+       mediaIntervaloFormatada:
+  resumoDoDia?.mediaIntervaloFormatada ?? 'Sem intervalos válidos',
         tempoAtivoTotalMinutos,
         tempoAtivoTotalFormatado,
         minutosOciososHoje,
@@ -3068,7 +3128,8 @@ if (
             startMs: prev.timestamp,
             endMs: curr.timestamp,
             primeiroBipeAlmocoMs: earlyLunchBeep ? earlyLunchBeep.timestamp : null,
-            pausasSupervisao: pausasSupervisaoSegmentos
+            pausasSupervisao: pausasSupervisaoSegmentos,
+            descontarParada1640: false
           });
 
           const isPreReinicio = Boolean(reinicioSep && (prev.timestamp < reinicioSep.timestampReinicioMs || curr.timestamp < reinicioSep.timestampReinicioMs));
@@ -3081,7 +3142,7 @@ if (
             classificacaoLabel = 'Anterior ao reinício dos indicadores';
           } else if (isPausaProlongada) {
             classificacao = 'pausa_prolongada';
-            classificacaoLabel = `Pausa prolongada (> ${limiar}m)`;
+            classificacaoLabel = 'Intervalo longo (incluído na média)';
           }
 
           let motivoClassificacao = 'Intervalo padrão de produção';
@@ -3118,7 +3179,7 @@ if (
             tempoOciosoAtribuidoFormatado: '0 min',
             classificacao,
             classificacaoLabel,
-            entraNaMedia: classificacao === 'valido',
+          entraNaMedia: !isPreReinicio,
             entraNoOcioso: false,
             motivoClassificacao
           });
@@ -3126,33 +3187,47 @@ if (
       }
 
       // 3. Calcula a média dos intervalos válidos concluídos:
-      // média = soma dos intervalos operacionais válidos concluídos ÷ quantidade desses intervalos
-      const validIntervals = intervalos.filter(it => it.classificacao === 'valido');
-      const totalIntervalosValidos = validIntervals.length;
-      totalIntervalosValidosGeral += totalIntervalosValidos;
+      // média = soma dos intervalos operacionais válidos concluídos ÷ quantidade desses intervalo
+
+const validIntervals = intervalos.filter(it => it.entraNaMedia);
+const totalIntervalosValidos = validIntervals.length;
+totalIntervalosValidosGeral += totalIntervalosValidos;
 
       let mediaIntervaloMinutos = 0;
       let tempoAtivoTotalMinutos = 0;
       if (totalIntervalosValidos > 0) {
         const sumValidMs = validIntervals.reduce((acc, curr) => acc + curr.intervaloDescontadoMs, 0);
         somaMsValidosGeral += sumValidMs;
-        mediaIntervaloMinutos = Number(((sumValidMs / totalIntervalosValidos) / 60000).toFixed(2));
-        tempoAtivoTotalMinutos = Number((sumValidMs / 60000).toFixed(1));
+      mediaIntervaloMinutos = sumValidMs / totalIntervalosValidos / 60000;
+tempoAtivoTotalMinutos = sumValidMs / 60000;
+
       }
       const tempoAtivoTotalFormatado = formatDur(tempoAtivoTotalMinutos);
 
       const totalTempoEntreBipesMinutos = Number((intervalos.reduce((acc, it) => acc + it.tempoEntreBipesMinutos, 0)).toFixed(1));
       const totalPausasDescontadasMinutos = Number((intervalos.reduce((acc, it) => acc + it.pausasDescontadasMinutos, 0)).toFixed(1));
 
-      // Lançamentos no período consultado
-      let opLancamentosPeriodo = (this.data.lancamentos || []).filter(l => {
-        if (!l.data || l.separador_id !== sep.id) return false;
-        const dStr = getBrazilLocalTime(new Date(l.data)).date;
-        return dStr >= startDate && dStr <= endDate;
-      });
+     
+let opLancamentosPeriodo = (this.data.lancamentos || []).filter(l => {
+  if (l.separador_id !== sep.id) return false;
+
+  const dataReferencia = l.loteConfirmadoEm || l.data;
+  if (!dataReferencia) return false;
+
+  const dataConfirmacao = new Date(dataReferencia);
+  if (Number.isNaN(dataConfirmacao.getTime())) return false;
+
+  const dStr = getBrazilLocalTime(dataConfirmacao).date;
+
+  return dStr >= startDate && dStr <= endDate;
+});
+D
       if (reinicioSep) {
-        opLancamentosPeriodo = opLancamentosPeriodo.filter(l => new Date(l.data).getTime() >= reinicioSep!.timestampReinicioMs);
-      }
+      
+opLancamentosPeriodo = opLancamentosPeriodo.filter(
+  l => new Date(l.loteConfirmadoEm || l.data).getTime() >= reinicioSep!.timestampReinicioMs
+);
+}
       const totalCaixas = opLancamentosPeriodo.length;
       const totalItens = opLancamentosPeriodo.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
 
@@ -3218,7 +3293,9 @@ if (
 
     let mediaGeralMinutos = 0;
     if (totalIntervalosValidosGeral > 0) {
-      mediaGeralMinutos = Number(((somaMsValidosGeral / totalIntervalosValidosGeral) / 60000).toFixed(2));
+
+mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
+
     }
 
     const totalCaixasGeral = separadoresResumo.reduce((acc, s) => acc + (s.totalCaixas || 0), 0);

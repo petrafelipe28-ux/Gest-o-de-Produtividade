@@ -564,7 +564,6 @@ export function calcularIntervaloComPausas(params: {
       }
     }
   }
-
   // B) Desconto da Parada das 16:40:
   // Se o intervalo iniciou antes das 16:40 e ultrapassou 16:40, o período a partir das 16:40 até o bipe é pausa
   if (descontarParada1640) {
