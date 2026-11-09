@@ -468,9 +468,6 @@ export const SeparadoresView: React.FC = () => {
                 <th className="py-3 px-4">#</th>
                 <th className="py-3 px-4">Nome do Colaborador</th>
                 <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4 text-right">Total Caixas</th>
-                <th className="py-3 px-4 text-right">Total Itens</th>
-                <th className="py-3 px-4 text-right">Total Pedidos</th>
                 <th className="py-3 px-4">Último Lançamento</th>
                 <th className="py-3 px-4 text-right">Ações</th>
               </tr>
@@ -478,7 +475,7 @@ export const SeparadoresView: React.FC = () => {
             <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-12 text-center text-[#D4C3B3]">
+                  <td colSpan={5} className="py-12 text-center text-[#D4C3B3]">
                     <Users className="w-8 h-8 mx-auto text-[#D4C3B3]/40 mb-2" />
                     <p className="font-semibold text-[#F7EFE5]">Nenhum separador encontrado</p>
                   </td>
@@ -508,17 +505,6 @@ export const SeparadoresView: React.FC = () => {
                       </button>
                     </td>
 
-                    <td className="py-3 px-4 text-right font-mono font-bold text-[#F7EFE5]">
-                      {sep.total_caixas ?? '-'}
-                    </td>
-
-                    <td className="py-3 px-4 text-right font-mono font-bold text-[#2D8A66]">
-                      {sep.total_itens ?? '-'}
-                    </td>
-
-                    <td className="py-3 px-4 text-right font-mono text-[#F7EFE5]">
-                      {sep.total_pedidos ?? '-'}
-                    </td>
 
                     <td className="py-3 px-4 text-[#D4C3B3] font-mono text-[11px]">
                       {sep.ultimo_lancamento ? formatRelativeSP(sep.ultimo_lancamento) : 'Sem registros'}
