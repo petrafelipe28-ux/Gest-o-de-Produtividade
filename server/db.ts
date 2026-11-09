@@ -295,12 +295,16 @@ class Database {
   }
 
   public async initialize(): Promise<boolean> {
+    this.lancamentosRecoveryBlocked = true;
+    this.reiniciosRecoveryBlocked = true;
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
     
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
       const upstashState = await loadDatabaseStateFromUpstash();
       if (upstashState) {
+        this.lancamentosCacheRecoveryError = Boolean(upstashState.lancamentosRecoveryError);
+        this.reiniciosCacheRecoveryError = Boolean(upstashState.reiniciosRecoveryError);
         if (Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
           this.data.caixas_base = upstashState.caixas_base;
           this.cloudCaixasTotal = upstashState.caixas_base.length;
@@ -319,6 +323,7 @@ class Database {
         }
         if (Array.isArray(upstashState.lancamentos)) {
           this.data.lancamentos = upstashState.lancamentos;
+          this.lancamentosRecoveryBlocked = this.lancamentosCacheRecoveryError;
         }
         if (Array.isArray(upstashState.tempos_ociosos)) {
           this.data.tempos_ociosos = upstashState.tempos_ociosos;
@@ -333,6 +338,7 @@ class Database {
         if (Array.isArray(upstashState.exclusoes_metricas_antigas)) this.data.exclusoes_metricas_antigas = upstashState.exclusoes_metricas_antigas;
         if (Array.isArray(upstashState.reinicios_produtividade)) {
           this.data.reinicios_produtividade = upstashState.reinicios_produtividade;
+          this.reiniciosRecoveryBlocked = this.reiniciosCacheRecoveryError;
         }
         if (upstashState.config_tempos_operacao && typeof upstashState.config_tempos_operacao.limiarPausaProlongadaMinutos === 'number') {
           this.data.config_tempos_operacao = upstashState.config_tempos_operacao;
@@ -358,8 +364,19 @@ class Database {
     const synced = await this.initFirestoreSync(this.caixasBaseStatus.mode !== 'unverified-cache');
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
-    if (synced) await saveDatabaseStateToUpstash(this.data);
-    return synced;
+    const ready = synced && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
+    if (ready) await saveDatabaseStateToUpstash(this.data);
+    return ready;
+  }
+
+  private lancamentosRecoveryBlocked = false;
+  private reiniciosRecoveryBlocked = false;
+  private lancamentosCacheRecoveryError = false;
+  private reiniciosCacheRecoveryError = false;
+  private requireLancamentosReady(): void {
+    if (this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) {
+      throw Object.assign(new Error('Histórico de lançamentos ou zeragens indisponível. Aguarde a recuperação antes de continuar.'), { status: 503, statusCode: 503 });
+    }
   }
 
   private cloudCaixasTotal: number = 0;
@@ -403,7 +420,7 @@ class Database {
       const hasLocalCaixas = this.data.caixas_base && this.data.caixas_base.length >= 10000;
       // Quando solicitado, valida a cópia permanente do Upstash sem varrer a coleção.
       const skipCaixas = this.caixasBaseStatus.mode === 'unverified-cache' || (hasLocalCaixas && !forceFull);
-      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: skipCaixas });
+      const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: skipCaixas, recoverAllLancamentos: true, skipLancamentos: this.lancamentosCacheRecoveryError || !this.lancamentosRecoveryBlocked, skipReinicios: this.reiniciosCacheRecoveryError || !this.reiniciosRecoveryBlocked });
 
       if (cloudData) {
         // 1. Supervisores: preserva contas locais e combina com Firestore para NUNCA perder novas contas
@@ -469,16 +486,10 @@ class Database {
           this.caixasCacheRevision++;
         }
 
-        // 4. Lançamentos:
-        if (Array.isArray(cloudData.lancamentos) && cloudData.lancamentos.length > 0) {
-          const lancMap = new Map<string, Lancamento>();
-          for (const l of this.data.lancamentos) {
-            if (l && l.id) lancMap.set(l.id, l);
-          }
-          for (const l of cloudData.lancamentos) {
-            if (l && l.id) lancMap.set(l.id, l);
-          }
-          this.data.lancamentos = Array.from(lancMap.values());
+        // Only a complete recovery can unblock publication, including an empty collection.
+        if (Array.isArray(cloudData.lancamentos) && !this.lancamentosCacheRecoveryError) {
+          this.data.lancamentos = cloudData.lancamentos;
+          this.lancamentosRecoveryBlocked = false;
         }
 
         // 5. Tempos Ociosos:
@@ -505,23 +516,14 @@ class Database {
           this.data.tempos_operacao = Array.from(topMap.values());
         }
 
-        // 7. Reinícios de Produtividade (Persistência permanente de zeragens):
-        if (Array.isArray(cloudData.reinicios_produtividade) && cloudData.reinicios_produtividade.length > 0) {
-          const rMap = new Map<string, RegistroReinicioProdutividade>();
-          if (Array.isArray(this.data.reinicios_produtividade)) {
-            for (const r of this.data.reinicios_produtividade) {
-              if (r && r.id) rMap.set(r.id, r);
-            }
-          }
-          for (const r of cloudData.reinicios_produtividade) {
-            if (r && r.id) rMap.set(r.id, r);
-          }
-          this.data.reinicios_produtividade = Array.from(rMap.values()).sort((a, b) => b.timestampReinicioMs - a.timestampReinicioMs);
+        if (Array.isArray(cloudData.reinicios_produtividade) && !this.reiniciosCacheRecoveryError) {
+          this.data.reinicios_produtividade = cloudData.reinicios_produtividade;
+          this.reiniciosRecoveryBlocked = false;
         }
 
         this.isCloudReady = true;
         this.lastFirebaseSync = new Date().toISOString();
-        this.persist();
+        if (!this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked) this.persist();
         console.log(`🔥 [Firestore Sincronização Concluída] Total: ${this.data.supervisores.length} supervisores, ${this.data.separadores.length} separadores, ${this.data.caixas_base.length} caixas base.`);
         return !cloudData.caixas_base_status;
       }
@@ -533,7 +535,15 @@ class Database {
   }
 
   public async forceReloadFromFirestore(): Promise<boolean> {
-    return this.initFirestoreSync(true);
+    // Explicit retry permits one new recovery attempt, without a background retry loop.
+    this.lancamentosCacheRecoveryError = false;
+    this.reiniciosCacheRecoveryError = false;
+    this.lancamentosRecoveryBlocked = true;
+    this.reiniciosRecoveryBlocked = true;
+    const synced = await this.initFirestoreSync(true);
+    const ready = synced && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
+    if (ready) await saveDatabaseStateToUpstash(this.data);
+    return ready;
   }
 
   private caixasReloadPromise: Promise<{ revision: string; validated: boolean }> | null = null;
@@ -595,6 +605,8 @@ class Database {
       firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
       lastSync: this.lastFirebaseSync,
       caixasBase: this.caixasBaseStatus,
+      lancamentosCache: { ready: !this.lancamentosRecoveryBlocked },
+      reiniciosCache: { ready: !this.reiniciosRecoveryBlocked },
       counts: {
         lancamentos: this.data.lancamentos.length,
         separadores: this.data.separadores.length,
@@ -626,6 +638,7 @@ class Database {
   }
 
   private persist() {
+    if (this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) return;
     // Não bloqueia a resposta do usuário: o Excel é gerado em segundo plano
     this.scheduleExcelWorkbookUpdate();
     this.lastFirebaseSync = new Date().toISOString();
@@ -1464,6 +1477,7 @@ class Database {
 
   // --- Lancamentos ---
   public getLancamentos(): Lancamento[] {
+    this.requireLancamentosReady();
     // Sort latest first
     return [...this.data.lancamentos].sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime());
   }
@@ -1506,6 +1520,9 @@ class Database {
   private lancamentosWriteTail: Promise<void> = Promise.resolve();
 
   private runLancamentosWrite<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) {
+      return Promise.reject(Object.assign(new Error("Histórico de lançamentos ou zeragens indisponível."), { status: 503, statusCode: 503 }));
+    }
     const result = this.lancamentosWriteTail.then(operation);
     this.lancamentosWriteTail = result.then(() => {}, () => {});
     return result;
@@ -1770,6 +1787,7 @@ class Database {
   }
 
   public async updateLancamento(id: string, updates: Partial<{ separador_id: string; caixa: string; pedido: string; itens: number; observacoes: string }>): Promise<Lancamento | null> {
+    this.requireLancamentosReady();
     const item = this.data.lancamentos.find(l => l.id === id);
     if (!item) return null;
 
@@ -1790,6 +1808,7 @@ class Database {
   }
 
   public async deleteLancamento(id: string): Promise<boolean> {
+    this.requireLancamentosReady();
     const index = this.data.lancamentos.findIndex(l => l.id === id);
     if (index === -1) return false;
     this.data.lancamentos.splice(index, 1);
@@ -1799,6 +1818,7 @@ class Database {
   }
 
   public async bulkDeleteLancamentos(ids: string[]): Promise<{ deletedCount: number; deletedIds: string[] }> {
+    this.requireLancamentosReady();
     const idSet = new Set(ids);
     const deletedIds: string[] = [];
     
@@ -1818,6 +1838,7 @@ class Database {
   }
 
   public async bulkUpdateLancamentos(ids: string[], updates: { separador_id?: string; observacoes?: string; itens?: number }): Promise<{ updatedCount: number; updated: Lancamento[] }> {
+    this.requireLancamentosReady();
     const idSet = new Set(ids);
     const updated: Lancamento[] = [];
     const now = new Date().toISOString();
@@ -2217,6 +2238,7 @@ class Database {
   }
 
   public getMetricasProdutividadeOperadores(dataReferencia?: string): MetricasProdutividadeOperador[] {
+    this.requireLancamentosReady();
     const targetDate = dataReferencia || getBrazilLocalTime().date;
     const historico = this.getRelatorioHistoricoBipes({ dataInicio: targetDate, dataFim: targetDate });
     const ativos = new Set(this.data.separadores.filter(s => s.ativo).map(s => s.id));
@@ -2756,6 +2778,7 @@ class Database {
     operadorId?: string;
     limiarMinutos?: number;
   }): RelatorioHistoricoBipesResponse {
+    this.requireLancamentosReady();
     const limiar = params.limiarMinutos && params.limiarMinutos >= 5
       ? params.limiarMinutos
       : (this.getConfigTemposOperacao().limiarPausaProlongadaMinutos || 60);
