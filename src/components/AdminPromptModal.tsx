@@ -21,13 +21,18 @@ export const AdminPromptModal: React.FC<AdminPromptModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleVerify = (e: React.FormEvent) => {
+  const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     const pass = password.trim();
     
     // Validação da Chave Administrativa Mestra Oficial do Sistema
-    if (pass === 'Vdaxis2018') {
+    let valid = false;
+    try {
+      const response = await fetch('/api/auth/verify-admin-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: pass }) });
+      valid = response.ok && (await response.json()).valid === true;
+    } catch { valid = false; }
+    if (valid) {
       setPassword('');
       setError(null);
       onSuccess();
@@ -116,3 +121,4 @@ export const AdminPromptModal: React.FC<AdminPromptModalProps> = ({
     </div>
   );
 };
+

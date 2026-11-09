@@ -36,7 +36,7 @@ interface AuthModalProps {
 }
 
 const MASTER_ADMIN_EMAIL = 'petrafelipe28@gmail.com';
-const ADMIN_MASTER_KEY = 'Vdaxis2018';
+
 
 // Funções Padrão disponíveis para qualquer colaborador
 const STANDARD_CARGOS = [
@@ -106,9 +106,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     updateSupervisor,
     deleteSupervisor,
     resetPassword,
-    resetAccountsToOnlyFelipe
+    resetAccountsToOnlyFelipe,
+    verifyAdminKey
   } = useApp();
 
+  const verifiedAdminKey = React.useRef('');
   const [tab, setTab] = useState<'login' | 'register' | 'manage'>('login');
 
   // Login manual com e-mail e senha
@@ -215,10 +217,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setShowPromptModal(true);
   };
 
-  const handleConfirmPromptAuth = (e: React.FormEvent) => {
+  const handleConfirmPromptAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setPromptError(null);
-    if (promptKeyInput.trim() === ADMIN_MASTER_KEY) {
+    if (await verifyAdminKey(promptKeyInput.trim())) {
+      verifiedAdminKey.current = promptKeyInput.trim();
       setAdminUnlocked(true);
       setShowPromptModal(false);
       setPromptKeyInput('');
@@ -284,7 +287,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-    if (!regPassword.trim() || regPassword.trim().length < 4) {
+    if (!regPassword.trim() || regPassword.trim().length < 8) {
       setError('A senha deve possuir no mínimo 4 caracteres.');
       return;
     }
@@ -321,7 +324,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         role: regRole,
         password: regPassword.trim(),
         confirmPassword: regConfirmPassword.trim(),
-        adminKey: hasAdminElevation ? ADMIN_MASTER_KEY : undefined
+        adminKey: hasAdminElevation ? verifiedAdminKey.current : undefined
       });
 
       setSuccessMsg(`Perfil de ${regName.trim()} criado com sucesso!`);
@@ -349,11 +352,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setError('Informe o e-mail da conta para recuperação.');
       return;
     }
-    if (forgotAdminKey.trim() !== ADMIN_MASTER_KEY) {
+    if (!forgotAdminKey.trim()) {
       setError('Chave de autorização administrativa incorreta.');
       return;
     }
-    if (!forgotNewPassword.trim() || forgotNewPassword.trim().length < 4) {
+    if (!forgotNewPassword.trim() || forgotNewPassword.trim().length < 8) {
       setError('A nova senha deve possuir no mínimo 4 caracteres.');
       return;
     }
@@ -449,13 +452,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         turno: editTurno,
         role: editRole,
         avatarColor: editColor,
-      }, hasAdminElevation ? ADMIN_MASTER_KEY : undefined);
+      }, hasAdminElevation ? verifiedAdminKey.current : undefined);
 
       // Se foi informada nova senha pelo admin
-      if (editNewPassword.trim() && editNewPassword.trim().length >= 4) {
+      if (editNewPassword.trim() && editNewPassword.trim().length >= 8) {
         await resetPassword({
           email: editEmail.trim(), 
-          adminKey: ADMIN_MASTER_KEY, 
+          adminKey: verifiedAdminKey.current, 
           newPassword: editNewPassword.trim(), 
           confirmNewPassword: editNewPassword.trim()
         });
@@ -494,7 +497,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       await deleteSupervisor(
         supToDelete.id, 
-        hasAdminElevation ? ADMIN_MASTER_KEY : undefined
+        hasAdminElevation ? verifiedAdminKey.current : undefined
       );
       setSuccessMsg(`Perfil de ${supToDelete.name} excluído com sucesso.`);
       setSupToDelete(null);
@@ -509,14 +512,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // 6. PURGE / RESET PARA MANTER APENAS FELIPE
   const handlePurgeAccounts = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (purgeKeyInput.trim() !== ADMIN_MASTER_KEY) {
+    if (!purgeKeyInput.trim()) {
       setError('Chave de autorização administrativa incorreta.');
       return;
     }
     setError(null);
     setLoading(true);
     try {
-      await resetAccountsToOnlyFelipe(ADMIN_MASTER_KEY);
+      await resetAccountsToOnlyFelipe(purgeKeyInput.trim());
       setShowPurgeConfirm(false);
       setPurgeKeyInput('');
       setSuccessMsg('Todas as outras contas foram limpas. Apenas Felipe Petra mantido.');
@@ -936,7 +939,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         value={regPassword}
                         onChange={e => setRegPassword(e.target.value)}
                         required
-                        minLength={4}
+                        minLength={8}
                         className="w-full pl-9 pr-9 py-2 bg-[#FAF6F0] dark:bg-[#231523] border border-[rgba(90,45,60,0.2)] dark:border-[rgba(230,215,195,0.2)] rounded-lg text-xs font-semibold text-[#140C14] dark:text-white placeholder:text-[#887884] focus:outline-none focus:border-[#6B1D2F]"
                       />
                       <button
@@ -961,7 +964,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                         value={regConfirmPassword}
                         onChange={e => setRegConfirmPassword(e.target.value)}
                         required
-                        minLength={4}
+                        minLength={8}
                         className="w-full pl-9 pr-3 py-2 bg-[#FAF6F0] dark:bg-[#231523] border border-[rgba(90,45,60,0.2)] dark:border-[rgba(230,215,195,0.2)] rounded-lg text-xs font-semibold text-[#140C14] dark:text-white placeholder:text-[#887884] focus:outline-none focus:border-[#6B1D2F]"
                       />
                     </div>

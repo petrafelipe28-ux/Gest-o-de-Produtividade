@@ -203,21 +203,11 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       .sort((a, b) => a.nome.localeCompare(b.nome));
   }, [separadores]);
 
-  // Auto-select active separador on mount and keep persisted
+  // A responsabilidade exige seleção explícita, sem escolher a primeira pessoa.
   useEffect(() => {
-    if (activeSeparadores.length > 0) {
-      const saved = localStorage.getItem('last_active_separador_id');
-      const foundSaved = saved && activeSeparadores.find(s => s.id === saved);
-      const defaultId = foundSaved ? foundSaved.id : activeSeparadores[0].id;
-
-      if (!selectedSeparadorId) {
-        setSelectedSeparadorId(defaultId);
-      }
-      if (!batchSeparadorId) {
-        setBatchSeparadorId(defaultId);
-      }
-    }
-  }, [activeSeparadores]);
+    if (selectedSeparadorId && !activeSeparadores.some(s => s.id === selectedSeparadorId)) setSelectedSeparadorId('');
+    if (batchSeparadorId && !activeSeparadores.some(s => s.id === batchSeparadorId)) setBatchSeparadorId('');
+  }, [activeSeparadores, selectedSeparadorId, batchSeparadorId]);
 
   const handleSelectSeparador = (id: string) => {
     setSelectedSeparadorId(id);
@@ -454,7 +444,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       return;
     }
 
-    const sepId = selectedSeparadorId || batchSeparadorId || activeSeparadores[0]?.id;
+    const sepId = selectedSeparadorId;
     if (!sepId) {
       playScannerBeep('error');
       setSaveError('Selecione o separador responsável antes de salvar.');
@@ -665,7 +655,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
     const clean = code.toUpperCase();
 
-    const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
+    const sepId = batchSeparadorId;
     if (!sepId) {
       playScannerBeep('error');
       setSaveError('Selecione o separador de pedidos responsável antes de bipar.');
@@ -833,7 +823,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
     if (codes.length === 0) return;
 
-    const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
+    const sepId = batchSeparadorId;
     if (!sepId) {
       playScannerBeep('error');
       setSaveError('Selecione o Separador de Pedidos Responsável antes de processar as caixas.');
@@ -908,7 +898,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       return;
     }
 
-    const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
+    const sepId = batchSeparadorId;
     if (!sepId) {
       playScannerBeep('error');
       setSaveError('Por favor, selecione o Separador de Pedidos Responsável no campo "1. Separador" antes de confirmar o lote.');
@@ -2960,5 +2950,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   );
 };
 export default LancamentosView;
+
 
 

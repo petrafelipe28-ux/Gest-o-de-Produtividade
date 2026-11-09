@@ -29,6 +29,7 @@ const result = await build({
            export const getDocsFromServer=getDocs;
            export const doc=(_,name,id)=>({name,id});
            export const getDoc=(ref)=>globalThis.__readDoc?.(ref) ?? { exists:()=>false };
+           export const getDocFromServer=getDoc;
            export const setDoc=()=>{};
            export const runTransaction=async (_,callback)=> {
              const operations=[];
@@ -43,7 +44,7 @@ const result = await build({
 });
 const compiled = new URL('firebase.mjs', tempDir);
 await writeFile(compiled, result.outputFiles[0].text);
-const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas, syncFromFirestore, excluirTemposOperacaoFirestore } = await import(compiled.href);
+const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas, syncFromFirestore, excluirTemposOperacaoFirestore, buscarCaixaPontual, commitLancamentoChanges } = await import(compiled.href);
 const realNow = Date.now;
 let clock = realNow();
 beforeEach(() => { clock += 24 * 60 * 60_000; Date.now = () => clock; globalThis.__cache={}; globalThis.__readDoc=undefined; globalThis.__count=0; globalThis.__transactionFails=false; globalThis.__operations=[]; });
@@ -244,3 +245,18 @@ test('exclusão física consulta só tempos no período e propaga falha de confi
  globalThis.__deleteFails=false;
 });
 
+
+test('busca pontual confirma ausência com consultas limitadas e tenta código numérico',async()=>{
+ const qs=[];globalThis.__readDoc=()=>({exists:()=>false});
+ globalThis.__readCaixas=async q=>{qs.push(q);return {empty:true,docs:[]};};
+ assert.equal(await buscarCaixaPontual('1644864614'),null);
+ assert.equal(qs.length,4);assert.ok(qs.every(q=>q.constraints.some(c=>c.count===1)));
+ assert.ok(qs.some(q=>q.constraints.some(c=>c.value===1644864614)));
+});
+test('busca pontual propaga permissão negada em vez de devolver ausência',async()=>{
+ globalThis.__readDoc=()=>{throw Object.assign(Error('denied'),{code:'permission-denied'});};
+ await assert.rejects(buscarCaixaPontual('123'),e=>e.code==='permission-denied');
+});
+test('alterações de lançamento acima do limite não iniciam gravação parcial',async()=>{
+ await assert.rejects(commitLancamentoChanges([],Array.from({length:501},(_,i)=>String(i))),e=>e.status===413);
+});

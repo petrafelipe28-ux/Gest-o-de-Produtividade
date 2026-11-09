@@ -5,7 +5,8 @@ import {
   getDocs,
   getDocsFromServer, 
   doc, 
-  getDoc, 
+  getDoc,
+  getDocFromServer, 
   setDoc, 
   deleteDoc, 
   writeBatch, 
@@ -815,6 +816,18 @@ export async function batchDeleteFromFirestore(collectionName: string, docIds: s
   }
 }
 
+/** Atomic user correction: nothing is published in memory before this commit succeeds. */
+export async function commitLancamentoChanges(updates: any[], deletedIds: string[]): Promise<void> {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore indisponível. Nenhuma alteração confirmada.');
+  if (updates.length + deletedIds.length > 500) throw Object.assign(new Error('Selecione no máximo 500 lançamentos por operação.'), { status: 413 });
+  if (!updates.length && !deletedIds.length) return;
+  const batch = writeBatch(db);
+  for (const item of updates) batch.set(doc(db, 'lancamentos', item.id), cleanForFirestore(item), { merge: true });
+  for (const id of deletedIds) batch.delete(doc(db, 'lancamentos', id));
+  await batch.commit();
+}
+
 export async function batchSaveToFirestore(collectionName: string, items: { id: string; [key: string]: any }[]): Promise<number> {
   const db = getFirestoreDb();
   if (!db || items.length === 0) return 0;
@@ -1030,3 +1043,23 @@ export async function salvarZeragemMetricas(
   );
 }
 
+
+/** Busca pontual: usa a mesma instância do SDK que inicializa o Firestore. */
+export async function buscarCaixaPontual(codigo: string): Promise<any | null> {
+  const db = getFirestoreDb();
+  if (!db) throw Object.assign(new Error('Firestore indisponível.'), { code: 'unavailable' });
+  const clean = codigo.trim().toUpperCase();
+  for (const id of [`cx_${clean}`, clean]) {
+    const snap = await getDocFromServer(doc(db, 'caixas_base', id));
+    if (snap.exists()) return { ...snap.data(), id: snap.id };
+  }
+  const valores: Array<string | number> = [clean];
+  if (/^(0|[1-9]\d*)$/.test(clean) && Number.isSafeInteger(Number(clean))) valores.push(Number(clean));
+  for (const campo of ['caixa', 'pedido']) {
+    for (const valor of valores) {
+      const snap = await getDocsFromServer(query(collection(db, 'caixas_base'), where(campo, '==', valor), limit(1)));
+      if (!snap.empty) return { ...snap.docs[0].data(), id: snap.docs[0].id };
+    }
+  }
+  return null;
+}

@@ -57,6 +57,7 @@ function setup() {
   const fresh = () => {
     const db = new instance.constructor();
     db.persist = () => {};
+    db.getFullDatabase().separadores = [{id:'s1',nome:'Teste 1',ativo:true},{id:'s2',nome:'Teste 2',ativo:true}];
     db.findCaixaByCode = async () => undefined;
     return db;
   };
@@ -157,6 +158,7 @@ test('all-duplicate batch returns zero and creates no new interval', async () =>
 });
 test('transaction write limit is enforced without partial publication', async () => {
   const {db, cloud} = setup();
+  db.getFullDatabase().separadores=Array.from({length:170},(_,i)=>({id:`S${i}`,nome:`Teste ${i}`,ativo:true}));
   await assert.rejects(db.bulkAddLancamentos(Array.from({length:170},(_,i)=>row(`C${i}`,`S${i}`)),request(15)),/grande/);
   assert.equal(cloud.size,0); assert.equal(db.getLancamentos().length,0);
 });

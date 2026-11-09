@@ -1,3 +1,5 @@
+import { summarizeLaunches } from './server/launchSummary';
+import { apiSessionMiddleware, issueSession, revokeSession, elevateSession, isSessionActive } from './server/apiSession';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import * as xlsx from 'xlsx';
@@ -11,7 +13,7 @@ import { redis, redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvai
 import { SSEMessage, Supervisor } from './src/types';
 import { 
   ADMIN_MASTER_KEY, 
-  FELIPE_DEFAULT_PASSWORD, 
+  isValidAdminKey, 
   MASTER_ADMIN_EMAIL, 
   hashPassword, 
   verifyPassword, 
@@ -24,9 +26,21 @@ import {
 
 const app = express();
 const PORT = 3000;
+// Express 4 does not forward rejected async route handlers automatically.
+for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
+  const register = (app as any)[method].bind(app);
+  (app as any)[method] = (route: any, ...handlers: any[]) => register(route, ...handlers.map(handler =>
+    typeof handler !== 'function' ? handler : (req: Request, res: Response, next: NextFunction) => {
+      try { Promise.resolve(handler(req, res, next)).catch(next); } catch (error) { next(error); }
+    }));
+}
+
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.set('trust proxy', 1);
+app.use('/api', apiSessionMiddleware(email => db.getSupervisorByEmail(email), isValidAdminKey));
+app.post('/api/auth/logout', (req, res) => { revokeSession(req, res); res.json({ success: true }); });
 
 // Set up SSE Clients registry
 interface SSEClient {
@@ -35,6 +49,7 @@ interface SSEClient {
   supervisorName: string;
   supervisorEmail: string;
   connectedAt: Date;
+  sessionToken: string;
 }
 
 const sseClients = new Map<string, SSEClient>();
@@ -52,6 +67,7 @@ function broadcastSSE(type: SSEMessage['type'], payload: any, sender: string = '
   const dataString = `data: ${JSON.stringify(message)}\n\n`;
 
   for (const [clientId, client] of sseClients.entries()) {
+    if (!isSessionActive(client.sessionToken, email => db.getSupervisorByEmail(email))) { client.res.end(); sseClients.delete(clientId); continue; }
     try {
       client.res.write(dataString);
     } catch (err) {
@@ -65,6 +81,7 @@ function broadcastSSE(type: SSEMessage['type'], payload: any, sender: string = '
 setInterval(() => {
   const heartbeatMsg = `: heartbeat ${new Date().toISOString()}\n\n`;
   for (const [clientId, client] of sseClients.entries()) {
+    if (!isSessionActive(client.sessionToken, email => db.getSupervisorByEmail(email))) { client.res.end(); sseClients.delete(clientId); continue; }
     try {
       client.res.write(heartbeatMsg);
     } catch (err) {
@@ -76,17 +93,8 @@ setInterval(() => {
 // --- API ROUTES ---
 
 // Healthcheck
-app.get('/api/health', (req: Request, res: Response) => {
-  res.json({
-    status: 'ok',
-    timestamp: new Date().toISOString(),
-    activeSupervisorsCount: sseClients.size,
-    db: {
-      separadores: db.getSeparadores().length,
-      caixas: db.getCaixasBase().length,
-      lancamentos: db.getLancamentos().length
-    }
-  });
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString(), version: process.env.RENDER_GIT_COMMIT || 'local' });
 });
 
 // -------------------------------------------------------------
@@ -316,6 +324,7 @@ app.get('/api/events', (req: Request, res: Response) => {
     res,
     supervisorName,
     supervisorEmail,
+    sessionToken: res.locals.sessionToken,
     connectedAt: new Date()
   };
 
@@ -363,36 +372,6 @@ app.get('/api/events', (req: Request, res: Response) => {
 // --- VALIDAÇÃO DE EXPIRAÇÃO DE SESSÃO POR INATIVIDADE (20 MINUTOS) NO BACKEND ---
 const SESSION_INACTIVITY_LIMIT_MS = 20 * 60 * 1000; // 20 minutos
 
-app.use('/api', (req: Request, res: Response, next: NextFunction) => {
-  // Não bloqueia rotas de autenticação, desbloqueio ou leituras GET
-  if (
-    req.path.startsWith('/auth/login') ||
-    req.path.startsWith('/auth/unlock-session') ||
-    req.path.startsWith('/auth/register') ||
-    req.path.startsWith('/auth/reset-password') ||
-    req.path.startsWith('/firebase') ||
-    req.method === 'GET'
-  ) {
-    return next();
-  }
-
-  const lastActiveHeader = req.headers['x-session-last-active'];
-  if (lastActiveHeader) {
-    const lastActive = Number(lastActiveHeader);
-    if (!isNaN(lastActive) && lastActive > 0) {
-      const elapsed = Date.now() - lastActive;
-      if (elapsed > SESSION_INACTIVITY_LIMIT_MS) {
-        return res.status(401).json({
-          error: 'Sessão expirada após 20 minutos de inatividade. Por favor, confirme sua senha.',
-          sessionExpired: true
-        });
-      }
-    }
-  }
-
-  next();
-});
-
 // --- AUTH & SUPERVISORES ---
 app.get('/api/auth/supervisores', (req: Request, res: Response) => {
   const list = db.getSupervisores();
@@ -409,10 +388,11 @@ app.get('/api/auth/supervisores', (req: Request, res: Response) => {
 
 app.post('/api/auth/verify-admin-key', (req: Request, res: Response) => {
   const { key } = req.body;
-  const valid = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+  const valid = isValidAdminKey(key) || (res.locals.authLevel >= 3 && typeof key === 'string' && verifyPassword(key, res.locals.actor?.passwordHash, res.locals.actor?.passwordSalt));
   if (!valid) {
     return res.status(401).json({ valid: false, error: 'Chave de administrador incorreta' });
   }
+  elevateSession(req);
   res.json({ valid: true, message: 'Autorização administrativa concedida com sucesso' });
 });
 
@@ -436,32 +416,10 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
 
   const inputPass = password.trim();
 
-  // Tratamento da conta master do Felipe
-  const isFelipe = supervisor.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
-  if (isFelipe) {
-    if (inputPass === FELIPE_DEFAULT_PASSWORD) {
-      if (!supervisor.passwordHash) {
-        db.updateSupervisorPassword(supervisor.id, FELIPE_DEFAULT_PASSWORD);
-        supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
-      }
-    } else {
-      const isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
-      if (!isValid) {
-        return res.status(401).json({ error: 'Senha incorreta para a conta de Felipe Petra. Digite a senha correta.' });
-      }
-    }
-  } else {
-    // Funcionário comum
-    if (!supervisor.passwordHash) {
-      db.updateSupervisorPassword(supervisor.id, inputPass);
-      supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
-    } else {
-      const isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
-      if (!isValid) {
-        return res.status(401).json({ error: 'Senha incorreta para este perfil de funcionário.' });
-      }
-    }
+  if (!verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt)) {
+    return res.status(401).json({ error: 'E-mail ou senha inválidos. Contas sem senha precisam de redefinição administrativa.' });
   }
+  issueSession(req, res, supervisor);
 
   const sanitized = sanitizeSupervisor(supervisor);
   res.json({
@@ -490,31 +448,12 @@ app.post('/api/auth/unlock-session', (req: Request, res: Response) => {
 
   const inputPass = password.trim();
 
-  // Regra 6: NÃO permitir a Master Key como substituta da senha da conta!
-  // Apenas a senha real cadastrada do colaborador é aceita.
-  const isFelipe = supervisor.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
-  let isValid = false;
-
-  if (isFelipe) {
-    if (inputPass === FELIPE_DEFAULT_PASSWORD) {
-      isValid = true;
-    } else if (supervisor.passwordHash && supervisor.passwordSalt) {
-      isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
-    }
-  } else {
-    if (!supervisor.passwordHash) {
-      db.updateSupervisorPassword(supervisor.id, inputPass);
-      supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
-      isValid = true;
-    } else {
-      isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
-    }
-  }
-
+  const isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
   if (!isValid) {
     return res.status(401).json({ error: 'Senha incorreta para a conta atual. Digite a senha cadastrada para continuar.' });
   }
 
+  issueSession(req, res, supervisor);
   const sanitized = sanitizeSupervisor(supervisor);
   res.json({
     success: true,
@@ -555,8 +494,8 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
   }
 
   // Validação obrigatória da senha
-  if (!password || typeof password !== 'string' || password.trim().length < 4) {
-    return res.status(400).json({ error: 'A criação de senha é obrigatória (mínimo de 4 caracteres).' });
+  if (!password || typeof password !== 'string' || password.trim().length < 8) {
+    return res.status(400).json({ error: 'A criação de senha é obrigatória (mínimo de 8 caracteres).' });
   }
 
   if (password.trim() !== (confirmPassword || '').trim()) {
@@ -579,7 +518,7 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
   const isMaster = cleanEmail === MASTER_ADMIN_EMAIL;
 
   if (wantsSuperior && !isMaster) {
-    const isAuthorized = isMasterAuthorized(requesterEmail, adminKey);
+    const isAuthorized = (res.locals.authLevel >= 3 || isMasterAuthorized(requesterEmail, adminKey));
     if (!isAuthorized) {
       return res.status(403).json({ 
         error: 'Apenas o Gestor Logístico (Felipe Petra) ou a chave mestra de autorização pode atribuir funções de nível superior (Gestor Logístico / Administrador Geral).' 
@@ -634,7 +573,7 @@ app.put('/api/auth/supervisores/:id', async (req: Request, res: Response) => {
   const isTargetFelipe = existing.id === 'sup_admin_felipe' || existing.email.toLowerCase() === MASTER_ADMIN_EMAIL;
 
   // Verificação de permissões do solicitante
-  const isMaster = isMasterAuthorized(requesterEmail, adminKey);
+  const isMaster = (res.locals.authLevel >= 3 || isMasterAuthorized(requesterEmail, adminKey));
   const isSelf = requesterEmail && requesterEmail.toLowerCase().trim() === existing.email.toLowerCase();
   const requester = requesterEmail ? db.getSupervisorByEmail(requesterEmail.toLowerCase().trim()) : null;
 
@@ -724,7 +663,7 @@ app.delete('/api/auth/supervisores/:id', async (req: Request, res: Response) => 
     return res.status(403).json({ error: 'A conta principal de Felipe Petra não pode ser excluída do sistema.' });
   }
 
-  const isMaster = isMasterAuthorized(requesterEmail, adminKey);
+  const isMaster = (res.locals.authLevel >= 3 || isMasterAuthorized(requesterEmail, adminKey));
   if (!isMaster) {
     return res.status(403).json({ error: 'Apenas o Gestor Logístico ou chave de autorização pode excluir perfis.' });
   }
@@ -758,15 +697,15 @@ app.post('/api/auth/change-password', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Funcionário não encontrado.' });
   }
 
-  if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 4) {
-    return res.status(400).json({ error: 'A nova senha deve possuir pelo menos 4 caracteres.' });
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 8) {
+    return res.status(400).json({ error: 'A nova senha deve possuir pelo menos 8 caracteres.' });
   }
 
   if (newPassword.trim() !== (confirmNewPassword || '').trim()) {
     return res.status(400).json({ error: 'A confirmação da nova senha não confere.' });
   }
 
-  const isMaster = isMasterAuthorized(requesterEmail, adminKey);
+  const isMaster = (res.locals.authLevel >= 3 || isMasterAuthorized(requesterEmail, adminKey));
   const isSelf = requesterEmail && requesterEmail.toLowerCase().trim() === cleanEmail;
 
   if (!isMaster && !isSelf) {
@@ -810,15 +749,15 @@ app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Funcionário não encontrado no sistema.' });
   }
 
-  // Validação segura de autorização (exige a chave de autorização administrativa Vdaxis2018)
-  if (!adminKey || adminKey.trim() !== ADMIN_MASTER_KEY) {
+  // Validação segura de autorização (exige a chave de autorização administrativa configurada no servidor)
+  if (res.locals.authLevel < 3 && !isValidAdminKey(adminKey)) {
     return res.status(403).json({ 
-      error: 'Validação de autorização falhou. A recuperação de senha requer a Chave de Autorização Administrativa (Vdaxis2018) fornecida pela gestão.' 
+      error: 'Validação de autorização falhou. A recuperação de senha requer a Chave de Autorização Administrativa (configurada no servidor) fornecida pela gestão.' 
     });
   }
 
-  if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 4) {
-    return res.status(400).json({ error: 'A nova senha deve possuir pelo menos 4 caracteres.' });
+  if (!newPassword || typeof newPassword !== 'string' || newPassword.trim().length < 8) {
+    return res.status(400).json({ error: 'A nova senha deve possuir pelo menos 8 caracteres.' });
   }
 
   if (newPassword.trim() !== (confirmNewPassword || '').trim()) {
@@ -839,7 +778,7 @@ app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
 app.post('/api/auth/reset-to-only-felipe', async (req: Request, res: Response) => {
   try {
     const adminKey = req.body?.adminKey;
-    if (!adminKey || adminKey.trim() !== ADMIN_MASTER_KEY) {
+    if (res.locals.authLevel < 3 && !isValidAdminKey(adminKey)) {
       return res.status(403).json({ error: 'Chave de autorização master necessária.' });
     }
     const felipe = await db.resetSupervisoresToOnlyFelipe();
@@ -852,6 +791,11 @@ app.post('/api/auth/reset-to-only-felipe', async (req: Request, res: Response) =
 });
 
 // --- LANÇAMENTOS ---
+app.get('/api/lancamentos/resumo', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(summarizeLaunches(db.getLancamentos()));
+});
+
 app.get('/api/lancamentos', (req: Request, res: Response) => {
   const isRefresh = req.query.refresh === 'true';
   const { startDate, endDate, separadorId, search, limit: qLimit, page: qPage, all } = req.query;
@@ -1293,7 +1237,13 @@ app.get('/api/caixas_base/:caixa', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Erro ao localizar caixa:', err);
-    res.status(503).json({ error: 'Consulta da caixa indisponível. Tente novamente antes de registrar como avulsa.' });
+    const codigo = String(err?.code || 'unavailable').replace('firestore/', '');
+    const mensagens: Record<string, string> = {
+      'resource-exhausted': 'Limite de consultas do Firebase atingido. A caixa não foi registrada como avulsa.',
+      'permission-denied': 'O servidor não tem permissão para consultar esta caixa no Firebase.',
+      'unavailable': 'Consulta da caixa indisponível. Tente novamente antes de registrar como avulsa.'
+    };
+    res.status(503).json({ error: mensagens[codigo] || mensagens.unavailable, codigo: Object.hasOwn(mensagens, codigo) ? codigo : 'unavailable' });
   }
 });
 
@@ -1688,7 +1638,7 @@ app.get('/api/tempos-operacao/metricas', (req: Request, res: Response) => {
   const key = (adminKey as string) || (req.headers['x-admin-key'] as string);
 
   const requester = email ? db.getSupervisorByEmail(email) : null;
-  const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+  const isMaster = res.locals.authLevel >= 3;
   const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
   // Usuários de nível hierárquico superior (>= 2: Líder, Supervisor, Gestor, Admin, Felipe) ou chave master
@@ -1717,7 +1667,7 @@ app.get('/api/tempos-operacao/historico', (req: Request, res: Response) => {
   const key = (adminKey as string) || (req.headers['x-admin-key'] as string);
 
   const requester = email ? db.getSupervisorByEmail(email) : null;
-  const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+  const isMaster = res.locals.authLevel >= 3;
   const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
   if (!isMaster && reqLevel < 2) {
@@ -1910,7 +1860,7 @@ app.get('/api/tempos-operacao/previa-exclusao-antigas', (req: Request, res: Resp
     }
 
     const requester = email ? db.getSupervisorByEmail(email.toLowerCase().trim()) : null;
-    const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+    const isMaster = res.locals.authLevel >= 3;
     const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
     // Acesso restrito somente aos cargos de maior nível (Nível 3 / Administrador / Master)
@@ -1941,7 +1891,7 @@ app.post('/api/tempos-operacao/excluir-metricas-antigas', async (req: Request, r
     }
 
     const requester = email ? db.getSupervisorByEmail(email.toLowerCase().trim()) : null;
-    const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+    const isMaster = res.locals.authLevel >= 3;
     const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
     // Validação estrita de nível hierárquico
@@ -1961,7 +1911,7 @@ app.post('/api/tempos-operacao/excluir-metricas-antigas', async (req: Request, r
     }
 
     // Validação de senha administrativa
-    if (!isMaster) {
+    {
       if (!password || typeof password !== 'string' || !password.trim()) {
         return res.status(400).json({ error: 'Senha de confirmação do administrador é obrigatória.' });
       }
@@ -1969,23 +1919,7 @@ app.post('/api/tempos-operacao/excluir-metricas-antigas', async (req: Request, r
         return res.status(404).json({ error: 'Conta de usuário não encontrada.' });
       }
 
-      const isFelipe = requester.id === 'sup_admin_felipe' || requester.email.toLowerCase().trim() === MASTER_ADMIN_EMAIL;
-      const inputPass = password.trim();
-      let isValidPassword = false;
-
-      if (isFelipe) {
-        if (inputPass === FELIPE_DEFAULT_PASSWORD) {
-          isValidPassword = true;
-        } else if (requester.passwordHash && requester.passwordSalt) {
-          isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
-        }
-      } else {
-        if (!requester.passwordHash) {
-          isValidPassword = true;
-        } else {
-          isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
-        }
-      }
+      const isValidPassword = verifyPassword(password.trim(), requester.passwordHash, requester.passwordSalt);
 
       if (!isValidPassword) {
         return res.status(401).json({ error: 'Senha incorreta. Ação bloqueada por segurança.' });
@@ -2013,7 +1947,7 @@ app.get('/api/tempos-operacao/exclusoes-metricas-antigas', (req: Request, res: R
   const email = (req.query.user_email as string) || (req.headers['x-user-email'] as string);
   const key = (req.query.adminKey as string) || (req.headers['x-admin-key'] as string);
   const requester = email ? db.getSupervisorByEmail(email.toLowerCase().trim()) : null;
-  const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+  const isMaster = res.locals.authLevel >= 3;
   const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
   if (!isMaster && reqLevel < 3 && requester?.role !== 'administrador') {
@@ -2034,7 +1968,7 @@ app.post('/api/tempos-operacao/config', async (req: Request, res: Response) => {
   const key = adminKey || (req.headers['x-admin-key'] as string);
 
   const requester = email ? db.getSupervisorByEmail(email) : null;
-  const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+  const isMaster = res.locals.authLevel >= 3;
   const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
   // Apenas usuários de nível hierárquico superior (Supervisor, Líder, Gestor, Admin) ou chave Master podem alterar o parâmetro
@@ -2064,7 +1998,7 @@ app.post('/api/tempos-operacao/encerrar-atividade', async (req: Request, res: Re
     }
 
     const requester = email ? db.getSupervisorByEmail(email) : null;
-    const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
+    const isMaster = res.locals.authLevel >= 3;
     const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
     // Apenas usuários de nível hierárquico superior (Líderes, Supervisores e Gestores) ou chave Master
@@ -2132,24 +2066,7 @@ app.post('/api/tempos-operacao/zerar-metricas', async (req: Request, res: Respon
       return res.status(400).json({ error: 'Confirmação da senha do administrador é obrigatória.' });
     }
 
-    // Validação da senha do administrador
-    const isFelipe = requester.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
-    const inputPass = password.trim();
-    let isValidPassword = false;
-
-    if (isFelipe) {
-      if (inputPass === FELIPE_DEFAULT_PASSWORD) {
-        isValidPassword = true;
-      } else if (requester.passwordHash && requester.passwordSalt) {
-        isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
-      }
-    } else {
-      if (!requester.passwordHash) {
-        isValidPassword = true;
-      } else {
-        isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
-      }
-    }
+    const isValidPassword = verifyPassword(password.trim(), requester.passwordHash, requester.passwordSalt);
 
     if (!isValidPassword) {
       return res.status(401).json({ error: 'Senha de administrador incorreta. Ação bloqueada por segurança.' });
@@ -2187,7 +2104,7 @@ app.post('/api/tempos-operacao/zerar-metricas', async (req: Request, res: Respon
 app.get('/api/tempos-operacao/reinicios', (req: Request, res: Response) => {
   const email = (req.query.user_email as string) || (req.headers['x-user-email'] as string);
   const requester = email ? db.getSupervisorByEmail(email) : null;
-  const isMaster = Boolean(req.headers['x-admin-key'] === ADMIN_MASTER_KEY);
+  const isMaster = res.locals.authLevel >= 3;
   const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
   if (!isMaster && reqLevel < 2) {
@@ -2418,6 +2335,12 @@ app.post('/api/firebase/sync', async (req: Request, res: Response) => {
   } catch (err: any) {
     res.status(500).json({ error: 'Erro ao sincronizar com Firebase' });
   }
+});
+
+app.use('/api', (error: any, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) return next(error);
+  const status = Number(error?.status || error?.statusCode) || 500;
+  res.status(status >= 400 && status <= 599 ? status : 500).json({ error: status < 500 ? error.message : 'A operação não foi confirmada. Tente novamente; se persistir, contate o administrador.' });
 });
 
 // --- VITE INTEGRATION & STATIC SERVING ---

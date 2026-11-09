@@ -94,3 +94,9 @@ test('reset recovery paginates all records beyond the old 500 limit',async()=>{
 test('reset pagination failure rejects instead of losing reset markers',async()=>{
  await assert.rejects(recoveryFixture(true,resetCode,'reinicios_produtividade').run(),/quota/);
 });
+test('dirty marker forces canonical recovery without reading stale legacy rows',async()=>{
+ const f=fake({'upstash:lancamentos':JSON.stringify(rows)});
+ assert.equal(await load(f.client,()=>{throw Error('unexpected monthly scan');},true),undefined);
+ await save(f.client,[]);
+ assert.deepEqual(JSON.parse(f.data.get(manifest)).parts,[]);
+});

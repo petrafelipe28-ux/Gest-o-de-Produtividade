@@ -97,8 +97,27 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   // Count launches made today
-  const todayStr = new Date().toISOString().split('T')[0];
-  const launchesTodayCount = lancamentos.filter(l => l.data.startsWith(todayStr)).length;
+  const [launchesTodayCount, setLaunchesTodayCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!currentSupervisor) { setLaunchesTodayCount(null); return; }
+    const controller = new AbortController();
+    const refresh = async () => {
+      if (document.hidden) return;
+      try {
+        const response = await fetch('/api/lancamentos/resumo', { signal: controller.signal });
+        if (!response.ok) throw new Error('Contagem indisponível');
+        const data = await response.json();
+        if (!Number.isInteger(data.totalHoje) || data.totalHoje < 0) throw new Error('Contagem inválida');
+        if (!controller.signal.aborted) setLaunchesTodayCount(data.totalHoje);
+      } catch {
+        if (!controller.signal.aborted) setLaunchesTodayCount(null);
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 60000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [lancamentos, currentSupervisor?.email]);
   const activePickersCount = separadores.filter(s => s.ativo).length;
 
   return (
@@ -361,7 +380,7 @@ export const Header: React.FC<HeaderProps> = ({
                   : 'bg-white/60 dark:bg-[#231523] text-[#23121E] dark:text-[#E08B2B] border border-[rgba(90,45,60,0.12)] dark:border-[rgba(230,215,195,0.15)] font-semibold'
               }`}
             >
-              {launchesTodayCount} hoje
+              {launchesTodayCount ?? '—'} hoje
             </span>
           </button>
 
@@ -465,4 +484,5 @@ export const Header: React.FC<HeaderProps> = ({
     </header>
   );
 };
+
 

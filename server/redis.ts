@@ -1,3 +1,4 @@
+import { randomUUID as mutationUUID } from 'node:crypto';
 import { loadLancamentosPartitions, saveLancamentosPartitions, REINICIOS_CACHE_TTL } from './lancamentosCache';
 import { CAIXAS_CHANGES_KEY, mergeConfirmedCaixas, persistConfirmedCaixas } from './caixasConfirmedChanges';
 import 'dotenv/config';
@@ -408,6 +409,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
   exclusoes_metricas_antigas?: any[];
   last_sync?: string;
   lancamentosRecoveryError?: string;
+  lancamentosDirtyToken?: string;
   reiniciosRecoveryError?: string;
 } | null> {
   const client = getRedisClient();
@@ -417,6 +419,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
     const rawCaixas = await client.get('upstash:caixas_base');
 
 
+    const lancamentosDirtyToken = await client.get('upstash:lancamentos:dirty:v1');
     let lancamentosRecoveryError: string | undefined;
     let reiniciosRecoveryError: string | undefined;
     const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawReinicios, rawSync, rawControle] = await Promise.all([
@@ -425,7 +428,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
       loadLancamentosPartitions(client, async month => {
         const { recuperarLancamentosFirestore } = await import('./firebase');
         return recuperarLancamentosFirestore(month);
-      }).catch((error: any) => { lancamentosRecoveryError = error?.message || 'Falha na recuperação mensal'; return undefined; }),
+      }, Boolean(lancamentosDirtyToken)).catch((error: any) => { lancamentosRecoveryError = error?.message || 'Falha na recuperação mensal'; return undefined; }),
       client.get('upstash:tempos_ociosos'),
       client.get('upstash:tempos_operacao'),
       client.get('upstash:config_tempos_operacao'),
@@ -452,6 +455,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
       separadores,
       lancamentos,
       lancamentosRecoveryError,
+      lancamentosDirtyToken: lancamentosDirtyToken || undefined,
       reiniciosRecoveryError,
       tempos_ociosos,
       tempos_operacao,
@@ -814,4 +818,20 @@ export async function getDurableCaixasRevision(): Promise<string | null> {
 
 export async function confirmarAlteracoesCaixasUpstash(items: any[], deleted: any[] = []): Promise<void> {
   await persistConfirmedCaixas(getRedisClient(), items, deleted);
+}
+
+// Marker is permanent until a canonical snapshot is successfully republished.
+export async function marcarMutacaoLancamentos(): Promise<string> {
+  const client = getRedisClient();
+  if (!client) throw Object.assign(new Error('Cache indisponível para proteger esta alteração. Tente novamente.'), {status:503});
+  const token = mutationUUID();
+  const result = await client.set('upstash:lancamentos:dirty:v1', token, 'NX');
+  if (result !== 'OK') throw Object.assign(new Error('Recuperação de alterações pendente. Recarregue o histórico antes de editar ou excluir.'), {status:503});
+  return token;
+}
+export async function publicarMutacaoLancamentos(rows: any[], token: string): Promise<void> {
+  const client = getRedisClient();
+  if (!client) throw new Error('Redis indisponível após gravação canônica.');
+  await saveLancamentosPartitions(client, rows);
+  await client.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", 1, 'upstash:lancamentos:dirty:v1', token);
 }

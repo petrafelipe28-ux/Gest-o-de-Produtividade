@@ -2,10 +2,10 @@ import crypto from 'node:crypto';
 import { Supervisor } from '../src/types';
 
 // Chave Mestra Administrativa oficial do sistema CD Logistics
-export const ADMIN_MASTER_KEY = 'Vdaxis2018';
+export const ADMIN_MASTER_KEY = process.env.ADMIN_MASTER_KEY || crypto.randomBytes(32).toString('hex');
 
 // Senha padrão/inicial da conta master de Felipe Petra
-export const FELIPE_DEFAULT_PASSWORD = 'Oboti132';
+export const BOOTSTRAP_ADMIN_PASSWORD = process.env.BOOTSTRAP_ADMIN_PASSWORD || crypto.randomBytes(32).toString('hex');
 
 // E-mail oficial do Gestor Logístico e Administrador Geral
 export const MASTER_ADMIN_EMAIL = 'petrafelipe28@gmail.com';
@@ -171,3 +171,10 @@ export function sanitizeSupervisor(supervisor: Supervisor): Supervisor {
   };
 }
 
+
+export function isValidAdminKey(key: unknown): boolean {
+  if (!process.env.ADMIN_MASTER_KEY || typeof key !== 'string') return false;
+  const supplied = Buffer.from(key.trim());
+  const expected = Buffer.from(ADMIN_MASTER_KEY);
+  return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
+}

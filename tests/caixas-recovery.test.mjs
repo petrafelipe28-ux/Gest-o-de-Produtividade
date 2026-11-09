@@ -110,8 +110,8 @@ test('Recarregar usa coleção permanente, troca versão do cache e preserva bas
 test('consulta indisponível não vira ausência e sessões de cache são diferentes após reinício', async () => {
   const db = fresh();
   assert.notEqual(db.getCaixasBaseCacheVersion(), fresh().getCaixasBaseCacheVersion());
-  globalThis.__caixasMocks.getFirestoreDb = () => null;
-  await assert.rejects(db.findCaixaByCode('537533658'), /não foi classificada como avulsa/);
+  globalThis.__caixasMocks.buscarCaixaPontual = async () => { throw Error('Firestore indisponível'); };
+  await assert.rejects(db.findCaixaByCode('537533658'), /indisponível/);
 });
 
 test('recarga concorrente preserva cadastro confirmado durante a leitura e compartilha a consulta', async () => {
@@ -256,4 +256,37 @@ test('expired reset cache failure never reactivates pre-reset productivity',asyn
  assert.equal(db.getFirebaseStatus().reiniciosCache.ready,false);
  assert.throws(()=>db.getMetricasProdutividadeOperadores(),/zeragens indisponível/);
  await assert.rejects(db.addLancamento({}),/zeragens indisponível/);
+});
+
+test('edição e exclusão com falha no Firebase preservam a memória',async()=>{
+ const db=fresh();db.persist=()=>{};
+ const original={id:'l1',caixa:'C1',pedido:'P1',itens:5,data:'2026-11-06T12:00:00Z'};
+ db.getFullDatabase().lancamentos=[{...original}];
+ globalThis.__caixasMocks.commitLancamentoChanges=async()=>{throw Error('offline');};
+ await assert.rejects(db.updateLancamento('l1',{itens:99}),/offline/);
+ await assert.rejects(db.bulkDeleteLancamentos(['l1']),/Histórico/);
+ assert.deepEqual(db.getFullDatabase().lancamentos,[original]);
+});
+test('falha de cache depois de gravar edição não desfaz confirmação',async()=>{
+ const db=fresh();db.persist=()=>{};db.getFullDatabase().lancamentos=[{id:'l1',caixa:'C1',itens:5,data:'2026-11-06'}];
+ globalThis.__caixasMocks.commitLancamentoChanges=async()=>{};
+ globalThis.__caixasMocks.publicarMutacaoLancamentos=async()=>{throw Error('Redis offline');};
+ assert.equal((await db.updateLancamento('l1',{itens:7})).itens,7);
+});
+test('caixa encontrada no Firestore continua disponível quando Redis falha',async()=>{
+ const db=fresh();globalThis.__caixasMocks.buscarCaixaPontual=async()=>box('CLOUD');
+ globalThis.__caixasMocks.updateRedisCaixa=async()=>{throw Error('Redis offline');};
+ assert.equal((await db.findCaixaByCode('CLOUD')).caixa,'CLOUD');
+});
+
+test('recuperação após exclusão ambígua usa coleção canônica inclusive vazia',async()=>{
+ const db=fresh();db.persist=()=>{};db.getFullDatabase().lancamentos=[{id:'old',data:'2026-11-06'}];
+ globalThis.__caixasMocks.marcarMutacaoLancamentos=async()=> 'token';
+ globalThis.__caixasMocks.commitLancamentoChanges=async()=>{throw Error('ack lost');};
+ await assert.rejects(db.bulkDeleteLancamentos(['old']),/ack lost/);
+ globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({lancamentosDirtyToken:'token',reinicios_produtividade:[]});
+ globalThis.__caixasMocks.syncFromFirestore=async()=>({lancamentos:[],reinicios_produtividade:[]});
+ globalThis.__caixasMocks.publicarMutacaoLancamentos=async rows=>assert.equal(rows.length,0);
+ assert.equal(await db.forceReloadFromFirestore(),true);
+ assert.equal(db.getLancamentos().length,0);
 });

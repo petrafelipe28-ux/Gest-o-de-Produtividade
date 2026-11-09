@@ -1,5 +1,6 @@
+import { QueryCache } from '../utils/queryCache';
 import { pendingConfirmationId, completeConfirmation } from '../utils/pendingConfirmation';
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { 
   Supervisor, 
   Separador, 
@@ -633,6 +634,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetch('/api/tempos-operacao/config')
       ]);
 
+      if ([lancRes, caixasRes, sepRes, supRes, tempoRes, cfgRes].some(r => r.status === 401)) {
+        if (sessionStorage.getItem('cd_auth_session') || localStorage.getItem('cd_current_supervisor')) window.dispatchEvent(new CustomEvent('cd:session-expired'));
+        return;
+      }
       if (lancRes.ok) {
         const data = await lancRes.json();
         setLancamentos(Array.isArray(data) ? data : (data.data || []));
@@ -1157,7 +1162,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addNotification('Sessão revalidada com sucesso! Você tem mais 20 minutos de atividade.', 'Segurança Operacional', 'success');
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { /* Local logout remains available while offline. */ }
     sessionStorage.removeItem('cd_auth_session');
     localStorage.removeItem('cd_current_supervisor');
     try {
@@ -1493,6 +1499,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return { found: false };
     } catch (err: any) {
+      if (err?.status === 404) return { found: false };
       console.warn('Erro de comunicação na busca da caixa:', err?.message);
       return { found: false, error: err?.message || 'Falha de comunicação com o servidor' };
     }
@@ -1756,8 +1763,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTemposOciosos(prev => prev.filter(t => t.id !== id));
   };
 
-  // Ranking calculation
-  const getRanking = async (
+  // Cache is scoped to the current account and current operational records.
+  const rankingCache = useMemo(() => new QueryCache<RankingSummary>(), [lancamentos, separadores, currentSupervisor?.email]);
+  const getRanking = useCallback(async (
     periodo: PeriodoFiltro,
     customStart?: string,
     customEnd?: string,
@@ -1770,12 +1778,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (onlyActive) params.set('onlyActive', 'true');
     params.set('periodo', label);
 
-    return await safeFetchJson<RankingSummary>(
-      `/api/ranking?${params.toString()}`,
-      undefined,
-      'Erro ao calcular ranking'
-    );
-  };
+    const url = `/api/ranking?${params.toString()}`;
+    return rankingCache.get(url, async () => {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 15000);
+      try {
+        return await safeFetchJson<RankingSummary>(url, { signal: controller.signal }, 'Erro ao calcular ranking');
+      } catch (error) {
+        if (controller.signal.aborted) throw new Error('O ranking demorou para responder. Tente novamente.');
+        throw error;
+      } finally { window.clearTimeout(timeout); }
+    });
+  }, [rankingCache]);
 
   const resetDemoSeeds = async () => {
     await safeFetchJson(
