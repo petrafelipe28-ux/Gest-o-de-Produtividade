@@ -2217,227 +2217,36 @@ class Database {
   }
 
   public getMetricasProdutividadeOperadores(dataReferencia?: string): MetricasProdutividadeOperador[] {
-    if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
-    const brNow = getBrazilLocalTime();
-    const targetDate = dataReferencia || brNow.date;
-    const corteValido = (this.data.corte_metricas_data && this.data.corte_metricas_data <= brNow.date) ? this.data.corte_metricas_data : '';
-    
-    // Filtra registros do dia considerando fuso horário de São Paulo
-    const recordsToday = this.data.tempos_operacao.filter(t => {
-      if (!t.timestampConfirmacao) return false;
-      const tBr = getBrazilLocalTime(new Date(t.timestampConfirmacao));
-      return tBr.date === targetDate && (!corteValido || tBr.date >= corteValido);
-    });
-
-    // Agrupa por operadorId
-    const opMap = new Map<string, TempoOperacao[]>();
-    for (const r of recordsToday) {
-      const arr = opMap.get(r.operadorId) || [];
-      arr.push(r);
-      opMap.set(r.operadorId, arr);
-    }
-
-    const formatIntervalo = (minutos: number) => {
-      if (minutos <= 0) return '0 min';
-      const m = Math.floor(minutos);
-      const s = Math.round((minutos - m) * 60);
-      if (m === 0) return `${s}s`;
-      return s > 0 ? `${m}m ${s}s` : `${m}m`;
-    };
-
-    
-const recordsLancamentosToday = (this.data.lancamentos || []).filter(l => {
-  const dataReferencia = l.loteConfirmadoEm || l.data;
-
-  if (!dataReferencia) return false;
-
-  const dataLancamento = new Date(dataReferencia);
-
-  if (Number.isNaN(dataLancamento.getTime())) return false;
-
-  const tBr = getBrazilLocalTime(dataLancamento);
-
-  return tBr.date === targetDate &&
-    (!corteValido || tBr.date >= corteValido);
-});
-
-
-const relatorioDoDia = this.getRelatorioHistoricoBipes({
-  periodo: 'data_especifica',
-  dataInicio: targetDate,
-  dataFim: targetDate
-});
-
-
-const resumoPorOperador = new Map(
-  relatorioDoDia.separadores.map(s => [s.operadorId, s] as const)
-);
-
-
-    const activeSeparadores = this.data.separadores.filter(s => s.ativo);
-    const result: MetricasProdutividadeOperador[] = [];
-
-    for (const sep of activeSeparadores) {
-      let ops = opMap.get(sep.id) || [];
-
-      // Verifica se houve reinício / zeragem dos indicadores para este operador
-      const reinicio = this.getReinicioAtivo(sep.id, targetDate);
-      if (reinicio) {
-        // Exclui todos os registros anteriores ao reinício dos indicadores
-        ops = ops.filter(o => {
-          const tMs = new Date(o.timestampConfirmacao).getTime();
-          return tMs >= reinicio.timestampReinicioMs;
-        });
-      }
-
-      // Lançamentos de caixas e itens do separador hoje
-      let opLancamentos = recordsLancamentosToday.filter(l => l.separador_id === sep.id);
-      if (reinicio) {
-
-opLancamentos = opLancamentos.filter(l => {
-  const dataReferencia = l.loteConfirmadoEm || l.data;
-  if (!dataReferencia) return false;
-
-  const timestamp = new Date(dataReferencia).getTime();
-
-  return Number.isFinite(timestamp) &&
-    timestamp >= reinicio.timestampReinicioMs;
-});
-      }
-      const totalCaixasHoje = opLancamentos.length;
-      const totalItensHoje = opLancamentos.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
-
-      // Sincroniza lotes confirmados dos lançamentos com ops caso falte algum registro
-      const lotesConfirmados = resumirLotesConfirmados(opLancamentos);
-      if (lotesConfirmados.length > ops.length) {
-        const existingLoteIds = new Set(ops.map(o => o.loteId));
-        const sortedLotes = [...lotesConfirmados].sort((a, b) => new Date(a.confirmadoEm).getTime() - new Date(b.confirmadoEm).getTime());
-        for (let i = 0; i < sortedLotes.length; i++) {
-          const lote = sortedLotes[i];
-          if (!existingLoteIds.has(lote.id)) {
-            let diffMs = 0;
-            if (i > 0) {
-              const tPrev = new Date(sortedLotes[i - 1].confirmadoEm).getTime();
-              const tCurr = new Date(lote.confirmadoEm).getTime();
-              if (tCurr > tPrev) {
-                diffMs = calcularTempoAtivoIntervalo(tPrev, tCurr);
-              }
-            }
-            const synthRecord: TempoOperacao = {
-              id: `top_${lote.id}_synth`,
-              operadorId: sep.id,
-              nomeOperador: sep.nome,
-              loteId: lote.id,
-              loteAnteriorId: i > 0 ? sortedLotes[i - 1].id : null,
-              tempoOciosoMs: diffMs,
-              timestampConfirmacao: lote.confirmadoEm,
-              timestampBipeAnterior: i > 0 ? sortedLotes[i - 1].confirmadoEm : null,
-              pausaDetectada: false,
-              createdAt: lote.confirmadoEm
-            };
-            ops.push(synthRecord);
-            existingLoteIds.add(lote.id);
-          }
-        }
-      }
-
-      // Ordena ops cronologicamente
-      ops.sort((a, b) => new Date(a.timestampConfirmacao).getTime() - new Date(b.timestampConfirmacao).getTime());
-
-      // Se há múltiplos bipes e algum bipe subsequente tem tempoOciosoMs zerado, calcula o intervalo real entre confirmações consecutivas
-      
-for (let i = 1; i < ops.length; i++) {
-  if (!ops[i].tempoOciosoMs || ops[i].tempoOciosoMs <= 0) {
-    const tPrev = new Date(ops[i - 1].timestampConfirmacao).getTime();
-    const tCurr = new Date(ops[i].timestampConfirmacao).getTime();
-
-    if (tCurr > tPrev) {
-      ops[i].tempoOciosoMs = calcularTempoAtivoIntervalo(tPrev, tCurr);
-    }
-  }
-}
-
-const totalLotes = Math.max(ops.length, lotesConfirmados.length);
-
-// Utiliza os intervalos calculados pelo Histórico de Bipes
-const resumoDoDia = resumoPorOperador.get(sep.id);
-
-const intervalosValidos =
-  resumoDoDia?.intervalos.filter(it => it.entraNaMedia) ?? [];
-
-const intervalosConsiderados = intervalosValidos.length;
-
-const somaMsValidos = intervalosValidos.reduce(
-  (acc, intervalo) => acc + intervalo.intervaloDescontadoMs,
-  0
-);
-
-const mediaIntervaloMinutos = intervalosConsiderados > 0
-  ? somaMsValidos / intervalosConsiderados / 60000
-  : 0;
-
-const tempoAtivoTotalMinutos = somaMsValidos / 60000;
-
-const tempoAtivoTotalFormatado =
-  resumoDoDia?.tempoAtivoTotalFormatado ?? '0 min';
-
-
-      // Conforme diretriz: a média é estritamente descritiva e não classifica excesso como ociosidade
-      const minutosOciososHoje = 0;
-      const minutosOciososBaseMinutos = 0;
-
-      // Bipes hoje ordenados
-      const bipesTimestamps = ops
-        .map(o => new Date(o.timestampConfirmacao).getTime())
-        .filter(t => !isNaN(t) && t > 0)
-        .sort((a, b) => a - b);
-
-      let ultimoBipTimestamp: string | null = null;
-      if (ops.length > 0) {
-        const sorted = [...ops].sort((a, b) => new Date(b.timestampConfirmacao).getTime() - new Date(a.timestampConfirmacao).getTime());
-        ultimoBipTimestamp = sorted[0].timestampConfirmacao;
-      }
-
-      // Verifica estado de encerramento manual da atividade do operador
-      const estadoAtividade = this.getEstadoAtividadeOperador(sep.id);
-      let isEncerradoHoje = Boolean(
-        estadoAtividade && 
-        estadoAtividade.status === 'encerrado' &&
-        estadoAtividade.encerradoEm &&
-        getBrazilLocalTime(new Date(estadoAtividade.encerradoEm)).date === targetDate
-      );
-      if (reinicio && estadoAtividade?.encerradoEm) {
-        const encMs = new Date(estadoAtividade.encerradoEm).getTime();
-        if (encMs < reinicio.timestampReinicioMs) {
-          isEncerradoHoje = false;
-        }
-      }
-
-      result.push({
-        operadorId: sep.id,
-        nomeOperador: sep.nome,
-        totalLotesHoje: totalLotes,
-        totalCaixasHoje,
-        totalItensHoje,
-        intervalosConsiderados,
-        mediaIntervaloMinutos,
-       mediaIntervaloFormatada:
-  resumoDoDia?.mediaIntervaloFormatada ?? 'Sem intervalos válidos',
-        tempoAtivoTotalMinutos,
-        tempoAtivoTotalFormatado,
-        minutosOciososHoje,
-        minutosOciososBaseMinutos,
-        minutosOciososFormatado: '0 min',
-        pausasProlongadasHoje: 0,
-        ultimoBipTimestamp,
-        atividadeEncerrada: isEncerradoHoje,
-        atividadeEncerradaEm: isEncerradoHoje ? estadoAtividade?.encerradoEm || null : null,
-        atividadeEncerradaPor: isEncerradoHoje ? estadoAtividade?.encerradoPor || null : null,
+    const targetDate = dataReferencia || getBrazilLocalTime().date;
+    const historico = this.getRelatorioHistoricoBipes({ dataInicio: targetDate, dataFim: targetDate });
+    const ativos = new Set(this.data.separadores.filter(s => s.ativo).map(s => s.id));
+    return historico.separadores.filter(s => ativos.has(s.operadorId)).map(resumo => {
+      const estado = this.getEstadoAtividadeOperador(resumo.operadorId);
+      const reinicioMs = resumo.reinicioAplicado ? Date.parse(resumo.reinicioAplicado.data) : 0;
+      const encerradoMs = estado?.encerradoEm ? Date.parse(estado.encerradoEm) : 0;
+      const encerrado = Boolean(estado?.status === 'encerrado' && encerradoMs &&
+        getBrazilLocalTime(new Date(encerradoMs)).date === targetDate && (!reinicioMs || encerradoMs >= reinicioMs));
+      const candidatos = [
+        ...(resumo.lotesConfirmados || []).map(l => Date.parse(l.confirmadoEm)),
+        ...(this.data.tempos_operacao || []).filter(t => t.operadorId === resumo.operadorId)
+          .map(t => Date.parse(t.timestampConfirmacao))
+      ].filter(ms => Number.isFinite(ms) && getBrazilLocalTime(new Date(ms)).date === targetDate && (!reinicioMs || ms >= reinicioMs));
+      const ultimoMs = candidatos.reduce((a, b) => Math.max(a, b), 0);
+      return {
+        operadorId: resumo.operadorId, nomeOperador: resumo.nomeOperador,
+        totalLotesHoje: resumo.totalLotes, totalCaixasHoje: resumo.totalCaixas, totalItensHoje: resumo.totalItens,
+        intervalosConsiderados: resumo.totalIntervalosValidos,
+        mediaIntervaloMinutos: resumo.mediaIntervaloMinutos,
+        mediaIntervaloFormatada: resumo.mediaIntervaloFormatada,
+        tempoAtivoTotalMinutos: resumo.tempoAtivoTotalMinutos,
+        tempoAtivoTotalFormatado: resumo.tempoAtivoTotalFormatado,
+        minutosOciososHoje: 0, minutosOciososBaseMinutos: 0, minutosOciososFormatado: '0 min',
+        pausasProlongadasHoje: 0, ultimoBipTimestamp: ultimoMs ? new Date(ultimoMs).toISOString() : null,
+        atividadeEncerrada: encerrado, atividadeEncerradaEm: encerrado ? estado!.encerradoEm : null,
+        atividadeEncerradaPor: encerrado ? estado!.encerradoPor : null,
         ociosidadeConsolidadaEncerramentoMinutos: 0
-      });
-    }
-
-    return result.sort((a, b) => b.totalLotesHoje - a.totalLotesHoje);
+      };
+    }).sort((a, b) => b.totalLotesHoje - a.totalLotesHoje);
   }
 
   public getEstadoAtividadeOperador(operadorId: string): EstadoAtividadeOperador | null {
@@ -2929,6 +2738,17 @@ const tempoAtivoTotalFormatado =
     return this.data.exclusoes_metricas_antigas || [];
   }
 
+  private intervaloAposCorte(timestamp: number): boolean {
+    const corte = this.data.corte_metricas_data;
+    if (!corte || getBrazilLocalTime(new Date(timestamp)).date >= corte) return true;
+    const auditorias = (this.data.exclusoes_metricas_antigas || [])
+      .filter(a => a.dataCorte === corte)
+      .map(a => Date.parse(a.dataOperacao || a.criadoEm))
+      .filter(Number.isFinite);
+    // Sem auditoria não há como distinguir dado antigo de novo: preserva o bloqueio.
+    return auditorias.length > 0 && timestamp > Math.max(...auditorias);
+  }
+
   public getRelatorioHistoricoBipes(params: {
     periodo?: PeriodoHistoricoBipes;
     dataInicio: string;
@@ -3000,7 +2820,6 @@ const tempoAtivoTotalFormatado =
           if (lanc.separador_id !== sep.id || !lanc.data) continue;
           const confirmationTime = lanc.loteConfirmadoEm || lanc.data;
           const dt = getBrazilLocalTime(new Date(confirmationTime));
-          if (corteValido && dt.date < corteValido) continue;
           if (dt.date >= startDate && dt.date <= endDate) {
             const ts = new Date(confirmationTime).getTime();
             if (!isNaN(ts) && ts > 0) {
@@ -3022,7 +2841,6 @@ const tempoAtivoTotalFormatado =
         for (const top of this.data.tempos_operacao) {
           if (top.operadorId !== sep.id || !top.timestampConfirmacao) continue;
           const dt = getBrazilLocalTime(new Date(top.timestampConfirmacao));
-          if (corteValido && dt.date < corteValido) continue;
           if (dt.date >= startDate && dt.date <= endDate) {
             const ts = new Date(top.timestampConfirmacao).getTime();
             if (!isNaN(ts) && ts > 0) {
@@ -3077,7 +2895,6 @@ const tempoAtivoTotalFormatado =
 
       // 2. Constrói intervalos entre bipes consecutivos para cada dia
       const intervalos: DetalheIntervaloBipe[] = [];
-      const limiarMs = limiar * 60 * 1000;
 
       for (const [dayStr, dayBipes] of bipesPorDia.entries()) {
         if (dayBipes.length < 2) continue;
@@ -3096,6 +2913,7 @@ if (
 ) {
   continue;
 }
+          if (!this.intervaloAposCorte(prev.timestamp) || !this.intervaloAposCorte(curr.timestamp)) continue;
           const rawDiffMs = curr.timestamp - prev.timestamp;
           if (rawDiffMs <= 0) continue;
 
@@ -3117,23 +2935,18 @@ if (
           });
 
           const isPreReinicio = Boolean(reinicioSep && (prev.timestamp < reinicioSep.timestampReinicioMs || curr.timestamp < reinicioSep.timestampReinicioMs));
-          const isPausaProlongada = !isPreReinicio && calc.intervaloDescontadoMs > limiarMs;
 
           let classificacao: DetalheIntervaloBipe['classificacao'] = 'valido';
           let classificacaoLabel = 'Válido para a média';
           if (isPreReinicio) {
             classificacao = 'desconsiderado';
             classificacaoLabel = 'Anterior ao reinício dos indicadores';
-          } else if (isPausaProlongada) {
-            classificacao = 'pausa_prolongada';
-            classificacaoLabel = 'Intervalo longo (incluído na média)';
+
           }
 
           let motivoClassificacao = 'Intervalo padrão de produção';
           if (isPreReinicio) {
             motivoClassificacao = `Desconsiderado após reinício dos indicadores por ${reinicioSep!.adminNome}`;
-          } else if (isPausaProlongada) {
-            motivoClassificacao = `Intervalo ativo (${calc.intervaloDescontadoFormatado}) excedeu o limiar de ${limiar} min`;
           } else if (calc.pausasDescontadasMs > 0) {
             motivoClassificacao = `Pausas descontadas: ${calc.pausasDescontadasFormatado}`;
           }
@@ -3188,8 +3001,8 @@ tempoAtivoTotalMinutos = sumValidMs / 60000;
       }
       const tempoAtivoTotalFormatado = formatDur(tempoAtivoTotalMinutos);
 
-      const totalTempoEntreBipesMinutos = Number((intervalos.reduce((acc, it) => acc + it.tempoEntreBipesMinutos, 0)).toFixed(1));
-      const totalPausasDescontadasMinutos = Number((intervalos.reduce((acc, it) => acc + it.pausasDescontadasMinutos, 0)).toFixed(1));
+      const totalTempoEntreBipesMinutos = intervalos.reduce((acc, it) => acc + it.tempoEntreBipesMs, 0) / 60000;
+      const totalPausasDescontadasMinutos = intervalos.reduce((acc, it) => acc + it.pausasDescontadasMs, 0) / 60000;
 
      
 let opLancamentosPeriodo = (this.data.lancamentos || []).filter(l => {
@@ -3247,7 +3060,7 @@ opLancamentosPeriodo = opLancamentosPeriodo.filter(
         totalItens,
         totalIntervalosValidos,
         mediaIntervaloMinutos,
-        mediaIntervaloFormatada: temDados && mediaIntervaloMinutos > 0 ? formatDur(mediaIntervaloMinutos) : (motivoSemDados || 'Dados insuficientes'),
+        mediaIntervaloFormatada: totalIntervalosValidos > 0 ? formatDur(mediaIntervaloMinutos) : (motivoSemDados || 'Dados insuficientes'),
         tempoAtivoTotalMinutos,
         tempoAtivoTotalFormatado,
         totalTempoEntreBipesMinutos,

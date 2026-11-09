@@ -70,3 +70,57 @@ test('a productivity reset still excludes earlier confirmations',()=>{
  const db=makeReport();db.getFullDatabase().reinicios_produtividade=[{tipoEscopo:'todos',dataInicio:'2026-11-06',dataFim:'2026-11-06',timestampReinicioMs:Date.parse('2026-11-06T14:00:00Z')}];
  const r=report(db);assert.equal(r.totalLotes,1);assert.equal(r.lotesConfirmados.length,1);assert.equal(r.totalIntervalosValidos,0);
 });
+test('long intervals outside lunch remain in the descriptive average',()=>{
+ const db=makeReport();
+ for(const l of db.getFullDatabase().lancamentos){
+   l.data=l.loteConfirmadoEm=l.loteConfirmacaoId==='a'?'2026-11-06T11:00:00Z':'2026-11-06T12:30:00Z';
+ }
+ const r=report(db);
+ assert.equal(r.totalIntervalosValidos,1);
+ assert.equal(r.mediaIntervaloMinutos,90);
+ assert.equal(r.intervalos[0].pausasDescontadasMs,0);
+ assert.equal(db.getMetricasProdutividadeOperadores('2026-11-06')[0].mediaIntervaloMinutos,90);
+});
+
+test('lunch deducts 67 minutes when the interval spans the normal return',()=>{
+ const db=makeReport();
+ for(const l of db.getFullDatabase().lancamentos) l.data=l.loteConfirmadoEm=l.loteConfirmacaoId==='a'?'2026-11-06T15:50:00Z':'2026-11-06T17:10:00Z';
+ const r=report(db);
+ assert.equal(r.intervalos[0].tempoEntreBipesMs,80*60000);
+ assert.equal(r.intervalos[0].pausasDescontadasMs,67*60000);
+ assert.equal(r.mediaIntervaloMinutos,13);
+});
+test('a lunch beep resumes work early without deducting the remainder again',()=>{
+ const db=makeReport();
+ for(const l of db.getFullDatabase().lancamentos) l.data=l.loteConfirmadoEm=l.loteConfirmacaoId==='a'?'2026-11-06T15:50:00Z':'2026-11-06T16:40:00Z';
+ db.getFullDatabase().lancamentos.push({id:'next',separador_id:'s1',caixa:'next',pedido:'next',itens:1,data:'2026-11-06T17:10:00Z',loteConfirmacaoId:'c',loteConfirmadoEm:'2026-11-06T17:10:00Z'});
+ const r=report(db);
+ assert.equal(r.totalIntervalosValidos,2);
+ assert.equal(r.intervalos.reduce((s,i)=>s+i.pausasDescontadasMs,0),40*60000);
+ assert.equal(r.mediaIntervaloMinutos,20);
+});
+
+test('completed work crossing 16:40 is not automatically deducted',()=>{
+ const db=makeReport();
+ for(const l of db.getFullDatabase().lancamentos) l.data=l.loteConfirmadoEm=l.loteConfirmacaoId==='a'?'2026-11-06T19:30:00Z':'2026-11-06T20:10:00Z';
+ const r=report(db);
+ assert.equal(r.mediaIntervaloMinutos,40);
+ assert.equal(r.intervalos[0].pausasDescontadasMs,0);
+});
+test('daily and history use identical supervised pauses without mutating records',()=>{
+ const db=makeReport();const d=db.getFullDatabase();
+ d.tempos_ociosos=[{id:'pause',separador_id:'s1',data:'2026-11-06',hora_inicio:'10:40:00',hora_fim:'10:50:00'}];
+ const before=JSON.stringify(d);
+ const r=report(db);const m=db.getMetricasProdutividadeOperadores('2026-11-06')[0];
+ assert.equal(r.mediaIntervaloMinutos,23.25);
+ assert.equal(m.mediaIntervaloMinutos,r.mediaIntervaloMinutos);
+ assert.equal(m.intervalosConsiderados,r.totalIntervalosValidos);
+ assert.equal(JSON.stringify(d),before);
+});
+test('deleting one interval preserves production and does not bridge the gap',()=>{
+ const db=makeReport();const r=report(db);
+ db.intervalosExcluidos.add(JSON.stringify(['s1',r.intervalos[0].id]));
+ const m=db.getMetricasProdutividadeOperadores('2026-11-06')[0];
+ assert.equal(m.totalLotesHoje,2);assert.equal(m.totalCaixasHoje,13);
+ assert.equal(m.intervalosConsiderados,0);assert.equal(m.mediaIntervaloMinutos,0);
+});

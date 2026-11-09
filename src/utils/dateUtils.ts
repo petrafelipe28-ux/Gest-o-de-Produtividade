@@ -521,7 +521,7 @@ export function calcularIntervaloComPausas(params: {
     primeiroBipeAlmocoMs,
     pausasSupervisao = [],
     descontarAlmocoAuto = true,
-    descontarParada1640 = true
+    descontarParada1640 = false
   } = params;
 
   if (!startMs || !endMs || startMs >= endMs) {
@@ -589,9 +589,9 @@ export function calcularIntervaloComPausas(params: {
   const pausasDescontadasMs = unificados.reduce((sum, seg) => sum + (seg.fimMs - seg.inicioMs), 0);
   const intervaloDescontadoMs = Math.max(0, rawDiffMs - pausasDescontadasMs);
 
-  const tempoEntreBipesMinutos = Number((rawDiffMs / 60000).toFixed(2));
-  const pausasDescontadasMinutos = Number((pausasDescontadasMs / 60000).toFixed(2));
-  const intervaloDescontadoMinutos = Number((intervaloDescontadoMs / 60000).toFixed(2));
+  const tempoEntreBipesMinutos = rawDiffMs / 60000;
+  const pausasDescontadasMinutos = pausasDescontadasMs / 60000;
+  const intervaloDescontadoMinutos = intervaloDescontadoMs / 60000;
 
   const tempoEntreBipesFormatado = formatDurationStandard(tempoEntreBipesMinutos);
   const pausasDescontadasFormatado = formatDurationStandard(pausasDescontadasMinutos);
