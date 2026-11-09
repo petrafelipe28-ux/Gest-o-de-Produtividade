@@ -3205,7 +3205,7 @@ let opLancamentosPeriodo = (this.data.lancamentos || []).filter(l => {
 
   return dStr >= startDate && dStr <= endDate;
 });
-D
+
       if (reinicioSep) {
       
 opLancamentosPeriodo = opLancamentosPeriodo.filter(
