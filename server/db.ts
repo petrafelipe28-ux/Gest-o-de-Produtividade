@@ -2382,22 +2382,6 @@ const tempoAtivoTotalFormatado =
   resumoDoDia?.tempoAtivoTotalFormatado ?? '0 min';
 
 
-
-      const totalLotes = Math.max(ops.length, lotesConfirmados.length);
-
-      // Considera todos os intervalos de trabalho ativo > 0 (sem corte arbitrário manual)
-      const validIntervals = ops.filter(o => o.tempoOciosoMs > 0);
-      const intervalosConsiderados = validIntervals.length;
-
-      let mediaIntervaloMinutos = 0;
-      let tempoAtivoTotalMinutos = 0;
-      if (intervalosConsiderados > 0) {
-        const sumMs = validIntervals.reduce((acc, curr) => acc + curr.tempoOciosoMs, 0);
-        mediaIntervaloMinutos = Number(((sumMs / intervalosConsiderados) / 60000).toFixed(1));
-        tempoAtivoTotalMinutos = Number((sumMs / 60000).toFixed(1));
-      }
-      const tempoAtivoTotalFormatado = intervalosConsiderados > 0 ? formatIntervalo(tempoAtivoTotalMinutos) : '0 min';
-
       // Conforme diretriz: a média é estritamente descritiva e não classifica excesso como ociosidade
       const minutosOciososHoje = 0;
       const minutosOciososBaseMinutos = 0;
