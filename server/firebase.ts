@@ -673,6 +673,11 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
 
     // 3.5 Tempos de Operação (Intervalo entre lotes bipados)
     result['tempos_operacao'] = await carregarTodosTemposOperacaoFirestore(1000);
+    // Deletion markers must survive the rolling 1000-record history window.
+    const deletedLots = await getDocsFromServer(query(collection(getFirestoreDb(), 'tempos_operacao'), where('loteExcluido', '==', true)));
+    const operationMap = new Map(result['tempos_operacao'].map((t: any) => [t.id, t]));
+    deletedLots.docs.forEach(item => operationMap.set(item.id, {...item.data(), id:item.id}));
+    result['tempos_operacao'] = Array.from(operationMap.values());
 
     // 3.8 Reinícios de Produtividade (Persistência permanente de zeragens)
     if (!options?.skipReinicios) result['reinicios_produtividade'] = await recuperarReiniciosFirestore();
@@ -1030,3 +1035,25 @@ export async function salvarZeragemMetricas(
   );
 }
 
+
+/** Atomic deletion of selected launches and invalidation of emptied confirmations. */
+export async function excluirLancamentosConfirmados(ids: string[], lotes: {operadorId: string; loteId: string; timestampConfirmacao: string}[]) {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore indisponível. Exclusão não confirmada.');
+  const marks: any[] = [];
+  for (const lote of lotes) {
+    const snap = await getDocsFromServer(query(collection(db, 'tempos_operacao'), where('loteId', '==', lote.loteId)));
+    let matched = false;
+    for (const item of snap.docs) {
+      const data = item.data();
+      if (data.operadorId === lote.operadorId) { marks.push({...data, id:item.id, loteExcluido:true}); matched = true; }
+    }
+    if (!matched) marks.push({...lote, id:`deleted_${encodeURIComponent(lote.operadorId)}_${lote.loteId}`, loteExcluido:true});
+  }
+  if (ids.length + marks.length > 500) throw new Error('Seleção muito grande. Exclua menos lançamentos por vez.');
+  const batch = writeBatch(db);
+  ids.forEach(id => batch.delete(doc(db, 'lancamentos', id)));
+  marks.forEach(item => batch.set(doc(db, 'tempos_operacao', item.id), item));
+  await batch.commit();
+  return marks;
+}

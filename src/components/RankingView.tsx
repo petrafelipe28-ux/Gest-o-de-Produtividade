@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import {
   Trophy,
@@ -26,21 +26,23 @@ export const RankingView: React.FC = () => {
   // Selected collaborator for detail modal
   const [selectedColab, setSelectedColab] = useState<RankingItem | null>(null);
 
-  const fetchRanking = async () => {
-    setLoading(true);
-    try {
-      const summary = await getRanking(periodo, customStart, customEnd, onlyActive);
-      setRankingData(summary);
-    } catch (err) {
-      console.error('Error fetching ranking:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const previousFilter = useRef('');
   useEffect(() => {
-    fetchRanking();
-  }, [periodo, customStart, customEnd, onlyActive]);
+    let active = true;
+    const filter = JSON.stringify([periodo, customStart, customEnd, onlyActive]);
+    if (filter !== previousFilter.current) setRankingData(null);
+    previousFilter.current = filter;
+    setLoading(true);
+    setError(null);
+    getRanking(periodo, customStart, customEnd, onlyActive)
+      .then(summary => { if (active) setRankingData(summary); })
+      .catch(err => { if (active) setError(err?.message || 'Não foi possível carregar o ranking.'); })
+      .finally(() => { if (active) setLoading(false); });
+    // Old responses must never overwrite a newer filter or an unmounted view.
+    return () => { active = false; };
+  }, [periodo, customStart, customEnd, onlyActive, getRanking, retry]);
 
   const items = rankingData?.items || [];
 
@@ -74,6 +76,11 @@ export const RankingView: React.FC = () => {
 
   return (
     <div className="space-y-4 text-[#F7EFE5]">
+      {error && <div role="alert" className="rounded-lg border border-rose-300 p-3 text-sm">
+        {error} {rankingData && 'Exibindo a última consulta concluída.'}
+        <button type="button" className="ml-3 underline" onClick={() => setRetry(n => n + 1)}>Tentar novamente</button>
+      </div>}
+      {loading && rankingData && <p role="status" className="text-xs opacity-70">Atualizando ranking…</p>}
       {/* SECTION 1: COMPACT CONTROLS & FILTER BAR */}
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl px-5 py-3 shadow-md flex flex-wrap items-center justify-between gap-3">
         {/* Period Dropdown Selector */}
@@ -156,7 +163,7 @@ export const RankingView: React.FC = () => {
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
           <div className="flex items-center gap-1.5">
             <span className="text-[#D4C3B3]/80">Colaboradores:</span>
-            <span className="font-mono font-bold text-[#F7EFE5]">{items.length}</span>
+            <span className="font-mono font-bold text-[#F7EFE5]">{rankingData ? items.length : '—'}</span>
           </div>
 
           <span className="text-[rgba(230,215,195,0.2)] select-none hidden sm:inline">|</span>
@@ -164,7 +171,7 @@ export const RankingView: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <span className="text-[#D4C3B3]/80">Total de Itens:</span>
             <span className="font-mono font-bold text-[#F7EFE5]">
-              {(rankingData?.totalItens || 0).toLocaleString('pt-BR')}
+              {rankingData ? rankingData.totalItens.toLocaleString('pt-BR') : '—'}
             </span>
           </div>
 
@@ -173,7 +180,7 @@ export const RankingView: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <span className="text-[#D4C3B3]/80">Total de Pedidos:</span>
             <span className="font-mono font-bold text-[#F7EFE5]">
-              {(rankingData?.totalPedidos || 0).toLocaleString('pt-BR')}
+              {rankingData ? rankingData.totalPedidos.toLocaleString('pt-BR') : '—'}
             </span>
           </div>
 
@@ -182,7 +189,7 @@ export const RankingView: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <span className="text-[#D4C3B3]/80">Total de Caixas:</span>
             <span className="font-mono font-bold text-[#F7EFE5]">
-              {(rankingData?.totalCaixas || 0).toLocaleString('pt-BR')}
+              {rankingData ? rankingData.totalCaixas.toLocaleString('pt-BR') : '—'}
             </span>
           </div>
         </div>
@@ -227,7 +234,7 @@ export const RankingView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
-              {loading ? (
+              {loading && !rankingData ? (
                 Array.from({ length: 5 }).map((_, i) => (
                   <tr key={i} className="animate-pulse">
                     <td className="py-4 px-4 text-center"><div className="w-6 h-6 rounded-full bg-[rgba(230,215,195,0.1)] mx-auto" /></td>
@@ -488,3 +495,4 @@ export const RankingView: React.FC = () => {
     </div>
   );
 };
+

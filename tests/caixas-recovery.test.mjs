@@ -245,6 +245,10 @@ test('expired history recovery failure preserves cadastros and blocks partial pu
  assert.equal(await db.initialize(),false); assert.equal(options.skipLancamentos,true);assert.equal(writes,0);
  assert.equal(db.getSeparadores().length,1);assert.throws(()=>db.getLancamentos(),/indisponível/);
  await assert.rejects(db.addLancamento({}),/indisponível/);
+ await assert.rejects(db.deleteLancamento('any'),/indisponível/);
+ await assert.rejects(db.updateLancamento('any',{}),/indisponível/);
+ await assert.rejects(db.bulkDeleteLancamentos(['any']),/indisponível/);
+ await assert.rejects(db.bulkUpdateLancamentos(['any'],{}),/indisponível/);
 });
 
 test('expired reset cache failure never reactivates pre-reset productivity',async()=>{
@@ -256,4 +260,32 @@ test('expired reset cache failure never reactivates pre-reset productivity',asyn
  assert.equal(db.getFirebaseStatus().reiniciosCache.ready,false);
  assert.throws(()=>db.getMetricasProdutividadeOperadores(),/zeragens indisponível/);
  await assert.rejects(db.addLancamento({}),/zeragens indisponível/);
+});
+
+test('complete caches skip redundant history reads during boot', async()=>{
+ const db=fresh();let options;
+ globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({lancamentos:[{id:'kept'}],reinicios_produtividade:[],separadores:[{id:'s',nome:'S',ativo:true}]});
+ globalThis.__caixasMocks.syncFromFirestore=async opts=>{options=opts;return {separadores:[]};};
+ globalThis.__caixasMocks.saveDatabaseStateToUpstash=async()=>{};
+ assert.equal(await db.initialize(),true);
+ assert.equal(options.skipLancamentos,true);assert.equal(options.skipReinicios,true);
+ assert.equal(db.getLancamentos()[0].id,'kept');
+});
+
+test('explicit recovery unblocks only after both complete collections return',async()=>{
+ const db=fresh();let writes=0;
+ globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({lancamentosRecoveryError:'quota',reiniciosRecoveryError:'quota'});
+ globalThis.__caixasMocks.syncFromFirestore=async()=>({});
+ globalThis.__caixasMocks.saveDatabaseStateToUpstash=async()=>{writes++;};
+ assert.equal(await db.initialize(),false);
+ globalThis.__caixasMocks.syncFromFirestore=async()=>({lancamentos:[]});
+ assert.equal(await db.forceReloadFromFirestore(),false);assert.equal(writes,0);
+ assert.throws(()=>db.getMetricasProdutividadeOperadores(),/indisponível/);
+ globalThis.__caixasMocks.syncFromFirestore=async opts=>{
+   assert.equal(opts.recoverAllLancamentos,true);
+   return {lancamentos:[],reinicios_produtividade:[]};
+ };
+ assert.equal(await db.forceReloadFromFirestore(),true);assert.equal(writes,1);
+ assert.deepEqual(db.getLancamentos(),[]);
+ assert.equal(db.getFirebaseStatus().reiniciosCache.ready,true);
 });

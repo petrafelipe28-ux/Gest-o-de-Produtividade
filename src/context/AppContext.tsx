@@ -1,5 +1,6 @@
+import { QueryCache } from '../utils/queryCache';
 import { pendingConfirmationId, completeConfirmation } from '../utils/pendingConfirmation';
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { 
   Supervisor, 
   Separador, 
@@ -814,12 +815,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
 
               case 'LANCAMENTO_DELETED': {
+                fetchMetricasProdutividade();
                 const { id } = sse.payload;
                 setLancamentos(prev => prev.filter(l => l.id !== id));
                 break;
               }
 
               case 'LANCAMENTOS_BULK_DELETED': {
+                fetchMetricasProdutividade();
                 const { ids } = sse.payload;
                 if (Array.isArray(ids)) {
                   const idSet = new Set(ids);
@@ -1756,8 +1759,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTemposOciosos(prev => prev.filter(t => t.id !== id));
   };
 
-  // Ranking calculation
-  const getRanking = async (
+  // Cache is scoped to the current account and current operational records.
+  const rankingCache = useMemo(() => new QueryCache<RankingSummary>(), [lancamentos, separadores, currentSupervisor?.email]);
+  const getRanking = useCallback(async (
     periodo: PeriodoFiltro,
     customStart?: string,
     customEnd?: string,
@@ -1770,12 +1774,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (onlyActive) params.set('onlyActive', 'true');
     params.set('periodo', label);
 
-    return await safeFetchJson<RankingSummary>(
-      `/api/ranking?${params.toString()}`,
-      undefined,
-      'Erro ao calcular ranking'
-    );
-  };
+    const url = `/api/ranking?${params.toString()}`;
+    return rankingCache.get(url, async () => {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 15000);
+      try {
+        return await safeFetchJson<RankingSummary>(url, { signal: controller.signal }, 'Erro ao calcular ranking');
+      } catch (error) {
+        if (controller.signal.aborted) throw new Error('O ranking demorou para responder. Tente novamente.');
+        throw error;
+      } finally { window.clearTimeout(timeout); }
+    });
+  }, [rankingCache]);
 
   const resetDemoSeeds = async () => {
     await safeFetchJson(
@@ -1869,4 +1879,5 @@ export const useApp = () => {
   }
   return context;
 };
+
 

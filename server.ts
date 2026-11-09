@@ -1,3 +1,4 @@
+import { summarizeLaunches } from './server/launchSummary';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import * as xlsx from 'xlsx';
@@ -24,6 +25,19 @@ import {
 
 const app = express();
 const PORT = 3000;
+// Express 4 does not forward rejected async route handlers automatically.
+for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
+  const register = (app as any)[method].bind(app);
+  (app as any)[method] = (route: any, ...handlers: any[]) => register(route, ...handlers.map(handler =>
+    typeof handler !== 'function' ? handler : (req: Request, res: Response, next: NextFunction) => {
+      try { Promise.resolve(handler(req, res, next)).catch(next); } catch (error) { next(error); }
+    }));
+}
+
+
+
+
+
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -810,10 +824,10 @@ app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Funcionário não encontrado no sistema.' });
   }
 
-  // Validação segura de autorização (exige a chave de autorização administrativa Vdaxis2018)
+  // Validação segura de autorização (exige a chave de autorização administrativa configurada pela gestão)
   if (!adminKey || adminKey.trim() !== ADMIN_MASTER_KEY) {
     return res.status(403).json({ 
-      error: 'Validação de autorização falhou. A recuperação de senha requer a Chave de Autorização Administrativa (Vdaxis2018) fornecida pela gestão.' 
+      error: 'Validação de autorização falhou. A recuperação de senha requer a Chave de Autorização Administrativa (configurada pela gestão) fornecida pela gestão.' 
     });
   }
 
@@ -852,6 +866,11 @@ app.post('/api/auth/reset-to-only-felipe', async (req: Request, res: Response) =
 });
 
 // --- LANÇAMENTOS ---
+app.get('/api/lancamentos/resumo', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(summarizeLaunches(db.getLancamentos()));
+});
+
 app.get('/api/lancamentos', (req: Request, res: Response) => {
   const isRefresh = req.query.refresh === 'true';
   const { startDate, endDate, separadorId, search, limit: qLimit, page: qPage, all } = req.query;
@@ -2418,6 +2437,12 @@ app.post('/api/firebase/sync', async (req: Request, res: Response) => {
   } catch (err: any) {
     res.status(500).json({ error: 'Erro ao sincronizar com Firebase' });
   }
+});
+
+app.use('/api', (error: any, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) return next(error);
+  const status = Number(error?.status || error?.statusCode) || 500;
+  res.status(status >= 400 && status <= 599 ? status : 500).json({ error: status < 500 ? error.message : 'A operação não foi confirmada. Tente novamente; se persistir, contate o administrador.' });
 });
 
 // --- VITE INTEGRATION & STATIC SERVING ---

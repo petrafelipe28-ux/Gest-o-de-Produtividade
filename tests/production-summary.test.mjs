@@ -70,3 +70,98 @@ test('a productivity reset still excludes earlier confirmations',()=>{
  const db=makeReport();db.getFullDatabase().reinicios_produtividade=[{tipoEscopo:'todos',dataInicio:'2026-11-06',dataFim:'2026-11-06',timestampReinicioMs:Date.parse('2026-11-06T14:00:00Z')}];
  const r=report(db);assert.equal(r.totalLotes,1);assert.equal(r.lotesConfirmados.length,1);assert.equal(r.totalIntervalosValidos,0);
 });
+test('long intervals outside lunch remain in the descriptive average',()=>{
+ const db=makeReport();
+ for(const l of db.getFullDatabase().lancamentos){
+   l.data=l.loteConfirmadoEm=l.loteConfirmacaoId==='a'?'2026-11-06T11:00:00Z':'2026-11-06T12:30:00Z';
+ }
+ const r=report(db);
+ assert.equal(r.totalIntervalosValidos,1);
+ assert.equal(r.mediaIntervaloMinutos,90);
+ assert.equal(r.intervalos[0].pausasDescontadasMs,0);
+ assert.equal(db.getMetricasProdutividadeOperadores('2026-11-06')[0].mediaIntervaloMinutos,90);
+});
+
+test('lunch deducts 67 minutes when the interval spans the normal return',()=>{
+ const db=makeReport();
+ for(const l of db.getFullDatabase().lancamentos) l.data=l.loteConfirmadoEm=l.loteConfirmacaoId==='a'?'2026-11-06T15:50:00Z':'2026-11-06T17:10:00Z';
+ const r=report(db);
+ assert.equal(r.intervalos[0].tempoEntreBipesMs,80*60000);
+ assert.equal(r.intervalos[0].pausasDescontadasMs,67*60000);
+ assert.equal(r.mediaIntervaloMinutos,13);
+});
+test('a lunch beep resumes work early without deducting the remainder again',()=>{
+ const db=makeReport();
+ for(const l of db.getFullDatabase().lancamentos) l.data=l.loteConfirmadoEm=l.loteConfirmacaoId==='a'?'2026-11-06T15:50:00Z':'2026-11-06T16:40:00Z';
+ db.getFullDatabase().lancamentos.push({id:'next',separador_id:'s1',caixa:'next',pedido:'next',itens:1,data:'2026-11-06T17:10:00Z',loteConfirmacaoId:'c',loteConfirmadoEm:'2026-11-06T17:10:00Z'});
+ const r=report(db);
+ assert.equal(r.totalIntervalosValidos,2);
+ assert.equal(r.intervalos.reduce((s,i)=>s+i.pausasDescontadasMs,0),40*60000);
+ assert.equal(r.mediaIntervaloMinutos,20);
+});
+
+test('completed work crossing 16:40 is not automatically deducted',()=>{
+ const db=makeReport();
+ for(const l of db.getFullDatabase().lancamentos) l.data=l.loteConfirmadoEm=l.loteConfirmacaoId==='a'?'2026-11-06T19:30:00Z':'2026-11-06T20:10:00Z';
+ const r=report(db);
+ assert.equal(r.mediaIntervaloMinutos,40);
+ assert.equal(r.intervalos[0].pausasDescontadasMs,0);
+});
+test('daily and history use identical supervised pauses without mutating records',()=>{
+ const db=makeReport();const d=db.getFullDatabase();
+ d.tempos_ociosos=[{id:'pause',separador_id:'s1',data:'2026-11-06',hora_inicio:'10:40:00',hora_fim:'10:50:00'}];
+ const before=JSON.stringify(d);
+ const r=report(db);const m=db.getMetricasProdutividadeOperadores('2026-11-06')[0];
+ assert.equal(r.mediaIntervaloMinutos,23.25);
+ assert.equal(m.mediaIntervaloMinutos,r.mediaIntervaloMinutos);
+ assert.equal(m.intervalosConsiderados,r.totalIntervalosValidos);
+ assert.equal(JSON.stringify(d),before);
+});
+test('deleting one interval preserves production and does not bridge the gap',()=>{
+ const db=makeReport();const r=report(db);
+ db.intervalosExcluidos.add(JSON.stringify(['s1',r.intervalos[0].id]));
+ const m=db.getMetricasProdutividadeOperadores('2026-11-06')[0];
+ assert.equal(m.totalLotesHoje,2);assert.equal(m.totalCaixasHoje,13);
+ assert.equal(m.intervalosConsiderados,0);assert.equal(m.mediaIntervaloMinutos,0);
+});
+
+function mockLotDeletion(db, fail = false) {
+ globalThis.__caixasMocks.marcarMutacaoLancamentos=async()=> 'delete-token';
+ globalThis.__caixasMocks.publicarMutacaoLancamentos=async()=>{};
+ globalThis.__caixasMocks.excluirLancamentosConfirmados=async(ids,lotes)=>{
+  if(fail) throw Error('Firestore unavailable');
+  return db.getFullDatabase().tempos_operacao.filter(t=>lotes.some(l=>l.operadorId===t.operadorId&&l.loteId===t.loteId)).map(t=>({...t,loteExcluido:true}));
+ };
+}
+test('partial deletion recalculates lot items without deleting the confirmation',async()=>{
+ const db=makeReport();mockLotDeletion(db);
+ await db.deleteLancamento('l0');
+ const r=report(db);
+ assert.equal(r.totalLotes,2);assert.equal(r.totalCaixas,12);
+ const lote=r.lotesConfirmados.find(l=>l.id==='a');
+ assert.equal(lote.quantidadePicklists,5);assert.equal(lote.totalItens,145);
+});
+test('last-box deletion hides the confirmation and never bridges its interval',async()=>{
+ const db=makeReport();const d=db.getFullDatabase();
+ d.tempos_operacao=[{id:'tb',operadorId:'s1',loteId:'b',timestampConfirmacao:'2026-11-06T14:08:45Z'}];
+ d.lancamentos.push({id:'lc',separador_id:'s1',caixa:'cc',pedido:'pc',itens:1,data:'2026-11-06T15:00:00Z',loteConfirmacaoId:'c',loteConfirmadoEm:'2026-11-06T15:00:00Z'});
+ mockLotDeletion(db);
+ await db.bulkDeleteLancamentos(d.lancamentos.filter(l=>l.loteConfirmacaoId==='b').map(l=>l.id));
+ const r=report(db);
+ assert.equal(r.totalLotes,2);assert.equal(r.totalCaixas,7);
+ assert.equal(r.lotesConfirmados.some(l=>l.id==='b'),false);
+ assert.equal(r.intervalos.length,0);
+ assert.equal(db.getMetricasProdutividadeOperadores('2026-11-06')[0].totalLotesHoje,2);
+ assert.equal(d.tempos_operacao[0].loteExcluido,true);
+});
+test('failed deletion leaves memory unchanged and blocks unsafe follow-up',async()=>{
+ const db=makeReport();const before=JSON.stringify(db.getFullDatabase());mockLotDeletion(db,true);
+ await assert.rejects(db.deleteLancamento('l0'),/Firestore/);
+ assert.equal(JSON.stringify(db.getFullDatabase()),before);
+ await assert.rejects(db.deleteLancamento('l1'),/indisponível/);
+});
+test('already deleted identified confirmation cannot survive through old operation records',()=>{
+ const db=makeReport();const d=db.getFullDatabase();const id='deleted-confirmation-123';
+ d.tempos_operacao=[{id:`top_${id}_0`,loteId:id,operadorId:'s1',timestampConfirmacao:'2026-11-06T13:50:00Z'}];
+ const r=report(db);assert.equal(r.totalLotes,2);assert.equal(r.intervalos.length,0);
+});
