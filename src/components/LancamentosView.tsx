@@ -1204,13 +1204,32 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     };
   }, [batchItems]);
 
+  // Recompute queue badges only when actual queue/launch data changes, not on every render.
+  const duplicateFlags = useMemo(() => {
+    const flags = new Map<string, boolean>();
+    for (const item of batchItems) {
+      const inQueue = batchItems.some(other => other.tempId !== item.tempId && (
+        areCodesMatching(other.caixa, item.caixa) ||
+        areCodesMatching(other.pedido, item.pedido) ||
+        areCodesMatching(other.caixa, item.pedido) ||
+        areCodesMatching(other.pedido, item.caixa)
+      ));
+      const base = caixasMap.get(item.caixa.trim().toUpperCase()) || caixasMap.get((item.pedido || '').trim().toUpperCase());
+      const candidates = [item.caixa, item.pedido, base?.caixa, base?.pedido];
+      const inSaved = lancamentos.some(l => candidates.some(code =>
+        areCodesMatching(code, l.caixa) || areCodesMatching(code, l.pedido)));
+      flags.set(item.tempId, Boolean(item.jaLancada || inQueue || inSaved));
+    }
+    return flags;
+  }, [batchItems, lancamentos, caixasMap]);
+
   const displayedBatchItems = React.useMemo(() => {
     if (!batchFilterOnlyDuplicates) return batchItems;
     return batchItems.filter(item => {
       const p = (item.pedido || '').trim().toUpperCase();
-      return p && (batchDuplicateOrdersSet.has(p) || item.jaLancada || findDuplicateInDb(item.caixa, item.pedido));
+      return p && (batchDuplicateOrdersSet.has(p) || duplicateFlags.get(item.tempId));
     });
-  }, [batchItems, batchFilterOnlyDuplicates, batchDuplicateOrdersSet, findDuplicateInDb]);
+  }, [batchItems, batchFilterOnlyDuplicates, batchDuplicateOrdersSet, duplicateFlags]);
 
   // Cálculos Operacionais WMS
   const colaboradoresAtivos = activeSeparadores.length; // Ex: 21 ativos
@@ -1647,15 +1666,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                       </thead>
                       <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
                         {displayedBatchItems.map((item, idx) => {
-                          const isDuplicateInQueue = batchItems.some((other, oIdx) =>
-                            oIdx !== idx && (
-                              areCodesMatching(other.caixa, item.caixa) ||
-                              (other.pedido && item.pedido && areCodesMatching(other.pedido, item.pedido)) ||
-                              (other.caixa && item.pedido && areCodesMatching(other.caixa, item.pedido)) ||
-                              (other.pedido && item.caixa && areCodesMatching(other.pedido, item.caixa))
-                            )
-                          );
-                          const isDuplicado = Boolean(item.jaLancada || isDuplicateInQueue || findDuplicateInDb(item.caixa, item.pedido));
+                          const isDuplicado = duplicateFlags.get(item.tempId) || false;
 
                           return (
                             <tr
