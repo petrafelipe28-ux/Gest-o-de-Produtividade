@@ -189,6 +189,8 @@ interface AppContextType {
   // Ranking calculation
   getRanking: (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive?: boolean) => Promise<RankingSummary>;
 
+  getCachedRanking: (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive?: boolean) => RankingSummary | undefined;
+
   // Theme Management
   theme: 'dark' | 'light';
   toggleTheme: () => void;
@@ -628,7 +630,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const [lancRes, caixasRes, sepRes, supRes, tempoRes, cfgRes] = await Promise.all([
         fetch('/api/lancamentos?limit=50&page=1'),
         fetch('/api/caixas_base?limit=50&offset=0&page=1'),
-        fetch('/api/separadores?all=true'),
+        fetch('/api/separadores?all=true').then(async response => {
+          // Publish confirmed names as soon as this request finishes, independently of boxes.
+          if (response.ok) {
+            const payload = await response.clone().json();
+            const rows = Array.isArray(payload) ? payload : payload.data;
+            if (Array.isArray(rows) && rows.every(s => typeof s.id === 'string' && typeof s.nome === 'string')) {
+              setSeparadores(rows);
+            }
+          }
+          return response;
+        }),
         fetch('/api/auth/supervisores?limit=50'),
         fetch('/api/tempo_ocioso?limit=50'),
         fetch('/api/tempos-operacao/config')
@@ -667,10 +679,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } catch (error) {
           console.warn('Contagem em cache indisponível:', error);
         }
-      }
-      if (sepRes.ok) {
-        const data = await sepRes.json();
-        setSeparadores(Array.isArray(data) ? data : (data.data || []));
       }
       if (supRes.ok) {
         const data = await supRes.json();
@@ -1761,12 +1769,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Cache is scoped to the current account and current operational records.
   const rankingCache = useMemo(() => new QueryCache<RankingSummary>(), [lancamentos, separadores, currentSupervisor?.email]);
-  const getRanking = useCallback(async (
-    periodo: PeriodoFiltro,
-    customStart?: string,
-    customEnd?: string,
-    onlyActive = false
-  ): Promise<RankingSummary> => {
+  const rankingUrl = (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive = false) => {
     const { startDate, endDate, label } = getPeriodDates(periodo, customStart, customEnd);
     const params = new URLSearchParams();
     if (startDate) params.set('startDate', startDate);
@@ -1774,7 +1777,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (onlyActive) params.set('onlyActive', 'true');
     params.set('periodo', label);
 
-    const url = `/api/ranking?${params.toString()}`;
+    return `/api/ranking?${params.toString()}`;
+  };
+  const getCachedRanking = useCallback((periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive = false) =>
+    rankingCache.peek(rankingUrl(periodo, customStart, customEnd, onlyActive)), [rankingCache]);
+  const getRanking = useCallback(async (
+    periodo: PeriodoFiltro,
+    customStart?: string,
+    customEnd?: string,
+    onlyActive = false
+  ): Promise<RankingSummary> => {
+    const url = rankingUrl(periodo, customStart, customEnd, onlyActive);
     return rankingCache.get(url, async () => {
       const controller = new AbortController();
       const timeout = window.setTimeout(() => controller.abort(), 15000);
@@ -1786,6 +1799,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } finally { window.clearTimeout(timeout); }
     });
   }, [rankingCache]);
+
+  // Warm one complete default ranking while the operator uses other screens.
+  // Debounce successive state updates and reuse the same in-flight request on navigation.
+  useEffect(() => {
+    if (!currentSupervisor?.email || document.visibilityState === 'hidden') return;
+    const timer = window.setTimeout(() => { void getRanking('hoje', undefined, undefined, true).catch(() => {}); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [getRanking, currentSupervisor?.email]);
 
   const resetDemoSeeds = async () => {
     await safeFetchJson(
@@ -1860,6 +1881,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         getPreviaExclusaoMetricasAntigas,
         excluirMetricasAntigas,
         getRanking,
+        getCachedRanking,
         theme,
         toggleTheme,
         setTheme: setThemeState,

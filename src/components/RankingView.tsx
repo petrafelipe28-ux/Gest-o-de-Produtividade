@@ -13,14 +13,17 @@ import { formatDateTimeSP } from '../utils/dateUtils';
 import { exportRanking } from '../utils/exportUtils';
 
 export const RankingView: React.FC = () => {
-  const { getRanking, lancamentos } = useApp();
+  const { getRanking, getCachedRanking, lancamentos } = useApp();
 
   const [periodo, setPeriodo] = useState<PeriodoFiltro>('hoje');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [onlyActive, setOnlyActive] = useState(true);
 
-  const [rankingData, setRankingData] = useState<RankingSummary | null>(null);
+  const [rankingResult, setRankingData] = useState<RankingSummary | null>(() => getCachedRanking('hoje', undefined, undefined, true) || null);
+  const filterKey = JSON.stringify([periodo, customStart, customEnd, onlyActive]);
+  const [resultFilter, setResultFilter] = useState(rankingResult ? filterKey : '');
+  const rankingData = resultFilter === filterKey ? rankingResult : null;
   const [loading, setLoading] = useState(true);
 
   // Selected collaborator for detail modal
@@ -37,7 +40,7 @@ export const RankingView: React.FC = () => {
     setLoading(true);
     setError(null);
     getRanking(periodo, customStart, customEnd, onlyActive)
-      .then(summary => { if (active) setRankingData(summary); })
+      .then(summary => { if (active) { setRankingData(summary); setResultFilter(filter); } })
       .catch(err => { if (active) setError(err?.message || 'Não foi possível carregar o ranking.'); })
       .finally(() => { if (active) setLoading(false); });
     // Old responses must never overwrite a newer filter or an unmounted view.
@@ -45,6 +48,7 @@ export const RankingView: React.FC = () => {
   }, [periodo, customStart, customEnd, onlyActive, getRanking, retry]);
 
   const items = rankingData?.items || [];
+
 
   // Helper for status badge color - Discreet & Executive
   const getClassBadge = (classificacao: RankingItem['classificacao']) => {
@@ -138,6 +142,7 @@ export const RankingView: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            disabled={!rankingData || loading || Boolean(error)}
             onClick={() => exportRanking(items, rankingData?.periodo || 'periodo', 'xlsx')}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#2D8A66] border border-[#2D8A66]/40 text-xs font-semibold transition-colors cursor-pointer shadow-sm"
             title="Exportar Ranking com Métricas para Excel"
@@ -148,6 +153,7 @@ export const RankingView: React.FC = () => {
 
           <button
             type="button"
+            disabled={!rankingData || loading || Boolean(error)}
             onClick={() => exportRanking(items, rankingData?.periodo || 'periodo', 'csv')}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-xs font-semibold transition-colors cursor-pointer shadow-sm"
             title="Exportar Ranking em CSV"
@@ -197,9 +203,7 @@ export const RankingView: React.FC = () => {
         <div className="text-[11px] text-[#D4C3B3]">
           Média Geral:{' '}
           <strong className="font-mono font-extrabold text-[#E08B2B]">
-            {rankingData?.totalPedidos && items.length > 0
-              ? (rankingData.totalPedidos / items.length).toFixed(1)
-              : '0'}
+            {rankingData ? (items.length > 0 ? (rankingData.totalPedidos / items.length).toFixed(1) : '0') : '—'}
           </strong>{' '}
           ped/colab
         </div>
@@ -246,6 +250,8 @@ export const RankingView: React.FC = () => {
                     <td className="py-4 px-4"></td>
                   </tr>
                 ))
+              ) : error && !rankingData ? (
+                <tr><td colSpan={7} className="py-8 px-4 text-center">Não foi possível carregar o ranking. Use “Tentar novamente”.</td></tr>
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="py-12 text-center text-[#D4C3B3]">
