@@ -1,3 +1,4 @@
+import { CaixaLookupIndex } from './caixaLookupIndex';
 import { buildWorkbook } from './workbook';
 import { writeWorkbookIsolated } from './workbookWorker';
 import { confirmationIdentity, getLancamentoConfirmation, commitLancamentoConfirmation } from './lancamentoConfirmation';
@@ -1207,14 +1208,11 @@ class Database {
     return undefined;
   }
 
+  private caixaLookupIndex = new CaixaLookupIndex<CaixaBase>();
+
   public findCaixaByCodeSync(caixaCode: string): CaixaBase | undefined {
     if (!caixaCode) return undefined;
-    const clean = caixaCode.trim().toUpperCase();
-    return this.data.caixas_base.find(c => {
-      const cCaixa = c.caixa ? c.caixa.trim().toUpperCase() : '';
-      const cPedido = c.pedido ? c.pedido.trim().toUpperCase() : '';
-      return cCaixa === clean || cPedido === clean || areCodesMatching(cCaixa, clean) || areCodesMatching(cPedido, clean);
-    });
+    return this.caixaLookupIndex.find(this.data.caixas_base, caixaCode);
   }
 
   private caixasWriteTail: Promise<void> = Promise.resolve();

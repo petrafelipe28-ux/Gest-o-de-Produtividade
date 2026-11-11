@@ -31,7 +31,7 @@ export const RankingView: React.FC = () => {
 
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
-  const previousFilter = useRef('');
+  const previousFilter = useRef(filterKey);
   useEffect(() => {
     let active = true;
     const filter = JSON.stringify([periodo, customStart, customEnd, onlyActive]);
