@@ -628,9 +628,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     try {
       // Todas as rotas de inicialização possuem limitação segura
-      const [lancRes, caixasRes, sepRes, supRes, tempoRes, cfgRes] = await Promise.all([
-        fetch('/api/lancamentos?limit=50&page=1'),
-        fetch('/api/caixas_base?limit=50&offset=0&page=1'),
+      // Each completed response publishes independently; one slow route cannot hold the others.
+      const tasks = [
         fetch('/api/separadores?all=true').then(async response => {
           // Publish confirmed names as soon as this request finishes, independently of boxes.
           if (response.ok) {
@@ -642,70 +641,81 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           return response;
         }),
-        fetch('/api/auth/supervisores?limit=50'),
-        fetch('/api/tempo_ocioso?limit=50'),
-        fetch('/api/tempos-operacao/config')
-      ]);
+        fetch('/api/lancamentos?limit=50&page=1').then(async lancRes => {
+          if (lancRes.ok) {
+            const data = await lancRes.json();
+            setLancamentos(Array.isArray(data) ? data : (data.data || []));
+          }
 
-      if (lancRes.ok) {
-        const data = await lancRes.json();
-        setLancamentos(Array.isArray(data) ? data : (data.data || []));
-      }
-      if (caixasRes.ok) {
-        const json = await caixasRes.json();
-        setCaixasBase(json.data || []);
-        const total = json.totalBase ?? json.total;
-        if (typeof total !== 'number' || !Number.isFinite(total) || total < 0) throw new Error('Contagem da base indisponível.');
-        setTotalCaixasBase(total);
-        setIsCaixasBaseReady(true);
-        setCaixasBaseStats({
-          total,
-          totalSeparadas: json.totalSeparadas || 0,
-          totalPendentes: json.totalPendentes !== undefined ? json.totalPendentes : total - (json.totalSeparadas || 0)
-        });
-      }
-      // Status reads cached metadata only; never scan Firebase just to render a badge.
-      if (!caixasRes.ok) {
-        try {
-          const statusResponse = await fetch('/api/firebase/status');
-          if (statusResponse.ok) {
-            const status = await statusResponse.json();
-            const knownTotal = status.caixasBase?.ready
-              ? status.counts?.caixas_base
-              : status.caixasBase?.snapshotCount;
-            if (typeof knownTotal === 'number' && Number.isInteger(knownTotal) && knownTotal >= 0) {
-              setTotalCaixasBase(knownTotal);
+        }),
+        fetch('/api/caixas_base?limit=50&offset=0&page=1').then(async caixasRes => {
+          if (caixasRes.ok) {
+            const json = await caixasRes.json();
+            setCaixasBase(json.data || []);
+            const total = json.totalBase ?? json.total;
+            if (typeof total !== 'number' || !Number.isFinite(total) || total < 0) throw new Error('Contagem da base indisponível.');
+            setTotalCaixasBase(total);
+            setIsCaixasBaseReady(true);
+            setCaixasBaseStats({
+              total,
+              totalSeparadas: json.totalSeparadas || 0,
+              totalPendentes: json.totalPendentes !== undefined ? json.totalPendentes : total - (json.totalSeparadas || 0)
+            });
+          }
+          // Status reads cached metadata only; never scan Firebase just to render a badge.
+          if (!caixasRes.ok) {
+            try {
+              const statusResponse = await fetch('/api/firebase/status');
+              if (statusResponse.ok) {
+                const status = await statusResponse.json();
+                const knownTotal = status.caixasBase?.ready
+                  ? status.counts?.caixas_base
+                  : status.caixasBase?.snapshotCount;
+                if (typeof knownTotal === 'number' && Number.isInteger(knownTotal) && knownTotal >= 0) {
+                  setTotalCaixasBase(knownTotal);
+                }
+              }
+            } catch (error) {
+              console.warn('Contagem em cache indisponível:', error);
             }
           }
-        } catch (error) {
-          console.warn('Contagem em cache indisponível:', error);
-        }
-      }
-      if (supRes.ok) {
-        const data = await supRes.json();
-        const list: Supervisor[] = Array.isArray(data) ? data : (data.data || []);
-        const hasFelipe = list.some(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com');
-        const finalSups = hasFelipe ? list : [FELIPE_PETRA_SUPERVISOR, ...list];
-        setSupervisores(finalSups);
-        setCurrentSupervisor(prev => {
-          if (!prev) return null;
-          const found = finalSups.find(s => s.id === prev.id || s.email.toLowerCase() === prev.email.toLowerCase());
-          return found || prev;
-        });
-      }
-      if (tempoRes.ok) {
-        const data = await tempoRes.json();
-        setTemposOciosos(Array.isArray(data) ? data : (data.data || []));
-      }
-      if (cfgRes.ok) {
-        const cfgData = await cfgRes.json();
-        if (cfgData && typeof cfgData.limiarPausaProlongadaMinutos === 'number') {
-          setConfigTemposOperacao(cfgData);
-        }
-      }
 
-      // Carrega métricas de produtividade iniciais
-      fetchMetricasProdutividade();
+        }),
+        fetch('/api/auth/supervisores?limit=50').then(async supRes => {
+          if (supRes.ok) {
+            const data = await supRes.json();
+            const list: Supervisor[] = Array.isArray(data) ? data : (data.data || []);
+            const hasFelipe = list.some(s => s.id === 'sup_admin_felipe' || s.email?.toLowerCase() === 'petrafelipe28@gmail.com');
+            const finalSups = hasFelipe ? list : [FELIPE_PETRA_SUPERVISOR, ...list];
+            setSupervisores(finalSups);
+            setCurrentSupervisor(prev => {
+              if (!prev) return null;
+              const found = finalSups.find(s => s.id === prev.id || s.email.toLowerCase() === prev.email.toLowerCase());
+              return found || prev;
+            });
+          }
+
+        }),
+        fetch('/api/tempo_ocioso?limit=50').then(async tempoRes => {
+          if (tempoRes.ok) {
+            const data = await tempoRes.json();
+            setTemposOciosos(Array.isArray(data) ? data : (data.data || []));
+          }
+
+        }),
+        fetch('/api/tempos-operacao/config').then(async cfgRes => {
+          if (cfgRes.ok) {
+            const cfgData = await cfgRes.json();
+            if (cfgData && typeof cfgData.limiarPausaProlongadaMinutos === 'number') {
+              setConfigTemposOperacao(cfgData);
+            }
+          }
+
+        }),
+      ];
+      void fetchMetricasProdutividade();
+      const results = await Promise.allSettled(tasks);
+      results.forEach(result => { if (result.status === 'rejected') console.error('Falha no carregamento de uma seção:', result.reason); });
     } catch (err) {
       console.error('Error loading data:', err);
     } finally {
@@ -1772,7 +1782,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Cache is scoped to the current account and current operational records.
-  const rankingCache = useMemo(() => new QueryCache<RankingSummary>(), [lancamentos, separadores, currentSupervisor?.email]);
+  const rankingRevision = useMemo(() => JSON.stringify([lancamentos, separadores]), [lancamentos, separadores]);
+  const rankingCache = useMemo(() => new QueryCache<RankingSummary>(), [rankingRevision, currentSupervisor?.email]);
   const rankingUrl = (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive = false) => {
     const { startDate, endDate, label } = getPeriodDates(periodo, customStart, customEnd);
     const params = new URLSearchParams();
