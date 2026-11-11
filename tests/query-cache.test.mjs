@@ -16,3 +16,21 @@ test('expiry refreshes data and capacity limits memory',async()=>{
  const cache=new QueryCache(10,2);const real=Date.now;let now=0;Date.now=()=>now;
  try{assert.equal(await cache.get('a',async()=>1),1);now=11;assert.equal(await cache.get('a',async()=>2),2);await cache.get('b',async()=>3);await cache.get('c',async()=>4);assert.equal(await cache.get('a',async()=>5),5);}finally{Date.now=real;}
 });
+test('peek exposes only a completed unexpired result, never an in-flight value',async()=>{
+ const cache=new QueryCache(10);const real=Date.now;let now=0,resolve;
+ Date.now=()=>now;
+ try {
+  const pending=cache.get('today',()=>new Promise(r=>resolve=r));
+  await Promise.resolve();assert.equal(cache.peek('today'),undefined);
+  resolve({items:[{nome:'Operador'}],total:42});await pending;
+  assert.equal(cache.peek('today').total,42);
+  assert.equal(cache.peek('yesterday'),undefined);
+  now=11;assert.equal(cache.peek('today'),undefined);
+ } finally {Date.now=real;}
+});
+test('failed prefetch cannot appear as an empty completed ranking',async()=>{
+ const cache=new QueryCache();
+ await assert.rejects(cache.get('today',async()=>{throw Error('503');}));
+ assert.equal(cache.peek('today'),undefined);
+ assert.deepEqual(await cache.get('today',async()=>({items:[],total:0})),{items:[],total:0});
+});

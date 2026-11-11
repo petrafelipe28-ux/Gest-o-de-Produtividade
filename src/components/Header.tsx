@@ -54,6 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const {
     currentSupervisor,
+    getRanking,
     logout,
     isConnected,
     onlineSupervisores,
@@ -386,6 +387,8 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Tab 2: Ranking */}
           <button
+            onMouseEnter={() => { void getRanking('hoje', undefined, undefined, true).catch(() => {}); }}
+            onFocus={() => { void getRanking('hoje', undefined, undefined, true).catch(() => {}); }}
             onClick={() => setActiveTab('ranking')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
               activeTab === 'ranking'
