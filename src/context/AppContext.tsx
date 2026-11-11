@@ -1,3 +1,4 @@
+import { SingleFlight } from '../utils/singleFlight';
 import { QueryCache } from '../utils/queryCache';
 import { pendingConfirmationId, completeConfirmation } from '../utils/pendingConfirmation';
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
@@ -1484,10 +1485,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Base Geral Actions
-  const lookupCaixa = async (caixaCode: string): Promise<{ found: boolean; caixa?: CaixaBase; jaLancada?: boolean; historicoLancamentos?: Lancamento[]; error?: string }> => {
+  const lookupRequests = useMemo(() => new SingleFlight<{ found: boolean; caixa?: CaixaBase; jaLancada?: boolean; historicoLancamentos?: Lancamento[]; error?: string }>(), [currentSupervisor?.email]);
+  const lookupCaixa = useCallback(async (caixaCode: string): Promise<{ found: boolean; caixa?: CaixaBase; jaLancada?: boolean; historicoLancamentos?: Lancamento[]; error?: string }> => {
     const clean = caixaCode.trim().toUpperCase();
     if (!clean) return { found: false };
 
+    return lookupRequests.run(clean, async () => {
     try {
       const res = await safeFetchJson<{ found?: boolean; caixa?: CaixaBase; jaLancada?: boolean; historicoLancamentos?: Lancamento[] }>(
         `/api/caixas_base/${encodeURIComponent(clean)}`,
@@ -1507,7 +1510,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.warn('Erro de comunicação na busca da caixa:', err?.message);
       return { found: false, error: err?.message || 'Falha de comunicação com o servidor' };
     }
-  };
+    });
+  }, [lookupRequests]);
 
   const addOrUpdateCaixa = async (caixa: Omit<CaixaBase, 'id' | 'updatedAt'>) => {
     const result = await safeFetchJson<{ caixa: CaixaBase; isNew: boolean }>(
