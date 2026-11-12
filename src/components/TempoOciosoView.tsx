@@ -452,7 +452,10 @@ const mediaGeral = totalIntervalos > 0
   const [filtroSeparadorBipes, setFiltroSeparadorBipes] = useState<string>('todos');
   const [searchBipes, setSearchBipes] = useState<string>('');
   const [relatorioBipes, setRelatorioBipes] = useState<RelatorioHistoricoBipesResponse | null>(null);
-  const [isLoadingBipes, setIsLoadingBipes] = useState<boolean>(false);
+  const [isLoadingBipes, setIsLoadingBipes] = useState<boolean>(true);
+  const [erroBipes, setErroBipes] = useState<string | null>(null);
+  const bipesFilterKey = JSON.stringify([periodoBipes, customDataBipes, customInicioBipes, customFimBipes, filtroSeparadorBipes]);
+  const [bipesResultKey, setBipesResultKey] = useState('');
   const [expandedSeparadorBipesIds, setExpandedSeparadorBipesIds] = useState<Set<string>>(new Set());
 
   const toggleExpandSeparadorBipes = (id: string) => {
@@ -471,6 +474,8 @@ const mediaGeral = totalIntervalos > 0
   const loadHistoricoBipes = useCallback(async () => {
     const request = ++historicoRequestRef.current;
     setIsLoadingBipes(true);
+    setErroBipes(null);
+    setRelatorioBipes(null);
     try {
       const dates = getPeriodoHistoricoBipesDates(periodoBipes, customDataBipes, customInicioBipes, customFimBipes);
       const res = await fetchHistoricoBipes({
@@ -479,15 +484,18 @@ const mediaGeral = totalIntervalos > 0
         dataFim: dates.dataFim,
         operadorId: filtroSeparadorBipes !== 'todos' ? filtroSeparadorBipes : undefined
       });
-      if (res && request === historicoRequestRef.current) {
+      if (!res || !Array.isArray(res.separadores) || !Number.isFinite(res.totalLotesGeral)) throw new Error('Resposta incompleta do histórico.');
+      if (request === historicoRequestRef.current) {
+        setBipesResultKey(bipesFilterKey);
         setRelatorioBipes(res);
       }
     } catch (err) {
+      if (request === historicoRequestRef.current) setErroBipes('Não foi possível atualizar o histórico. Tente novamente.');
       console.warn('Erro ao carregar histórico consolidado de bipes:', err);
     } finally {
       if (request === historicoRequestRef.current) setIsLoadingBipes(false);
     }
-  }, [periodoBipes, customDataBipes, customInicioBipes, customFimBipes, filtroSeparadorBipes, fetchHistoricoBipes]);
+  }, [periodoBipes, customDataBipes, customInicioBipes, customFimBipes, filtroSeparadorBipes, fetchHistoricoBipes, bipesFilterKey]);
 
   useEffect(() => {
     if (activeTabHistorico === 'bipes') {
@@ -500,59 +508,11 @@ const mediaGeral = totalIntervalos > 0
     return separadores.filter(s => s.ativo).sort((a, b) => a.nome.localeCompare(b.nome));
   }, [separadores]);
 
-  const effectiveRelatorioBipes = useMemo<RelatorioHistoricoBipesResponse>(() => {
-    if (relatorioBipes && Array.isArray(relatorioBipes.separadores) && relatorioBipes.separadores.length > 0) {
-      return relatorioBipes;
-    }
-    const defaultPeriodoLabel = periodoBipes === 'hoje' ? 'Hoje' : (periodoBipes === 'ontem' ? 'Ontem' : 'Hoje');
-    return {
-      periodo: periodoBipes,
-      periodoLabel: relatorioBipes?.periodoLabel || defaultPeriodoLabel,
-      dataInicio: relatorioBipes?.dataInicio || todayStr,
-      dataFim: relatorioBipes?.dataFim || todayStr,
-      limiarMinutos: relatorioBipes?.limiarMinutos || 60,
-      totalLotesGeral: relatorioBipes?.totalLotesGeral || 0,
-      totalCaixasGeral: relatorioBipes?.totalCaixasGeral || 0,
-      totalItensGeral: relatorioBipes?.totalItensGeral || 0,
-      totalIntervalosValidosGeral: relatorioBipes?.totalIntervalosValidosGeral || 0,
-      mediaGeralMinutos: relatorioBipes?.mediaGeralMinutos || 0,
-      mediaGeralFormatada: relatorioBipes?.mediaGeralFormatada || 'Sem intervalos válidos',
-      totalTempoEntreBipesGeralMinutos: relatorioBipes?.totalTempoEntreBipesGeralMinutos || 0,
-      totalTempoEntreBipesGeralFormatado: relatorioBipes?.totalTempoEntreBipesGeralFormatado || '0 min',
-      totalPausasDescontadasGeralMinutos: relatorioBipes?.totalPausasDescontadasGeralMinutos || 0,
-      totalPausasDescontadasGeralFormatado: relatorioBipes?.totalPausasDescontadasGeralFormatado || '0 min',
-      tempoAtivoTotalGeralMinutos: relatorioBipes?.tempoAtivoTotalGeralMinutos || 0,
-      tempoAtivoTotalGeralFormatado: relatorioBipes?.tempoAtivoTotalGeralFormatado || '0 min',
-      tempoOciosoTotalGeralMinutos: relatorioBipes?.tempoOciosoTotalGeralMinutos || 0,
-      tempoOciosoTotalGeralFormatado: relatorioBipes?.tempoOciosoTotalGeralFormatado || '0 min',
-      separadores: activeSeparadores.map(s => ({
-        operadorId: s.id,
-        nomeOperador: s.nome,
-        totalLotes: 0,
-        totalCaixas: 0,
-        totalItens: 0,
-        totalIntervalosValidos: 0,
-        mediaIntervaloMinutos: 0,
-        mediaIntervaloFormatada: '—',
-        tempoAtivoTotalMinutos: 0,
-        tempoAtivoTotalFormatado: '0 min',
-        totalTempoEntreBipesMinutos: 0,
-        totalTempoEntreBipesFormatado: '0 min',
-        totalPausasDescontadasMinutos: 0,
-        totalPausasDescontadasFormatado: '0 min',
-        tempoOciosoTotalMinutos: 0,
-        tempoOciosoTotalFormatado: '0 min',
-        temDados: false,
-        motivoSemDados: 'Sem bipes no período',
-        diasComAtividade: 0,
-        intervalos: [],
-        totalLotesOriginais: 0
-      }))
-    };
-  }, [relatorioBipes, periodoBipes, todayStr, activeSeparadores]);
+  // Unknown/loading/error is never synthesized into a zero-valued report.
+  const effectiveRelatorioBipes = !isLoadingBipes && !erroBipes && bipesResultKey === bipesFilterKey ? relatorioBipes : null;
 
   const filteredSeparadoresBipes = useMemo(() => {
-    let list = effectiveRelatorioBipes.separadores;
+    let list = effectiveRelatorioBipes?.separadores ?? [];
     if (filtroSeparadorBipes !== 'todos') {
       list = list.filter(s => s.operadorId === filtroSeparadorBipes);
     }
@@ -2488,10 +2448,15 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
 
             {/* Tabela do Resumo por Separador com Detalhamento de Intervalos */}
             <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
-              {isLoadingBipes ? (
-                <div className="py-16 text-center text-[#D4C3B3] flex flex-col items-center justify-center gap-3">
+              {erroBipes ? (
+                <div role="alert" className="py-12 text-center text-[#D4C3B3]">
+                  <p>{erroBipes}</p>
+                  <button type="button" className="mt-3 underline" onClick={loadHistoricoBipes}>Tentar novamente</button>
+                </div>
+              ) : !effectiveRelatorioBipes ? (
+                <div role="status" className="py-16 text-center text-[#D4C3B3] flex flex-col items-center justify-center gap-3">
                   <RefreshCw className="w-6 h-6 text-[#E08B2B] animate-spin" />
-                  <span className="text-sm">Consultando histórico de bipes e calculando intervalos...</span>
+                  <span className="text-sm">Carregando histórico de bipes… Lotes e intervalos: —</span>
                 </div>
               ) : filteredSeparadoresBipes.length === 0 ? (
                 <div className="py-12 text-center text-[#D4C3B3]">
