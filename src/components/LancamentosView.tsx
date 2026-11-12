@@ -1,3 +1,4 @@
+import { safeFetchJson } from '../utils/apiUtils';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -1094,8 +1095,46 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   // Filtered Lancamentos calculations
   const { startDate, endDate, label: periodoLabel } = getPeriodDates(periodo, customStart, customEnd);
 
+  const historyKey = JSON.stringify([startDate, endDate, filterSeparador, currentSupervisor?.email]);
+  const [history, setHistory] = useState<{ key: string; rows: Lancamento[] } | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyRetry, setHistoryRetry] = useState(0);
+  useEffect(() => {
+    let disposed = false;
+    const controller = new AbortController();
+    setHistoryLoading(true);
+    setHistoryError(null);
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    const debounce = window.setTimeout(async () => {
+      try {
+        // The server filters its complete collection; never filter only the initial 50 rows.
+        const params = new URLSearchParams({ all: 'true' });
+        if (startDate) params.set('startDate', startDate);
+        if (endDate) params.set('endDate', endDate);
+        if (filterSeparador !== 'todos') params.set('separadorId', filterSeparador);
+        const rows = await safeFetchJson<Lancamento[]>(`/api/lancamentos?${params}`, { signal: controller.signal });
+        if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string')) throw new Error('Resposta incompleta');
+        if (!disposed) setHistory({ key: historyKey, rows });
+      } catch {
+        if (!disposed) setHistoryError('Não foi possível consultar os lançamentos. Tente novamente.');
+      } finally {
+        window.clearTimeout(timeout);
+        if (!disposed) setHistoryLoading(false);
+      }
+    }, 150);
+    return () => { disposed = true; controller.abort(); window.clearTimeout(timeout); window.clearTimeout(debounce); };
+  }, [historyKey, lancamentos, historyRetry]);
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') setHistoryRetry(n => n + 1); };
+    const timer = window.setInterval(refresh, 30000);
+    window.addEventListener('focus', refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, []);
+  const historyReady = !historyLoading && !historyError && history?.key === historyKey;
+
   const baseFilteredLancamentos = React.useMemo(() => {
-    return lancamentos.filter(l => {
+    return (historyReady ? history!.rows : []).filter(l => {
       const lTime = new Date(l.data).getTime();
       if (startDate && lTime < new Date(startDate).getTime()) return false;
       if (endDate && lTime > new Date(endDate).getTime()) return false;
@@ -1116,7 +1155,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
       return true;
     });
-  }, [lancamentos, startDate, endDate, filterSupervisor, filterSeparador, searchTerm]);
+  }, [history, historyReady, startDate, endDate, filterSupervisor, filterSeparador, searchTerm]);
 
   // Agrupamento O(N) de alta performance por número de pedido para detectar duplicidades
   const { duplicateOrdersSet, duplicateOrdersCount, orderOccurrencesMap } = React.useMemo(() => {
@@ -2137,6 +2176,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             )}
 
             <button
+              disabled={!historyReady}
               onClick={() => exportLancamentos(filteredLancamentos, 'xlsx')}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2D8A66]/20 hover:bg-[#2D8A66]/30 text-[#2D8A66] border border-[#2D8A66]/40 text-xs font-semibold transition-colors cursor-pointer"
               title="Exportar registros filtrados para planilha Excel (.xlsx)"
@@ -2146,6 +2186,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
             </button>
 
             <button
+              disabled={!historyReady}
               onClick={() => exportLancamentos(filteredLancamentos, 'csv')}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] text-xs font-semibold transition-colors cursor-pointer"
               title="Exportar registros em formato CSV"
@@ -2305,7 +2346,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
-              {filteredLancamentos.length === 0 ? (
+              {!historyReady ? (
+                <tr><td colSpan={9} className="py-12 text-center text-[#D4C3B3]" role={historyError ? 'alert' : 'status'}>
+                  {historyError || 'Consultando lançamentos do período…'}
+                  {historyError && <button type="button" className="ml-3 underline" onClick={() => setHistoryRetry(n => n + 1)}>Tentar novamente</button>}
+                </td></tr>
+              ) : filteredLancamentos.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-12 text-center text-[#D4C3B3]">
                     <Boxes className="w-8 h-8 mx-auto text-[#D4C3B3]/40 mb-2" />
@@ -2442,7 +2488,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         {/* Table Footer */}
         <div className="px-4 py-3 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between text-xs text-[#D4C3B3]">
           <span>
-            Exibindo <strong className="text-[#F7EFE5]">{filteredLancamentos.length}</strong> lançamentos
+            Exibindo <strong className="text-[#F7EFE5]">{historyReady ? filteredLancamentos.length : '—'}</strong> lançamentos
             {selectedIds.size > 0 && (
               <span className="ml-2 text-[#E08B2B] font-bold">
                 ({selectedIds.size} selecionados)
@@ -2971,5 +3017,3 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   );
 };
 export default LancamentosView;
-
-
