@@ -180,7 +180,6 @@ function generateInitialData(): DatabaseSchema {
 }
 
 // Helper to get formatted local time and date in America/Sao_Paulo
-function getBrazilLocalTime(date: Date = new Date()) {
   const timeFormatter = new Intl.DateTimeFormat('pt-BR', {
     timeZone: 'America/Sao_Paulo',
     hour: '2-digit',
@@ -196,6 +195,8 @@ function getBrazilLocalTime(date: Date = new Date()) {
     day: '2-digit'
   }); // outputs YYYY-MM-DD
 
+
+function getBrazilLocalTime(date: Date = new Date()) {
   return {
     time: timeFormatter.format(date),
     date: dateFormatter.format(date)
@@ -3277,5 +3278,3 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
 }
 
 export const db = new Database();
-
-
