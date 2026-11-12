@@ -89,6 +89,14 @@ setInterval(() => {
 
 // --- API ROUTES ---
 
+// Local readiness only: no cloud reads, credentials or operational counts exposed.
+app.get('/api/ready', (_req: Request, res: Response) => {
+  const state = db.getFirebaseStatus();
+  const ready = state.caixasBase.ready && state.lancamentosCache.ready && state.reiniciosCache.ready;
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering' });
+});
+
 // Healthcheck
 app.get('/api/health', (req: Request, res: Response) => {
   res.json({
@@ -2306,9 +2314,9 @@ app.get('/api/network-storage/download', (_req: Request, res: Response) => {
   res.send(JSON.stringify(fullData, null, 2));
 });
 
-app.get('/api/network-storage/download-excel', (_req: Request, res: Response) => {
+app.get('/api/network-storage/download-excel', async (_req: Request, res: Response) => {
   try {
-    const excelBuffer = db.generateExcelBuffer();
+    const excelBuffer = await db.generateExcelDownload();
     const filename = `EXPEDICAO_PRODUTIVIDADE_${new Date().toISOString().slice(0, 10)}.xlsx`;
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

@@ -1,6 +1,6 @@
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import { buildWorkbook } from './workbook';
-import { writeWorkbookIsolated } from './workbookWorker';
+import { writeWorkbookIsolated, generateWorkbookIsolated } from './workbookWorker';
 import { confirmationIdentity, getLancamentoConfirmation, commitLancamentoConfirmation } from './lancamentoConfirmation';
 import { confirmarAlteracoesCaixasUpstash, marcarMutacaoLancamentos, publicarMutacaoLancamentos } from './redis';
 import { randomUUID } from 'node:crypto';
@@ -672,6 +672,21 @@ class Database {
     if (this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) return;
     this.scheduleExcelWorkbookUpdate();
     this.lastFirebaseSync = new Date().toISOString();
+  }
+
+  private manualExcelPromise: Promise<Buffer> | null = null;
+
+  public generateExcelDownload(): Promise<Buffer> {
+    this.requireLancamentosReady();
+    if (this.reiniciosRecoveryBlocked || !this.caixasBaseStatus.ready) {
+      throw new Error('Dados ainda não estão prontos para exportação completa.');
+    }
+    // Concurrent downloads share one snapshot and one worker; no completed result is cached.
+    if (this.manualExcelPromise) return this.manualExcelPromise;
+    const { lancamentos, separadores, supervisores, caixas_base, tempos_ociosos } = this.data;
+    this.manualExcelPromise = generateWorkbookIsolated({ lancamentos, separadores, supervisores, caixas_base, tempos_ociosos })
+      .finally(() => { this.manualExcelPromise = null; });
+    return this.manualExcelPromise;
   }
 
   public generateExcelBuffer(customData?: DatabaseSchema): Buffer {
