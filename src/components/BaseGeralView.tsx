@@ -383,20 +383,17 @@ export const BaseGeralView: React.FC = () => {
   const latestPageRef = useRef({ currentPage, searchTerm, loadPage });
   latestPageRef.current = { currentPage, searchTerm, loadPage };
 
-  // Busca com debounce: evita duas consultas pontuais para cada tecla digitada.
-  useEffect(() => {
-    const timer = window.setTimeout(() => { void latestPageRef.current.loadPage(1, searchTerm); }, 300);
-    return () => window.clearTimeout(timer);
-  }, [searchTerm]);
-
-  // Preserva página e filtro em importações, cadastros, exclusões e reconexão SSE.
+  // Coalesce search/revision changes into one request; a new search always starts on page 1.
+  const previousSearchRef = useRef<string | null>(null);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const latest = latestPageRef.current;
-      void latest.loadPage(latest.currentPage, latest.searchTerm);
-    }, 150);
+      const searchChanged = previousSearchRef.current !== searchTerm;
+      previousSearchRef.current = searchTerm;
+      void latest.loadPage(searchChanged ? 1 : latest.currentPage, searchTerm);
+    }, 200);
     return () => window.clearTimeout(timer);
-  }, [caixasBaseRevision]);
+  }, [searchTerm, caixasBaseRevision]);
 
   useEffect(() => {
     const updateVisiblePage = () => {
@@ -1394,4 +1391,3 @@ export const BaseGeralView: React.FC = () => {
     </div>
   );
 };
-
