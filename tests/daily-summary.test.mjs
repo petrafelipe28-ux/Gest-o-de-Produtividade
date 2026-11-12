@@ -8,3 +8,16 @@ test('contador usa total completo e dia de São Paulo',()=>{
  rows.push({data:'2026-11-07T02:59:59Z'},{data:'2026-11-07T03:00:00Z'},{data:'inválida'});
  assert.equal(summarizeLaunches(rows,new Date('2026-11-06T23:00:00Z')).totalHoje,402);
 });
+test('totais diários somam itens e deduplicam pedidos entre colaboradores',()=>{
+ const rows=[{data:'2026-11-11T12:00:00Z',itens:10,pedido:' P1 '},{data:'2026-11-11T13:00:00Z',itens:5,pedido:'p1'},{data:'2026-11-11T14:00:00Z',itens:0,pedido:'P2'},{data:'2026-11-10T14:00:00Z',itens:99,pedido:'P3'}];
+ const result=summarizeLaunches(rows,new Date('2026-11-11T18:00:00Z'));
+ assert.equal(result.totalItensHoje,15);assert.equal(result.totalPedidosHoje,2);
+ assert.equal(summarizeLaunches(rows.slice(1),new Date('2026-11-11T18:00:00Z')).totalItensHoje,5);
+});
+test('meia-noite muda os totais sem apagar histórico',()=>{
+ const rows=[{data:'2026-11-12T02:59:59Z',itens:7,pedido:'P1'},{data:'2026-11-12T03:00:00Z',itens:3,pedido:'P2'}];
+ assert.equal(summarizeLaunches(rows,new Date('2026-11-12T02:59:59Z')).totalItensHoje,7);
+ const next=summarizeLaunches(rows,new Date('2026-11-12T03:00:00Z'));
+ assert.equal(next.totalItensHoje,3);assert.equal(next.total,2);assert.equal(next.data,'2026-11-12');
+ assert.equal(summarizeLaunches(rows,new Date('2026-11-13T03:00:00Z')).totalItensHoje,0);
+});

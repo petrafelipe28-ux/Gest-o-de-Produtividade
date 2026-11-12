@@ -1,3 +1,4 @@
+import { DailyProductionTotals } from './DailyProductionTotals';
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -80,6 +81,7 @@ export const RankingView: React.FC = () => {
 
   return (
     <div className="space-y-4 text-[#F7EFE5]">
+      <DailyProductionTotals />
       {error && <div role="alert" className="rounded-lg border border-rose-300 p-3 text-sm">
         {error} {rankingData && 'Exibindo a última consulta concluída.'}
         <button type="button" className="ml-3 underline" onClick={() => setRetry(n => n + 1)}>Tentar novamente</button>
