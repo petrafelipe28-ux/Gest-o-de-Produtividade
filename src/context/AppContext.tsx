@@ -454,6 +454,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     dataFim?: string;
     operadorId?: string;
   }): Promise<RelatorioHistoricoBipesResponse | null> => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
     try {
       const q = new URLSearchParams();
       if (params.periodo) q.set('periodo', params.periodo);
@@ -462,14 +464,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (params.operadorId) q.set('operador_id', params.operadorId);
       if (currentSupervisor?.email) q.set('user_email', currentSupervisor.email);
 
-      const res = await fetch(`/api/tempos-operacao/historico-bipes?${q.toString()}`);
+      const res = await fetch(`/api/tempos-operacao/historico-bipes?${q.toString()}`, { signal: controller.signal });
       if (res.ok) {
         const json = await res.json();
         return json as RelatorioHistoricoBipesResponse;
       }
     } catch (err) {
       console.warn('Erro ao consultar histórico consolidado de bipes:', err);
-    }
+    } finally { window.clearTimeout(timeout); }
     return null;
   }, [currentSupervisor?.email]);
 
@@ -1916,5 +1918,3 @@ export const useApp = () => {
   }
   return context;
 };
-
-
