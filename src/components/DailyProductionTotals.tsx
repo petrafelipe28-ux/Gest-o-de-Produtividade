@@ -57,16 +57,13 @@ export const DailyProductionTotals: React.FC = () => {
   const updated = current ? new Date(current.atualizadoEm).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
   return (
     <section aria-label="Totais de hoje" className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl shadow-md overflow-hidden">
-      <div className="px-4 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-[rgba(230,215,195,0.1)]">
-        <h2 className="text-xs font-bold text-[#F7EFE5]">Totais de hoje <span className="font-normal text-[#B8A898] ml-2">{day.split('-').reverse().join('/')}</span></h2>
-        <span className="text-[10px] text-[#B8A898]">Dia completo · Todos os colaboradores · Horário de São Paulo</span>
-      </div>
+      
       <table className="w-full text-left">
         <thead className="bg-[#1D101D] text-[#D4C3B3] text-[10px] uppercase"><tr><th className="px-4 pt-2 pb-1 w-1/2 font-semibold">Total de pedidos do dia</th><th className="px-4 pt-2 pb-1 font-semibold">Total de itens do dia</th></tr></thead>
         <tbody><tr className="text-[#F7EFE5] font-bold font-mono text-xl"><td className="px-4 py-2">{number(current?.totalPedidosHoje)}</td><td className="px-4 py-2">{number(current?.totalItensHoje)}</td></tr></tbody>
       </table>
       <div className="px-4 pb-2 flex flex-wrap justify-between gap-2 text-[10px] text-[#B8A898]">
-        <span>Novo dia à 00h · Histórico preservado</span>
+       
         <span role="status">{failed ? 'Atualização indisponível' + (current ? ` · Última confirmação às ${updated}` : '') : refreshing ? 'Atualizando…' : current ? `Atualizado às ${updated}` : 'Aguardando os totais do dia…'}</span>
       </div>
     </section>

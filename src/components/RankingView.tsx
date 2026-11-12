@@ -174,32 +174,6 @@ export const RankingView: React.FC = () => {
             <span className="font-mono font-bold text-[#F7EFE5]">{rankingData ? items.length : '—'}</span>
           </div>
 
-          <span className="text-[rgba(230,215,195,0.2)] select-none hidden sm:inline">|</span>
-
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#D4C3B3]/80">Total de Itens:</span>
-            <span className="font-mono font-bold text-[#F7EFE5]">
-              {rankingData ? rankingData.totalItens.toLocaleString('pt-BR') : '—'}
-            </span>
-          </div>
-
-          <span className="text-[rgba(230,215,195,0.2)] select-none hidden sm:inline">|</span>
-
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#D4C3B3]/80">Total de Pedidos:</span>
-            <span className="font-mono font-bold text-[#F7EFE5]">
-              {rankingData ? rankingData.totalPedidos.toLocaleString('pt-BR') : '—'}
-            </span>
-          </div>
-
-          <span className="text-[rgba(230,215,195,0.2)] select-none hidden sm:inline">|</span>
-
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#D4C3B3]/80">Total de Caixas:</span>
-            <span className="font-mono font-bold text-[#F7EFE5]">
-              {rankingData ? rankingData.totalCaixas.toLocaleString('pt-BR') : '—'}
-            </span>
-          </div>
         </div>
 
         <div className="text-[11px] text-[#D4C3B3]">
