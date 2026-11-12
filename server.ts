@@ -1150,11 +1150,14 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
       ? `caixas_base_all_search_${search || 'none'}`
       : `caixas_base_page_${currPage}_limit_${lim}_offset_${off}_search_${search || 'none'}`);
 
-    // 1. Verifica Redis (Cache Hit) e Memória Local
+    // A versão já foi conferida pelo middleware; reaproveita a memória antes da rede.
     if (!isRefresh) {
-      let cachedPayload: any = await redisGet(redisKey);
+      let cachedPayload: any = myCache.get(cacheKey);
       if (!cachedPayload) {
-        cachedPayload = myCache.get(cacheKey);
+        cachedPayload = await redisGet(redisKey);
+        if (cachedPayload && cacheVersion === db.getCaixasBaseCacheVersion()) {
+          myCache.set(cacheKey, cachedPayload, DEFAULT_REDIS_TTL);
+        }
       }
       if (cachedPayload && cacheVersion === db.getCaixasBaseCacheVersion()) {
         // Sincroniza sempre os totais com o banco de dados autoritativo em tempo real
@@ -1196,7 +1199,8 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
         totalPendentes: stats.totalPendentes,
         data: list
       };
-      await redisSet(redisKey, result, DEFAULT_REDIS_TTL);
+      // Apenas cache derivado de consulta: a resposta não aguarda sua cópia no Redis.
+      void redisSet(redisKey, result, DEFAULT_REDIS_TTL).catch(error => console.warn('Cache da página não atualizado:', error));
       myCache.set(cacheKey, result, DEFAULT_REDIS_TTL);
       return res.json(result);
     }
@@ -1208,7 +1212,8 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
     });
 
     // 2. Salva no Redis com TTL padrão de 40 minutos (2400s)
-    await redisSet(redisKey, result, DEFAULT_REDIS_TTL);
+    // Apenas cache derivado de consulta: a resposta não aguarda sua cópia no Redis.
+      void redisSet(redisKey, result, DEFAULT_REDIS_TTL).catch(error => console.warn('Cache da página não atualizado:', error));
     myCache.set(cacheKey, result, DEFAULT_REDIS_TTL);
     res.json(result);
   } catch (err: any) {
@@ -2474,5 +2479,3 @@ async function startServer() {
 }
 
 startServer();
-
-
