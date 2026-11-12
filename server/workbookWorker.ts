@@ -45,3 +45,33 @@ export function writeWorkbookIsolated(data: WorkbookData, targets: string[]): Pr
     worker.once('exit', code => { if (!settled) finish(new Error('Exportação Excel terminou sem confirmação: ' + code)); });
   });
 }
+
+/** Manual downloads use the same six-sheet builder, outside the HTTP event loop. */
+export function generateWorkbookIsolated(data: WorkbookData): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads');
+      const build = ${buildWorkbook.toString()};
+      try {
+        const buffer = build(workerData, require('xlsx'));
+        const bytes = Uint8Array.from(buffer);
+        parentPort.postMessage({ok:true, bytes}, [bytes.buffer]);
+      } catch { parentPort.postMessage({ok:false}); }
+    `, { eval: true, workerData: data, resourceLimits: { maxOldGenerationSizeMb: 128 } });
+    let settled = false;
+    const finish = (error?: Error, buffer?: Buffer) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error); else resolve(buffer!);
+    };
+    const timer = setTimeout(() => {
+      void worker.terminate();
+      finish(new Error('Exportação excedeu o tempo limite. Tente novamente.'));
+    }, 120000);
+    timer.unref();
+    worker.once('message', result => finish(result.ok ? undefined : new Error('Não foi possível gerar a planilha.'), result.ok ? Buffer.from(result.bytes) : undefined));
+    worker.once('error', () => finish(new Error('Falha no processamento da planilha.')));
+    worker.once('exit', () => { if (!settled) finish(new Error('Exportação interrompida antes de concluir.')); });
+  });
+}
