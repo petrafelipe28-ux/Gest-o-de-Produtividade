@@ -4,7 +4,7 @@ A versão protegida está na cópia isolada. Nenhuma mudança desta etapa foi en
 
 | Evidência | Resultado |
 | --- | --- |
-| Suíte local, TypeScript e build | 192 testes Node.js, 5 testes Lua, compilação e tipos aprovados. |
+| Suíte local, TypeScript e build | 193 testes Node.js, 5 testes Lua, compilação e tipos aprovados. |
 | Firestore Admin e regras candidatas | Emulador local: cliente direto recebeu 403 em leitura e escrita; o servidor Admin gravou e leu corretamente. |
 | Autenticação | Servidor compilado com Firestore emulado e Redis real local: login com senha sintética no formato scrypt já utilizado, cookie HttpOnly/SameSite, sessão, bloqueio do download para operador e revogação no logout. |
 | Navegador | Chromium headless: login pela tela, recarga com sessão, autorização negada para download administrativo, troca de conta, logout pela interface, novo login e navegação até o ranking. |
@@ -21,6 +21,8 @@ O SDK Firebase cliente sem consumidores foi removido. SheetJS foi atualizado par
 2. Disponibilize o emulador Firestore e o Redis locais. Passe seus caminhos pelas variáveis `FIRESTORE_EMULATOR_JAR` e `REDIS_SERVER_BIN` (e `REDIS_LIB_PATH`, se necessário).
 3. Execute `HTTP_ONLY=1 bash scripts/validate-isolated.sh`. O script exige portas locais desocupadas e gera uma configuração sintética nova sob .validation, sem copiar o arquivo de configuração real.
 4. Em ambiente com Chromium funcional, execute sem HTTP_ONLY. Use CHROMIUM_PATH e PLAYWRIGHT_MODULE caso necessário.
+
+Para configurar o serviço separado, consulte o [roteiro de homologação no Render](homologacao-render.md).
 
 ## Condições restantes para publicação
 

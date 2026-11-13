@@ -113,7 +113,7 @@ interface DatabaseSchema {
   corte_metricas_data?: string;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.env.CD_DATA_DIR || path.join(process.cwd(), 'data'));
 const LOCAL_CACHE_PATH = path.join(DATA_DIR, 'local_cache.json');
 const LOCAL_EXCEL_PATH = path.join(DATA_DIR, 'EXPEDICAO_BASE_COMPLETA.xlsx');
 const DEFAULT_NETWORK_PATH = process.env.NETWORK_DB_PATH || 'F:\\Base Server\\EXPEDICAO_BASE_COMPLETA.xlsx';

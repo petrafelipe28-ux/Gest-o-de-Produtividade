@@ -6,7 +6,7 @@ import Redis from 'ioredis';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.env.CD_DATA_DIR || path.join(process.cwd(), 'data'));
 let redisClient: Redis | null = null;
 let isRedisConnected = false;
 

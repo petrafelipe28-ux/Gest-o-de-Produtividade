@@ -30,7 +30,7 @@ export interface SharePointPayload {
   timestamp: string;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.env.CD_DATA_DIR || path.join(process.cwd(), 'data'));
 const CONFIG_FILE = path.join(DATA_DIR, 'sharepoint_config.json');
 const QUEUE_FILE = path.join(DATA_DIR, 'sharepoint_queue.json');
 

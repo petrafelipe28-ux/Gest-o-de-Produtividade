@@ -30,14 +30,8 @@ export function getFirestoreDb() {
   if (dbFirestore) return dbFirestore;
 
   try {
-    const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(configPath)) {
-      console.log('Firebase config not found, using local storage.');
-      return null;
-    }
-
-    const rawConfig = fs.readFileSync(configPath, 'utf-8');
-    const config = JSON.parse(rawConfig);
+    const config = readFirebaseConfig();
+    if (!config) return null;
 
     const app = { projectId: config.projectId };
     dbFirestore = getFirestore(app, config.firestoreDatabaseId || undefined);
@@ -853,12 +847,20 @@ export async function batchSaveToFirestore(collectionName: string, items: { id: 
   }
 }
 
+function readFirebaseConfig() {
+  if (process.env.FIREBASE_PROJECT_ID) return {
+    projectId: process.env.FIREBASE_PROJECT_ID,
+    firestoreDatabaseId: process.env.FIRESTORE_DATABASE_ID
+  };
+  const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
+  if (!fs.existsSync(configPath)) return null;
+  return JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+}
+
 export function getFirebaseConfigDetails() {
   try {
-    const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(configPath)) return null;
-    const rawConfig = fs.readFileSync(configPath, 'utf-8');
-    const config = JSON.parse(rawConfig);
+    const config = readFirebaseConfig();
+    if (!config) return null;
     return {
       projectId: config.projectId,
       firestoreDatabaseId: config.firestoreDatabaseId || '(default)',
