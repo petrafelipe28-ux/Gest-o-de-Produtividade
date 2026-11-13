@@ -289,3 +289,38 @@ test('explicit recovery unblocks only after both complete collections return',as
  assert.deepEqual(db.getLancamentos(),[]);
  assert.equal(db.getFirebaseStatus().reiniciosCache.ready,true);
 });
+
+test('failed launch edit does not publish an optimistic value', async () => {
+ const db=fresh();
+ const row={id:'l1',caixa:'CX1',pedido:'P1',itens:7,observacoes:'anterior'};
+ db.getFullDatabase().lancamentos=[row];
+ globalThis.__caixasMocks.marcarMutacaoLancamentos=async()=> 'edit-token';
+ globalThis.__caixasMocks.batchSaveToFirestore=async()=>{throw Error('Firestore offline');};
+ await assert.rejects(db.updateLancamento('l1',{itens:9}),/offline/);
+ assert.equal(row.itens,7);
+ assert.equal(db.getFullDatabase().lancamentos[0].itens,7);
+});
+
+test('editing cannot duplicate another launch or change the Base Geral', async () => {
+ const db=fresh();
+ const rows=[{id:'l1',caixa:'BOX-121',pedido:'P-34',itens:7},{id:'l2',caixa:'BOX-456',pedido:'P-91',itens:4}];
+ db.getFullDatabase().lancamentos=rows;
+ db.getFullDatabase().caixas_base=[box('BOX-121')];
+ await assert.rejects(db.updateLancamento('l1',{caixa:'CX-456'}), /Já existe/);
+ globalThis.__caixasMocks.marcarMutacaoLancamentos=async()=> 'edit-token';
+ globalThis.__caixasMocks.batchSaveToFirestore=async(collection,data)=>{assert.equal(collection,'lancamentos');return data.length;};
+ globalThis.__caixasMocks.publicarMutacaoLancamentos=async()=>{};
+ await db.updateLancamento('l1',{itens:9});
+ assert.equal(db.getFullDatabase().lancamentos[0].itens,9);
+ assert.equal(db.getFullDatabase().caixas_base[0].itens,7);
+});
+
+test('an unconfirmed password change leaves existing credentials valid', async () => {
+ const db=fresh();
+ const user={id:'sup-fixture',email:'test@example.invalid',passwordHash:'existing-hash',passwordSalt:'existing-salt'};
+ db.getFullDatabase().supervisores=[user];
+ globalThis.__caixasMocks.saveDocumentToFirestore=async()=>{throw Error('Firestore offline');};
+ await assert.rejects(db.updateSupervisorPassword(user.id,'synthetic-test-password'),/offline/);
+ assert.equal(db.getSupervisorById(user.id).passwordHash,'existing-hash');
+ assert.equal(db.getSupervisorById(user.id).passwordSalt,'existing-salt');
+});

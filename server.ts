@@ -8,7 +8,7 @@ import path from 'path';
 import * as xlsx from 'xlsx';
 import { createServer as createViteServer } from 'vite';
 import { db } from './server/db';
-import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor } from './server/firebase';
+import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor, alterarProdutoFirestore } from './server/firebase';
 import { calculateRanking } from './server/ranking';
 import { sharePointService } from './server/sharepoint';
 import { myCache, invalidateCache } from './server/cache';
@@ -52,7 +52,7 @@ if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.en
 const security = createSecurity({redis:getRedisClient,findUser:id=>db.getSupervisorById(id),secret:process.env.SESSION_SECRET,origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,production:process.env.NODE_ENV==='production'});
 // No new mutations are accepted after the server identity expires.
 app.use('/api', (req, res, next) => {
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !isFirestoreIdentityReady()) {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.path.toLowerCase().replace(/\/+$/, '') !== '/auth/logout' && !isFirestoreIdentityReady()) {
     return res.status(503).json({ error: 'Identidade Firebase do servidor temporariamente indisponível.' });
   }
   next();
@@ -111,7 +111,7 @@ setInterval(() => {
 // Local readiness only: no cloud reads, credentials or operational counts exposed.
 app.get('/api/ready', (_req: Request, res: Response) => {
   const state = db.getFirebaseStatus();
-  const ready = isFirestoreIdentityReady() && state.caixasBase.ready && state.lancamentosCache.ready && state.reiniciosCache.ready;
+  const ready = isRedisAvailable() && isFirestoreIdentityReady() && state.caixasBase.ready && state.lancamentosCache.ready && state.reiniciosCache.ready;
   res.setHeader('Cache-Control', 'no-store');
   res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering' });
 });
@@ -128,25 +128,25 @@ app.get('/api/health', (_req,res)=>res.json({status:'ok'}));
 // -------------------------------------------------------------
 app.post('/api/bipar', async (req: Request, res: Response) => {
   try {
-    const { codigo, validade, operador } = req.body;
+    const { codigo, validade } = req.body;
 
-    if (!codigo || !validade) {
+    if (typeof codigo !== 'string' || !codigo.trim() || codigo.length > 100 || typeof validade !== 'string' || validade.length < 4 || validade.length > 100) {
       return res.status(400).json({ erro: 'Código e validade são obrigatórios.' });
     }
 
     try {
-      const id = await biparProduto({ codigo, validade, operador });
-      const localItem = db.addProduto({ id, codigo, validade, operador: operador || 'Sistema' });
+      const autor = req.authenticatedUser!.name;
+      const id = await biparProduto({ codigo: codigo.trim(), validade: validade.trim(), operador: autor });
+      db.addProduto({ id, codigo, validade, operador: autor });
       const dadosAtualizados = { 
         id, 
         codigo, 
         caixa: codigo, 
         validade, 
-        operador: operador || 'Sistema', 
+        operador: autor, 
         updatedAt: new Date().toISOString() 
       };
-      // Atualização cirúrgica no Redis sem reset da lista
-      await updateRedisCaixa(dadosAtualizados);
+      invalidateCache('Produto registrado');
       return res.status(201).json({ status: 'sucesso', id, produto: dadosAtualizados });
     } catch {
       return res.status(503).json({ erro: 'Gravação do produto não confirmada. Confira antes de reenviar.' });
@@ -165,23 +165,21 @@ app.post('/api/produtos/lote', async (req: Request, res: Response) => {
   try {
     const { produtos } = req.body; // Espera um array: [{ codigo, validade }, ...]
 
-    if (!Array.isArray(produtos) || produtos.length === 0) {
-      return res.status(400).json({ erro: 'Envie uma lista válida de produtos.' });
+    if (!Array.isArray(produtos) || produtos.length === 0 || produtos.length > 500 ||
+        produtos.some(p => typeof p?.codigo !== 'string' || !p.codigo.trim() || p.codigo.length > 100 ||
+          typeof p.validade !== 'string' || p.validade.trim().length < 4 || p.validade.length > 100)) {
+      return res.status(400).json({ erro: 'Envie até 500 produtos com código e validade válidos.' });
     }
-
     try {
-      await salvarProdutosLote(produtos);
-    } catch (cloudErr) {
-      return res.status(503).json({ erro: 'Não foi possível confirmar todo o lote. Confira os produtos gravados antes de reenviar.' });
+      const saved = await salvarProdutosLote(produtos.map(p => ({
+        codigo:p.codigo.trim(), validade:p.validade.trim(), operador:req.authenticatedUser!.name
+      })));
+      for (const item of saved) db.addProduto(item);
+      invalidateCache('Lote de produtos registrado');
+      return res.status(200).json({ status:'sucesso', mensagem:`${saved.length} produtos processados!`, produtos:saved });
+    } catch {
+      return res.status(503).json({ erro: 'Não foi possível confirmar o lote. Confira os produtos antes de reenviar.' });
     }
-    db.addProdutosLote(produtos);
-    await updateRedisCaixasLote(produtos.map(p => ({ ...p, caixa: p.codigo })));
-
-    return res.status(200).json({ 
-      status: 'sucesso', 
-      mensagem: `${produtos.length} produtos processados!`,
-      produtos 
-    });
   } catch (erro) {
     console.error('Erro no lote:', erro);
     return res.status(500).json({ erro: 'Erro ao processar lote de produtos.' });
@@ -208,57 +206,39 @@ app.get('/api/produtos', async (req: Request, res: Response) => {
       }
     }
 
-    // 2. Se não existir no cache ou ?refresh=true, busca no Firestore com .limit() obrigatório
-    let produtos: any[] = [];
-    try {
-      produtos = await listarProdutos(limite);
-    } catch (cloudErr) {
-      console.warn('Firestore offline ao listar produtos, usando fallback local:', cloudErr);
-    }
-
-    if (!produtos || produtos.length === 0) {
-      produtos = db.getProdutos(limite);
-    }
+    const produtos = await listarProdutos(limite);
 
     // 3. Salva no cache com TTL de 1200 segundos (20 minutos)
     myCache.set(cacheKey, produtos, 1200);
     return res.status(200).json(produtos);
   } catch (erro) {
-    console.error('Erro na consulta /api/produtos:', erro);
-    return res.status(500).json({ erro: 'Erro ao buscar dados.' });
+    return res.status(503).json({ erro: 'Estoque indisponível. Tente novamente.' });
   }
 });
 
-// Edição de status de produto com atualização estratégica no Redis
 app.put('/api/produtos/:id', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const { status, codigo, validade, operador } = req.body;
-    const updated = db.updateProduto(id, { status, codigo, validade, operador });
-    if (!updated) {
-      return res.status(404).json({ error: 'Produto não encontrado' });
+  const updates: Record<string, string> = {};
+  for (const key of ['status', 'codigo', 'validade', 'operador']) {
+    const value = req.body[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !value.trim() || value.length > 100 || (key === 'validade' && value.trim().length < 4)) {
+      return res.status(400).json({ error: 'Dados do produto inválidos.' });
     }
-    await updateRedisCaixa({ id, ...updated, caixa: updated.codigo });
-    return res.json({ success: true, id, produto: updated });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || 'Erro ao atualizar produto' });
+    updates[key] = value.trim();
   }
+  if (!Object.keys(updates).length) return res.status(400).json({ error: 'Informe os campos que deseja alterar.' });
+  const updated = await alterarProdutoFirestore(req.params.id, updates);
+  if (!updated) return res.status(404).json({ error: 'Produto não encontrado' });
+  db.updateProduto(req.params.id, updated);
+  invalidateCache('Produto atualizado');
+  res.json({ success:true, id:req.params.id, produto:updated });
 });
 
-// Exclusão de produto com remoção estratégica do Redis
 app.delete('/api/produtos/:id', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const deleted = db.deleteProduto(id);
-    if (!deleted) {
-      return res.status(404).json({ error: 'Produto não encontrado' });
-    }
-    await removeRedisCaixa(id);
-    invalidateCache(`Produto ${id} excluído`);
-    return res.json({ success: true, id });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || 'Erro ao excluir produto' });
-  }
+  if (!await alterarProdutoFirestore(req.params.id)) return res.status(404).json({ error: 'Produto não encontrado' });
+  db.deleteProduto(req.params.id);
+  invalidateCache('Produto excluído');
+  res.json({ success:true, id:req.params.id });
 });
 
 // -------------------------------------------------------------
@@ -922,16 +902,6 @@ app.post('/api/lancamentos', async (req: Request, res: Response) => {
     }, confirmacaoId);
     if (result.replayed) return res.status(201).json(result);
 
-    // Atualização cirúrgica do cache no Redis
-    await updateRedisCaixa({
-      id: result.lancamento.id,
-      caixa: result.lancamento.caixa,
-      pedido: result.lancamento.pedido,
-      itens: result.lancamento.itens,
-      separador_nome: result.lancamento.separador_nome,
-      data: result.lancamento.data,
-      updatedAt: new Date().toISOString()
-    });
     invalidateCache('Novo lançamento inserido');
 
     // Real-time broadcast to all connected supervisors
@@ -983,16 +953,6 @@ app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
     const result = await db.bulkAddLancamentos(formattedEntries, confirmacaoId);
     if (result.replayed) return res.status(201).json(result);
 
-    // Atualização cirúrgica em lote no Redis sem invalidar caixas:lista
-    await updateRedisCaixasLote(result.lancamentos.map(l => ({
-      id: l.id,
-      caixa: l.caixa,
-      pedido: l.pedido,
-      itens: l.itens,
-      separador_nome: l.separador_nome,
-      data: l.data,
-      updatedAt: new Date().toISOString()
-    })));
     invalidateCache(`Lote de ${result.totalInserted} lançamentos inserido`);
 
     // Broadcast batch to all supervisors
@@ -1033,7 +993,6 @@ app.put('/api/lancamentos/:id', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
 
-  await updateRedisCaixa({ ...updated, updatedAt: new Date().toISOString() });
   invalidateCache(`Lançamento ${id} atualizado`);
   broadcastSSE('LANCAMENTO_UPDATED', { lancamento: updated }, req.body.autor || 'Supervisor');
   res.json(updated);
@@ -1064,7 +1023,6 @@ app.post('/api/lancamentos/bulk-update', async (req: Request, res: Response) => 
   }
 
   const result = await db.bulkUpdateLancamentos(ids, updates || {});
-  await updateRedisCaixasLote(result.updated || []);
   invalidateCache(`${result.updatedCount} lançamentos atualizados em lote`);
   
   // Broadcast to all supervisors
@@ -1083,9 +1041,8 @@ app.delete('/api/lancamentos/:id', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
 
-  await removeRedisCaixa(id);
   invalidateCache(`Lançamento ${id} excluído`);
-  broadcastSSE('LANCAMENTO_DELETED', { id }, 'Supervisor');
+  broadcastSSE('LANCAMENTO_DELETED', { id }, req.authenticatedUser?.name || 'Supervisor');
   res.json({ success: true, id });
 });
 
@@ -1786,7 +1743,7 @@ app.get(
 
 // Validação de permissões e auditoria para exportação de dados (CSV / Excel)
 app.post('/api/tempos-operacao/validar-exportacao', (req: Request, res: Response) => {
-  const { user_email, tipo_exportacao, formato } = req.body;
+  const { user_email } = req.body;
   const email = (user_email as string) || (req.headers['x-user-email'] as string);
 
   const requester = email ? db.getSupervisorByEmail(email) : null;
@@ -1799,7 +1756,7 @@ app.post('/api/tempos-operacao/validar-exportacao', (req: Request, res: Response
     });
   }
 
-  console.log(`[AUDIT] Exportação ${formato || 'CSV'} (${tipo_exportacao || 'dados'}) solicitada por ${requester?.name || 'Supervisor'} (${email || 'anônimo'}) em ${new Date().toISOString()}`);
+  console.info(JSON.stringify({ event: 'operational_export', userId: req.authenticatedUser?.id }));
 
   return res.json({
     allowed: true,
@@ -2277,7 +2234,11 @@ app.post('/api/network-storage/sync', (req: Request, res: Response) => {
 });
 
 app.get('/api/network-storage/download', (_req: Request, res: Response) => {
-  const fullData = db.getFullDatabase();
+  if (!db.getFirebaseStatus().caixasBase.ready || !db.getFirebaseStatus().lancamentosCache.ready || !db.getFirebaseStatus().reiniciosCache.ready) {
+    return res.status(503).json({ error: 'Aguarde a recuperação dos dados antes de exportar.' });
+  }
+  const { supervisores, ...operacional } = db.getFullDatabase();
+  const fullData = { ...operacional, supervisores: supervisores.map(sanitizeSupervisor) };
   const filename = `database_expedicao_${new Date().toISOString().slice(0, 10)}.json`;
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -2302,7 +2263,9 @@ app.post('/api/network-storage/restore', async (req: Request, res: Response) => 
     if (!database) {
       return res.status(400).json({ error: 'Nenhum dado fornecido para restauração' });
     }
-    const result = await db.restoreFullDatabase(database);
+    if (typeof database !== 'object' || Array.isArray(database)) return res.status(400).json({ error: 'Backup inválido.' });
+    const { supervisores: _ignoredAccounts, ...operacional } = database;
+    const result = await db.restoreFullDatabase(operacional);
     invalidateCache('Backup restaurado');
     broadcastSSE('FULL_SYNC', { action: 'database_restored' }, autor || 'Supervisor');
     res.json(result);
@@ -2314,6 +2277,10 @@ app.post('/api/network-storage/restore', async (req: Request, res: Response) => 
 app.get('/api/network-storage/generate-bat', (req: Request, res: Response) => {
   const drivePath = (req.query.path as string) || 'C:\\Users\\HUB\\OneDrive\\Base expedição\\database.json';
   
+  if (typeof drivePath !== 'string' || drivePath.length > 260 || /[\x00-\x1f\x7f&|<>^%!"()]/.test(drivePath)) {
+    return res.status(400).json({ error: 'Caminho inválido para o arquivo de configuração.' });
+  }
+
   // Extrair o diretório pai do caminho
   const lastSlashIndex = Math.max(drivePath.lastIndexOf('\\'), drivePath.lastIndexOf('/'));
   const folderPath = lastSlashIndex > 0 ? drivePath.substring(0, lastSlashIndex) : drivePath;
@@ -2376,8 +2343,11 @@ app.get('/api/sharepoint/config', (req: Request, res: Response) => {
 });
 
 app.post('/api/sharepoint/config', (req: Request, res: Response) => {
-  const updated = sharePointService.updateConfig(req.body);
-  res.json(updated);
+  try {
+    res.json(sharePointService.updateConfig(req.body));
+  } catch {
+    res.status(400).json({ error: 'Informe um endereço HTTPS válido do Power Automate.' });
+  }
 });
 
 app.post('/api/sharepoint/test', async (req: Request, res: Response) => {
@@ -2422,6 +2392,7 @@ app.post('/api/firebase/sync', async (req: Request, res: Response) => {
   }
 });
 
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));
 app.use('/api', (error: any, _req: Request, res: Response, next: NextFunction) => {
   if (res.headersSent) return next(error);
   const status = Number(error?.status || error?.statusCode) || 500;
@@ -2452,8 +2423,10 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { index: false }));
+    app.get('/logo-petra.svg', (_req, res) => res.sendFile(path.join(distPath, 'logo-petra.svg')));
     app.get('*', (req: Request, res: Response) => {
+      if (path.posix.extname(req.path)) return res.sendStatus(404);
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

@@ -20,6 +20,7 @@ import {
 
 interface SharePointConfigData {
   webhookUrl: string;
+  webhookConfigured?: boolean;
   enabled: boolean;
   syncLancamentos: boolean;
   syncTemposOciosos: boolean;
@@ -86,6 +87,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
 
   if (!isOpen) return null;
 
+  const canTest = !!config.webhookUrl.trim() || !!config.webhookConfigured;
   const handleSave = async () => {
     try {
       setSaving(true);
@@ -100,6 +102,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
           syncTemposOciosos: config.syncTemposOciosos
         })
       });
+      if (!res.ok) throw new Error((await res.json()).error || 'Erro ao salvar configurações');
       if (res.ok) {
         const updated = await res.json();
         setConfig(updated);
@@ -119,7 +122,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
   };
 
   const handleSyncHistory = async () => {
-    if (!config.webhookUrl.trim()) {
+    if (!config.webhookConfigured) {
       setHistoryResult('Por favor, informe a URL do Webhook antes de sincronizar.');
       return;
     }
@@ -141,7 +144,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
   };
 
   const handleTest = async () => {
-    if (!config.webhookUrl.trim()) {
+    if (!canTest) {
       setTestResult({
         success: false,
         message: 'Por favor, informe a URL do Webhook do Power Automate antes de testar.'
@@ -233,7 +236,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
                   Status do Envio
                 </span>
                 <div className="flex items-center gap-1.5 mt-1 font-bold">
-                  {config.enabled && config.webhookUrl ? (
+                  {config.enabled && config.webhookConfigured ? (
                     config.lastStatus === 'success' ? (
                       <span className="text-emerald-400 flex items-center gap-1">
                         <CheckCircle2 className="w-4 h-4" /> Ativo e Conectado
@@ -333,7 +336,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
                 <button
                   type="button"
                   onClick={handleTest}
-                  disabled={testing || !config.webhookUrl.trim()}
+                  disabled={testing || !canTest}
                   className="px-3 py-2 rounded-[6px] bg-[#E08B2B] hover:bg-[#F29B38] active:bg-[#C87A2A] disabled:opacity-40 disabled:cursor-not-allowed text-[#140C14] font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Play className="w-3.5 h-3.5" />
@@ -388,7 +391,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
               <button
                 type="button"
                 onClick={handleSyncHistory}
-                disabled={syncingHistory || !config.webhookUrl.trim()}
+                disabled={syncingHistory || !config.webhookConfigured}
                 className="px-3 py-1.5 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] hover:text-[#F7EFE5] border border-[rgba(230,215,195,0.15)] disabled:opacity-40 disabled:cursor-not-allowed font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-sm"
               >
                 <RotateCw className={`w-3.5 h-3.5 ${syncingHistory ? 'animate-spin' : ''}`} />

@@ -22,3 +22,9 @@ test('operator requests do not pass administrative keys to legacy route handlers
   assert.equal(result.req.query.adminKey, undefined);
   assert.equal(result.req.body.adminKey, undefined);
 });
+test('destructive history actions require a manager', () => {
+  assert.equal(routeLevel('POST','/tempos-operacao/excluir-intervalos'),3);
+});
+test('authenticated operators can authorize routine pause exports', () => {
+  assert.equal(routeLevel('POST','/tempos-operacao/validar-exportacao'),1);
+});

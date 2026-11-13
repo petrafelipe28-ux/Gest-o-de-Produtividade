@@ -127,7 +127,7 @@ export const NetworkStorageModal: React.FC<NetworkStorageModalProps> = ({
         addToast({
           type: 'success',
           title: 'Sincronização Concluída',
-          message: `Backup atualizado no destino: ${data.targetPath} (${(data.size / 1024).toFixed(1)} KB)`
+          message: data.wroteToDirectPath ? `Backup atualizado no destino: ${data.targetPath}` : 'Cópia criada no servidor. O destino externo não foi atualizado.'
         });
         fetchStorageInfo();
       } else {
@@ -149,7 +149,7 @@ export const NetworkStorageModal: React.FC<NetworkStorageModalProps> = ({
     addToast({
       type: 'info',
       title: 'Download do Banco de Dados (JSON)',
-      message: 'O arquivo database.json completo foi baixado para o seu computador.'
+      message: 'O download contém os dados operacionais. As credenciais das contas ficam no servidor.'
     });
   };
 

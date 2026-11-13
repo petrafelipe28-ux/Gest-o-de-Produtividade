@@ -41,9 +41,9 @@ try {
     console.log('Emulator restore verified:', Object.fromEntries(Object.entries(expected).map(([name, info]) => [name, info.count])));
   } else {
     // Synthetic codes only; this process is pinned to the loopback emulator.
-    for (let start = 0; start < 25000; start += 400) {
+    for (let start = 0; start < 30000; start += 400) {
       const batch = writeBatch(db);
-      for (let i = start; i < Math.min(start + 400, 25000); i++) {
+      for (let i = start; i < Math.min(start + 400, 30000); i++) {
         const code = String(7000000000 + i);
         batch.set(doc(db, 'caixas_base', 'cx_' + code), { caixa:code, pedido:'P-' + code, itens:1, data_captacao:'2026-11-13T12:00:00Z' });
       }
@@ -52,10 +52,10 @@ try {
     const data = await readGroups();
     const snapshot = fingerprints(data);
     await writeFile('synthetic-backup.enc', encryptBackup(Buffer.from(JSON.stringify(data)), fixturePassphrase), { mode:0o600, flag:'wx' });
-    assert.equal(snapshot.caixas_base.count, 25000);
+    assert.equal(snapshot.caixas_base.count, 30000);
     for (const group of groups.filter(x => x !== "lancamentos")) assert.ok(snapshot[group].count > 0, group);
     await writeFile('expected-recovery.json', JSON.stringify(snapshot), { mode:0o600 });
-    console.log('Backup manifest prepared for 25,000 synthetic boxes.');
+    console.log('Backup manifest prepared for 30,000 synthetic boxes.');
   }
 } finally {
   await terminate(db);

@@ -17,7 +17,7 @@ export function getRedisClient(): Redis | null {
   if (redisClient) return redisClient;
 
   let redisUrl = process.env.REDIS_URL;
-  if (!redisUrl) {
+  if (!redisUrl && process.env.NODE_ENV !== 'production') {
     try {
       const configPath = path.join(DATA_DIR, 'redis_config.json');
       if (fs.existsSync(configPath)) {

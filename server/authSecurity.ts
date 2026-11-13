@@ -164,10 +164,7 @@ export function canEditUser(
  * Remove dados sensíveis (hash e salt) antes de devolver qualquer perfil para a interface
  */
 export function sanitizeSupervisor(supervisor: Supervisor): Supervisor {
-  const { passwordHash, passwordSalt, ...rest } = supervisor;
-  return {
-    ...rest,
-    hasPassword: Boolean(passwordHash && passwordSalt)
-  };
+  const { id, name, email, cargo, turno, avatarColor, role, online, lastActive, createdAt, passwordHash, passwordSalt } = supervisor;
+  return { id, name, email, cargo, turno, avatarColor, role, online, lastActive, createdAt, hasPassword: Boolean(passwordHash && passwordSalt) };
 }
 

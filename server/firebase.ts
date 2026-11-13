@@ -674,6 +674,8 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
 
     // 2. Separadores (carrega todos os colaboradores oficiais)
     result['separadores'] = await carregarTodosSeparadoresFirestore();
+    try { result['estados_atividade'] = await carregarEstadosAtividadeFirestore(); }
+    catch { console.warn('Estado de atividade indisponível no Firestore durante a sincronização.'); }
 
     // Um único documento preserva o corte histórico após reinícios do servidor.
     try {
@@ -751,6 +753,21 @@ export async function excluirTemposOperacaoFirestore(filtro: { inicio?: string; 
     total += page.docs.length;
     if (page.docs.length < 400) return total;
   }
+}
+
+export async function salvarEstadoAtividadeFirestore(estado: { operadorId: string }) {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore indisponível para registrar a atividade.');
+  await setDoc(doc(db, 'config', 'estados_atividade_operadores'), {
+    estados: { [estado.operadorId]: cleanForFirestore(estado) }
+  }, { merge: true });
+}
+
+export async function carregarEstadosAtividadeFirestore(): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore indisponível para recuperar a atividade.');
+  const snapshot = await getDocFromServer(doc(db, 'config', 'estados_atividade_operadores'));
+  return Object.values(snapshot.data()?.estados || {});
 }
 
 export async function saveDocumentToFirestore(collectionName: string, docId: string, data: any): Promise<boolean> {
@@ -908,33 +925,34 @@ export async function biparProduto(item: { codigo: string; validade: string; ope
 // -------------------------------------------------------------
 // FIRESTORE: Rota 2 - Lote de produtos (Batch Write até 500 por transação)
 // -------------------------------------------------------------
-export async function salvarProdutosLote(produtos: Array<{ codigo: string; validade: string; operador?: string }>): Promise<number> {
+export async function salvarProdutosLote(produtos: Array<{ codigo: string; validade: string; operador?: string }>) {
   const db = getFirestoreDb();
-  if (!db) {
-    throw new Error('Firestore não inicializado');
-  }
+  if (!db) throw new Error('Firestore não inicializado');
+  const batch = writeBatch(db);
+  const col = collection(db, 'produtos');
+  const criadoEm = new Date().toISOString();
+  const saved = produtos.map(item => {
+    const ref = doc(col);
+    const produto = { id: ref.id, codigo: item.codigo, validade: item.validade, operador: item.operador || 'Sistema', criadoEm };
+    batch.set(ref, produto);
+    return produto;
+  });
+  await batch.commit();
+  return saved;
+}
 
-  const TAMANHO_LOTE = 500;
-  for (let i = 0; i < produtos.length; i += TAMANHO_LOTE) {
-    const pedacoLote = produtos.slice(i, i + TAMANHO_LOTE);
-    const batch = writeBatch(db);
-    const colRef = collection(db, 'produtos');
-
-    pedacoLote.forEach(item => {
-      const docRef = doc(colRef);
-      batch.set(docRef, {
-        codigo: item.codigo,
-        validade: item.validade,
-        operador: item.operador || 'Sistema',
-        criadoEm: new Date().toISOString()
-      });
-    });
-
-    await batch.commit();
-  }
-
-  console.log(`🔥 [Firestore] Processado lote de ${produtos.length} produtos no Firestore.`);
-  return produtos.length;
+export async function alterarProdutoFirestore(id: string, updates?: Record<string, string>) {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore não inicializado');
+  const ref = doc(db, 'produtos', id);
+  return runTransaction(db, async tx => {
+    const current = await tx.get(ref);
+    if (!current.exists()) return null;
+    const product = { ...current.data(), ...updates, id };
+    if (updates) tx.update(ref, updates);
+    else tx.delete(ref);
+    return product as { id:string; codigo:string; validade:string; operador:string; criadoEm:string };
+  });
 }
 
 // -------------------------------------------------------------
@@ -942,24 +960,10 @@ export async function salvarProdutosLote(produtos: Array<{ codigo: string; valid
 // -------------------------------------------------------------
 export async function listarProdutos(limite: number = 50): Promise<any[]> {
   const db = getFirestoreDb();
-  if (!db) {
-    return [];
-  }
-
-  try {
-    const limiteSeguro = Math.min(Math.max(1, limite || 50), 50);
-    const colRef = collection(db, 'produtos');
-    const q = query(colRef, orderBy('validade', 'asc'), limit(limiteSeguro));
-    const snapshot = await getDocs(q);
-
-    return snapshot.docs.map(docSnap => ({
-      id: docSnap.id,
-      ...docSnap.data()
-    }));
-  } catch (err) {
-    console.error('Erro ao consultar produtos no Firestore:', err);
-    return [];
-  }
+  if (!db) throw new Error('Firestore não inicializado');
+  const q = query(collection(db, 'produtos'), orderBy('validade', 'asc'), limit(Math.min(Math.max(1, limite), 50)));
+  const snapshot = await getDocsFromServer(q);
+  return snapshot.docs.map(docSnap => ({ ...docSnap.data(), id: docSnap.id }));
 }
 
 // -------------------------------------------------------------

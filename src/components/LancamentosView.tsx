@@ -184,15 +184,13 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
   // Refs síncronos para conferência instantânea em milissegundos (evita atraso de ciclo do React e rajadas de leitor)
   const batchItemsRef = useRef<BatchItem[]>([]);
+  const submittingBatchRef = useRef(false);
+  const retryBatchRef = useRef<{ ids: Set<string>; sepId: string; payload: Parameters<typeof addLancamentoBatch>[0] } | null>(null);
   const lancamentosRef = useRef<Lancamento[]>([]);
   const isSubmittingSingleRef = useRef<boolean>(false);
   const scanLockRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
 
   // Mantém os refs sempre sincronizados em tempo real com o estado
-  useEffect(() => {
-    batchItemsRef.current = batchItems;
-  }, [batchItems]);
-
   useEffect(() => {
     lancamentosRef.current = lancamentos;
   }, [lancamentos]);
@@ -887,11 +885,19 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   };
 
   const handleRemoveBatchItem = (tempId: string) => {
+    if (retryBatchRef.current?.ids.has(tempId)) {
+      setSaveError('Confirme novamente o lote pendente antes de remover suas caixas.');
+      return;
+    }
     batchItemsRef.current = batchItemsRef.current.filter(item => item.tempId !== tempId);
     setBatchItems(batchItemsRef.current);
   };
 
   const handleClearBatch = () => {
+    if (retryBatchRef.current) {
+      setSaveError('Confirme novamente o lote pendente antes de limpar a fila.');
+      return;
+    }
     pendingScansRef.current.clear();
     publishPendingScans();
     batchItemsRef.current = [];
@@ -900,16 +906,18 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   };
 
   const handleConfirmBatchLaunch = async () => {
-    if (saving || pendingScansRef.current.size > 0) {
+    if (submittingBatchRef.current || saving) return;
+    const submitted = batchItemsRef.current;
+    if (!retryBatchRef.current && pendingScansRef.current.size > 0) {
       setSaveError('Aguarde as consultas e resolva ou remova as caixas com erro antes de confirmar.');
       return;
     }
-    if (batchItems.length === 0) {
+    if (submitted.length === 0) {
       setSaveError('Nenhum picklist na fila para lançar. Bipe ao menos uma caixa antes de confirmar.');
       return;
     }
 
-    const sepId = batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
+    const sepId = retryBatchRef.current?.sepId || batchSeparadorId || selectedSeparadorId || activeSeparadores[0]?.id;
     if (!sepId) {
       playScannerBeep('error');
       setSaveError('Por favor, selecione o Separador de Pedidos Responsável no campo "1. Separador" antes de confirmar o lote.');
@@ -921,8 +929,9 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     setSaveSuccess(null);
     setDuplicateBlockedError(null);
 
+    submittingBatchRef.current = true;
     try {
-      const payload = batchItems.map(item => ({
+      const payload = retryBatchRef.current?.payload || submitted.map(item => ({
         separador_id: sepId,
         caixa: item.caixa,
         pedido: item.pedido,
@@ -930,7 +939,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         observacoes: batchObs.trim() || undefined
       }));
 
+      retryBatchRef.current ||= { ids: new Set(submitted.map(item => item.tempId)), sepId, payload };
       const res = await addLancamentoBatch(payload);
+      const confirmedIds = retryBatchRef.current.ids;
+      retryBatchRef.current = null;
 
       // Sincroniza imediatamente o ref com os novos lançamentos confirmados
       if (res?.lancamentos && res.lancamentos.length > 0) {
@@ -953,16 +965,21 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         res.totalInserted > 0 ? `Lote de ${res.totalInserted} caixas gravado com sucesso para ${sepName}.` : 'Nenhuma caixa nova foi gravada. Todas as entradas já estavam registradas.'
       );
 
-      batchItemsRef.current = [];
-      setBatchItems([]);
-      setBatchObs('');
-      setLastScannedFeedback(null);
+      batchItemsRef.current = batchItemsRef.current.filter(item => !confirmedIds.has(item.tempId));
+      setBatchItems(batchItemsRef.current);
+      if (!batchItemsRef.current.length && !pendingScansRef.current.size) {
+        setBatchObs('');
+        setLastScannedFeedback(null);
+      }
       batchScanInputRef.current?.focus();
       setTimeout(() => setSaveSuccess(null), 6000);
     } catch (err: any) {
+      // A definitive rejection permits editing. A timeout or expired session retries the exact same payload.
+      if ([400, 403, 409, 422].includes(err.status)) retryBatchRef.current = null;
       playScannerBeep('error');
-      setSaveError(err.message || 'Erro ao lançar lote de picklists no Firebase');
+      setSaveError(retryBatchRef.current ? (err.message || 'Confirmação indisponível.') + ' Confirme novamente para recuperar o mesmo lote.' : (err.message || 'Erro ao lançar lote de picklists no Firebase'));
     } finally {
+      submittingBatchRef.current = false;
       setSaving(false);
     }
   };
@@ -1798,7 +1815,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   <button
                     type="button"
                     onClick={handleConfirmBatchLaunch}
-                    disabled={saving || pendingScans.length > 0 || batchItems.length === 0}
+                    disabled={saving || (!retryBatchRef.current && pendingScans.length > 0) || batchItems.length === 0}
                     className="btn-confirmar-lote w-full sm:w-auto px-5 py-2 rounded-[6px] font-extrabold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-md"
                   >
                     {saving ? (

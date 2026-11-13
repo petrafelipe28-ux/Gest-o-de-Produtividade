@@ -59,6 +59,12 @@ try {
     }
     await deleteDoc(ref(backend));
   }
+  const state = x => doc(x.db, 'estados_atividade', 'fixture');
+  await setDoc(state(backend), {status:'encerrado'});
+  assert.equal((await getDocFromServer(state(backend))).data().status, 'encerrado');
+  await assert.rejects(getDocFromServer(state(ordinary)), denied);
+  await assert.rejects(setDoc(state(anonymous), {status:'ativo'}), denied);
+  await assert.rejects(deleteDoc(state(backend)), denied);
   await assert.rejects(setDoc(doc(backend.db,'caixas_base','invalid'), {itens:-1}),denied);
   await assert.rejects(setDoc(doc(backend.db,'unlisted','fixture'), {synthetic:true}),denied);
   const renewed = await backend.auth.currentUser.getIdTokenResult(true);

@@ -8,3 +8,9 @@ coverage/
 !.env.example
 *serviceAccount*.json
 *.pem
+data/redis_config.json
+data/sharepoint_config.json
+data/storage_config.json
+data/local_cache.json
+data/database_network_backup.json
+.validation/

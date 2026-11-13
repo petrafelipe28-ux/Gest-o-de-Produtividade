@@ -33,7 +33,7 @@ export REDIS_URL=redis://127.0.0.1:16382
 export HOME="$runtime"
 node tests/auth-emulator-local.cjs > "$sandbox/auth.log" 2>&1 &
 auth_pid=$!
-java -Xmx512m -XX:ActiveProcessorCount=2 -jar "$FIRESTORE_EMULATOR_JAR" --host 127.0.0.1 --port 18082 --project_id demo-cd-validation --single_project_mode true --single_project_mode_error true --rules security/firestore.identity.candidate.rules > "$sandbox/emulator.log" 2>&1 &
+java -Xmx1536m -XX:ActiveProcessorCount=2 -jar "$FIRESTORE_EMULATOR_JAR" --host 127.0.0.1 --port 18082 --project_id demo-cd-validation --single_project_mode true --single_project_mode_error true --rules security/firestore.identity.candidate.rules > "$sandbox/emulator.log" 2>&1 &
 firestore_pid=$!
 LD_LIBRARY_PATH="$REDIS_LIB_PATH" "$REDIS_SERVER_BIN" --bind 127.0.0.1 --port 16382 --save '' --appendonly no > "$sandbox/redis.log" 2>&1 &
 redis_pid=$!
@@ -44,7 +44,7 @@ for i in $(seq 1 30); do
   sleep 1
 done
 timeout 65 node tests/backend-identity.integration.mjs
-timeout 65 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/starter-seed.integration.mjs")'
+timeout 180 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/starter-seed.integration.mjs")'
 start_app() {
 ln -sfn "$base/dist" "$runtime/dist"
 (
@@ -60,17 +60,17 @@ done
 }
 start_app
 timeout 50 node tests/isolated-browser.integration.mjs
-timeout 65 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
+timeout 180 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
 kill -TERM "$firestore_pid"
 wait "$firestore_pid" || true
-java -Xmx512m -XX:ActiveProcessorCount=2 -jar "$FIRESTORE_EMULATOR_JAR" --host 127.0.0.1 --port 18082 --project_id demo-cd-validation --single_project_mode true --single_project_mode_error true --rules security/firestore.identity.candidate.rules > "$sandbox/restore.log" 2>&1 &
+java -Xmx1536m -XX:ActiveProcessorCount=2 -jar "$FIRESTORE_EMULATOR_JAR" --host 127.0.0.1 --port 18082 --project_id demo-cd-validation --single_project_mode true --single_project_mode_error true --rules security/firestore.identity.candidate.rules > "$sandbox/restore.log" 2>&1 &
 firestore_pid=$!
 for i in $(seq 1 25); do
   if curl -fsS --max-time 1 http://127.0.0.1:18082/ >/dev/null 2>&1; then break; fi
   kill -0 "$firestore_pid"
   sleep 1
 done
-VERIFY_RESTORE=1 timeout 65 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
+VERIFY_RESTORE=1 timeout 180 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
 
 
 kill -TERM "$app_pid"

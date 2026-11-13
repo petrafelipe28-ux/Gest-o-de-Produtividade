@@ -191,6 +191,10 @@ service cloud.firestore {
       allow read, write: if isBackend();
     }
 
+    match /estados_atividade/{operadorId} {
+      allow read, create, update: if isBackend();
+    }
+
     // Bloqueia qualquer outra coleção ou caminho não autorizado
     match /{document=**} {
       allow read, write: if false;

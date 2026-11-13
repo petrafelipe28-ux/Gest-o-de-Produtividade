@@ -7,10 +7,10 @@ export function routeLevel(method: string, path: string): number {
   if (/^\/(network-storage|firebase|sharepoint|admin|stats\/firestore)(\/|$)/.test(path) || path === '/cache/flush' || path === '/cache/status' || path === '/auth/verify-admin-key' || /reset-to-only-felipe|reset-password/.test(path)) return 3;
   if (method === 'DELETE' && path === '/caixas_base') return 3;
   if (method==='GET' || method==='HEAD') return 1;
-  if (method==='POST' && ['/auth/logout','/auth/activity','/auth/change-password','/lancamentos','/lancamentos/lote','/lancamentos/batch','/bipar','/produtos/lote','/caixas_base_check'].includes(path)) return 1;
+  if (method==='POST' && ['/auth/logout','/auth/activity','/auth/change-password','/tempos-operacao/validar-exportacao','/lancamentos','/lancamentos/lote','/lancamentos/batch','/bipar','/produtos/lote','/caixas_base_check'].includes(path)) return 1;
   if (method==='PUT' && /^\/auth\/supervisores\/[^/]+$/.test(path)) return 1; // Existing self/hierarchy checks remain.
   if (/^\/auth\/supervisores\//.test(path)) return 3;
-  if (/zerar|reiniciar|excluir-metricas|reset/.test(path)) return 3;
+  if (/zerar|reiniciar|excluir-metricas|excluir-intervalos|reset/.test(path)) return 3;
   if (/^\/(lancamentos|separadores|caixas_base|tempo_ocioso|tempos-operacao)(\/|$)/.test(path)) return 2;
   return 3;
 }
@@ -65,7 +65,7 @@ export function createSecurity(options: { redis:()=>any; findUser:(id:string)=>S
         if(level<3) req.body.adminKey=undefined;
         req.body.requesterEmail=user.email;req.body.user_email=user.email;
         req.body.autor=user.name;req.body.autor_nome=user.name;req.body.autor_email=user.email;
-        if(/zerar|reiniciar|excluir-metricas/.test(p)){req.body.email=user.email;req.body.emailAdministrador=user.email;}
+        if(/zerar|reiniciar|excluir-metricas|excluir-intervalos/.test(p)){req.body.email=user.email;req.body.emailAdministrador=user.email;}
       }
       if(mutable)res.once('finish',()=>console.info(JSON.stringify({event:'security_action',userId:user.id,method:req.method,route:req.route?.path || p,status:res.statusCode,at:new Date().toISOString()})));
       next();
