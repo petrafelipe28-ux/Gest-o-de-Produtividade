@@ -144,7 +144,7 @@ const INITIAL_SEPARADORES_NAMES = [
   'Igor Batista Santana'
 ];
 
-const felipeSecurity = hashPassword(FELIPE_DEFAULT_PASSWORD);
+const felipeSecurity = FELIPE_DEFAULT_PASSWORD ? hashPassword(FELIPE_DEFAULT_PASSWORD) : null;
 
 const INITIAL_SUPERVISORES: Supervisor[] = [
   {
@@ -155,8 +155,7 @@ const INITIAL_SUPERVISORES: Supervisor[] = [
     turno: 'Manhã',
     avatarColor: '#6B1D2F',
     role: 'administrador',
-    passwordHash: felipeSecurity.hash,
-    passwordSalt: felipeSecurity.salt,
+    ...(felipeSecurity ? { passwordHash: felipeSecurity.hash, passwordSalt: felipeSecurity.salt } : {}),
     createdAt: '2026-01-01T00:00:00.000Z'
   }
 ];

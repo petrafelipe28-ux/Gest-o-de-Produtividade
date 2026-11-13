@@ -1,3 +1,4 @@
+import { encryptBackup, decryptBackup } from '../scripts/protect-backup.mjs';
 import assert from 'node:assert/strict';
 import { getFirestoreDb, checkpointCaixasRestauradas } from '../server/firebase.ts';
 import { getRedisClient } from '../server/redis.ts';
@@ -9,6 +10,7 @@ assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:18082');
 const config = JSON.parse(await readFile('firebase-applet-config.json', 'utf8'));
 assert.deepEqual(config, {projectId:'demo-cd-validation'});
 const db = getFirestoreDb();
+const fixturePassphrase = 'synthetic-recovery-fixture-only';
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const groups = ['caixas_base', 'supervisores', 'separadores', 'lancamentos', 'produtos_lote_recibos', 'produtos_auditoria', 'lancamentos_confirmacao_indices', 'config'];
 async function readGroups() {
@@ -21,7 +23,7 @@ const fingerprints = data => Object.fromEntries(Object.entries(data).map(([name,
 try {
   if (process.env.VERIFY_RESTORE === '1') {
     const expected = JSON.parse(await readFile('expected-recovery.json','utf8'));
-    const backup = JSON.parse(await readFile('synthetic-backup.json','utf8'));
+    const backup = JSON.parse(decryptBackup(await readFile('synthetic-backup.enc'), fixturePassphrase).toString('utf8'));
     assert.deepEqual(fingerprints(backup), expected);
     const empty = await readGroups();
     assert.ok(Object.values(empty).every(docs => docs.length === 0), 'Destination must be empty.');
@@ -54,7 +56,7 @@ try {
     await db.doc('separadores/fixture-operator').create({id:'fixture-operator', nome:'Fixture Operator', ativo:true, createdAt:'2026-11-13T12:00:00Z'});
     const data = await readGroups();
     const snapshot = fingerprints(data);
-    await writeFile('synthetic-backup.json', JSON.stringify(data), { mode:0o600 });
+    await writeFile('synthetic-backup.enc', encryptBackup(Buffer.from(JSON.stringify(data)), fixturePassphrase), { mode:0o600, flag:'wx' });
     assert.equal(snapshot.caixas_base.count, 25000);
     for (const group of groups) assert.ok(snapshot[group].count > 0, group);
     await writeFile('expected-recovery.json', JSON.stringify(snapshot), { mode:0o600 });
