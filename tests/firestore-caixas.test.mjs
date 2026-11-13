@@ -14,7 +14,7 @@ const result = await build({
       export const saveDurableCaixasToUpstash=(...args)=>globalThis.__cache?.save?.(...args) ?? true;
       export const patchDurableCaixasInUpstash=(...args)=>globalThis.__cache?.patch?.(...args) ?? true;
     ` }));
-    b.onResolve({ filter: /^firebase\// }, ({ path }) => ({ path, namespace: 'mock' }));
+    b.onResolve({ filter: /^firebase\/|firestoreAdminAdapter$/ }, ({ path }) => ({ path, namespace: 'mock' }));
     b.onLoad({ filter: /.*/, namespace: 'mock' }, ({ path }) => ({ loader: 'js', contents:
       path === 'firebase/app'
         ? 'export const getApps=()=>[]; export const initializeApp=()=>({}); export const getApp=()=>({});'
@@ -27,12 +27,12 @@ const result = await build({
            export const query=(name,...constraints)=>({name,constraints});
            export const getDocs=(query)=>globalThis.__readCaixas(query);
            export const getDocsFromServer=getDocs;
-           export const doc=(_,name,id)=>({name,id});
+           export const doc=(parent,name,id)=>name === undefined ? {name:parent,id:'auto'} : ({name,id});
            export const getDoc=(ref)=>globalThis.__readDoc?.(ref) ?? { exists:()=>false };
            export const setDoc=()=>{};
            export const runTransaction=async (_,callback)=> {
              const operations=[];
-             const result=await callback({get:ref=>getDoc(ref),set:(...args)=>operations.push(['set',...args]),delete:(...args)=>operations.push(['delete',...args])});
+             const result=await callback({get:ref=>getDoc(ref),set:(...args)=>operations.push(['set',...args]),delete:(...args)=>operations.push(['delete',...args]),update:(...args)=>operations.push(['update',...args])});
              if(globalThis.__transactionFails) throw Error('permission-denied');
              globalThis.__operations=operations; return result;
            };
@@ -43,7 +43,7 @@ const result = await build({
 });
 const compiled = new URL('firebase.mjs', tempDir);
 await writeFile(compiled, result.outputFiles[0].text);
-const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas, syncFromFirestore, excluirTemposOperacaoFirestore } = await import(compiled.href);
+const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas, syncFromFirestore, excluirTemposOperacaoFirestore, listarProdutos, alterarProdutoFirestore } = await import(compiled.href);
 const realNow = Date.now;
 let clock = realNow();
 beforeEach(() => { clock += 24 * 60 * 60_000; Date.now = () => clock; globalThis.__cache={}; globalThis.__readDoc=undefined; globalThis.__count=0; globalThis.__transactionFails=false; globalThis.__operations=[]; });
@@ -244,3 +244,40 @@ test('exclusão física consulta só tempos no período e propaga falha de confi
  globalThis.__deleteFails=false;
 });
 
+
+
+test('consulta de produtos distingue vazio confirmado de indisponibilidade', async () => {
+  globalThis.__readCaixas = q => {
+    assert.equal(q.name, 'produtos');
+    assert.deepEqual(q.constraints, [{order:'validade',direction:'asc'}, {count:50}]);
+    return {docs: []};
+  };
+  assert.deepEqual(await listarProdutos(1000), []);
+  globalThis.__readCaixas = () => { throw Error('Firestore offline'); };
+  await assert.rejects(listarProdutos(), /Firestore offline/);
+});
+
+test('alteração de produto e auditoria usam a mesma transação', async () => {
+  globalThis.__readDoc = ref => ref.id === 'p1' ? snap({ codigo:'original', validade:'2026-12-01' }) : {exists:()=>false};
+  const result = await alterarProdutoFirestore('p1', 'actor-1', {codigo:'novo'});
+  assert.deepEqual(result, {id:'p1', codigo:'novo', validade:'2026-12-01'});
+  const [edit, audit] = globalThis.__operations;
+  assert.deepEqual(edit, ['update', {name:'produtos',id:'p1'}, {codigo:'novo'}]);
+  assert.equal(audit[0], 'set');
+  assert.equal(audit[1].name, 'produtos_auditoria');
+  assert.equal(audit[2].actorId, 'actor-1');
+  assert.equal(audit[2].before.codigo, 'original');
+});
+
+test('exclusão não informa sucesso se o commit com auditoria falha', async () => {
+  assert.equal(await alterarProdutoFirestore('ausente', 'actor-1'), null);
+  assert.deepEqual(globalThis.__operations, []);
+  globalThis.__readDoc = () => snap({codigo:'original'});
+  globalThis.__transactionFails = true;
+  await assert.rejects(alterarProdutoFirestore('p1', 'actor-1'), /permission-denied/);
+  assert.deepEqual(globalThis.__operations, []);
+  globalThis.__transactionFails = false;
+  await alterarProdutoFirestore('p1', 'actor-1');
+  assert.deepEqual(globalThis.__operations[0], ['delete', {name:'produtos',id:'p1'}]);
+  assert.equal(globalThis.__operations[1][2].action, 'delete');
+});

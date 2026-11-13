@@ -1,7 +1,7 @@
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import { buildWorkbook } from './workbook';
 import { writeWorkbookIsolated, generateWorkbookIsolated } from './workbookWorker';
-import { confirmationIdentity, getLancamentoConfirmation, commitLancamentoConfirmation } from './lancamentoConfirmation';
+import { confirmationIdentity, getLancamentoConfirmation, commitLancamentoConfirmation, updateConfirmedLaunch } from './lancamentoConfirmation';
 import { confirmarAlteracoesCaixasUpstash, marcarMutacaoLancamentos, publicarMutacaoLancamentos } from './redis';
 import { randomUUID } from 'node:crypto';
 import { resumirLotesConfirmados } from './lotePicklists';
@@ -113,7 +113,7 @@ interface DatabaseSchema {
   corte_metricas_data?: string;
 }
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.env.CD_DATA_DIR || path.join(process.cwd(), 'data'));
 const LOCAL_CACHE_PATH = path.join(DATA_DIR, 'local_cache.json');
 const LOCAL_EXCEL_PATH = path.join(DATA_DIR, 'EXPEDICAO_BASE_COMPLETA.xlsx');
 const DEFAULT_NETWORK_PATH = process.env.NETWORK_DB_PATH || 'F:\\Base Server\\EXPEDICAO_BASE_COMPLETA.xlsx';
@@ -144,7 +144,7 @@ const INITIAL_SEPARADORES_NAMES = [
   'Igor Batista Santana'
 ];
 
-const felipeSecurity = hashPassword(FELIPE_DEFAULT_PASSWORD);
+const felipeSecurity = FELIPE_DEFAULT_PASSWORD ? hashPassword(FELIPE_DEFAULT_PASSWORD) : null;
 
 const INITIAL_SUPERVISORES: Supervisor[] = [
   {
@@ -155,8 +155,7 @@ const INITIAL_SUPERVISORES: Supervisor[] = [
     turno: 'Manhã',
     avatarColor: '#6B1D2F',
     role: 'administrador',
-    passwordHash: felipeSecurity.hash,
-    passwordSalt: felipeSecurity.salt,
+    ...(felipeSecurity ? { passwordHash: felipeSecurity.hash, passwordSalt: felipeSecurity.salt } : {}),
     createdAt: '2026-01-01T00:00:00.000Z'
   }
 ];
@@ -1121,7 +1120,7 @@ class Database {
       const dbFs = getFirestoreDb();
       if (!dbFs) throw new Error('Firestore indisponível para consultar a caixa.');
       {
-        const { collection, query, where, getDocs, doc, getDoc, limit } = await import('firebase/firestore');
+        const { collection, query, where, getDocs, doc, getDoc, limit } = await import('./firestoreAdminAdapter');
 
         // 3a. Busca direta pelo Doc ID no Firestore (O(1), 1 leitura pontual)
         const docRefCx = doc(dbFs, 'caixas_base', `cx_${clean}`);
@@ -1693,24 +1692,37 @@ class Database {
   }
 
   public async updateLancamento(id: string, updates: Partial<{ separador_id: string; caixa: string; pedido: string; itens: number; observacoes: string }>): Promise<Lancamento | null> {
-    this.requireLancamentosReady();
-    const item = this.data.lancamentos.find(l => l.id === id);
-    if (!item) return null;
-
-    if (updates.separador_id) {
-      item.separador_id = updates.separador_id;
-      const sep = this.getSeparadorById(updates.separador_id);
-      if (sep) item.separador_nome = sep.nome;
-    }
-    if (updates.caixa) item.caixa = updates.caixa.trim().toUpperCase();
-    if (updates.pedido) item.pedido = updates.pedido.trim();
-    if (updates.itens !== undefined) item.itens = Math.max(1, Number(updates.itens) || 1);
-    if (updates.observacoes !== undefined) item.observacoes = updates.observacoes.trim() || undefined;
-    item.updatedAt = new Date().toISOString();
-
-    this.persist();
-    await saveDocumentToFirestore('lancamentos', item.id, item);
-    return item;
+    return this.runLancamentosWrite(async () => {
+      if ((updates.caixa || updates.pedido)) {
+        const item = this.data.lancamentos.find(l => l.id === id);
+        if (item && this.data.lancamentos.some(row => row.id !== id &&
+          [updates.caixa || item.caixa, updates.pedido || item.pedido].some(code =>
+            code && code !== 'PED-000' && code !== 'PED-' &&
+            (areCodesMatching(code, row.caixa) || areCodesMatching(code, row.pedido))))) {
+          throw Object.assign(new Error('A caixa ou o pedido já está em outro lançamento.'), { statusCode: 409 });
+        }
+      }
+      const updated = await updateConfirmedLaunch(id, current => {
+        const item = { ...current };
+        if (updates.separador_id) {
+          item.separador_id = updates.separador_id;
+          const sep = this.getSeparadorById(updates.separador_id);
+          if (sep) item.separador_nome = sep.nome;
+        }
+        if (updates.caixa) item.caixa = updates.caixa.trim().toUpperCase();
+        if (updates.pedido) item.pedido = updates.pedido.trim();
+        if (updates.itens !== undefined) item.itens = Math.max(1, Number(updates.itens) || 1);
+        if (updates.observacoes !== undefined) item.observacoes = updates.observacoes.trim() || undefined;
+        item.updatedAt = new Date().toISOString();
+        return item;
+      });
+      if (updated) {
+        const index = this.data.lancamentos.findIndex(item => item.id === id);
+        if (index >= 0) this.data.lancamentos[index] = updated;
+        await this.publishConfirmedLancamentos([updated], []);
+      }
+      return updated;
+    });
   }
 
   public async deleteLancamento(id: string): Promise<boolean> {
@@ -1864,16 +1876,17 @@ class Database {
       createdAt: new Date().toISOString()
     };
 
+    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     this.data.tempos_ociosos.push(newRecord);
     this.persist();
-    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     return newRecord;
   }
 
   public async finalizarTempoOcioso(id: string, observacao?: string, hora_fim?: string): Promise<TempoOcioso | null> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
-    const record = this.data.tempos_ociosos.find(t => t.id === id);
-    if (!record) return null;
+    const index = this.data.tempos_ociosos.findIndex(t => t.id === id);
+    if (index < 0) return null;
+    const record = { ...this.data.tempos_ociosos[index] };
 
     const brNow = getBrazilLocalTime();
     const horaFimStr = hora_fim || brNow.time;
@@ -1898,8 +1911,9 @@ class Database {
     }
 
     record.updatedAt = new Date().toISOString();
-    this.persist();
     await saveDocumentToFirestore('tempos_ociosos', record.id, record);
+    this.data.tempos_ociosos[index] = record;
+    this.persist();
     return record;
   }
 
@@ -1952,16 +1966,17 @@ class Database {
       createdAt: new Date().toISOString()
     };
 
+    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     this.data.tempos_ociosos.push(newRecord);
     this.persist();
-    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     return newRecord;
   }
 
   public async updateTempoOcioso(id: string, updates: Partial<TempoOcioso>): Promise<TempoOcioso | null> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
-    const record = this.data.tempos_ociosos.find(t => t.id === id);
-    if (!record) return null;
+    const index = this.data.tempos_ociosos.findIndex(t => t.id === id);
+    if (index < 0) return null;
+    const record = { ...this.data.tempos_ociosos[index] };
 
     if (updates.separador_id) {
       record.separador_id = updates.separador_id;
@@ -1993,8 +2008,9 @@ class Database {
     }
 
     record.updatedAt = new Date().toISOString();
-    this.persist();
     await saveDocumentToFirestore('tempos_ociosos', record.id, record);
+    this.data.tempos_ociosos[index] = record;
+    this.persist();
     return record;
   }
 
@@ -2002,9 +2018,9 @@ class Database {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
     const index = this.data.tempos_ociosos.findIndex(t => t.id === id);
     if (index === -1) return false;
-    this.data.tempos_ociosos.splice(index, 1);
-    this.persist();
     await deleteDocumentFromFirestore('tempos_ociosos', id);
+    this.data.tempos_ociosos = this.data.tempos_ociosos.filter(record => record.id !== id);
+    this.persist();
     return true;
   }
 

@@ -20,7 +20,7 @@ const compiled = await build({ entryPoints: ['server/db.ts'], bundle: true,
         ...constants.map(n => `export const ${n} = null;`)
       ].join('\n') };
     });
-    b.onResolve({ filter: /^firebase\/firestore$/ }, () => ({ path: 'fake-firestore', namespace: 'fake' }));
+    b.onResolve({ filter: /^firebase\/firestore$|firestoreAdminAdapter$/ }, () => ({ path: 'fake-firestore', namespace: 'fake' }));
     b.onLoad({ filter: /.*/, namespace: 'fake' }, () => ({ contents:
       ['doc', 'getDocFromServer', 'runTransaction'].map(n => `export const ${n} = (...a) => globalThis.__confirmationApi.${n}(...a);`).join('\n') }));
   }}]
