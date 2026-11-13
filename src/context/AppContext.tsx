@@ -236,44 +236,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toggleTheme = useCallback(() => {
     setThemeState(prev => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
-  // Sessão autenticada estritamente via senha informada
-  const [currentSupervisor, setCurrentSupervisor] = useState<Supervisor | null>(() => {
-    try {
-      const session = sessionStorage.getItem('cd_auth_session') || localStorage.getItem('cd_current_supervisor');
-      if (session) {
-        const parsed = JSON.parse(session);
-        if (parsed && parsed.email) {
-          return parsed;
-        }
+  // Stored profile data is never proof of authentication; restore from the server.
+  const [currentSupervisor, setCurrentSupervisor] = useState<Supervisor | null>(null);
+  const [isSessionExpired, setIsSessionExpired] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const authGenerationRef = useRef(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const generation = authGenerationRef.current;
+    const timer = setTimeout(() => {
+      if (generation === authGenerationRef.current) setIsLoading(false);
+      controller.abort();
+    }, 12000);
+    void safeFetchJson<Supervisor>('/api/auth/session', { signal: controller.signal }).then(user => {
+      if (!controller.signal.aborted && generation === authGenerationRef.current) {
+        setCurrentSupervisor(user);
+        setIsSessionExpired(false);
       }
-    } catch {
-      // ignore
-    }
-    return null;
-  });
-
-  // Estado de expiração de sessão por inatividade de 20 minutos
-  const [isSessionExpired, setIsSessionExpired] = useState<boolean>(() => {
-    try {
-      const session = sessionStorage.getItem('cd_auth_session') || localStorage.getItem('cd_current_supervisor');
-      if (!session) return false;
-      const lastActive = getLastActivityTimestamp();
-      if (!lastActive) return false;
-      const elapsed = Date.now() - lastActive;
-      const wasExpired = localStorage.getItem(CD_SESSION_EXPIRED_KEY) === 'true';
-      return elapsed >= INACTIVITY_TIMEOUT_MS || wasExpired;
-    } catch {
-      return false;
-    }
-  });
+    }).catch(() => {
+      if (!controller.signal.aborted && generation === authGenerationRef.current) setIsLoading(false);
+    }).finally(() => clearTimeout(timer));
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, []);
 
   const lastActivityRef = useRef<number>(getLastActivityTimestamp());
   const lastWriteTimeRef = useRef<number>(0);
+  const lastServerActivityRef = useRef<number>(0);
 
   // Registro de atividade em tempo real
   const recordActivity = useCallback(() => {
     const now = Date.now();
     lastActivityRef.current = now;
+    if (currentSupervisor && now - lastServerActivityRef.current >= 60000) {
+      lastServerActivityRef.current = now;
+      void safeFetchJson('/api/auth/activity', { method: 'POST' }).catch(() => { /* Retry on the next throttled activity; never flood Redis. */ });
+    }
     // Throttle escritas no storage a cada 3s para desempenho máximo
     if (now - lastWriteTimeRef.current > 3000) {
       lastWriteTimeRef.current = now;
@@ -284,7 +281,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // ignore
       }
     }
-  }, []);
+  }, [currentSupervisor]);
 
   const [supervisores, setSupervisores] = useState<Supervisor[]>([]);
   const [onlineSupervisores, setOnlineSupervisores] = useState<{ name: string; email: string }[]>([]);
@@ -307,7 +304,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [configTemposOperacao, setConfigTemposOperacao] = useState<ConfigTemposOperacao>({
     limiarPausaProlongadaMinutos: 60
   });
-  const [isLoading, setIsLoading] = useState(true);
   const [isCaixasLoading, setIsCaixasLoading] = useState(false);
 
   // Save current supervisor to localStorage
@@ -758,11 +754,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return null;
   }, []);
 
-  // Inicialização segura: array de dependências vazio [] evita loops infinitos a cada renderização
+  // Fetch protected sections only after the server has authenticated the account.
   useEffect(() => {
-    fetchData();
+    if (currentSupervisor?.id) void fetchData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [currentSupervisor?.id]);
 
   // Connect to SSE stream for real-time multi-user updates
   useEffect(() => {
@@ -1113,6 +1109,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Auth methods
   const login = async (email: string, password: string): Promise<Supervisor> => {
+    authGenerationRef.current++;
     const data = await safeFetchJson<{ success: boolean; supervisor: Supervisor }>(
       '/api/auth/login',
       {
@@ -1181,7 +1178,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addNotification('Sessão revalidada com sucesso! Você tem mais 20 minutos de atividade.', 'Segurança Operacional', 'success');
   };
 
-  const logout = () => {
+  const logout = async () => {
+    authGenerationRef.current++;
+    try {
+      await safeFetchJson('/api/auth/logout', { method: 'POST' });
+    } catch {
+      addNotification('Não foi possível encerrar a sessão no servidor. Tente novamente.', 'Sessão', 'error');
+      return;
+    }
     sessionStorage.removeItem('cd_auth_session');
     localStorage.removeItem('cd_current_supervisor');
     try {

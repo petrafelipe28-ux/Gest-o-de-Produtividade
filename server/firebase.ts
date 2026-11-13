@@ -1,4 +1,4 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import { commitProductBatch, type ProductBatch } from './productBatch';
 import { 
   getFirestore, 
   collection, 
@@ -17,7 +17,7 @@ import {
   documentId,
   runTransaction,
   getCountFromServer 
-} from 'firebase/firestore';
+} from './firestoreAdminAdapter';
 import { randomUUID } from 'node:crypto';
 import { loadDurableCaixasFromUpstash, saveDurableCaixasToUpstash, patchDurableCaixasInUpstash } from './redis';
 import fs from 'fs';
@@ -39,7 +39,7 @@ export function getFirestoreDb() {
     const rawConfig = fs.readFileSync(configPath, 'utf-8');
     const config = JSON.parse(rawConfig);
 
-    const app = getApps().length === 0 ? initializeApp(config) : getApp();
+    const app = { projectId: config.projectId };
     dbFirestore = getFirestore(app, config.firestoreDatabaseId || undefined);
     isFirebaseInitialized = true;
     console.log('🔥 Firebase Firestore connected successfully on project:', config.projectId);
@@ -491,7 +491,7 @@ export async function lerColecaoCompletaCaixasFirestore(): Promise<any[]> {
   let cursor: any = null;
   const pageSize = 500;
   while (true) {
-    const constraints: import('firebase/firestore').QueryConstraint[] = [orderBy(documentId()), limit(pageSize)];
+    const constraints: import('./firestoreAdminAdapter').QueryConstraint[] = [orderBy(documentId()), limit(pageSize)];
     if (cursor) constraints.push(startAfter(cursor));
     const page = await getDocs(query(collection(db, 'caixas_base'), ...constraints));
     for (const item of page.docs) {
@@ -873,80 +873,66 @@ export function getFirebaseConfigDetails() {
 // -------------------------------------------------------------
 // FIRESTORE: Rota 1 - Bipar produto individual
 // -------------------------------------------------------------
-export async function biparProduto(item: { codigo: string; validade: string; operador?: string }): Promise<string> {
+export async function biparProduto(item: { codigo: string; validade: string; operador: string }) {
   const db = getFirestoreDb();
-  if (!db) {
-    throw new Error('Firestore não inicializado');
-  }
-
-  const colRef = collection(db, 'produtos');
-  const docRef = doc(colRef);
-  await setDoc(docRef, {
-    codigo: item.codigo,
-    validade: item.validade,
-    operador: item.operador || 'Sistema',
-    criadoEm: new Date().toISOString()
-  });
-
-  console.log(`🔥 [Firestore] Produto individual bipado gravado: ID ${docRef.id}, Código: ${item.codigo}`);
-  return docRef.id;
+  if (!db) throw new Error('Firestore não inicializado');
+  const ref = doc(collection(db, 'produtos'));
+  const data = { ...item, criadoEm: new Date().toISOString() };
+  await setDoc(ref, data);
+  return { id: ref.id, ...data };
 }
 
 // -------------------------------------------------------------
 // FIRESTORE: Rota 2 - Lote de produtos (Batch Write até 500 por transação)
 // -------------------------------------------------------------
-export async function salvarProdutosLote(produtos: Array<{ codigo: string; validade: string; operador?: string }>): Promise<number> {
+export async function salvarProdutosLote(batch: ProductBatch) {
   const db = getFirestoreDb();
-  if (!db) {
-    throw new Error('Firestore não inicializado');
-  }
-
-  const TAMANHO_LOTE = 500;
-  for (let i = 0; i < produtos.length; i += TAMANHO_LOTE) {
-    const pedacoLote = produtos.slice(i, i + TAMANHO_LOTE);
-    const batch = writeBatch(db);
-    const colRef = collection(db, 'produtos');
-
-    pedacoLote.forEach(item => {
-      const docRef = doc(colRef);
-      batch.set(docRef, {
-        codigo: item.codigo,
-        validade: item.validade,
-        operador: item.operador || 'Sistema',
-        criadoEm: new Date().toISOString()
-      });
-    });
-
-    await batch.commit();
-  }
-
-  console.log(`🔥 [Firestore] Processado lote de ${produtos.length} produtos no Firestore.`);
-  return produtos.length;
+  if (!db) throw new Error('Firestore não inicializado');
+  const receiptRef = doc(db, 'produtos_lote_recibos', batch.batchId);
+  return commitProductBatch(batch, fn => runTransaction(db, async transaction => fn({
+    readReceipt: async () => {
+      const snapshot = await transaction.get(receiptRef);
+      return snapshot.exists() ? snapshot.data() : null;
+    },
+    writeReceipt: receipt => { transaction.set(receiptRef, receipt); },
+    writeProduct: ({ id, ...product }) => { transaction.set(doc(db, 'produtos', id), product); }
+  })));
 }
 
 // -------------------------------------------------------------
 // FIRESTORE: Rota 3 - Listagem ordenada por validade com limite
 // -------------------------------------------------------------
-export async function listarProdutos(limite: number = 50): Promise<any[]> {
+export async function listarProdutos(limite = 50) {
   const db = getFirestoreDb();
-  if (!db) {
-    return [];
-  }
+  if (!db) throw new Error('Firestore não inicializado');
+  const limiteSeguro = Math.min(Math.max(1, Math.trunc(limite) || 50), 50);
+  const q = query(collection(db, 'produtos'), orderBy('validade', 'asc'), limit(limiteSeguro));
+  const snapshot = await getDocs(q);
+  return snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+}
 
-  try {
-    const limiteSeguro = Math.min(Math.max(1, limite || 50), 50);
-    const colRef = collection(db, 'produtos');
-    const q = query(colRef, orderBy('validade', 'asc'), limit(limiteSeguro));
-    const snapshot = await getDocs(q);
-
-    return snapshot.docs.map(docSnap => ({
-      id: docSnap.id,
-      ...docSnap.data()
-    }));
-  } catch (err) {
-    console.error('Erro ao consultar produtos no Firestore:', err);
-    return [];
-  }
+export async function alterarProdutoFirestore(
+  id: string, actorId: string, patch?: Partial<{ codigo: string; validade: string; status: string; operador: string }>
+) {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore não inicializado');
+  const ref = doc(db, 'produtos', id);
+  const auditRef = doc(collection(db, 'produtos_auditoria'));
+  const at = new Date().toISOString();
+  return runTransaction(db, async tx => {
+    const current = await tx.get(ref);
+    if (!current.exists()) return null;
+    const before = current.data();
+    if (patch) {
+      tx.update(ref, patch);
+    } else {
+      tx.delete(ref);
+    }
+    tx.set(auditRef, {
+      produtoId: id, actorId, at, action: patch ? 'update' : 'delete', before, ...(patch ? { patch } : {})
+    });
+    return { ...before, ...patch, id };
+  });
 }
 
 // -------------------------------------------------------------

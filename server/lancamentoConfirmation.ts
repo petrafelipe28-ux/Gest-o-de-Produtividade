@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { doc, getDocFromServer, runTransaction } from 'firebase/firestore';
+import { doc, getDocFromServer, runTransaction } from './firestoreAdminAdapter';
 import { getFirestoreDb } from './firebase';
 import type { Lancamento, TempoOperacao } from '../src/types';
 
@@ -48,6 +48,56 @@ export async function getLancamentoConfirmation(identity: { id: string; fingerpr
   return { ...receipt, tempos };
 }
 
+// Same normalization used by the operational duplicate checks; placeholders
+// match only themselves and must not collide with ordinary numeric codes.
+export function launchAliasKeys(row: Pick<Lancamento, 'caixa' | 'pedido'>): string[] {
+  const keys = new Set<string>();
+  for (const code of [row.caixa, row.pedido]) {
+    const value = code?.replace(/[\x00-\x1F\x7F]/g, '').trim().toUpperCase();
+    if (!value || value === 'PED-000' || value === 'PED-') continue;
+    keys.add(`exact:${value}`);
+    const stripped = value.replace(/^(CX|PED|BOX|CAIXA|PEDIDO)[-_:\s]*/i, '');
+    if (stripped) keys.add(`stripped:${stripped}`);
+    const digits = stripped.replace(/\D/g, '');
+    if (digits) keys.add(`digits:${digits.replace(/^0+/, '')}`);
+  }
+  return [...keys];
+}
+
+const aliasDoc = (db: any, alias: string) => doc(db, 'lancamentos_confirmacao_indices', createHash('sha256').update(alias).digest('hex'));
+
+async function readLaunchReservations(db: any, transaction: any, aliases: Map<string, string>) {
+  // Read every reservation and its owner before writing. Stale references to
+  // deleted or recoded rows can be replaced without resurrecting those rows.
+  const reservations = [...aliases].map(([alias, owner]) => ({ alias, owner, ref: aliasDoc(db, alias) }));
+  const claims = await Promise.all(reservations.map(item => transaction.get(item.ref)));
+  const ownerIds = [...new Set(claims.filter(claim => claim.exists()).map(claim => claim.data().owner as string))];
+  const owners = new Map(await Promise.all(ownerIds.map(async id => [id, await transaction.get(doc(db, 'lancamentos', id))] as const)));
+  for (let i = 0; i < reservations.length; i++) {
+    const claim = claims[i];
+    const owner = claim.exists() ? owners.get(claim.data().owner) : undefined;
+    if (claim.exists() && claim.data().owner !== reservations[i].owner && owner?.exists() && launchAliasKeys(owner.data()).includes(reservations[i].alias)) {
+      throw Object.assign(new Error('A caixa ou o pedido já foi confirmado. Atualize a lista antes de reenviar.'), { statusCode: 409 });
+    }
+  }
+  return reservations;
+}
+
+export async function updateConfirmedLaunch(id: string, edit: (row: Lancamento) => Lancamento) {
+  const db = requireDb();
+  const ref = doc(db, 'lancamentos', id);
+  return runTransaction(db, async transaction => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists()) return null;
+    const updated = edit(snapshot.data() as Lancamento);
+    const aliases = new Map(launchAliasKeys(updated).map(alias => [alias, id]));
+    const reservations = await readLaunchReservations(db, transaction, aliases);
+    transaction.set(ref, JSON.parse(JSON.stringify(updated)));
+    for (const { ref: index, owner } of reservations) transaction.set(index, { owner });
+    return updated;
+  });
+}
+
 // A receipt and all business records commit together. A lost HTTP response can
 // be retried using the same ID, even after a server restart, without another write.
 export async function commitLancamentoConfirmation<T>(
@@ -58,14 +108,21 @@ export async function commitLancamentoConfirmation<T>(
 ): Promise<{ response: T; tempos: TempoOperacao[]; replayed: boolean }> {
   const db = requireDb();
   const operadores = [...new Set(lancamentos.map(l => l.separador_id))];
-  // One receipt, each launch, one interval and one cursor per operator.
-  if (lancamentos.length + operadores.length * 2 + 1 > 500) {
+  const aliases = new Map<string, string>();
+  for (const row of lancamentos) {
+    for (const alias of launchAliasKeys(row)) {
+      if (aliases.has(alias)) throw Object.assign(new Error('O lote contém lançamentos repetidos.'), { statusCode: 409 });
+      aliases.set(alias, row.id);
+    }
+  }
+  if (lancamentos.length + aliases.size + operadores.length * 2 + 1 > 500) {
     throw Object.assign(new Error('Lote muito grande para confirmação única. Divida em lotes menores.'), { statusCode: 400 });
   }
   const receiptRef = doc(db, 'config', `confirmacao_lancamento_${identity.id}`);
   return runTransaction(db, async transaction => {
     const existing = readReceipt(await transaction.get(receiptRef), identity.fingerprint);
     if (existing) return { response: existing.response, tempos: existing.tempos, replayed: true };
+    const reservations = await readLaunchReservations(db, transaction, aliases);
     const previous = new Map<string, TempoOperacao>();
     const cursors = operadores.map(id => doc(db, 'config', `ultimo_lote_${createHash('sha256').update(id).digest('hex')}`));
     for (let i = 0; i < operadores.length; i++) {
@@ -85,6 +142,7 @@ export async function commitLancamentoConfirmation<T>(
       const index = operadores.indexOf(tempo.operadorId);
       transaction.set(cursors[index], { tempo });
     }
+    for (const { ref, owner } of reservations) transaction.set(ref, { owner });
     transaction.set(receiptRef, receipt);
     return { response, tempos, replayed: false };
   });

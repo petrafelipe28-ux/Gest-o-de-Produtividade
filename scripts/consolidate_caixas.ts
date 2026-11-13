@@ -179,7 +179,7 @@ async function runConsolidation() {
   if (rawDocs.length === 0 && allowLiveReads) {
     console.log('⚠️ Flag --allow-firestore-read detectada. Coletando documentos de caixas_base do Firestore...');
     const { getFirestoreDb } = await import('../server/firebase');
-    const { collection, query, orderBy, limit, startAfter, getDocs } = await import('firebase/firestore');
+    const { collection, query, orderBy, limit, startAfter, getDocs } = await import('../server/firestoreAdminAdapter');
     const db = getFirestoreDb();
     if (!db) {
       console.error('❌ Falha ao inicializar Firestore');

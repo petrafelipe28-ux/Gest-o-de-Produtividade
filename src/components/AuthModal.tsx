@@ -36,7 +36,6 @@ interface AuthModalProps {
 }
 
 const MASTER_ADMIN_EMAIL = 'petrafelipe28@gmail.com';
-const ADMIN_MASTER_KEY = 'Vdaxis2018';
 
 // Funções Padrão disponíveis para qualquer colaborador
 const STANDARD_CARGOS = [
@@ -118,6 +117,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   // Elevação administrativa sob demanda
   const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [enteredAdminKey, setEnteredAdminKey] = useState('');
   const [showPromptModal, setShowPromptModal] = useState(false);
   const [promptKeyInput, setPromptKeyInput] = useState('');
   const [promptError, setPromptError] = useState<string | null>(null);
@@ -215,10 +215,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setShowPromptModal(true);
   };
 
-  const handleConfirmPromptAuth = (e: React.FormEvent) => {
+  const handleConfirmPromptAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setPromptError(null);
-    if (promptKeyInput.trim() === ADMIN_MASTER_KEY) {
+    let authorized = false;
+    try {
+      const response = await fetch('/api/auth/validate-master-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ adminKey: promptKeyInput.trim() }) });
+      authorized = response.ok;
+    } catch { /* The server must validate administrative authorization. */ }
+    if (authorized) {
+      setEnteredAdminKey(promptKeyInput.trim());
       setAdminUnlocked(true);
       setShowPromptModal(false);
       setPromptKeyInput('');
@@ -321,7 +327,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         role: regRole,
         password: regPassword.trim(),
         confirmPassword: regConfirmPassword.trim(),
-        adminKey: hasAdminElevation ? ADMIN_MASTER_KEY : undefined
+        adminKey: hasAdminElevation ? enteredAdminKey : undefined
       });
 
       setSuccessMsg(`Perfil de ${regName.trim()} criado com sucesso!`);
@@ -349,10 +355,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setError('Informe o e-mail da conta para recuperação.');
       return;
     }
-    if (forgotAdminKey.trim() !== ADMIN_MASTER_KEY) {
-      setError('Chave de autorização administrativa incorreta.');
-      return;
-    }
+
     if (!forgotNewPassword.trim() || forgotNewPassword.trim().length < 4) {
       setError('A nova senha deve possuir no mínimo 4 caracteres.');
       return;
@@ -449,13 +452,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         turno: editTurno,
         role: editRole,
         avatarColor: editColor,
-      }, hasAdminElevation ? ADMIN_MASTER_KEY : undefined);
+      }, hasAdminElevation ? enteredAdminKey : undefined);
 
       // Se foi informada nova senha pelo admin
       if (editNewPassword.trim() && editNewPassword.trim().length >= 4) {
         await resetPassword({
           email: editEmail.trim(), 
-          adminKey: ADMIN_MASTER_KEY, 
+          adminKey: enteredAdminKey, 
           newPassword: editNewPassword.trim(), 
           confirmNewPassword: editNewPassword.trim()
         });
@@ -494,7 +497,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       await deleteSupervisor(
         supToDelete.id, 
-        hasAdminElevation ? ADMIN_MASTER_KEY : undefined
+        hasAdminElevation ? enteredAdminKey : undefined
       );
       setSuccessMsg(`Perfil de ${supToDelete.name} excluído com sucesso.`);
       setSupToDelete(null);
@@ -509,14 +512,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // 6. PURGE / RESET PARA MANTER APENAS FELIPE
   const handlePurgeAccounts = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (purgeKeyInput.trim() !== ADMIN_MASTER_KEY) {
-      setError('Chave de autorização administrativa incorreta.');
-      return;
-    }
+
     setError(null);
     setLoading(true);
     try {
-      await resetAccountsToOnlyFelipe(ADMIN_MASTER_KEY);
+      await resetAccountsToOnlyFelipe(purgeKeyInput.trim());
       setShowPurgeConfirm(false);
       setPurgeKeyInput('');
       setSuccessMsg('Todas as outras contas foram limpas. Apenas Felipe Petra mantido.');
