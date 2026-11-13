@@ -1,6 +1,7 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { 
-  getFirestore, 
+  getFirestore,
+  connectFirestoreEmulator, 
   collection, 
   getDocs,
   getDocsFromServer, 
@@ -40,7 +41,12 @@ export function getFirestoreDb() {
     const config = JSON.parse(rawConfig);
 
     const app = getApps().length === 0 ? initializeApp(config) : getApp();
+    const emulator = process.env.FIRESTORE_EMULATOR_HOST;
+    if (emulator && (config.projectId !== 'demo-cd-validation' || emulator !== '127.0.0.1:18082')) {
+      throw new Error('O modo de teste exige o projeto sintético e emulador local.');
+    }
     dbFirestore = getFirestore(app, config.firestoreDatabaseId || undefined);
+    if (emulator) connectFirestoreEmulator(dbFirestore, '127.0.0.1', 18082);
     isFirebaseInitialized = true;
     console.log('🔥 Firebase Firestore connected successfully on project:', config.projectId);
     return dbFirestore;
@@ -76,59 +82,19 @@ export async function getFirestoreCollectionCount(collectionName: string): Promi
   }
 }
 
-/**
- * Retorna as estatísticas consolidadas de contagem de todas as coleções
- * consumindo exatamente 1 leitura por coleção no Firestore (Total: 6 leituras).
- */
-export async function getFirestoreAggregateStats(): Promise<{
-  totalCaixas: number;
-  totalLancamentos: number;
-  totalSeparadores: number;
-  totalSupervisores: number;
-  totalTemposOciosos: number;
-  totalProdutos: number;
-}> {
+/** Count only: a failed aggregation is unavailable, not an empty collection. */
+export async function getFirestoreAggregateStats() {
   const db = getFirestoreDb();
-  if (!db) {
-    return {
-      totalCaixas: 0,
-      totalLancamentos: 0,
-      totalSeparadores: 0,
-      totalSupervisores: 0,
-      totalTemposOciosos: 0,
-      totalProdutos: 0,
-    };
-  }
-
-  try {
-    const [cxSnap, lancSnap, sepSnap, supSnap, toSnap, prodSnap] = await Promise.all([
-      getCountFromServer(collection(db, 'caixas_base')).catch(() => null),
-      getCountFromServer(collection(db, 'lancamentos')).catch(() => null),
-      getCountFromServer(collection(db, 'separadores')).catch(() => null),
-      getCountFromServer(collection(db, 'supervisores')).catch(() => null),
-      getCountFromServer(collection(db, 'tempos_ociosos')).catch(() => null),
-      getCountFromServer(collection(db, 'produtos')).catch(() => null),
-    ]);
-
-    return {
-      totalCaixas: cxSnap ? cxSnap.data().count : 0,
-      totalLancamentos: lancSnap ? lancSnap.data().count : 0,
-      totalSeparadores: sepSnap ? sepSnap.data().count : 0,
-      totalSupervisores: supSnap ? supSnap.data().count : 0,
-      totalTemposOciosos: toSnap ? toSnap.data().count : 0,
-      totalProdutos: prodSnap ? prodSnap.data().count : 0,
-    };
-  } catch (err) {
-    console.error('🔥 [Firestore Stats] Erro ao obter estatísticas agregadas:', err);
-    return {
-      totalCaixas: 0,
-      totalLancamentos: 0,
-      totalSeparadores: 0,
-      totalSupervisores: 0,
-      totalTemposOciosos: 0,
-      totalProdutos: 0,
-    };
-  }
+  if (!db) throw new Error('Firestore indisponível para contagem.');
+  const collections = {
+    totalCaixas: 'caixas_base', totalLancamentos: 'lancamentos', totalSeparadores: 'separadores',
+    totalSupervisores: 'supervisores', totalTemposOciosos: 'tempos_ociosos', totalProdutos: 'produtos'
+  } as const;
+  const entries = await Promise.all(Object.entries(collections).map(async ([key, name]) => {
+    const snapshot = await getCountFromServer(collection(db, name));
+    return [key, snapshot.data().count] as const;
+  }));
+  return Object.fromEntries(entries);
 }
 
 /**

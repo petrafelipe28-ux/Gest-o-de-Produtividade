@@ -144,7 +144,7 @@ const INITIAL_SEPARADORES_NAMES = [
   'Igor Batista Santana'
 ];
 
-const felipeSecurity = hashPassword(FELIPE_DEFAULT_PASSWORD);
+const felipeSecurity = FELIPE_DEFAULT_PASSWORD ? hashPassword(FELIPE_DEFAULT_PASSWORD) : null;
 
 const INITIAL_SUPERVISORES: Supervisor[] = [
   {
@@ -155,8 +155,7 @@ const INITIAL_SUPERVISORES: Supervisor[] = [
     turno: 'Manhã',
     avatarColor: '#6B1D2F',
     role: 'administrador',
-    passwordHash: felipeSecurity.hash,
-    passwordSalt: felipeSecurity.salt,
+    ...(felipeSecurity ? { passwordHash: felipeSecurity.hash, passwordSalt: felipeSecurity.salt } : {}),
     createdAt: '2026-01-01T00:00:00.000Z'
   }
 ];
@@ -1864,16 +1863,17 @@ class Database {
       createdAt: new Date().toISOString()
     };
 
+    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     this.data.tempos_ociosos.push(newRecord);
     this.persist();
-    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     return newRecord;
   }
 
   public async finalizarTempoOcioso(id: string, observacao?: string, hora_fim?: string): Promise<TempoOcioso | null> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
-    const record = this.data.tempos_ociosos.find(t => t.id === id);
-    if (!record) return null;
+    const index = this.data.tempos_ociosos.findIndex(t => t.id === id);
+    if (index < 0) return null;
+    const record = { ...this.data.tempos_ociosos[index] };
 
     const brNow = getBrazilLocalTime();
     const horaFimStr = hora_fim || brNow.time;
@@ -1898,8 +1898,9 @@ class Database {
     }
 
     record.updatedAt = new Date().toISOString();
-    this.persist();
     await saveDocumentToFirestore('tempos_ociosos', record.id, record);
+    this.data.tempos_ociosos[index] = record;
+    this.persist();
     return record;
   }
 
@@ -1952,16 +1953,17 @@ class Database {
       createdAt: new Date().toISOString()
     };
 
+    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     this.data.tempos_ociosos.push(newRecord);
     this.persist();
-    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     return newRecord;
   }
 
   public async updateTempoOcioso(id: string, updates: Partial<TempoOcioso>): Promise<TempoOcioso | null> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
-    const record = this.data.tempos_ociosos.find(t => t.id === id);
-    if (!record) return null;
+    const index = this.data.tempos_ociosos.findIndex(t => t.id === id);
+    if (index < 0) return null;
+    const record = { ...this.data.tempos_ociosos[index] };
 
     if (updates.separador_id) {
       record.separador_id = updates.separador_id;
@@ -1993,8 +1995,9 @@ class Database {
     }
 
     record.updatedAt = new Date().toISOString();
-    this.persist();
     await saveDocumentToFirestore('tempos_ociosos', record.id, record);
+    this.data.tempos_ociosos[index] = record;
+    this.persist();
     return record;
   }
 
@@ -2002,9 +2005,9 @@ class Database {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
     const index = this.data.tempos_ociosos.findIndex(t => t.id === id);
     if (index === -1) return false;
-    this.data.tempos_ociosos.splice(index, 1);
-    this.persist();
     await deleteDocumentFromFirestore('tempos_ociosos', id);
+    this.data.tempos_ociosos = this.data.tempos_ociosos.filter(record => record.id !== id);
+    this.persist();
     return true;
   }
 

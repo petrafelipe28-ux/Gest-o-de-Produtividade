@@ -18,7 +18,7 @@ const result = await build({
     b.onLoad({ filter: /.*/, namespace: 'mock' }, ({ path }) => ({ loader: 'js', contents:
       path === 'firebase/app'
         ? 'export const getApps=()=>[]; export const initializeApp=()=>({}); export const getApp=()=>({});'
-        : `export const getFirestore=()=>({});
+        : `export const connectFirestoreEmulator=()=>{}; export const getFirestore=()=>({});
            export const collection=(_, name)=>name;
            export const documentId=()=> '__name__';
            export const orderBy=(field,direction)=>({order:field,direction});

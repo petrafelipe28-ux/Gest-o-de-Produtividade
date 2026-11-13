@@ -1,3 +1,6 @@
+import { readSessionCookie } from './server/sessionSecurity';
+import { createSecurity } from './server/securityMiddleware';
+import { getRedisClient } from './server/redis';
 import { summarizeLaunches } from './server/launchSummary';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
@@ -24,7 +27,7 @@ import {
 } from './server/authSecurity';
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
 // Express 4 does not forward rejected async route handlers automatically.
 for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
   const register = (app as any)[method].bind(app);
@@ -42,8 +45,18 @@ for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.env.ADMIN_MASTER_KEY) {
+  throw new Error('Configure PUBLIC_APP_ORIGIN, SESSION_SECRET e ADMIN_MASTER_KEY antes de publicar a versão protegida.');
+}
+const security = createSecurity({redis:getRedisClient,findUser:id=>db.getSupervisorById(id),secret:process.env.SESSION_SECRET,origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,production:process.env.NODE_ENV==='production'});
+app.use('/api', security.middleware);
+app.post('/api/auth/logout', security.logout);
+app.post('/api/auth/activity', (_req,res)=>res.json({success:true}));
+app.get('/api/auth/session', (req,res)=>res.json(sanitizeSupervisor(req.authenticatedUser as Supervisor)));
+
 // Set up SSE Clients registry
 interface SSEClient {
+  sessionToken: string;
   id: string;
   res: Response;
   supervisorName: string;
@@ -75,15 +88,13 @@ function broadcastSSE(type: SSEMessage['type'], payload: any, sender: string = '
   }
 }
 
-// Keep-alive heartbeat every 20 seconds
+// Validate open streams without treating background heartbeats as user activity.
 setInterval(() => {
-  const heartbeatMsg = `: heartbeat ${new Date().toISOString()}\n\n`;
   for (const [clientId, client] of sseClients.entries()) {
-    try {
-      client.res.write(heartbeatMsg);
-    } catch (err) {
-      sseClients.delete(clientId);
-    }
+    void security.sessions.validate(client.sessionToken, id=>db.getSupervisorById(id)).then(user=>{
+      if (!user) { sseClients.delete(clientId); client.res.end(); return; }
+      client.res.write(`: heartbeat ${new Date().toISOString()}\n\n`);
+    }).catch(()=>{sseClients.delete(clientId);client.res.end();});
   }
 }, 20000);
 
@@ -97,19 +108,8 @@ app.get('/api/ready', (_req: Request, res: Response) => {
   res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering' });
 });
 
-// Healthcheck
-app.get('/api/health', (req: Request, res: Response) => {
-  res.json({
-    status: 'ok',
-    timestamp: new Date().toISOString(),
-    activeSupervisorsCount: sseClients.size,
-    db: {
-      separadores: db.getSeparadores().length,
-      caixas: db.getCaixasBase().length,
-      lancamentos: db.getLancamentos().length
-    }
-  });
-});
+// Liveness only; readiness is exposed separately without operational details.
+app.get('/api/health', (_req,res)=>res.json({status:'ok'}));
 
 // -------------------------------------------------------------
 // ROTA 1: Bipar um produto por vez (Entrada individual/instantânea)
@@ -140,19 +140,8 @@ app.post('/api/bipar', async (req: Request, res: Response) => {
       // Atualização cirúrgica no Redis sem reset da lista
       await updateRedisCaixa(dadosAtualizados);
       return res.status(201).json({ status: 'sucesso', id, produto: dadosAtualizados });
-    } catch (cloudErr) {
-      // Grava no banco local caso o Firestore esteja offline
-      const localItem = db.addProduto({ codigo, validade, operador: operador || 'Sistema' });
-      const dadosAtualizados = { 
-        id: localItem.id, 
-        codigo, 
-        caixa: codigo, 
-        validade, 
-        operador: operador || 'Sistema', 
-        updatedAt: new Date().toISOString() 
-      };
-      await updateRedisCaixa(dadosAtualizados);
-      return res.status(201).json({ status: 'sucesso', id: localItem.id, produto: dadosAtualizados });
+    } catch {
+      return res.status(503).json({ erro: 'Gravação do produto não confirmada. Confira antes de reenviar.' });
     }
   } catch (erro) {
     console.error('Erro ao bipar:', erro);
@@ -175,7 +164,7 @@ app.post('/api/produtos/lote', async (req: Request, res: Response) => {
     try {
       await salvarProdutosLote(produtos);
     } catch (cloudErr) {
-      console.warn('Firestore offline para o lote de produtos, gravando localmente:', cloudErr);
+      return res.status(503).json({ erro: 'Não foi possível confirmar todo o lote. Confira os produtos gravados antes de reenviar.' });
     }
     db.addProdutosLote(produtos);
     await updateRedisCaixasLote(produtos.map(p => ({ ...p, caixa: p.codigo })));
@@ -334,6 +323,7 @@ app.get('/api/events', (req: Request, res: Response) => {
   const supervisorEmail = (req.query.email as string) || 'supervisor@cdlog.com';
 
   const client: SSEClient = {
+    sessionToken: readSessionCookie(req.headers.cookie),
     id: clientId,
     res,
     supervisorName,
@@ -382,39 +372,6 @@ app.get('/api/events', (req: Request, res: Response) => {
   });
 });
 
-// --- VALIDAÇÃO DE EXPIRAÇÃO DE SESSÃO POR INATIVIDADE (20 MINUTOS) NO BACKEND ---
-const SESSION_INACTIVITY_LIMIT_MS = 20 * 60 * 1000; // 20 minutos
-
-app.use('/api', (req: Request, res: Response, next: NextFunction) => {
-  // Não bloqueia rotas de autenticação, desbloqueio ou leituras GET
-  if (
-    req.path.startsWith('/auth/login') ||
-    req.path.startsWith('/auth/unlock-session') ||
-    req.path.startsWith('/auth/register') ||
-    req.path.startsWith('/auth/reset-password') ||
-    req.path.startsWith('/firebase') ||
-    req.method === 'GET'
-  ) {
-    return next();
-  }
-
-  const lastActiveHeader = req.headers['x-session-last-active'];
-  if (lastActiveHeader) {
-    const lastActive = Number(lastActiveHeader);
-    if (!isNaN(lastActive) && lastActive > 0) {
-      const elapsed = Date.now() - lastActive;
-      if (elapsed > SESSION_INACTIVITY_LIMIT_MS) {
-        return res.status(401).json({
-          error: 'Sessão expirada após 20 minutos de inatividade. Por favor, confirme sua senha.',
-          sessionExpired: true
-        });
-      }
-    }
-  }
-
-  next();
-});
-
 // --- AUTH & SUPERVISORES ---
 app.get('/api/auth/supervisores', (req: Request, res: Response) => {
   const list = db.getSupervisores();
@@ -430,15 +387,14 @@ app.get('/api/auth/supervisores', (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/verify-admin-key', (req: Request, res: Response) => {
-  const { key } = req.body;
-  const valid = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
-  if (!valid) {
+  const key = req.body?.key;
+  if (typeof key !== 'string' || !isMasterAuthorized(undefined, key)) {
     return res.status(401).json({ valid: false, error: 'Chave de administrador incorreta' });
   }
-  res.json({ valid: true, message: 'Autorização administrativa concedida com sucesso' });
+  res.json({ valid: true });
 });
 
-app.post('/api/auth/login', (req: Request, res: Response) => {
+app.post('/api/auth/login', async (req: Request, res: Response) => {
   const { email, password } = req.body;
   if (!email || typeof email !== 'string') {
     return res.status(400).json({ error: 'E-mail é obrigatório para identificação da conta' });
@@ -461,9 +417,9 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   // Tratamento da conta master do Felipe
   const isFelipe = supervisor.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
   if (isFelipe) {
-    if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+    if (!supervisor.passwordHash && FELIPE_DEFAULT_PASSWORD && inputPass === FELIPE_DEFAULT_PASSWORD) {
       if (!supervisor.passwordHash) {
-        db.updateSupervisorPassword(supervisor.id, FELIPE_DEFAULT_PASSWORD);
+        await db.updateSupervisorPassword(supervisor.id, FELIPE_DEFAULT_PASSWORD);
         supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
       }
     } else {
@@ -475,8 +431,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   } else {
     // Funcionário comum
     if (!supervisor.passwordHash) {
-      db.updateSupervisorPassword(supervisor.id, inputPass);
-      supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
+      return res.status(403).json({error:'Conta sem senha cadastrada. Solicite recuperação autorizada.'});
     } else {
       const isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
       if (!isValid) {
@@ -485,6 +440,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     }
   }
 
+  await security.issue(req, res, supervisor);
   const sanitized = sanitizeSupervisor(supervisor);
   res.json({
     success: true,
@@ -495,7 +451,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/auth/unlock-session', (req: Request, res: Response) => {
+app.post('/api/auth/unlock-session', async (req: Request, res: Response) => {
   const { email, password } = req.body;
   if (!email || typeof email !== 'string') {
     return res.status(400).json({ error: 'E-mail do colaborador é obrigatório para validação da sessão.' });
@@ -518,16 +474,14 @@ app.post('/api/auth/unlock-session', (req: Request, res: Response) => {
   let isValid = false;
 
   if (isFelipe) {
-    if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+    if (!supervisor.passwordHash && FELIPE_DEFAULT_PASSWORD && inputPass === FELIPE_DEFAULT_PASSWORD) {
       isValid = true;
     } else if (supervisor.passwordHash && supervisor.passwordSalt) {
       isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
     }
   } else {
     if (!supervisor.passwordHash) {
-      db.updateSupervisorPassword(supervisor.id, inputPass);
-      supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
-      isValid = true;
+      return res.status(403).json({error:'Conta sem senha cadastrada. Solicite recuperação autorizada.'});
     } else {
       isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
     }
@@ -537,6 +491,7 @@ app.post('/api/auth/unlock-session', (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Senha incorreta para a conta atual. Digite a senha cadastrada para continuar.' });
   }
 
+  await security.issue(req, res, supervisor);
   const sanitized = sanitizeSupervisor(supervisor);
   res.json({
     success: true,
@@ -704,6 +659,13 @@ app.put('/api/auth/supervisores/:id', async (req: Request, res: Response) => {
     if (role !== undefined && role !== 'administrador') {
       return res.status(400).json({ error: 'A conta de Felipe Petra não pode ter privilégios administrativos reduzidos.' });
     }
+  }
+
+  if (email !== undefined && (typeof email !== 'string' || !email.trim())) {
+    return res.status(400).json({ error: 'E-mail inválido.' });
+  }
+  if (email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL && !isTargetFelipe) {
+    return res.status(403).json({ error: 'Este endereço é reservado à conta principal.' });
   }
 
   // If email is changed, check uniqueness
@@ -1240,7 +1202,7 @@ app.get('/api/stats/firestore', async (req: Request, res: Response) => {
     const stats = await getFirestoreAggregateStats();
     res.json(stats);
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Erro ao obter estatísticas agregadas do Firestore' });
+    res.status(503).json({ error: 'Contagens do Firestore indisponíveis. Tente novamente mais tarde.' });
   }
 });
 
@@ -2006,7 +1968,7 @@ app.post('/api/tempos-operacao/excluir-metricas-antigas', async (req: Request, r
       let isValidPassword = false;
 
       if (isFelipe) {
-        if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+        if (!requester.passwordHash && FELIPE_DEFAULT_PASSWORD && inputPass === FELIPE_DEFAULT_PASSWORD) {
           isValidPassword = true;
         } else if (requester.passwordHash && requester.passwordSalt) {
           isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
@@ -2170,7 +2132,7 @@ app.post('/api/tempos-operacao/zerar-metricas', async (req: Request, res: Respon
     let isValidPassword = false;
 
     if (isFelipe) {
-      if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+      if (!requester.passwordHash && FELIPE_DEFAULT_PASSWORD && inputPass === FELIPE_DEFAULT_PASSWORD) {
         isValidPassword = true;
       } else if (requester.passwordHash && requester.passwordSalt) {
         isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
@@ -2481,7 +2443,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, process.env.HOST || '0.0.0.0', () => {
     console.log(`Logistics CD Server running at http://0.0.0.0:${PORT}`);
   });
 }
