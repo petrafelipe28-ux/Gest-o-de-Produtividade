@@ -1,3 +1,4 @@
+import { initializeFirestoreIdentity, isFirestoreIdentityReady } from './server/firebase';
 import { readSessionCookie } from './server/sessionSecurity';
 import { createSecurity } from './server/securityMiddleware';
 import { getRedisClient } from './server/redis';
@@ -49,6 +50,13 @@ if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.en
   throw new Error('Configure PUBLIC_APP_ORIGIN, SESSION_SECRET e ADMIN_MASTER_KEY antes de publicar a versão protegida.');
 }
 const security = createSecurity({redis:getRedisClient,findUser:id=>db.getSupervisorById(id),secret:process.env.SESSION_SECRET,origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,production:process.env.NODE_ENV==='production'});
+// No new mutations are accepted after the server identity expires.
+app.use('/api', (req, res, next) => {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !isFirestoreIdentityReady()) {
+    return res.status(503).json({ error: 'Identidade Firebase do servidor temporariamente indisponível.' });
+  }
+  next();
+});
 app.use('/api', security.middleware);
 app.post('/api/auth/logout', security.logout);
 app.post('/api/auth/activity', (_req,res)=>res.json({success:true}));
@@ -103,7 +111,7 @@ setInterval(() => {
 // Local readiness only: no cloud reads, credentials or operational counts exposed.
 app.get('/api/ready', (_req: Request, res: Response) => {
   const state = db.getFirebaseStatus();
-  const ready = state.caixasBase.ready && state.lancamentosCache.ready && state.reiniciosCache.ready;
+  const ready = isFirestoreIdentityReady() && state.caixasBase.ready && state.lancamentosCache.ready && state.reiniciosCache.ready;
   res.setHeader('Cache-Control', 'no-store');
   res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering' });
 });
@@ -2422,6 +2430,13 @@ app.use('/api', (error: any, _req: Request, res: Response, next: NextFunction) =
 
 // --- VITE INTEGRATION & STATIC SERVING ---
 async function startServer() {
+  try {
+    await initializeFirestoreIdentity();
+    console.info('Identidade técnica Firebase validada; acesso de leitura confirmado.');
+  } catch {
+    console.error('Inicialização bloqueada: identidade Firebase do servidor não validada.');
+    process.exit(1);
+  }
   try {
     console.log('🚀 [Boot] Conectando ao Firebase Firestore e sincronizando estado oficial...');
     await db.initialize();

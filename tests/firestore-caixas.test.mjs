@@ -18,6 +18,8 @@ const result = await build({
     b.onLoad({ filter: /.*/, namespace: 'mock' }, ({ path }) => ({ loader: 'js', contents:
       path === 'firebase/app'
         ? 'export const getApps=()=>[]; export const initializeApp=()=>({}); export const getApp=()=>({});'
+        : path === 'firebase/auth'
+        ? 'export const getAuth=()=>{}; export const connectAuthEmulator=()=>{}; export const inMemoryPersistence={}; export const setPersistence=()=>{}; export const signInWithEmailAndPassword=()=>{}; export const signOut=()=>{};'
         : `export const connectFirestoreEmulator=()=>{}; export const getFirestore=()=>({});
            export const collection=(_, name)=>name;
            export const documentId=()=> '__name__';
@@ -29,6 +31,7 @@ const result = await build({
            export const getDocsFromServer=getDocs;
            export const doc=(_,name,id)=>({name,id});
            export const getDoc=(ref)=>globalThis.__readDoc?.(ref) ?? { exists:()=>false };
+           export const getDocFromServer=getDoc;
            export const setDoc=()=>{};
            export const runTransaction=async (_,callback)=> {
              const operations=[];

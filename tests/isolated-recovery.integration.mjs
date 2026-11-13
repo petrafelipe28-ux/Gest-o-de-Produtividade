@@ -1,6 +1,6 @@
 import { encryptBackup, decryptBackup } from '../scripts/protect-backup.mjs';
 import assert from 'node:assert/strict';
-import { getFirestoreDb, checkpointCaixasRestauradas } from '../server/firebase.ts';
+import { getFirestoreDb, initializeFirestoreIdentity, checkpointCaixasRestauradas } from '../server/firebase.ts';
 import { getRedisClient } from '../server/redis.ts';
 import { collection, getDocs, writeBatch, doc, terminate } from 'firebase/firestore';
 import { createHash } from 'node:crypto';
@@ -8,7 +8,8 @@ import { writeFile, readFile } from 'node:fs/promises';
 
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:18082');
 const config = JSON.parse(await readFile('firebase-applet-config.json', 'utf8'));
-assert.deepEqual(config, {projectId:'demo-cd-validation'});
+assert.deepEqual(config, {projectId:'demo-cd-validation',apiKey:'demo-api-key'});
+await initializeFirestoreIdentity();
 const db = getFirestoreDb();
 const fixturePassphrase = 'synthetic-recovery-fixture-only';
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');

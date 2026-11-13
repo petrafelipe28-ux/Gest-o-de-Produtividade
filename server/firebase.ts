@@ -1,3 +1,5 @@
+import { createFirestoreIdentityLease } from './firestoreIdentityLease';
+import { getAuth, connectAuthEmulator, inMemoryPersistence, setPersistence, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { 
   getFirestore,
@@ -6,7 +8,8 @@ import {
   getDocs,
   getDocsFromServer, 
   doc, 
-  getDoc, 
+  getDoc,
+  getDocFromServer,
   setDoc, 
   deleteDoc, 
   writeBatch, 
@@ -54,6 +57,50 @@ export function getFirestoreDb() {
     console.error('Error initializing Firebase Firestore:', error);
     return null;
   }
+}
+
+// The Render process is the only Firebase Auth user allowed by the candidate
+// rules. Application accounts keep their existing password and Redis session.
+let identity: ReturnType<typeof createFirestoreIdentityLease> | undefined;
+export function isFirestoreIdentityReady() { return identity?.ready() ?? false; }
+
+export async function initializeFirestoreIdentity() {
+  const email = process.env.FIRESTORE_BACKEND_EMAIL;
+  const password = process.env.FIRESTORE_BACKEND_PASSWORD;
+  const uid = process.env.FIRESTORE_BACKEND_UID;
+  const expectedProject = process.env.FIRESTORE_BACKEND_PROJECT_ID;
+  const expectedDatabase = process.env.FIRESTORE_BACKEND_DATABASE_ID;
+  if (!email || !password || !uid || !expectedProject || !expectedDatabase) {
+    throw new Error('Identidade Firebase do servidor não configurada.');
+  }
+  const config = getFirebaseConfigDetails();
+  if (config?.projectId !== expectedProject || config?.firestoreDatabaseId !== expectedDatabase) {
+    throw new Error('Projeto ou banco Firebase divergente.');
+  }
+  const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  if (emulator || process.env.FIRESTORE_EMULATOR_HOST) {
+    if (emulator !== '127.0.0.1:19099' || process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:18082' ||
+        expectedProject !== 'demo-cd-validation') throw new Error('Emuladores inconsistentes.');
+  } else if (process.env.FIRESTORE_BACKEND_ALLOW_CLOUD !== 'true') {
+    throw new Error('Conexão de nuvem não habilitada.');
+  }
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore indisponível.');
+  const auth = getAuth(db.app);
+  if (emulator) connectAuthEmulator(auth, 'http://127.0.0.1:19099', { disableWarnings: true });
+  await setPersistence(auth, inMemoryPersistence);
+  identity = createFirestoreIdentityLease({
+    uid,
+    currentUser: () => auth.currentUser,
+    signIn: async () => {
+      const { user } = await signInWithEmailAndPassword(auth, email, password);
+      if (user.uid !== uid) { await signOut(auth); throw new Error('UID Firebase divergente.'); }
+      return user;
+    },
+    probe: () => getDocFromServer(doc(db, 'config', 'caixas_base_revision')),
+    onFailure: () => console.warn('Verificação da identidade Firebase indisponível; nova tentativa com intervalo progressivo.')
+  });
+  await identity.start();
 }
 
 export interface SyncOptions {
