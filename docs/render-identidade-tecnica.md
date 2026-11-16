@@ -10,6 +10,7 @@ Somente após definir a janela e ter autorização para cada mudança:
 2. Authentication → Users → Add user. Use e-mail técnico exclusivo controlado pela empresa e senha aleatória longa, guardada em gerenciador de segredos. Não use uma das oito contas de colaboradores e não cadastre essa identidade na coleção supervisores. Anote o UID gerado; não compartilhe senha, token ou URL Redis.
 3. Render → serviço atual → Environment. Prepare:
    - FIRESTORE_BACKEND_EMAIL, FIRESTORE_BACKEND_PASSWORD e FIRESTORE_BACKEND_UID;
+   - FIRESTORE_BACKEND_API_KEY: chave do servidor para o mesmo projeto. Não use prefixo VITE_ nem altere a chave do navegador. A falta desta variável interrompe a inicialização da versão autenticada.
    - FIRESTORE_BACKEND_PROJECT_ID=giga-wharf-3xfhk;
    - FIRESTORE_BACKEND_DATABASE_ID: ID exato do banco configurado em firebase-applet-config.json; use (default) apenas se o banco for o padrão;
    - FIRESTORE_BACKEND_ALLOW_CLOUD=true na publicação autorizada, NODE_ENV=production, PUBLIC_APP_ORIGIN com a origem HTTPS atual, SESSION_SECRET e ADMIN_MASTER_KEY no servidor;

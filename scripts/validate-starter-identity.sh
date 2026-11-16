@@ -65,6 +65,8 @@ expect_boot_failure() {
 expect_boot_failure firebase_uid_mismatch FIRESTORE_BACKEND_UID=wrong-synthetic-uid
 expect_boot_failure redis_unavailable REDIS_URL=
 expect_boot_failure recovery_incomplete
+# Cloud mode without the server key must stop before any call to Firebase.
+expect_boot_failure firebase_backend_api_key_missing FIREBASE_AUTH_EMULATOR_HOST= FIRESTORE_EMULATOR_HOST= FIRESTORE_BACKEND_ALLOW_CLOUD=true FIRESTORE_BACKEND_API_KEY=
 
 start_app() {
 isolated_start setsid env RENDER=true HOST=127.0.0.2 > "$sandbox/app.log" 2>&1 &

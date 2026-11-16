@@ -1,3 +1,5 @@
+import { MissingFirestoreBackendApiKey } from './firestoreBackendConfig';
+
 export type IdentityStep =
   | 'firestore_client' | 'auth_sdk_load' | 'auth_instance' | 'auth_emulator'
   | 'auth_persistence' | 'auth_sign_in' | 'auth_uid' | 'auth_token' | 'firestore_revision_read';
@@ -12,6 +14,7 @@ const firestoreCodes = new Set([
 const knownNodeCodes = new Set(['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND', 'ERR_REQUIRE_ESM']);
 
 export function safeFirebaseReason(error: unknown): string {
+  if (error instanceof MissingFirestoreBackendApiKey) return 'firebase_backend_api_key_missing';
   if (typeof error !== 'object' || error === null) return 'dependency_error';
   const { code, message } = error as { code?: unknown; message?: unknown };
   // Google can return a prose error where Identity Toolkit normally returns an enum.

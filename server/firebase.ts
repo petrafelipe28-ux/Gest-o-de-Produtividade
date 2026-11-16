@@ -1,6 +1,7 @@
 import { createFirestoreIdentityLease } from './firestoreIdentityLease';
 import { FirebaseIdentityStepError, runFirebaseIdentityStep, type IdentityLog } from './firestoreIdentityDiagnostics';
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeApp } from 'firebase/app';
+import { firestoreBackendConfig, MissingFirestoreBackendApiKey } from './firestoreBackendConfig';
 import { getAuth, connectAuthEmulator, inMemoryPersistence, setPersistence, signInWithEmailAndPassword } from 'firebase/auth';
 import { 
   getFirestore,
@@ -44,17 +45,18 @@ export function getFirestoreDb() {
     const rawConfig = fs.readFileSync(configPath, 'utf-8');
     const config = JSON.parse(rawConfig);
 
-    const app = getApps().length === 0 ? initializeApp(config) : getApp();
     const emulator = process.env.FIRESTORE_EMULATOR_HOST;
     if (emulator && (config.projectId !== 'demo-cd-validation' || emulator !== '127.0.0.1:18082')) {
       throw new Error('O modo de teste exige o projeto sintético e emulador local.');
     }
+    const app = initializeApp(firestoreBackendConfig(config, process.env), 'cd-logistica-backend');
     dbFirestore = getFirestore(app, config.firestoreDatabaseId || undefined);
     if (emulator) connectFirestoreEmulator(dbFirestore, '127.0.0.1', 18082);
     isFirebaseInitialized = true;
     console.log('Cliente Firestore configurado; acesso ao banco ainda não verificado.');
     return dbFirestore;
   } catch (error) {
+    if (error instanceof MissingFirestoreBackendApiKey) throw error;
     console.error('Não foi possível carregar o cliente Firestore.');
     return null;
   }
