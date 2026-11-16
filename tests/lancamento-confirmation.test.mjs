@@ -22,7 +22,7 @@ const compiled = await build({ entryPoints: ['server/db.ts'], bundle: true,
     });
     b.onResolve({ filter: /^firebase\/firestore$/ }, () => ({ path: 'fake-firestore', namespace: 'fake' }));
     b.onLoad({ filter: /.*/, namespace: 'fake' }, () => ({ contents:
-      ['doc', 'getDocFromServer', 'runTransaction'].map(n => `export const ${n} = (...a) => globalThis.__confirmationApi.${n}(...a);`).join('\n') }));
+      ['doc', 'getDocFromServer', 'runTransaction', 'collection', 'query', 'where', 'getDocsFromServer', 'limit'].map(n => `export const ${n} = (...a) => globalThis.__confirmationApi.${n}(...a);`).join('\n') }));
   }}]
 });
 await writeFile(new URL('db.mjs', dir), compiled.outputFiles[0].text);

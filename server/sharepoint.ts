@@ -34,6 +34,18 @@ const DATA_DIR = path.join(process.cwd(), 'data');
 const CONFIG_FILE = path.join(DATA_DIR, 'sharepoint_config.json');
 const QUEUE_FILE = path.join(DATA_DIR, 'sharepoint_queue.json');
 
+type PublicSharePointConfig = Pick<SharePointConfig, 'enabled' | 'syncLancamentos' | 'syncTemposOciosos' | 'lastSync' | 'lastStatus' | 'totalSyncedCount'> & { webhookUrl: ''; webhookConfigured: boolean; queueSize: number; lastMessage: string };
+
+function allowedWebhook(value: string): boolean {
+  try {
+    const url = new URL(value);
+    const host = url.hostname;
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+      (host.endsWith('.logic.azure.com') || host.endsWith('.api.powerplatform.com') ||
+        (!!process.env.SHAREPOINT_WEBHOOK_HOST && host === process.env.SHAREPOINT_WEBHOOK_HOST));
+  } catch { return false; }
+}
+
 class SharePointService {
   private config: SharePointConfig = {
     webhookUrl: '',
@@ -51,9 +63,18 @@ class SharePointService {
   constructor() {
     this.ensureDir();
     this.loadConfig();
+    if (process.env.SHAREPOINT_WEBHOOK_URL) {
+      this.config.webhookUrl = process.env.SHAREPOINT_WEBHOOK_URL;
+      if (!fs.existsSync(CONFIG_FILE)) {
+        this.config.enabled = true;
+        this.config.syncTemposOciosos = false;
+      }
+    }
     this.loadQueue();
-    // Inicia worker de reenvio a cada 30 segundos para garantir que nada se perca
-    setInterval(() => this.processQueue(), 30000);
+  }
+
+  public startQueue() {
+    setInterval(() => this.processQueue(), 30000).unref();
   }
 
   private ensureDir() {
@@ -76,7 +97,9 @@ class SharePointService {
   private saveConfig() {
     try {
       this.ensureDir();
-      fs.writeFileSync(CONFIG_FILE, JSON.stringify(this.config, null, 2), 'utf-8');
+      const config = { ...this.config };
+      if (process.env.SHAREPOINT_WEBHOOK_URL) config.webhookUrl = '';
+      fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), { encoding: 'utf-8', mode: 0o600 });
     } catch (e) {
       console.error('[SharePoint] Erro ao salvar config:', e);
     }
@@ -146,18 +169,23 @@ class SharePointService {
     };
   }
 
-  public getConfig(): SharePointConfig & { queueSize: number } {
-    return {
-      ...this.config,
-      queueSize: this.queue.length
-    };
+  public getConfig(): PublicSharePointConfig {
+    const { enabled, syncLancamentos, syncTemposOciosos, lastSync, lastStatus, totalSyncedCount } = this.config;
+    return { enabled, syncLancamentos, syncTemposOciosos, lastSync, lastStatus, totalSyncedCount,
+      webhookUrl: '', webhookConfigured: !!this.config.webhookUrl, queueSize: this.queue.length,
+      lastMessage: lastStatus === 'success' ? 'Última comunicação concluída.' : lastStatus === 'error'
+        ? 'Última comunicação falhou. Verifique o fluxo do Power Automate.' : 'Aguardando sincronização.' };
   }
 
-  public updateConfig(updates: Partial<SharePointConfig>): SharePointConfig & { queueSize: number } {
-    this.config = {
-      ...this.config,
-      ...updates
-    };
+  public updateConfig(updates: Partial<SharePointConfig>): PublicSharePointConfig {
+    if (!updates || typeof updates !== 'object' ||
+        (updates.webhookUrl !== undefined && typeof updates.webhookUrl !== 'string')) throw new Error('Webhook inválido');
+    const url = updates.webhookUrl?.trim();
+    if (url && (!allowedWebhook(url) || process.env.SHAREPOINT_WEBHOOK_URL)) throw new Error('Webhook inválido');
+    if (url) this.config.webhookUrl = url;
+    for (const key of ['enabled', 'syncLancamentos', 'syncTemposOciosos'] as const) {
+      if (typeof updates[key] === 'boolean') this.config[key] = updates[key]!;
+    }
     this.saveConfig();
     if (this.config.enabled && this.config.webhookUrl) {
       // Tenta processar pendências
@@ -194,9 +222,9 @@ class SharePointService {
    * Dispara teste imediato para validar webhook
    */
   public async testConnection(url?: string): Promise<{ success: boolean; message: string }> {
-    const targetUrl = (url || this.config.webhookUrl || '').trim();
-    if (!targetUrl) {
-      return { success: false, message: 'URL do Webhook não informada.' };
+    const targetUrl = (typeof url === 'string' && url.trim()) || this.config.webhookUrl;
+    if (!allowedWebhook(targetUrl)) {
+      return { success: false, message: 'Informe um endereço HTTPS válido do Power Automate.' };
     }
 
     const testPayload: SharePointPayload = {
@@ -210,9 +238,6 @@ class SharePointService {
     };
 
     try {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000); // 10s timeout seguro
-
       const response = await fetch(targetUrl, {
         method: 'POST',
         headers: {
@@ -220,9 +245,9 @@ class SharePointService {
           'User-Agent': 'CD-Logistica-SharePoint-Sync/3.0'
         },
         body: JSON.stringify(testPayload),
-        signal: controller.signal
+        signal: AbortSignal.timeout(10000),
+        redirect: 'error'
       });
-      clearTimeout(timeoutId);
 
       if (response.ok || response.status === 200 || response.status === 202) {
         this.config.lastStatus = 'success';
@@ -234,11 +259,12 @@ class SharePointService {
           message: 'Webhook testado com sucesso! Resposta HTTP ' + response.status
         };
       } else {
-        const text = await response.text().catch(() => '');
-        throw new Error(`Servidor retornou status HTTP ${response.status}: ${text.slice(0, 100)}`);
+        this.config.lastStatus = 'error';
+        this.saveConfig();
+        return { success: false, message: 'Power Automate respondeu HTTP ' + response.status };
       }
     } catch (err: any) {
-      const errMsg = err.name === 'AbortError' ? 'Tempo limite esgotado (Timeout de 10s).' : err.message;
+      const errMsg = err.name === 'TimeoutError' ? 'Tempo limite esgotado (10s).' : 'Não foi possível comunicar com o Power Automate.';
       this.config.lastStatus = 'error';
       this.config.lastMessage = `Falha no teste: ${errMsg}`;
       this.saveConfig();
@@ -247,7 +273,7 @@ class SharePointService {
   }
 
   public async processQueue() {
-    if (this.isProcessing || this.queue.length === 0 || !this.config.enabled || !this.config.webhookUrl) {
+    if (this.isProcessing || this.queue.length === 0 || !this.config.enabled || !allowedWebhook(this.config.webhookUrl)) {
       return;
     }
 
@@ -257,9 +283,6 @@ class SharePointService {
       while (this.queue.length > 0) {
         const item = this.queue[0];
         try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 8000); // 8s timeout
-
           // Enrich payload with all casing and naming variations to guarantee match in Power Automate
           const enrichedBody = {
             ...item,
@@ -305,9 +328,9 @@ class SharePointService {
               'User-Agent': 'CD-Logistica-SharePoint-Sync/3.0'
             },
             body: JSON.stringify(enrichedBody),
-            signal: controller.signal
+            signal: AbortSignal.timeout(8000),
+            redirect: 'error'
           });
-          clearTimeout(timeoutId);
 
           if (response.ok || response.status === 200 || response.status === 202) {
             // Sucesso -> remove da fila
@@ -325,9 +348,9 @@ class SharePointService {
           }
         } catch (itemErr: any) {
           // Erro de rede ou timeout
-          console.warn('[SharePoint] Falha de conexão ao enviar para webhook:', itemErr.message);
+          console.warn('[SharePoint] Falha de conexão ao enviar para webhook.');
           this.config.lastStatus = 'error';
-          this.config.lastMessage = `Conexão instável: ${itemErr.message}. Dados salvos na fila segura.`;
+          this.config.lastMessage = 'Conexão instável. Item mantido na fila de reenvio.';
           break;
         }
       }

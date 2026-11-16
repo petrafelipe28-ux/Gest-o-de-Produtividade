@@ -731,7 +731,8 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
             return;
           }
         } catch (err) {
-          console.warn('Verificação de permissão no backend offline:', err);
+          alert('Não foi possível validar a sessão para exportar. Tente novamente.');
+          return;
         }
       }
 
@@ -832,7 +833,8 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
             return;
           }
         } catch (err) {
-          console.warn('Verificação de permissão no backend offline:', err);
+          alert('Não foi possível validar a sessão para exportar. Tente novamente.');
+          return;
         }
       }
 

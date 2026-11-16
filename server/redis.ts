@@ -1,6 +1,6 @@
 import { randomUUID as mutationUUID } from 'node:crypto';
 import { loadLancamentosPartitions, saveLancamentosPartitions, REINICIOS_CACHE_TTL } from './lancamentosCache';
-import { CAIXAS_CHANGES_KEY, mergeConfirmedCaixas, persistConfirmedCaixas } from './caixasConfirmedChanges';
+import { CAIXAS_CHANGES_KEY, InvalidConfirmedCaixas, mergeConfirmedCaixas, persistConfirmedCaixas } from './caixasConfirmedChanges';
 import 'dotenv/config';
 import Redis from 'ioredis';
 import fs from 'node:fs';
@@ -17,7 +17,7 @@ export function getRedisClient(): Redis | null {
   if (redisClient) return redisClient;
 
   let redisUrl = process.env.REDIS_URL;
-  if (!redisUrl) {
+  if (!redisUrl && process.env.NODE_ENV !== 'production') {
     try {
       const configPath = path.join(DATA_DIR, 'redis_config.json');
       if (fs.existsSync(configPath)) {
@@ -398,6 +398,7 @@ async function loadReiniciosSnapshot(client: any): Promise<string> {
 
 export async function loadDatabaseStateFromUpstash(): Promise<{
   caixas_base?: any[];
+  caixasRecoveryRequired?: boolean;
   supervisores?: any[];
   separadores?: any[];
   lancamentos?: any[];
@@ -416,7 +417,6 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
   if (!client) return null;
 
   try {
-    const rawCaixas = await client.get('upstash:caixas_base');
     const lancamentosDirtyToken = await client.get('upstash:lancamentos:dirty:v1');
 
 
@@ -438,8 +438,18 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
     ]);
 
     const controle = rawControle ? JSON.parse(rawControle) : {};
-    const rawChanges = await client.hvals(CAIXAS_CHANGES_KEY);
-    const caixas = mergeConfirmedCaixas(rawCaixas ? JSON.parse(rawCaixas) : [], rawChanges);
+    let caixas: any[] | undefined;
+    let caixasRecoveryRequired = false;
+    try {
+      const [rawCaixas, rawChanges] = await Promise.all([
+        client.get('upstash:caixas_base'), client.hgetall(CAIXAS_CHANGES_KEY),
+      ]);
+      caixas = mergeConfirmedCaixas(rawCaixas ? JSON.parse(rawCaixas) : [], rawChanges);
+    } catch (error) {
+      caixasRecoveryRequired = true;
+      console.warn('[Upstash Redis] Cópia legada de caixas rejeitada; a recuperação por revisão será obrigatória.',
+        error instanceof InvalidConfirmedCaixas ? error.counts : { caixasCacheUnreadable: true });
+    }
     const supervisores = rawSups ? JSON.parse(rawSups) : [];
     const separadores = rawSeps ? JSON.parse(rawSeps) : [];
     const lancamentos = rawLancs;
@@ -448,9 +458,10 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
     const config_tempos_operacao = rawConfig ? JSON.parse(rawConfig) : null;
     const reinicios_produtividade = rawReinicios ? JSON.parse(rawReinicios) : undefined;
 
-    console.log(`⚡ [Upstash Redis] Estado recuperado da nuvem: ${caixas.length} caixas, ${separadores.length} separadores, ${supervisores.length} supervisores, ${tempos_operacao.length} tempos de operação, ${reinicios_produtividade?.length ?? 0} reinícios.`);
+    console.log(`⚡ [Upstash Redis] Estado recuperado da nuvem: ${caixas?.length ?? 'indisponíveis'} caixas, ${separadores.length} separadores, ${supervisores.length} supervisores, ${tempos_operacao.length} tempos de operação, ${reinicios_produtividade?.length ?? 0} reinícios.`);
     return {
       caixas_base: caixas,
+      caixasRecoveryRequired,
       supervisores,
       separadores,
       lancamentos,
@@ -619,13 +630,14 @@ export async function updateRedisCaixasLote(caixasItems: any[]): Promise<void> {
 /**
  * Remoção de caixa no Upstash Redis
  */
-export async function removeRedisCaixa(caixaIdOrCode: string): Promise<void> {
-  if (!caixaIdOrCode) return;
+export async function removeRedisCaixa(id: string, code: string): Promise<void> {
+  if (!id || !code) return;
   const client = getRedisClient();
   if (!client) return;
 
   try {
-    await client.del(`caixa:${caixaIdOrCode}`, `caixa:code:${caixaIdOrCode}`, 'caixas:lista');
+    const keys = new Set([`caixa:${id}`, `caixa:code:${code}`, `caixa:code:${code.trim().toUpperCase()}`, 'caixas:lista']);
+    await client.del(...keys);
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Falha ao remover caixa:', err.message);
   }

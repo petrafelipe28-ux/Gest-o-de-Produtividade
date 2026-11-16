@@ -19,18 +19,67 @@ redis.call('PERSIST', KEYS[1])
 return #changes
 `;
 
-export function mergeConfirmedCaixas(base: any[], rawChanges: string[]): any[] {
-  const byCode = new Map(base.filter(x => x?.caixa).map(x => [String(x.caixa).trim().toUpperCase(), x]));
-  for (const raw of rawChanges) {
-    const change = JSON.parse(raw);
-    if (!change.code || !Number.isFinite(Date.parse(change.at)) ||
-        (change.item !== null && (!change.item?.id || String(change.item.caixa).trim().toUpperCase() !== change.code))) {
-      throw new Error('Registro inválido nas alterações persistentes de caixas.');
+type ConfirmedChange = { code: string; at: string; item: any };
+const normalizeCode = (value: unknown) =>
+  typeof value === 'string' ? value.trim().toUpperCase()
+    : typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : '';
+
+export function inspectConfirmedCaixas(records: string[] | Record<string, string>) {
+  const counts = { total: 0, upserts: 0, deletions: 0, normalized: 0,
+    invalidJson: 0, invalidEnvelope: 0, invalidCode: 0, invalidAt: 0,
+    missingItem: 0, invalidItem: 0, codeMismatch: 0, fieldMismatch: 0, conflictingCode: 0 };
+  const changes = new Map<string, ConfirmedChange>();
+  for (const [field, raw] of Object.entries(records)) {
+    counts.total++;
+    let change;
+    try { change = JSON.parse(raw); } catch { counts.invalidJson++; continue; }
+    if (!change || typeof change !== 'object' || Array.isArray(change)) { counts.invalidEnvelope++; continue; }
+    const code = normalizeCode(change.code);
+    if (!code) { counts.invalidCode++; continue; }
+    if (!Array.isArray(records) && normalizeCode(field) !== code) { counts.fieldMismatch++; continue; }
+    if (typeof change.at !== 'string' || !Number.isFinite(Date.parse(change.at))) { counts.invalidAt++; continue; }
+    if (!Object.prototype.hasOwnProperty.call(change, 'item')) { counts.missingItem++; continue; }
+    if (change.item !== null) {
+      if (!change.item || typeof change.item !== 'object' || Array.isArray(change.item) ||
+          typeof change.item.id !== 'string' || !change.item.id.trim()) { counts.invalidItem++; continue; }
+      if (normalizeCode(change.item.caixa) !== code) { counts.codeMismatch++; continue; }
     }
-    const current = byCode.get(change.code);
-    if (current?.updatedAt && Date.parse(current.updatedAt) > Date.parse(change.at)) continue;
-    if (change.item === null) byCode.delete(change.code);
-    else byCode.set(change.code, change.item);
+    const previous = changes.get(code);
+    if (previous) {
+      if (Date.parse(previous.at) === Date.parse(change.at) && JSON.stringify(previous.item) !== JSON.stringify(change.item)) {
+        counts.conflictingCode++;
+        continue;
+      }
+      if (Date.parse(previous.at) > Date.parse(change.at)) {
+        if (change.item === null) counts.deletions++; else counts.upserts++;
+        continue;
+      }
+    }
+    if (change.code !== code || (!Array.isArray(records) && field !== code)) counts.normalized++;
+    if (change.item === null) counts.deletions++; else counts.upserts++;
+    changes.set(code, { code, at: change.at, item: change.item });
+  }
+  return { counts, changes, invalid: counts.total - counts.upserts - counts.deletions };
+}
+
+export class InvalidConfirmedCaixas extends Error {
+  readonly counts: ReturnType<typeof inspectConfirmedCaixas>['counts'];
+  constructor(counts: ReturnType<typeof inspectConfirmedCaixas>['counts']) {
+    super('Registro inválido nas alterações persistentes de caixas.');
+    this.counts = counts;
+  }
+}
+
+export function mergeConfirmedCaixas(base: any[], records: string[] | Record<string, string>): any[] {
+  const { counts, changes, invalid } = inspectConfirmedCaixas(records);
+  if (invalid) throw new InvalidConfirmedCaixas(counts);
+  if (counts.normalized) console.info('[Upstash Redis] Alterações históricas de caixas normalizadas em memória:', counts.normalized);
+  const byCode = new Map(base.filter(x => x?.caixa).map(x => [normalizeCode(x.caixa), x]));
+  for (const { code, at, item } of changes.values()) {
+    const current = byCode.get(code);
+    if (current?.updatedAt && Date.parse(current.updatedAt) > Date.parse(at)) continue;
+    if (item === null) byCode.delete(code);
+    else byCode.set(code, item);
   }
   return [...byCode.values()];
 }

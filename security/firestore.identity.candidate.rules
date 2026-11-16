@@ -1,0 +1,203 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Emulator only. A real UID must be reviewed and provisioned separately.
+    function isBackend() {
+      return request.auth != null && request.auth.uid == 'cd-emulator-backend'
+        && request.auth.token.firebase.sign_in_provider == 'password';
+    }
+
+
+    // =========================================================================
+    // FUNÇÕES DE SEGURANÇA E VALIDAÇÃO GERAL
+    // =========================================================================
+
+    // 1. Exige autenticação ativa no Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    // Validação de texto com limites mínimo e máximo
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validação numérica segura
+    function isValidNumber(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    // =========================================================================
+    // VALIDAÇÕES ESPECÍFICAS DE FORMATO E CAMPOS OBRIGATÓRIOS
+    // =========================================================================
+
+    // Validação para Supervisor
+    function isValidSupervisor(data) {
+      return (
+        'name' in data && isValidString(data.name, 2, 100) &&
+        'email' in data && isValidString(data.email, 5, 120) &&
+        (!('cargo' in data) || isValidString(data.cargo, 0, 100)) &&
+        (!('turno' in data) || isValidString(data.turno, 0, 50))
+      );
+    }
+
+    // Validação para Separador
+    function isValidSeparador(data) {
+      return (
+        'nome' in data && isValidString(data.nome, 2, 100) &&
+        'ativo' in data && data.ativo is bool
+      );
+    }
+
+    // Validação para Caixa Base
+    function isValidCaixaBase(data) {
+      return (
+        'caixa' in data && isValidString(data.caixa, 1, 100) &&
+        'pedido' in data && isValidString(data.pedido, 1, 100) &&
+        'itens' in data && isValidNumber(data.itens, 1, 99999) &&
+        (!('rota' in data) || isValidString(data.rota, 0, 100)) &&
+        (!('cep_entrega' in data) || isValidString(data.cep_entrega, 0, 50))
+      );
+    }
+
+    // Validação para Lançamento de Caixa
+    function isValidLancamento(data) {
+      return (
+        'caixa' in data && isValidString(data.caixa, 1, 100) &&
+        'separador_id' in data && isValidString(data.separador_id, 1, 100) &&
+        'itens' in data && isValidNumber(data.itens, 1, 99999) &&
+        'data' in data && isValidString(data.data, 10, 50) &&
+        (!('pedido' in data) || isValidString(data.pedido, 0, 100)) &&
+        (!('separador_nome' in data) || isValidString(data.separador_nome, 0, 100)) &&
+        (!('autor' in data) || isValidString(data.autor, 0, 100))
+      );
+    }
+
+    // Validação para Tempo Ocioso / Pausas
+    function isValidTempoOcioso(data) {
+      return (
+        'separador_id' in data && isValidString(data.separador_id, 1, 100) &&
+        'tipo' in data && isValidString(data.tipo, 1, 100) &&
+        'data' in data && isValidString(data.data, 10, 50) &&
+        'hora_inicio' in data && isValidString(data.hora_inicio, 1, 50) &&
+        'status' in data && isValidString(data.status, 1, 50) &&
+        (!('duracao_minutos' in data) || (data.duracao_minutos is int || data.duracao_minutos is float))
+      );
+    }
+
+    // Validação para Tempo Operação / Produtividade entre Lotes
+    function isValidTempoOperacao(data) {
+      return (
+        'operadorId' in data && isValidString(data.operadorId, 1, 100) &&
+        'loteId' in data && isValidString(data.loteId, 1, 100) &&
+        'timestampConfirmacao' in data && isValidString(data.timestampConfirmacao, 5, 50) &&
+        'tempoOciosoMs' in data && (data.tempoOciosoMs is int || data.tempoOciosoMs is float) &&
+        'pausaDetectada' in data && data.pausaDetectada is bool
+      );
+    }
+
+    // Validação para Registro de Reinício dos Indicadores de Produtividade
+    function isValidReinicio(data) {
+      return (
+        'periodo' in data && isValidString(data.periodo, 1, 50) &&
+        'timestampReinicio' in data && isValidString(data.timestampReinicio, 10, 50) &&
+        'adminEmail' in data && isValidString(data.adminEmail, 3, 150) &&
+        'tipoEscopo' in data && isValidString(data.tipoEscopo, 1, 50) &&
+        'colaboradoresAfetados' in data && data.colaboradoresAfetados is list
+      );
+    }
+
+    // Validação para Produto
+    function isValidProduto(data) {
+      return (
+        'codigo' in data && isValidString(data.codigo, 1, 100) &&
+        'validade' in data && isValidString(data.validade, 4, 100) &&
+        (!('operador' in data) || isValidString(data.operador, 0, 100))
+      );
+    }
+
+    // =========================================================================
+    // REGRAS POR COLEÇÃO
+    // 1. Exige autenticação ativa (request.auth != null) para leitura e escrita
+    // 2. Valida tipo e presença de dados em create e update
+    // 3. Bloqueia exclusões (delete) para prevenir perda acidental de dados
+    // =========================================================================
+
+    match /supervisores/{supervisorId} {
+      allow read: if isBackend();
+      allow create, update: if isBackend() && isValidSupervisor(request.resource.data);
+      allow delete: if isBackend();
+    }
+
+    match /separadores/{separadorId} {
+      allow read: if isBackend();
+      allow create, update: if isBackend() && isValidSeparador(request.resource.data);
+      allow delete: if isBackend();
+    }
+
+    match /caixas_base/{caixaId} {
+      allow read: if isBackend();
+      allow create, update: if isBackend() && isValidCaixaBase(request.resource.data);
+      allow delete: if isBackend();
+    }
+
+    match /lancamentos/{lancamentoId} {
+      allow read: if isBackend();
+      allow create, update: if isBackend() && isValidLancamento(request.resource.data);
+      allow delete: if isBackend();
+    }
+
+    match /tempos_ociosos/{tempoOciosoId} {
+      allow read: if isBackend();
+      allow create, update: if isBackend() && isValidTempoOcioso(request.resource.data);
+      allow delete: if isBackend();
+    }
+
+    match /tempos_operacao/{tempoOperacaoId} {
+      allow read, write: if isBackend();
+    }
+
+    match /config/{configId} {
+      allow read, write: if isBackend();
+    }
+
+    match /produtos/{produtoId} {
+      allow read: if isBackend();
+      allow create, update: if isBackend() && isValidProduto(request.resource.data);
+      allow delete: if isBackend();
+    }
+
+    match /reinicios_produtividade/{reinicioId} {
+      allow read: if isBackend();
+      allow create, update: if isBackend() && isValidReinicio(request.resource.data);
+      allow delete: if false; // Preservação permanente para auditoria
+    }
+
+    match /_cache_snapshots/{docId} {
+      allow read, write: if isBackend();
+    }
+
+    match /exclusoes_metricas_antigas/{exclusaoId} {
+      allow read, write: if isBackend();
+    }
+
+    match /caixas_base_changes/{changeId} {
+      allow read: if isBackend();
+      allow create, update: if isBackend();
+      allow delete: if false; // Preservação permanente para auditoria e histórico de mudanças
+    }
+
+    match /zeragens_metricas/{zeragemId} {
+      allow read, write: if isBackend();
+    }
+
+    match /estados_atividade/{operadorId} {
+      allow read, create, update: if isBackend();
+    }
+
+    // Bloqueia qualquer outra coleção ou caminho não autorizado
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

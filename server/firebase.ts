@@ -1,11 +1,17 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import { createFirestoreIdentityLease } from './firestoreIdentityLease';
+import { FirebaseIdentityStepError, runFirebaseIdentityStep, type IdentityLog } from './firestoreIdentityDiagnostics';
+import { initializeApp } from 'firebase/app';
+import { firestoreBackendConfig, MissingFirestoreBackendApiKey } from './firestoreBackendConfig';
+import { getAuth, connectAuthEmulator, inMemoryPersistence, setPersistence, signInWithEmailAndPassword } from 'firebase/auth';
 import { 
-  getFirestore, 
+  getFirestore,
+  connectFirestoreEmulator, 
   collection, 
   getDocs,
   getDocsFromServer, 
   doc, 
-  getDoc, 
+  getDoc,
+  getDocFromServer,
   setDoc, 
   deleteDoc, 
   writeBatch, 
@@ -39,15 +45,70 @@ export function getFirestoreDb() {
     const rawConfig = fs.readFileSync(configPath, 'utf-8');
     const config = JSON.parse(rawConfig);
 
-    const app = getApps().length === 0 ? initializeApp(config) : getApp();
+    const emulator = process.env.FIRESTORE_EMULATOR_HOST;
+    if (emulator && (config.projectId !== 'demo-cd-validation' || emulator !== '127.0.0.1:18082')) {
+      throw new Error('O modo de teste exige o projeto sintético e emulador local.');
+    }
+    const app = initializeApp(firestoreBackendConfig(config, process.env), 'cd-logistica-backend');
     dbFirestore = getFirestore(app, config.firestoreDatabaseId || undefined);
+    if (emulator) connectFirestoreEmulator(dbFirestore, '127.0.0.1', 18082);
     isFirebaseInitialized = true;
-    console.log('🔥 Firebase Firestore connected successfully on project:', config.projectId);
+    console.log('Cliente Firestore configurado; acesso ao banco ainda não verificado.');
     return dbFirestore;
   } catch (error) {
-    console.error('Error initializing Firebase Firestore:', error);
+    if (error instanceof MissingFirestoreBackendApiKey) throw error;
+    console.error('Não foi possível carregar o cliente Firestore.');
     return null;
   }
+}
+
+// The Render process is the only Firebase Auth user allowed by the candidate
+// rules. Application accounts keep their existing password and Redis session.
+let identity: ReturnType<typeof createFirestoreIdentityLease> | undefined;
+export function isFirestoreIdentityReady() { return identity?.ready() ?? false; }
+
+export async function initializeFirestoreIdentity(log?: IdentityLog) {
+  const email = process.env.FIRESTORE_BACKEND_EMAIL;
+  const password = process.env.FIRESTORE_BACKEND_PASSWORD;
+  const uid = process.env.FIRESTORE_BACKEND_UID;
+  const expectedProject = process.env.FIRESTORE_BACKEND_PROJECT_ID;
+  const expectedDatabase = process.env.FIRESTORE_BACKEND_DATABASE_ID;
+  if (!email || !password || !uid || !expectedProject || !expectedDatabase) {
+    throw new Error('Identidade Firebase do servidor não configurada.');
+  }
+  const config = getFirebaseConfigDetails();
+  if (config?.projectId !== expectedProject || config?.firestoreDatabaseId !== expectedDatabase) {
+    throw new Error('Projeto ou banco Firebase divergente.');
+  }
+  const emulator = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  if (emulator || process.env.FIRESTORE_EMULATOR_HOST) {
+    if (emulator !== '127.0.0.1:19099' || process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:18082' ||
+        expectedProject !== 'demo-cd-validation') throw new Error('Emuladores inconsistentes.');
+  } else if (process.env.FIRESTORE_BACKEND_ALLOW_CLOUD !== 'true') {
+    throw new Error('Conexão de nuvem não habilitada.');
+  }
+  const db = await runFirebaseIdentityStep('firestore_client', () => {
+    const client = getFirestoreDb();
+    if (!client) throw new Error('Firestore indisponível.');
+    return client;
+  }, log);
+  const auth = await runFirebaseIdentityStep('auth_instance', () => getAuth(db.app), log);
+  if (emulator) await runFirebaseIdentityStep('auth_emulator', () => {
+    connectAuthEmulator(auth, 'http://127.0.0.1:19099', { disableWarnings: true });
+  }, log);
+  await runFirebaseIdentityStep('auth_persistence', () => setPersistence(auth, inMemoryPersistence), log);
+  identity = createFirestoreIdentityLease({
+    uid,
+    currentUser: () => auth.currentUser,
+    signIn: async () => (await signInWithEmailAndPassword(auth, email, password)).user,
+    probe: () => getDocFromServer(doc(db, 'config', 'caixas_base_revision')),
+    logStartup: log,
+    onFailure: error => {
+      const detail = error instanceof FirebaseIdentityStepError ? { step: error.step, reason: error.reason } : {};
+      console.warn(JSON.stringify({ event: 'firebase_identity_retry', ...detail }));
+    },
+  });
+  await identity.start();
 }
 
 export interface SyncOptions {
@@ -76,59 +137,19 @@ export async function getFirestoreCollectionCount(collectionName: string): Promi
   }
 }
 
-/**
- * Retorna as estatísticas consolidadas de contagem de todas as coleções
- * consumindo exatamente 1 leitura por coleção no Firestore (Total: 6 leituras).
- */
-export async function getFirestoreAggregateStats(): Promise<{
-  totalCaixas: number;
-  totalLancamentos: number;
-  totalSeparadores: number;
-  totalSupervisores: number;
-  totalTemposOciosos: number;
-  totalProdutos: number;
-}> {
+/** Count only: a failed aggregation is unavailable, not an empty collection. */
+export async function getFirestoreAggregateStats() {
   const db = getFirestoreDb();
-  if (!db) {
-    return {
-      totalCaixas: 0,
-      totalLancamentos: 0,
-      totalSeparadores: 0,
-      totalSupervisores: 0,
-      totalTemposOciosos: 0,
-      totalProdutos: 0,
-    };
-  }
-
-  try {
-    const [cxSnap, lancSnap, sepSnap, supSnap, toSnap, prodSnap] = await Promise.all([
-      getCountFromServer(collection(db, 'caixas_base')).catch(() => null),
-      getCountFromServer(collection(db, 'lancamentos')).catch(() => null),
-      getCountFromServer(collection(db, 'separadores')).catch(() => null),
-      getCountFromServer(collection(db, 'supervisores')).catch(() => null),
-      getCountFromServer(collection(db, 'tempos_ociosos')).catch(() => null),
-      getCountFromServer(collection(db, 'produtos')).catch(() => null),
-    ]);
-
-    return {
-      totalCaixas: cxSnap ? cxSnap.data().count : 0,
-      totalLancamentos: lancSnap ? lancSnap.data().count : 0,
-      totalSeparadores: sepSnap ? sepSnap.data().count : 0,
-      totalSupervisores: supSnap ? supSnap.data().count : 0,
-      totalTemposOciosos: toSnap ? toSnap.data().count : 0,
-      totalProdutos: prodSnap ? prodSnap.data().count : 0,
-    };
-  } catch (err) {
-    console.error('🔥 [Firestore Stats] Erro ao obter estatísticas agregadas:', err);
-    return {
-      totalCaixas: 0,
-      totalLancamentos: 0,
-      totalSeparadores: 0,
-      totalSupervisores: 0,
-      totalTemposOciosos: 0,
-      totalProdutos: 0,
-    };
-  }
+  if (!db) throw new Error('Firestore indisponível para contagem.');
+  const collections = {
+    totalCaixas: 'caixas_base', totalLancamentos: 'lancamentos', totalSeparadores: 'separadores',
+    totalSupervisores: 'supervisores', totalTemposOciosos: 'tempos_ociosos', totalProdutos: 'produtos'
+  } as const;
+  const entries = await Promise.all(Object.entries(collections).map(async ([key, name]) => {
+    const snapshot = await getCountFromServer(collection(db, name));
+    return [key, snapshot.data().count] as const;
+  }));
+  return Object.fromEntries(entries);
 }
 
 /**
@@ -661,6 +682,8 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
 
     // 2. Separadores (carrega todos os colaboradores oficiais)
     result['separadores'] = await carregarTodosSeparadoresFirestore();
+    try { result['estados_atividade'] = await carregarEstadosAtividadeFirestore(); }
+    catch { console.warn('Estado de atividade indisponível no Firestore durante a sincronização.'); }
 
     // Um único documento preserva o corte histórico após reinícios do servidor.
     try {
@@ -738,6 +761,21 @@ export async function excluirTemposOperacaoFirestore(filtro: { inicio?: string; 
     total += page.docs.length;
     if (page.docs.length < 400) return total;
   }
+}
+
+export async function salvarEstadoAtividadeFirestore(estado: { operadorId: string }) {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore indisponível para registrar a atividade.');
+  await setDoc(doc(db, 'config', 'estados_atividade_operadores'), {
+    estados: { [estado.operadorId]: cleanForFirestore(estado) }
+  }, { merge: true });
+}
+
+export async function carregarEstadosAtividadeFirestore(): Promise<any[]> {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore indisponível para recuperar a atividade.');
+  const snapshot = await getDocFromServer(doc(db, 'config', 'estados_atividade_operadores'));
+  return Object.values(snapshot.data()?.estados || {});
 }
 
 export async function saveDocumentToFirestore(collectionName: string, docId: string, data: any): Promise<boolean> {
@@ -895,33 +933,34 @@ export async function biparProduto(item: { codigo: string; validade: string; ope
 // -------------------------------------------------------------
 // FIRESTORE: Rota 2 - Lote de produtos (Batch Write até 500 por transação)
 // -------------------------------------------------------------
-export async function salvarProdutosLote(produtos: Array<{ codigo: string; validade: string; operador?: string }>): Promise<number> {
+export async function salvarProdutosLote(produtos: Array<{ codigo: string; validade: string; operador?: string }>) {
   const db = getFirestoreDb();
-  if (!db) {
-    throw new Error('Firestore não inicializado');
-  }
+  if (!db) throw new Error('Firestore não inicializado');
+  const batch = writeBatch(db);
+  const col = collection(db, 'produtos');
+  const criadoEm = new Date().toISOString();
+  const saved = produtos.map(item => {
+    const ref = doc(col);
+    const produto = { id: ref.id, codigo: item.codigo, validade: item.validade, operador: item.operador || 'Sistema', criadoEm };
+    batch.set(ref, produto);
+    return produto;
+  });
+  await batch.commit();
+  return saved;
+}
 
-  const TAMANHO_LOTE = 500;
-  for (let i = 0; i < produtos.length; i += TAMANHO_LOTE) {
-    const pedacoLote = produtos.slice(i, i + TAMANHO_LOTE);
-    const batch = writeBatch(db);
-    const colRef = collection(db, 'produtos');
-
-    pedacoLote.forEach(item => {
-      const docRef = doc(colRef);
-      batch.set(docRef, {
-        codigo: item.codigo,
-        validade: item.validade,
-        operador: item.operador || 'Sistema',
-        criadoEm: new Date().toISOString()
-      });
-    });
-
-    await batch.commit();
-  }
-
-  console.log(`🔥 [Firestore] Processado lote de ${produtos.length} produtos no Firestore.`);
-  return produtos.length;
+export async function alterarProdutoFirestore(id: string, updates?: Record<string, string>) {
+  const db = getFirestoreDb();
+  if (!db) throw new Error('Firestore não inicializado');
+  const ref = doc(db, 'produtos', id);
+  return runTransaction(db, async tx => {
+    const current = await tx.get(ref);
+    if (!current.exists()) return null;
+    const product = { ...current.data(), ...updates, id };
+    if (updates) tx.update(ref, updates);
+    else tx.delete(ref);
+    return product as { id:string; codigo:string; validade:string; operador:string; criadoEm:string };
+  });
 }
 
 // -------------------------------------------------------------
@@ -929,24 +968,10 @@ export async function salvarProdutosLote(produtos: Array<{ codigo: string; valid
 // -------------------------------------------------------------
 export async function listarProdutos(limite: number = 50): Promise<any[]> {
   const db = getFirestoreDb();
-  if (!db) {
-    return [];
-  }
-
-  try {
-    const limiteSeguro = Math.min(Math.max(1, limite || 50), 50);
-    const colRef = collection(db, 'produtos');
-    const q = query(colRef, orderBy('validade', 'asc'), limit(limiteSeguro));
-    const snapshot = await getDocs(q);
-
-    return snapshot.docs.map(docSnap => ({
-      id: docSnap.id,
-      ...docSnap.data()
-    }));
-  } catch (err) {
-    console.error('Erro ao consultar produtos no Firestore:', err);
-    return [];
-  }
+  if (!db) throw new Error('Firestore não inicializado');
+  const q = query(collection(db, 'produtos'), orderBy('validade', 'asc'), limit(Math.min(Math.max(1, limite), 50)));
+  const snapshot = await getDocsFromServer(q);
+  return snapshot.docs.map(docSnap => ({ ...docSnap.data(), id: docSnap.id }));
 }
 
 // -------------------------------------------------------------

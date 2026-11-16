@@ -17,3 +17,38 @@ test('known duplicate needs no remote lookup',async()=>{const x=setup();x.c.batc
 test('cleared pending scan does not reappear',async()=>{const x=setup();const p=x.c.scan('ABC');x.c.pendingScansRef.current.clear();x.resolve(item);await p;assert.equal(x.c.batchItemsRef.current.length,0);});
 test('failed lookup never becomes an avulso',async()=>{const x=setup();const p=x.c.scan('ABC');x.reject(Error('503'));await p;assert.equal(x.c.pendingScansRef.current.get('ABC').error,'503');assert.equal(x.c.batchItemsRef.current.length,0);});
 test('server duplicate flag is honored with incomplete local history',async()=>{const x=setup();const p=x.c.scan('ABC');x.resolve({...item,jaLancada:true});await p;assert.equal(x.c.batchItemsRef.current[0].jaLancada,true);});
+const confirmation = (await transform(s.slice(s.indexOf('  const handleConfirmBatchLaunch = async'),s.indexOf('  // Edit Modal Handlers')).replace('const handleConfirmBatchLaunch =','globalThis.confirm ='),{loader:'ts'})).code;
+test('rapid confirm clicks send one request and scans arriving during it stay queued', async () => {
+ const {c}=setup(); let finish, calls=0;
+ const first={...item}, next={...item,tempId:'new',caixa:'NEXT'};
+ Object.assign(c,{submittingBatchRef:{current:false},retryBatchRef:{current:null},batchObs:'',separadores:[],setSaving:()=>{},setBatchObs:()=>{},
+   addLancamentoBatch:()=>{calls++;return new Promise(resolve=>{finish=resolve;});}});
+ c.batchItemsRef.current=[first];vm.runInContext(confirmation,c);
+ const result=c.confirm();await c.confirm();
+ assert.equal(calls,1);
+ c.batchItemsRef.current=[next,first];
+ finish({totalInserted:1,lancamentos:[]});await result;
+ assert.deepEqual([...c.batchItemsRef.current],[next]);
+});
+test('confirmation timeout leaves the whole queue in place', async () => {
+ const {c}=setup();
+ Object.assign(c,{submittingBatchRef:{current:false},retryBatchRef:{current:null},batchObs:'',setSaving:()=>{},addLancamentoBatch:async()=>{throw Error('timeout');}});
+ c.batchItemsRef.current=[item];vm.runInContext(confirmation,c);
+ await c.confirm();
+ assert.deepEqual(c.batchItemsRef.current,[item]);
+ assert.equal(c.submittingBatchRef.current,false);
+});
+test('after a lost response, a new scan does not change the retry payload', async () => {
+ const {c}=setup(); const calls=[];
+ Object.assign(c,{submittingBatchRef:{current:false},retryBatchRef:{current:null},batchObs:'',separadores:[],
+   setSaving:()=>{},setBatchObs:()=>{},addLancamentoBatch:async payload=>{
+     calls.push(payload);
+     if(calls.length===1) throw Error('timeout');
+     return {totalInserted:1,lancamentos:[]};
+   }});
+ const next={...item,tempId:'next',caixa:'NEXT'};
+ c.batchItemsRef.current=[item];vm.runInContext(confirmation,c);await c.confirm();
+ c.batchItemsRef.current=[next,item];await c.confirm();
+ assert.equal(calls[0],calls[1]);
+ assert.deepEqual([...c.batchItemsRef.current],[next]);
+});

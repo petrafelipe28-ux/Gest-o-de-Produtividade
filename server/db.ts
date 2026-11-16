@@ -1,3 +1,4 @@
+import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import { buildWorkbook } from './workbook';
 import { writeWorkbookIsolated, generateWorkbookIsolated } from './workbookWorker';
@@ -47,6 +48,7 @@ import {
 import { hashPassword, FELIPE_DEFAULT_PASSWORD, ADMIN_MASTER_KEY } from './authSecurity';
 import { 
   syncFromFirestore,
+  salvarEstadoAtividadeFirestore,
   excluirLancamentosConfirmados, 
   saveDocumentToFirestore, 
   deleteDocumentFromFirestore, 
@@ -85,6 +87,7 @@ import {
   setOperadorEstadoAtividade,
   getOperadorEstadoAtividade,
   lookupRedisCaixa,
+  removeRedisCaixa,
   updateRedisCaixa
 } from './redis';
 
@@ -144,7 +147,7 @@ const INITIAL_SEPARADORES_NAMES = [
   'Igor Batista Santana'
 ];
 
-const felipeSecurity = hashPassword(FELIPE_DEFAULT_PASSWORD);
+const felipeSecurity = FELIPE_DEFAULT_PASSWORD ? hashPassword(FELIPE_DEFAULT_PASSWORD) : null;
 
 const INITIAL_SUPERVISORES: Supervisor[] = [
   {
@@ -155,8 +158,7 @@ const INITIAL_SUPERVISORES: Supervisor[] = [
     turno: 'Manhã',
     avatarColor: '#6B1D2F',
     role: 'administrador',
-    passwordHash: felipeSecurity.hash,
-    passwordSalt: felipeSecurity.salt,
+    ...(felipeSecurity ? { passwordHash: felipeSecurity.hash, passwordSalt: felipeSecurity.salt } : {}),
     createdAt: '2026-01-01T00:00:00.000Z'
   }
 ];
@@ -304,14 +306,22 @@ class Database {
     this.reiniciosRecoveryBlocked = true;
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
     
+    let caixasRecoveryRequired = false;
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
       const upstashState = await loadDatabaseStateFromUpstash();
       if (upstashState) {
+        caixasRecoveryRequired = Boolean(upstashState.caixasRecoveryRequired);
+        if (caixasRecoveryRequired) {
+          this.data.caixas_base = [];
+          this.cloudCaixasTotal = 0;
+          this.caixasBaseStatus = { ready: false };
+          this.caixasCacheRevision++;
+        }
         this.lancamentosDirtyToken = upstashState.lancamentosDirtyToken;
         this.lancamentosCacheRecoveryError = Boolean(upstashState.lancamentosRecoveryError);
         this.reiniciosCacheRecoveryError = Boolean(upstashState.reiniciosRecoveryError);
-        if (Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
+        if (!caixasRecoveryRequired && Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
           this.data.caixas_base = upstashState.caixas_base;
           this.cloudCaixasTotal = upstashState.caixas_base.length;
         }
@@ -358,7 +368,7 @@ class Database {
     // Valida a versão do Upstash com um documento no Firebase.
     // Recupera a cópia compacta ou as alterações ausentes quando necessário.
     // Liberação operacional solicitada: não certifica a cópia nem consulta a coleção.
-    if (process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE !== 'false' && this.data.caixas_base.length > 0) {
+    if (!caixasRecoveryRequired && process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE !== 'false' && this.data.caixas_base.length > 0) {
       this.caixasBaseStatus = {
         ready: true,
         validated: false,
@@ -367,10 +377,10 @@ class Database {
         snapshotCount: this.data.caixas_base.length
       };
     }
-    const synced = await this.initFirestoreSync(this.caixasBaseStatus.mode !== 'unverified-cache');
+    const synced = await this.initFirestoreSync(caixasRecoveryRequired || this.caixasBaseStatus.mode !== 'unverified-cache');
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
-    const ready = synced && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
+    const ready = synced && (!caixasRecoveryRequired || this.caixasBaseStatus.validated === true) && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
     if (ready) {
       await saveDatabaseStateToUpstash(this.data);
       if (this.lancamentosDirtyToken) {
@@ -483,6 +493,20 @@ class Database {
           this.data.separadores = Array.from(sepMap.values());
           await saveSeparadoresToUpstash(this.data.separadores);
         }
+
+        const estados = new Map((this.data.estados_atividade || []).map(estado => [estado.operadorId, estado]));
+        for (const estado of Array.isArray(cloudData.estados_atividade) ? cloudData.estados_atividade : []) {
+          if (estado?.operadorId) estados.set(estado.operadorId, estado);
+        }
+        // Existing states stored before this release are still available through their original Redis keys.
+        if (!this.activityStatesLoaded) {
+          await Promise.all(this.data.separadores.filter(s => s.ativo && !estados.has(s.id)).map(async s => {
+            const legacy = await getOperadorEstadoAtividade(s.id);
+            if (legacy) estados.set(s.id, legacy);
+          }));
+          this.activityStatesLoaded = true;
+        }
+        this.data.estados_atividade = Array.from(estados.values());
 
         if (cloudData.corte_metricas_data) {
           const spNow = getBrazilLocalTime().date;
@@ -616,6 +640,10 @@ class Database {
     finally { this.caixasReloadPromise = null; }
   }
 
+  public hasRecoveredOperationalData(): boolean {
+    return this.caixasBaseStatus.ready && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
+  }
+
   public getFirebaseStatus() {
     const config = getFirebaseConfigDetails();
     return {
@@ -656,7 +684,7 @@ class Database {
       this.excelWriting = true;
       const networkTarget = this.getSavedNetworkPath();
       const targets = [LOCAL_EXCEL_PATH];
-      if (networkTarget) targets.push(path.join(path.dirname(networkTarget), 'EXPEDICAO_BASE_COMPLETA.xlsx'));
+      if (this.canWriteNetworkTarget(networkTarget)) targets.push(path.join(path.dirname(networkTarget), 'EXPEDICAO_BASE_COMPLETA.xlsx'));
       const { lancamentos, separadores, supervisores, caixas_base, tempos_ociosos } = this.data;
       void writeWorkbookIsolated({ lancamentos, separadores, supervisores, caixas_base, tempos_ociosos }, targets)
         .catch(error => console.warn('Exportação automática Excel pendente:', error.message))
@@ -724,13 +752,11 @@ class Database {
     if (supIndex === -1) return null;
 
     const { hash, salt } = hashPassword(newPassword);
-    this.data.supervisores[supIndex].passwordHash = hash;
-    this.data.supervisores[supIndex].passwordSalt = salt;
-    
-    // Confirma gravação permanente no Firestore
-    await saveDocumentToFirestore('supervisores', this.data.supervisores[supIndex].id, this.data.supervisores[supIndex]);
+    const updated = { ...this.data.supervisores[supIndex], passwordHash: hash, passwordSalt: salt };
+    await saveDocumentToFirestore('supervisores', updated.id, updated);
+    this.data.supervisores[supIndex] = updated;
     this.persist();
-    return this.data.supervisores[supIndex];
+    return updated;
   }
 
   public async addSupervisor(supervisor: Supervisor): Promise<Supervisor> {
@@ -738,13 +764,11 @@ class Database {
       s => s.id === supervisor.id || s.email.toLowerCase() === supervisor.email.toLowerCase()
     );
     if (existingIndex >= 0) {
-      this.data.supervisores[existingIndex] = {
-        ...this.data.supervisores[existingIndex],
-        ...supervisor
-      };
-      await saveDocumentToFirestore('supervisores', this.data.supervisores[existingIndex].id, this.data.supervisores[existingIndex]);
+      const updated = { ...this.data.supervisores[existingIndex], ...supervisor };
+      await saveDocumentToFirestore('supervisores', updated.id, updated);
+      this.data.supervisores[existingIndex] = updated;
       this.persist();
-      return this.data.supervisores[existingIndex];
+      return updated;
     }
 
     // Grava primeiro no Firestore e aguarda confirmação oficial
@@ -1096,7 +1120,7 @@ class Database {
     // 2. Consulta no cluster Upstash Redis (Cache de altíssima velocidade)
     try {
       const fromRedis = await lookupRedisCaixa(clean);
-      if (fromRedis && (fromRedis.caixa || fromRedis.pedido)) {
+      if (fromRedis?.data_captacao && fromRedis.caixa && fromRedis.pedido) {
         const rBox: CaixaBase = {
           id: fromRedis.id || `cx_${clean}`,
           caixa: fromRedis.caixa ? String(fromRedis.caixa).trim().toUpperCase() : clean,
@@ -1121,11 +1145,9 @@ class Database {
       const dbFs = getFirestoreDb();
       if (!dbFs) throw new Error('Firestore indisponível para consultar a caixa.');
       {
-        const { collection, query, where, getDocs, doc, getDoc, limit } = await import('firebase/firestore');
-
         // 3a. Busca direta pelo Doc ID no Firestore (O(1), 1 leitura pontual)
         const docRefCx = doc(dbFs, 'caixas_base', `cx_${clean}`);
-        const snapDocCx = await getDoc(docRefCx);
+        const snapDocCx = await getDocFromServer(docRefCx);
         if (snapDocCx.exists()) {
           const data = snapDocCx.data();
           const cloudBox: CaixaBase = {
@@ -1147,7 +1169,7 @@ class Database {
         }
 
         const docRefClean = doc(dbFs, 'caixas_base', clean);
-        const snapDocClean = await getDoc(docRefClean);
+        const snapDocClean = await getDocFromServer(docRefClean);
         if (snapDocClean.exists()) {
           const data = snapDocClean.data();
           const cloudBox: CaixaBase = {
@@ -1170,7 +1192,7 @@ class Database {
 
         // 3b. Busca por campo 'caixa' (String e Number)
         const qCx = query(collection(dbFs, 'caixas_base'), where('caixa', '==', clean), limit(1));
-        const snapCx = await getDocs(qCx);
+        const snapCx = await getDocsFromServer(qCx);
         if (!snapCx.empty) {
           const docSnap = snapCx.docs[0];
           const data = docSnap.data();
@@ -1194,7 +1216,7 @@ class Database {
 
         // 3c. Busca por pedido
         const qPed = query(collection(dbFs, 'caixas_base'), where('pedido', '==', clean), limit(1));
-        const snapPed = await getDocs(qPed);
+        const snapPed = await getDocsFromServer(qPed);
         if (!snapPed.empty) {
           const docSnap = snapPed.docs[0];
           const data = docSnap.data();
@@ -1365,6 +1387,7 @@ class Database {
     this.caixasCacheRevision++;
     this.persist();
     await markCaixaDeletedInFirestore(removed.id, removed.caixa);
+    await removeRedisCaixa(removed.id, removed.caixa);
     return true;
   }
 
@@ -1692,25 +1715,60 @@ class Database {
     });
   }
 
-  public async updateLancamento(id: string, updates: Partial<{ separador_id: string; caixa: string; pedido: string; itens: number; observacoes: string }>): Promise<Lancamento | null> {
-    this.requireLancamentosReady();
-    const item = this.data.lancamentos.find(l => l.id === id);
-    if (!item) return null;
+  public updateLancamento(id: string, updates: Partial<{ separador_id: string; caixa: string; pedido: string; itens: number; observacoes: string }>): Promise<Lancamento | null> {
+    return this.runLancamentosWrite(async () => {
+      const current = this.data.lancamentos.find(l => l.id === id);
+      if (!current) return null;
+      const item = this.prepareLancamentoEdit(current, updates);
+      if (updates.caixa || updates.pedido) {
+        const caixa = item.caixa.trim().toUpperCase();
+        const pedido = item.pedido?.trim().toUpperCase();
+        const conflict = this.data.lancamentos.some(other => other.id !== id && [caixa, pedido].some(code =>
+          !!code && [other.caixa, other.pedido].some(value => !!value && areCodesMatching(code, value.trim().toUpperCase()))));
+        if (conflict) throw Object.assign(new Error('Já existe um lançamento para essa caixa ou pedido.'), { status: 409 });
+      }
+      await this.commitLancamentoEdits([item]);
+      return item;
+    });
+  }
 
+  private prepareLancamentoEdit(current: Lancamento, updates: Partial<Pick<Lancamento, 'separador_id' | 'caixa' | 'pedido' | 'itens' | 'observacoes'>>): Lancamento {
+    const item = { ...current, updatedAt: new Date().toISOString() };
     if (updates.separador_id) {
-      item.separador_id = updates.separador_id;
       const sep = this.getSeparadorById(updates.separador_id);
-      if (sep) item.separador_nome = sep.nome;
+      if (!sep) throw Object.assign(new Error('Separador não encontrado.'), { status: 400 });
+      item.separador_id = sep.id;
+      item.separador_nome = sep.nome;
     }
     if (updates.caixa) item.caixa = updates.caixa.trim().toUpperCase();
     if (updates.pedido) item.pedido = updates.pedido.trim();
     if (updates.itens !== undefined) item.itens = Math.max(1, Number(updates.itens) || 1);
-    if (updates.observacoes !== undefined) item.observacoes = updates.observacoes.trim() || undefined;
-    item.updatedAt = new Date().toISOString();
-
-    this.persist();
-    await saveDocumentToFirestore('lancamentos', item.id, item);
+    if (updates.observacoes !== undefined) item.observacoes = updates.observacoes.trim();
     return item;
+  }
+
+  private async commitLancamentoEdits(items: Lancamento[]) {
+    if (!items.length) return;
+    // One Firestore batch: prevent a reported failure after only part of the edit commits.
+    if (items.length > 400) throw Object.assign(new Error('Edite até 400 lançamentos por vez.'), { status: 400 });
+    this.lancamentosDirtyToken = await marcarMutacaoLancamentos();
+    try {
+      const saved = await batchSaveToFirestore('lancamentos', items);
+      if (saved !== items.length) throw new Error('A edição não foi confirmada pelo Firestore.');
+    } catch (error) {
+      this.lancamentosRecoveryBlocked = true;
+      throw error;
+    }
+    const replacements = new Map(items.map(item => [item.id, item]));
+    this.data.lancamentos = this.data.lancamentos.map(item => replacements.get(item.id) || item);
+    this.persist();
+    try {
+      await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
+      this.lancamentosDirtyToken = undefined;
+    } catch {
+      this.lancamentosRecoveryBlocked = true;
+      console.warn('Edição confirmada; cache de lançamentos precisa de recuperação.');
+    }
   }
 
   public async deleteLancamento(id: string): Promise<boolean> {
@@ -1751,35 +1809,14 @@ class Database {
     });
   }
 
-  public async bulkUpdateLancamentos(ids: string[], updates: { separador_id?: string; observacoes?: string; itens?: number }): Promise<{ updatedCount: number; updated: Lancamento[] }> {
-    this.requireLancamentosReady();
-    const idSet = new Set(ids);
-    const updated: Lancamento[] = [];
-    const now = new Date().toISOString();
-    const sep = updates.separador_id ? this.getSeparadorById(updates.separador_id) : null;
-
-    for (const item of this.data.lancamentos) {
-      if (idSet.has(item.id)) {
-        if (updates.separador_id && sep) {
-          item.separador_id = updates.separador_id;
-          item.separador_nome = sep.nome;
-        }
-        if (updates.observacoes !== undefined) {
-          item.observacoes = updates.observacoes.trim() || undefined;
-        }
-        if (updates.itens !== undefined) {
-          item.itens = Math.max(1, Number(updates.itens) || 1);
-        }
-        item.updatedAt = now;
-        updated.push(item);
-      }
-    }
-
-    if (updated.length > 0) {
-      this.persist();
-      await batchSaveToFirestore('lancamentos', updated);
-    }
-    return { updatedCount: updated.length, updated };
+  public bulkUpdateLancamentos(ids: string[], updates: { separador_id?: string; observacoes?: string; itens?: number }): Promise<{ updatedCount: number; updated: Lancamento[] }> {
+    return this.runLancamentosWrite(async () => {
+      const idSet = new Set(ids);
+      const changes = { separador_id: updates.separador_id, observacoes: updates.observacoes, itens: updates.itens };
+      const updated = this.data.lancamentos.filter(item => idSet.has(item.id)).map(item => this.prepareLancamentoEdit(item, changes));
+      await this.commitLancamentoEdits(updated);
+      return { updatedCount: updated.length, updated };
+    });
   }
 
   public resetToSeeds(): DatabaseSchema {
@@ -1805,6 +1842,13 @@ class Database {
       // fallback
     }
     return DEFAULT_NETWORK_PATH;
+  }
+
+  private canWriteNetworkTarget(target: string): boolean {
+    const approved = process.env.NETWORK_DB_PATH;
+    // Browser-supplied paths are preferences; only the host configuration grants filesystem access.
+    return !!approved && path.isAbsolute(approved) && path.resolve(target) === path.resolve(approved)
+      && path.extname(approved).toLowerCase() === '.json';
   }
 
   private saveNetworkConfig(cfg: { networkPath: string; lastSync?: string; autoSync?: boolean }) {
@@ -1864,16 +1908,17 @@ class Database {
       createdAt: new Date().toISOString()
     };
 
+    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     this.data.tempos_ociosos.push(newRecord);
     this.persist();
-    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     return newRecord;
   }
 
   public async finalizarTempoOcioso(id: string, observacao?: string, hora_fim?: string): Promise<TempoOcioso | null> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
-    const record = this.data.tempos_ociosos.find(t => t.id === id);
-    if (!record) return null;
+    const index = this.data.tempos_ociosos.findIndex(t => t.id === id);
+    if (index < 0) return null;
+    const record = { ...this.data.tempos_ociosos[index] };
 
     const brNow = getBrazilLocalTime();
     const horaFimStr = hora_fim || brNow.time;
@@ -1898,8 +1943,9 @@ class Database {
     }
 
     record.updatedAt = new Date().toISOString();
-    this.persist();
     await saveDocumentToFirestore('tempos_ociosos', record.id, record);
+    this.data.tempos_ociosos[index] = record;
+    this.persist();
     return record;
   }
 
@@ -1952,16 +1998,17 @@ class Database {
       createdAt: new Date().toISOString()
     };
 
+    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     this.data.tempos_ociosos.push(newRecord);
     this.persist();
-    await saveDocumentToFirestore('tempos_ociosos', newRecord.id, newRecord);
     return newRecord;
   }
 
   public async updateTempoOcioso(id: string, updates: Partial<TempoOcioso>): Promise<TempoOcioso | null> {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
-    const record = this.data.tempos_ociosos.find(t => t.id === id);
-    if (!record) return null;
+    const index = this.data.tempos_ociosos.findIndex(t => t.id === id);
+    if (index < 0) return null;
+    const record = { ...this.data.tempos_ociosos[index] };
 
     if (updates.separador_id) {
       record.separador_id = updates.separador_id;
@@ -1993,8 +2040,9 @@ class Database {
     }
 
     record.updatedAt = new Date().toISOString();
-    this.persist();
     await saveDocumentToFirestore('tempos_ociosos', record.id, record);
+    this.data.tempos_ociosos[index] = record;
+    this.persist();
     return record;
   }
 
@@ -2002,9 +2050,9 @@ class Database {
     if (!this.data.tempos_ociosos) this.data.tempos_ociosos = [];
     const index = this.data.tempos_ociosos.findIndex(t => t.id === id);
     if (index === -1) return false;
-    this.data.tempos_ociosos.splice(index, 1);
-    this.persist();
     await deleteDocumentFromFirestore('tempos_ociosos', id);
+    this.data.tempos_ociosos = this.data.tempos_ociosos.filter(record => record.id !== id);
+    this.persist();
     return true;
   }
 
@@ -2203,7 +2251,13 @@ class Database {
     return this.data.estados_atividade;
   }
 
-  public async encerrarAtividadeOperador(params: {
+  private activityStatesLoaded = false;
+
+  public encerrarAtividadeOperador(params: Parameters<Database['performEncerrarAtividadeOperador']>[0]) {
+    return this.runLancamentosWrite(() => this.performEncerrarAtividadeOperador(params));
+  }
+
+  private async performEncerrarAtividadeOperador(params: {
     operadorId: string;
     usuarioResponsavel: string;
     horario?: string;
@@ -2265,6 +2319,7 @@ class Database {
       updatedAt: nowIso
     };
 
+    await salvarEstadoAtividadeFirestore(novoEstado);
     // Atualiza na base de dados
     const existingIdx = this.data.estados_atividade.findIndex(e => e.operadorId === params.operadorId);
     if (existingIdx >= 0) {
@@ -2275,9 +2330,6 @@ class Database {
 
     // Persiste no Redis Upstash
     setOperadorEstadoAtividade(novoEstado).catch(console.warn);
-
-    // Persiste no Firestore
-    saveDocumentToFirestore('estados_atividade', novoEstado.operadorId, novoEstado).catch(console.warn);
 
     return {
       success: true,
@@ -2300,6 +2352,7 @@ class Database {
       updatedAt: nowIso
     };
 
+    await salvarEstadoAtividadeFirestore(estado);
     const existingIdx = this.data.estados_atividade.findIndex(e => e.operadorId === operadorId);
     if (existingIdx >= 0) {
       this.data.estados_atividade[existingIdx] = estado;
@@ -2308,7 +2361,6 @@ class Database {
     }
 
     setOperadorEstadoAtividade(estado).catch(console.warn);
-    saveDocumentToFirestore('estados_atividade', estado.operadorId, estado).catch(console.warn);
 
     return estado;
   }
@@ -3134,12 +3186,14 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
   }
 
   public setNetworkPath(newPath: string): { success: boolean; networkPath: string } {
+    if (typeof newPath !== 'string' || newPath.length > 1000) throw Object.assign(new Error('Caminho de rede inválido.'), { status: 400 });
     const cleaned = newPath.trim() || DEFAULT_NETWORK_PATH;
     this.saveNetworkConfig({ networkPath: cleaned, lastSync: new Date().toISOString() });
     return { success: true, networkPath: cleaned };
   }
 
-  public syncToNetwork(customTarget?: string): { success: boolean; targetPath: string; syncedAt: string; size: number } {
+  public syncToNetwork(customTarget?: string): { success: boolean; targetPath: string; syncedAt: string; size: number; wroteToDirectPath: boolean } {
+    if (customTarget !== undefined && (typeof customTarget !== 'string' || customTarget.length > 1000)) throw Object.assign(new Error('Caminho de rede inválido.'), { status: 400 });
     const target = customTarget || this.getSavedNetworkPath();
     const now = new Date().toISOString();
     
@@ -3147,16 +3201,17 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
     this.ensureDataDir();
     const snapshotPath = path.join(DATA_DIR, 'database_network_backup.json');
     const jsonStr = JSON.stringify(this.data, null, 2);
-    fs.writeFileSync(snapshotPath, jsonStr, 'utf-8');
+    fs.writeFileSync(snapshotPath, jsonStr, { encoding: 'utf-8', mode: 0o600 });
 
     // Attempt direct write if mounted locally (e.g. on Windows with F: drive)
     let wroteToDirectPath = false;
     try {
+      if (!this.canWriteNetworkTarget(target)) throw new Error('Destino externo não configurado no servidor.');
       const targetDir = path.dirname(target);
       if (!fs.existsSync(targetDir)) {
         fs.mkdirSync(targetDir, { recursive: true });
       }
-      fs.writeFileSync(target, jsonStr, 'utf-8');
+      fs.writeFileSync(target, jsonStr, { encoding: 'utf-8', mode: 0o600 });
 
       // Also write Excel directly to the network folder
       const netExcelPath = path.join(targetDir, 'EXPEDICAO_BASE_COMPLETA.xlsx');
@@ -3172,7 +3227,8 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
 
     return {
       success: true,
-      targetPath: target,
+      targetPath: wroteToDirectPath ? target : 'Cópia no servidor',
+      wroteToDirectPath,
       syncedAt: now,
       size: Buffer.byteLength(jsonStr, 'utf-8')
     };
@@ -3203,12 +3259,14 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
 
     // Confirma as gravações antes de publicar sucesso e substituir a memória.
     for (const collectionName of ['supervisores', 'separadores', 'caixas_base', 'lancamentos', 'tempos_ociosos'] as const) {
+      if (collectionName === 'supervisores' && !Array.isArray(imported.supervisores)) continue;
       const records = newData[collectionName];
       if (records.length > 0) {
         const saved = await batchSaveToFirestore(collectionName, records);
         if (saved !== records.length) throw new Error(`Restauração não confirmada: ${collectionName}.`);
       }
     }
+    if (!Array.isArray(imported.supervisores)) newData.supervisores = this.data.supervisores;
     if (Array.isArray(imported.caixas_base) && !await checkpointCaixasRestauradas(newData.caixas_base)) {
       throw new Error('Gravações do backup concluídas, mas a cópia completa no Upstash não foi confirmada. Confira se o backup contém toda a Base Geral e tente novamente.');
     }

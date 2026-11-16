@@ -1,14 +1,19 @@
+import { initializeFirestoreIdentity, isFirestoreIdentityReady } from './server/firebase';
+import { readSessionCookie } from './server/sessionSecurity';
+import { createSecurity } from './server/securityMiddleware';
+import { getRedisClient } from './server/redis';
 import { summarizeLaunches } from './server/launchSummary';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
+import { writeSync } from 'node:fs';
 import * as xlsx from 'xlsx';
-import { createServer as createViteServer } from 'vite';
+import { runStartupStage } from './server/startup';
 import { db } from './server/db';
-import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor } from './server/firebase';
+import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor, alterarProdutoFirestore } from './server/firebase';
 import { calculateRanking } from './server/ranking';
 import { sharePointService } from './server/sharepoint';
 import { myCache, invalidateCache } from './server/cache';
-import { redis, redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvailable, isUpstashCloudActive, updateRedisCaixa, updateRedisCaixasLote, removeRedisCaixa, DEFAULT_REDIS_TTL } from './server/redis';
+import { redis, redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvailable, isUpstashCloudActive, updateRedisCaixa, updateRedisCaixasLote, DEFAULT_REDIS_TTL } from './server/redis';
 import { SSEMessage, Supervisor } from './src/types';
 import { 
   ADMIN_MASTER_KEY, 
@@ -24,7 +29,8 @@ import {
 } from './server/authSecurity';
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.RENDER === 'true' ? '0.0.0.0' : process.env.HOST || '0.0.0.0';
 // Express 4 does not forward rejected async route handlers automatically.
 for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
   const register = (app as any)[method].bind(app);
@@ -42,8 +48,30 @@ for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.env.ADMIN_MASTER_KEY) {
+  throw new Error('Configure PUBLIC_APP_ORIGIN, SESSION_SECRET e ADMIN_MASTER_KEY antes de publicar a versão protegida.');
+}
+const security = createSecurity({redis:getRedisClient,findUser:id=>db.getSupervisorById(id),secret:process.env.SESSION_SECRET,origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,production:process.env.NODE_ENV==='production'});
+function operationalDataReady() {
+  return isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveredOperationalData();
+}
+
+app.use('/api', (req, res, next) => {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+      req.path.toLowerCase().replace(/\/+$/, '') !== '/auth/logout' &&
+      !operationalDataReady()) {
+    return res.status(503).json({ error: 'Aguarde a recuperação dos dados e da conexão antes de continuar.' });
+  }
+  next();
+});
+app.use('/api', security.middleware);
+app.post('/api/auth/logout', security.logout);
+app.post('/api/auth/activity', (_req,res)=>res.json({success:true}));
+app.get('/api/auth/session', (req,res)=>res.json(sanitizeSupervisor(req.authenticatedUser as Supervisor)));
+
 // Set up SSE Clients registry
 interface SSEClient {
+  sessionToken: string;
   id: string;
   res: Response;
   supervisorName: string;
@@ -75,15 +103,13 @@ function broadcastSSE(type: SSEMessage['type'], payload: any, sender: string = '
   }
 }
 
-// Keep-alive heartbeat every 20 seconds
+// Validate open streams without treating background heartbeats as user activity.
 setInterval(() => {
-  const heartbeatMsg = `: heartbeat ${new Date().toISOString()}\n\n`;
   for (const [clientId, client] of sseClients.entries()) {
-    try {
-      client.res.write(heartbeatMsg);
-    } catch (err) {
-      sseClients.delete(clientId);
-    }
+    void security.sessions.validate(client.sessionToken, id=>db.getSupervisorById(id)).then(user=>{
+      if (!user) { sseClients.delete(clientId); client.res.end(); return; }
+      client.res.write(`: heartbeat ${new Date().toISOString()}\n\n`);
+    }).catch(()=>{sseClients.delete(clientId);client.res.end();});
   }
 }, 20000);
 
@@ -91,25 +117,13 @@ setInterval(() => {
 
 // Local readiness only: no cloud reads, credentials or operational counts exposed.
 app.get('/api/ready', (_req: Request, res: Response) => {
-  const state = db.getFirebaseStatus();
-  const ready = state.caixasBase.ready && state.lancamentosCache.ready && state.reiniciosCache.ready;
+  const ready = operationalDataReady();
   res.setHeader('Cache-Control', 'no-store');
   res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering' });
 });
 
-// Healthcheck
-app.get('/api/health', (req: Request, res: Response) => {
-  res.json({
-    status: 'ok',
-    timestamp: new Date().toISOString(),
-    activeSupervisorsCount: sseClients.size,
-    db: {
-      separadores: db.getSeparadores().length,
-      caixas: db.getCaixasBase().length,
-      lancamentos: db.getLancamentos().length
-    }
-  });
-});
+// Liveness only; readiness is exposed separately without operational details.
+app.get('/api/health', (_req,res)=>res.json({status:'ok'}));
 
 // -------------------------------------------------------------
 // ROTA 1: Bipar um produto por vez (Entrada individual/instantânea)
@@ -120,39 +134,28 @@ app.get('/api/health', (req: Request, res: Response) => {
 // -------------------------------------------------------------
 app.post('/api/bipar', async (req: Request, res: Response) => {
   try {
-    const { codigo, validade, operador } = req.body;
+    const { codigo, validade } = req.body;
 
-    if (!codigo || !validade) {
+    if (typeof codigo !== 'string' || !codigo.trim() || codigo.length > 100 || typeof validade !== 'string' || validade.length < 4 || validade.length > 100) {
       return res.status(400).json({ erro: 'Código e validade são obrigatórios.' });
     }
 
     try {
-      const id = await biparProduto({ codigo, validade, operador });
-      const localItem = db.addProduto({ id, codigo, validade, operador: operador || 'Sistema' });
+      const autor = req.authenticatedUser!.name;
+      const id = await biparProduto({ codigo: codigo.trim(), validade: validade.trim(), operador: autor });
+      db.addProduto({ id, codigo, validade, operador: autor });
       const dadosAtualizados = { 
         id, 
         codigo, 
         caixa: codigo, 
         validade, 
-        operador: operador || 'Sistema', 
+        operador: autor, 
         updatedAt: new Date().toISOString() 
       };
-      // Atualização cirúrgica no Redis sem reset da lista
-      await updateRedisCaixa(dadosAtualizados);
+      invalidateCache('Produto registrado');
       return res.status(201).json({ status: 'sucesso', id, produto: dadosAtualizados });
-    } catch (cloudErr) {
-      // Grava no banco local caso o Firestore esteja offline
-      const localItem = db.addProduto({ codigo, validade, operador: operador || 'Sistema' });
-      const dadosAtualizados = { 
-        id: localItem.id, 
-        codigo, 
-        caixa: codigo, 
-        validade, 
-        operador: operador || 'Sistema', 
-        updatedAt: new Date().toISOString() 
-      };
-      await updateRedisCaixa(dadosAtualizados);
-      return res.status(201).json({ status: 'sucesso', id: localItem.id, produto: dadosAtualizados });
+    } catch {
+      return res.status(503).json({ erro: 'Gravação do produto não confirmada. Confira antes de reenviar.' });
     }
   } catch (erro) {
     console.error('Erro ao bipar:', erro);
@@ -168,23 +171,21 @@ app.post('/api/produtos/lote', async (req: Request, res: Response) => {
   try {
     const { produtos } = req.body; // Espera um array: [{ codigo, validade }, ...]
 
-    if (!Array.isArray(produtos) || produtos.length === 0) {
-      return res.status(400).json({ erro: 'Envie uma lista válida de produtos.' });
+    if (!Array.isArray(produtos) || produtos.length === 0 || produtos.length > 500 ||
+        produtos.some(p => typeof p?.codigo !== 'string' || !p.codigo.trim() || p.codigo.length > 100 ||
+          typeof p.validade !== 'string' || p.validade.trim().length < 4 || p.validade.length > 100)) {
+      return res.status(400).json({ erro: 'Envie até 500 produtos com código e validade válidos.' });
     }
-
     try {
-      await salvarProdutosLote(produtos);
-    } catch (cloudErr) {
-      console.warn('Firestore offline para o lote de produtos, gravando localmente:', cloudErr);
+      const saved = await salvarProdutosLote(produtos.map(p => ({
+        codigo:p.codigo.trim(), validade:p.validade.trim(), operador:req.authenticatedUser!.name
+      })));
+      for (const item of saved) db.addProduto(item);
+      invalidateCache('Lote de produtos registrado');
+      return res.status(200).json({ status:'sucesso', mensagem:`${saved.length} produtos processados!`, produtos:saved });
+    } catch {
+      return res.status(503).json({ erro: 'Não foi possível confirmar o lote. Confira os produtos antes de reenviar.' });
     }
-    db.addProdutosLote(produtos);
-    await updateRedisCaixasLote(produtos.map(p => ({ ...p, caixa: p.codigo })));
-
-    return res.status(200).json({ 
-      status: 'sucesso', 
-      mensagem: `${produtos.length} produtos processados!`,
-      produtos 
-    });
   } catch (erro) {
     console.error('Erro no lote:', erro);
     return res.status(500).json({ erro: 'Erro ao processar lote de produtos.' });
@@ -211,57 +212,39 @@ app.get('/api/produtos', async (req: Request, res: Response) => {
       }
     }
 
-    // 2. Se não existir no cache ou ?refresh=true, busca no Firestore com .limit() obrigatório
-    let produtos: any[] = [];
-    try {
-      produtos = await listarProdutos(limite);
-    } catch (cloudErr) {
-      console.warn('Firestore offline ao listar produtos, usando fallback local:', cloudErr);
-    }
-
-    if (!produtos || produtos.length === 0) {
-      produtos = db.getProdutos(limite);
-    }
+    const produtos = await listarProdutos(limite);
 
     // 3. Salva no cache com TTL de 1200 segundos (20 minutos)
     myCache.set(cacheKey, produtos, 1200);
     return res.status(200).json(produtos);
   } catch (erro) {
-    console.error('Erro na consulta /api/produtos:', erro);
-    return res.status(500).json({ erro: 'Erro ao buscar dados.' });
+    return res.status(503).json({ erro: 'Estoque indisponível. Tente novamente.' });
   }
 });
 
-// Edição de status de produto com atualização estratégica no Redis
 app.put('/api/produtos/:id', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const { status, codigo, validade, operador } = req.body;
-    const updated = db.updateProduto(id, { status, codigo, validade, operador });
-    if (!updated) {
-      return res.status(404).json({ error: 'Produto não encontrado' });
+  const updates: Record<string, string> = {};
+  for (const key of ['status', 'codigo', 'validade', 'operador']) {
+    const value = req.body[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !value.trim() || value.length > 100 || (key === 'validade' && value.trim().length < 4)) {
+      return res.status(400).json({ error: 'Dados do produto inválidos.' });
     }
-    await updateRedisCaixa({ id, ...updated, caixa: updated.codigo });
-    return res.json({ success: true, id, produto: updated });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || 'Erro ao atualizar produto' });
+    updates[key] = value.trim();
   }
+  if (!Object.keys(updates).length) return res.status(400).json({ error: 'Informe os campos que deseja alterar.' });
+  const updated = await alterarProdutoFirestore(req.params.id, updates);
+  if (!updated) return res.status(404).json({ error: 'Produto não encontrado' });
+  db.updateProduto(req.params.id, updated);
+  invalidateCache('Produto atualizado');
+  res.json({ success:true, id:req.params.id, produto:updated });
 });
 
-// Exclusão de produto com remoção estratégica do Redis
 app.delete('/api/produtos/:id', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    const deleted = db.deleteProduto(id);
-    if (!deleted) {
-      return res.status(404).json({ error: 'Produto não encontrado' });
-    }
-    await removeRedisCaixa(id);
-    invalidateCache(`Produto ${id} excluído`);
-    return res.json({ success: true, id });
-  } catch (err: any) {
-    return res.status(500).json({ error: err.message || 'Erro ao excluir produto' });
-  }
+  if (!await alterarProdutoFirestore(req.params.id)) return res.status(404).json({ error: 'Produto não encontrado' });
+  db.deleteProduto(req.params.id);
+  invalidateCache('Produto excluído');
+  res.json({ success:true, id:req.params.id });
 });
 
 // -------------------------------------------------------------
@@ -334,6 +317,7 @@ app.get('/api/events', (req: Request, res: Response) => {
   const supervisorEmail = (req.query.email as string) || 'supervisor@cdlog.com';
 
   const client: SSEClient = {
+    sessionToken: readSessionCookie(req.headers.cookie),
     id: clientId,
     res,
     supervisorName,
@@ -382,39 +366,6 @@ app.get('/api/events', (req: Request, res: Response) => {
   });
 });
 
-// --- VALIDAÇÃO DE EXPIRAÇÃO DE SESSÃO POR INATIVIDADE (20 MINUTOS) NO BACKEND ---
-const SESSION_INACTIVITY_LIMIT_MS = 20 * 60 * 1000; // 20 minutos
-
-app.use('/api', (req: Request, res: Response, next: NextFunction) => {
-  // Não bloqueia rotas de autenticação, desbloqueio ou leituras GET
-  if (
-    req.path.startsWith('/auth/login') ||
-    req.path.startsWith('/auth/unlock-session') ||
-    req.path.startsWith('/auth/register') ||
-    req.path.startsWith('/auth/reset-password') ||
-    req.path.startsWith('/firebase') ||
-    req.method === 'GET'
-  ) {
-    return next();
-  }
-
-  const lastActiveHeader = req.headers['x-session-last-active'];
-  if (lastActiveHeader) {
-    const lastActive = Number(lastActiveHeader);
-    if (!isNaN(lastActive) && lastActive > 0) {
-      const elapsed = Date.now() - lastActive;
-      if (elapsed > SESSION_INACTIVITY_LIMIT_MS) {
-        return res.status(401).json({
-          error: 'Sessão expirada após 20 minutos de inatividade. Por favor, confirme sua senha.',
-          sessionExpired: true
-        });
-      }
-    }
-  }
-
-  next();
-});
-
 // --- AUTH & SUPERVISORES ---
 app.get('/api/auth/supervisores', (req: Request, res: Response) => {
   const list = db.getSupervisores();
@@ -430,15 +381,14 @@ app.get('/api/auth/supervisores', (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/verify-admin-key', (req: Request, res: Response) => {
-  const { key } = req.body;
-  const valid = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
-  if (!valid) {
+  const key = req.body?.key;
+  if (typeof key !== 'string' || !isMasterAuthorized(undefined, key)) {
     return res.status(401).json({ valid: false, error: 'Chave de administrador incorreta' });
   }
-  res.json({ valid: true, message: 'Autorização administrativa concedida com sucesso' });
+  res.json({ valid: true });
 });
 
-app.post('/api/auth/login', (req: Request, res: Response) => {
+app.post('/api/auth/login', async (req: Request, res: Response) => {
   const { email, password } = req.body;
   if (!email || typeof email !== 'string') {
     return res.status(400).json({ error: 'E-mail é obrigatório para identificação da conta' });
@@ -461,9 +411,9 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   // Tratamento da conta master do Felipe
   const isFelipe = supervisor.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
   if (isFelipe) {
-    if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+    if (!supervisor.passwordHash && FELIPE_DEFAULT_PASSWORD && inputPass === FELIPE_DEFAULT_PASSWORD) {
       if (!supervisor.passwordHash) {
-        db.updateSupervisorPassword(supervisor.id, FELIPE_DEFAULT_PASSWORD);
+        await db.updateSupervisorPassword(supervisor.id, FELIPE_DEFAULT_PASSWORD);
         supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
       }
     } else {
@@ -475,8 +425,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   } else {
     // Funcionário comum
     if (!supervisor.passwordHash) {
-      db.updateSupervisorPassword(supervisor.id, inputPass);
-      supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
+      return res.status(403).json({error:'Conta sem senha cadastrada. Solicite recuperação autorizada.'});
     } else {
       const isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
       if (!isValid) {
@@ -485,6 +434,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     }
   }
 
+  await security.issue(req, res, supervisor);
   const sanitized = sanitizeSupervisor(supervisor);
   res.json({
     success: true,
@@ -495,7 +445,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   });
 });
 
-app.post('/api/auth/unlock-session', (req: Request, res: Response) => {
+app.post('/api/auth/unlock-session', async (req: Request, res: Response) => {
   const { email, password } = req.body;
   if (!email || typeof email !== 'string') {
     return res.status(400).json({ error: 'E-mail do colaborador é obrigatório para validação da sessão.' });
@@ -518,16 +468,14 @@ app.post('/api/auth/unlock-session', (req: Request, res: Response) => {
   let isValid = false;
 
   if (isFelipe) {
-    if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+    if (!supervisor.passwordHash && FELIPE_DEFAULT_PASSWORD && inputPass === FELIPE_DEFAULT_PASSWORD) {
       isValid = true;
     } else if (supervisor.passwordHash && supervisor.passwordSalt) {
       isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
     }
   } else {
     if (!supervisor.passwordHash) {
-      db.updateSupervisorPassword(supervisor.id, inputPass);
-      supervisor = db.getSupervisorByEmail(cleanEmail) || supervisor;
-      isValid = true;
+      return res.status(403).json({error:'Conta sem senha cadastrada. Solicite recuperação autorizada.'});
     } else {
       isValid = verifyPassword(inputPass, supervisor.passwordHash, supervisor.passwordSalt);
     }
@@ -537,6 +485,7 @@ app.post('/api/auth/unlock-session', (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Senha incorreta para a conta atual. Digite a senha cadastrada para continuar.' });
   }
 
+  await security.issue(req, res, supervisor);
   const sanitized = sanitizeSupervisor(supervisor);
   res.json({
     success: true,
@@ -704,6 +653,13 @@ app.put('/api/auth/supervisores/:id', async (req: Request, res: Response) => {
     if (role !== undefined && role !== 'administrador') {
       return res.status(400).json({ error: 'A conta de Felipe Petra não pode ter privilégios administrativos reduzidos.' });
     }
+  }
+
+  if (email !== undefined && (typeof email !== 'string' || !email.trim())) {
+    return res.status(400).json({ error: 'E-mail inválido.' });
+  }
+  if (email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL && !isTargetFelipe) {
+    return res.status(403).json({ error: 'Este endereço é reservado à conta principal.' });
   }
 
   // If email is changed, check uniqueness
@@ -952,16 +908,6 @@ app.post('/api/lancamentos', async (req: Request, res: Response) => {
     }, confirmacaoId);
     if (result.replayed) return res.status(201).json(result);
 
-    // Atualização cirúrgica do cache no Redis
-    await updateRedisCaixa({
-      id: result.lancamento.id,
-      caixa: result.lancamento.caixa,
-      pedido: result.lancamento.pedido,
-      itens: result.lancamento.itens,
-      separador_nome: result.lancamento.separador_nome,
-      data: result.lancamento.data,
-      updatedAt: new Date().toISOString()
-    });
     invalidateCache('Novo lançamento inserido');
 
     // Real-time broadcast to all connected supervisors
@@ -1013,16 +959,6 @@ app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
     const result = await db.bulkAddLancamentos(formattedEntries, confirmacaoId);
     if (result.replayed) return res.status(201).json(result);
 
-    // Atualização cirúrgica em lote no Redis sem invalidar caixas:lista
-    await updateRedisCaixasLote(result.lancamentos.map(l => ({
-      id: l.id,
-      caixa: l.caixa,
-      pedido: l.pedido,
-      itens: l.itens,
-      separador_nome: l.separador_nome,
-      data: l.data,
-      updatedAt: new Date().toISOString()
-    })));
     invalidateCache(`Lote de ${result.totalInserted} lançamentos inserido`);
 
     // Broadcast batch to all supervisors
@@ -1063,7 +999,6 @@ app.put('/api/lancamentos/:id', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
 
-  await updateRedisCaixa({ ...updated, updatedAt: new Date().toISOString() });
   invalidateCache(`Lançamento ${id} atualizado`);
   broadcastSSE('LANCAMENTO_UPDATED', { lancamento: updated }, req.body.autor || 'Supervisor');
   res.json(updated);
@@ -1094,7 +1029,6 @@ app.post('/api/lancamentos/bulk-update', async (req: Request, res: Response) => 
   }
 
   const result = await db.bulkUpdateLancamentos(ids, updates || {});
-  await updateRedisCaixasLote(result.updated || []);
   invalidateCache(`${result.updatedCount} lançamentos atualizados em lote`);
   
   // Broadcast to all supervisors
@@ -1113,9 +1047,8 @@ app.delete('/api/lancamentos/:id', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
 
-  await removeRedisCaixa(id);
   invalidateCache(`Lançamento ${id} excluído`);
-  broadcastSSE('LANCAMENTO_DELETED', { id }, 'Supervisor');
+  broadcastSSE('LANCAMENTO_DELETED', { id }, req.authenticatedUser?.name || 'Supervisor');
   res.json({ success: true, id });
 });
 
@@ -1240,7 +1173,7 @@ app.get('/api/stats/firestore', async (req: Request, res: Response) => {
     const stats = await getFirestoreAggregateStats();
     res.json(stats);
   } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Erro ao obter estatísticas agregadas do Firestore' });
+    res.status(503).json({ error: 'Contagens do Firestore indisponíveis. Tente novamente mais tarde.' });
   }
 });
 
@@ -1385,8 +1318,7 @@ app.delete('/api/caixas_base/:id', async (req: Request, res: Response) => {
     const { id } = req.params;
     const success = await db.deleteCaixa(id);
     if (!success) return res.status(404).json({ error: 'Caixa não encontrada' });
-    await removeRedisCaixa(id);
-    invalidateCache(`Caixa ${id} excluída`);
+      invalidateCache(`Caixa ${id} excluída`);
     broadcastSSE('CAIXA_DELETED', { id });
     res.json({ success: true });
   } catch (error: any) {
@@ -1816,7 +1748,7 @@ app.get(
 
 // Validação de permissões e auditoria para exportação de dados (CSV / Excel)
 app.post('/api/tempos-operacao/validar-exportacao', (req: Request, res: Response) => {
-  const { user_email, tipo_exportacao, formato } = req.body;
+  const { user_email } = req.body;
   const email = (user_email as string) || (req.headers['x-user-email'] as string);
 
   const requester = email ? db.getSupervisorByEmail(email) : null;
@@ -1829,7 +1761,7 @@ app.post('/api/tempos-operacao/validar-exportacao', (req: Request, res: Response
     });
   }
 
-  console.log(`[AUDIT] Exportação ${formato || 'CSV'} (${tipo_exportacao || 'dados'}) solicitada por ${requester?.name || 'Supervisor'} (${email || 'anônimo'}) em ${new Date().toISOString()}`);
+  console.info(JSON.stringify({ event: 'operational_export', userId: req.authenticatedUser?.id }));
 
   return res.json({
     allowed: true,
@@ -2006,7 +1938,7 @@ app.post('/api/tempos-operacao/excluir-metricas-antigas', async (req: Request, r
       let isValidPassword = false;
 
       if (isFelipe) {
-        if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+        if (!requester.passwordHash && FELIPE_DEFAULT_PASSWORD && inputPass === FELIPE_DEFAULT_PASSWORD) {
           isValidPassword = true;
         } else if (requester.passwordHash && requester.passwordSalt) {
           isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
@@ -2170,7 +2102,7 @@ app.post('/api/tempos-operacao/zerar-metricas', async (req: Request, res: Respon
     let isValidPassword = false;
 
     if (isFelipe) {
-      if (inputPass === FELIPE_DEFAULT_PASSWORD) {
+      if (!requester.passwordHash && FELIPE_DEFAULT_PASSWORD && inputPass === FELIPE_DEFAULT_PASSWORD) {
         isValidPassword = true;
       } else if (requester.passwordHash && requester.passwordSalt) {
         isValidPassword = verifyPassword(inputPass, requester.passwordHash, requester.passwordSalt);
@@ -2307,7 +2239,11 @@ app.post('/api/network-storage/sync', (req: Request, res: Response) => {
 });
 
 app.get('/api/network-storage/download', (_req: Request, res: Response) => {
-  const fullData = db.getFullDatabase();
+  if (!db.getFirebaseStatus().caixasBase.ready || !db.getFirebaseStatus().lancamentosCache.ready || !db.getFirebaseStatus().reiniciosCache.ready) {
+    return res.status(503).json({ error: 'Aguarde a recuperação dos dados antes de exportar.' });
+  }
+  const { supervisores, ...operacional } = db.getFullDatabase();
+  const fullData = { ...operacional, supervisores: supervisores.map(sanitizeSupervisor) };
   const filename = `database_expedicao_${new Date().toISOString().slice(0, 10)}.json`;
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -2332,7 +2268,9 @@ app.post('/api/network-storage/restore', async (req: Request, res: Response) => 
     if (!database) {
       return res.status(400).json({ error: 'Nenhum dado fornecido para restauração' });
     }
-    const result = await db.restoreFullDatabase(database);
+    if (typeof database !== 'object' || Array.isArray(database)) return res.status(400).json({ error: 'Backup inválido.' });
+    const { supervisores: _ignoredAccounts, ...operacional } = database;
+    const result = await db.restoreFullDatabase(operacional);
     invalidateCache('Backup restaurado');
     broadcastSSE('FULL_SYNC', { action: 'database_restored' }, autor || 'Supervisor');
     res.json(result);
@@ -2344,6 +2282,10 @@ app.post('/api/network-storage/restore', async (req: Request, res: Response) => 
 app.get('/api/network-storage/generate-bat', (req: Request, res: Response) => {
   const drivePath = (req.query.path as string) || 'C:\\Users\\HUB\\OneDrive\\Base expedição\\database.json';
   
+  if (typeof drivePath !== 'string' || drivePath.length > 260 || /[\x00-\x1f\x7f&|<>^%!"()]/.test(drivePath)) {
+    return res.status(400).json({ error: 'Caminho inválido para o arquivo de configuração.' });
+  }
+
   // Extrair o diretório pai do caminho
   const lastSlashIndex = Math.max(drivePath.lastIndexOf('\\'), drivePath.lastIndexOf('/'));
   const folderPath = lastSlashIndex > 0 ? drivePath.substring(0, lastSlashIndex) : drivePath;
@@ -2406,8 +2348,11 @@ app.get('/api/sharepoint/config', (req: Request, res: Response) => {
 });
 
 app.post('/api/sharepoint/config', (req: Request, res: Response) => {
-  const updated = sharePointService.updateConfig(req.body);
-  res.json(updated);
+  try {
+    res.json(sharePointService.updateConfig(req.body));
+  } catch {
+    res.status(400).json({ error: 'Informe um endereço HTTPS válido do Power Automate.' });
+  }
 });
 
 app.post('/api/sharepoint/test', async (req: Request, res: Response) => {
@@ -2452,6 +2397,7 @@ app.post('/api/firebase/sync', async (req: Request, res: Response) => {
   }
 });
 
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));
 app.use('/api', (error: any, _req: Request, res: Response, next: NextFunction) => {
   if (res.headersSent) return next(error);
   const status = Number(error?.status || error?.statusCode) || 500;
@@ -2460,30 +2406,49 @@ app.use('/api', (error: any, _req: Request, res: Response, next: NextFunction) =
 
 // --- VITE INTEGRATION & STATIC SERVING ---
 async function startServer() {
-  try {
-    console.log('🚀 [Boot] Conectando ao Firebase Firestore e sincronizando estado oficial...');
-    await db.initialize();
-  } catch (initErr) {
-    console.error('⚠️ [Boot] Falha na sincronização inicial do Firestore:', initErr);
-  }
+  const log = (event: { result: string; [key: string]: unknown }) => {
+    const line = JSON.stringify({ event: 'startup', ...event });
+    if (event.result === 'failed' || event.result === 'timeout') writeSync(2, line + '\n');
+    else console.info(line);
+  };
+  await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
+  console.info('Identidade técnica Firebase validada; acesso de leitura confirmado.');
+  await runStartupStage('redis_ping', 20000, async () => {
+    const client = getRedisClient();
+    if (!client || await client.ping() !== 'PONG') throw new Error('redis_unavailable');
+  }, log);
+  await runStartupStage('database_recovery', 120000, async () => {
+    if (!await db.initialize() || !operationalDataReady()) throw new Error('recovery_incomplete');
+  }, log);
 
   if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
+    const { createServer } = await import('vite');
+    const vite = await createServer({
       server: { middlewareMode: true },
       appType: 'spa'
     });
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
-    app.use(express.static(distPath));
+    app.use('/assets', express.static(path.join(distPath, 'assets'), { index: false }));
+    app.get('/logo-petra.svg', (_req, res) => res.sendFile(path.join(distPath, 'logo-petra.svg')));
     app.get('*', (req: Request, res: Response) => {
+      if (path.posix.extname(req.path)) return res.sendStatus(404);
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Logistics CD Server running at http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    sharePointService.startQueue();
+    log({ stage: 'http_listen', result: 'ok', host: HOST, port: PORT, rssMiB: Math.round(process.memoryUsage.rss() / 1048576) });
+  }).once('error', (error: NodeJS.ErrnoException) => {
+    const reason = ['EADDRINUSE', 'EACCES', 'EADDRNOTAVAIL'].includes(error.code || '') ? error.code : 'bind_error';
+    log({ stage: 'http_listen', result: 'failed', reason });
+    process.exit(1);
   });
 }
 
-startServer();
+void startServer().catch(() => {
+  console.error('Inicialização interrompida antes de liberar a operação. Confira a última etapa de startup.');
+  process.exit(1);
+});

@@ -1,0 +1,6 @@
+{
+  "webhookUrl": "",
+  "enabled": true,
+  "syncLancamentos": true,
+  "syncTemposOciosos": false
+}

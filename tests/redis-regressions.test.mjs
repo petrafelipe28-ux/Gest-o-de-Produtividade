@@ -26,7 +26,7 @@ function fake(initial = {}) {
   const data = new Map(Object.entries({'upstash:reinicios_produtividade':'[]',...initial})), writes = [];
   globalThis.__redisRegressionClient = {
     get: async key => data.get(key) ?? null,
-    hvals: async () => [],
+    hgetall: async () => ({}),
     eval: async (script,n,key,legacy,expected,next) => { if ((data.get(key) ?? '') !== expected) return 0; data.set(key,next); return 1; },
     set: async (...args) => { writes.push(args); if(args.includes('NX')&&data.has(args[0]))return null; data.set(args[0], args[1]); return 'OK'; }
   };
@@ -77,4 +77,14 @@ test('reset recovery error preserves cadastros and never caches an empty success
  globalThis.__recoverResets=async()=>{throw Error('quota')};
  const state=await redis.loadDatabaseStateFromUpstash();assert.equal(state.reiniciosRecoveryError,'quota');
  assert.equal(state.reinicios_produtividade,undefined);assert.equal(state.separadores[0].id,'s');assert.equal(f.writes.length,0);
+});
+test('a damaged box journal blocks only the legacy box copy and does not rewrite the journal', async()=>{
+ const {writes}=fake({'upstash:supervisores':'[{"id":"keep"}]','upstash:lancamentos':'[{"id":"L"}]','upstash:caixas_base':'[{"id":"old","caixa":"123"}]'});
+ globalThis.__redisRegressionClient.hgetall=async()=>({123:JSON.stringify({code:"WRONG",at:"2026-10-26T11:00:00Z",item:null})});
+ const state=await redis.loadDatabaseStateFromUpstash();
+ assert.equal(state.caixasRecoveryRequired,true);
+ assert.equal(state.caixas_base,undefined);
+ assert.equal(state.supervisores[0].id,'keep');
+ assert.equal(state.lancamentos[0].id,'L');
+ assert.equal(writes.length,0);
 });

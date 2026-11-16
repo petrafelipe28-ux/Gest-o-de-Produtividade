@@ -1,0 +1,36 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+const js = (await build({stdin:{contents:"export * from './server/startup'; export * from './server/firestoreIdentityDiagnostics';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node'})).outputFiles[0].text;
+const {runStartupStage,runFirebaseIdentityStep}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+
+test('a hung dependency fails startup and reports a safe timeout', async () => {
+  const events = [];
+  await assert.rejects(runStartupStage('database_recovery', 15, () => new Promise(() => {}), e => events.push(e)), /boot_deadline/);
+  assert.deepEqual(events.map(e => e.result), ['start','timeout']);
+  assert.ok(events.every(e => Number.isFinite(e.rssMiB)));
+});
+test('startup logs never serialize the dependency error', async () => {
+  const events = [];
+  await assert.rejects(runStartupStage('redis_ping', 500, async () => { throw Error('synthetic-private'); }, e => events.push(e)));
+  assert.deepEqual(events.map(e => e.result), ['start','failed']);
+  assert.doesNotMatch(JSON.stringify(events), /synthetic-private/);
+  assert.equal(await runStartupStage('redis_ping', 500, async () => 'PONG', e => events.push(e)), 'PONG');
+});
+
+test('safe diagnostics distinguish SDK, persistence and API key failures', async () => {
+  for (const [step,error,reason] of [
+    ['auth_sdk_load',{code:'ERR_MODULE_NOT_FOUND',message:'private path'},'ERR_MODULE_NOT_FOUND'],
+    ['auth_persistence',{code:'auth/unsupported-persistence-type',message:'private path'},'auth/unsupported-persistence-type'],
+    ['auth_sign_in',{code:'auth/api-key-service-blocked',message:'API_KEY_SERVICE_BLOCKED private path'},'api_key_service_blocked'],
+    ['auth_sign_in',{code:'auth/requests-from-ip-address-192.0.2.90-are-blocked.',message:'private path'},'api_key_ip_blocked'],
+  ]) {
+    const events=[];
+    const log=e=>events.push(e);
+    await assert.rejects(runStartupStage('firebase_identity',500,
+      ()=>runFirebaseIdentityStep(step,()=>{throw error;},log),log));
+    assert.equal(events.at(-1).step,step);
+    assert.equal(events.at(-1).reason,reason);
+    assert.doesNotMatch(JSON.stringify(events),/private path|192\.0\.2\.90/);
+  }
+});
