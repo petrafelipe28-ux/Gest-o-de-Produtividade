@@ -13,7 +13,7 @@ import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor, a
 import { calculateRanking } from './server/ranking';
 import { sharePointService } from './server/sharepoint';
 import { myCache, invalidateCache } from './server/cache';
-import { redis, redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvailable, isUpstashCloudActive, updateRedisCaixa, updateRedisCaixasLote, removeRedisCaixa, DEFAULT_REDIS_TTL } from './server/redis';
+import { redis, redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvailable, isUpstashCloudActive, updateRedisCaixa, updateRedisCaixasLote, DEFAULT_REDIS_TTL } from './server/redis';
 import { SSEMessage, Supervisor } from './src/types';
 import { 
   ADMIN_MASTER_KEY, 
@@ -1318,8 +1318,7 @@ app.delete('/api/caixas_base/:id', async (req: Request, res: Response) => {
     const { id } = req.params;
     const success = await db.deleteCaixa(id);
     if (!success) return res.status(404).json({ error: 'Caixa não encontrada' });
-    await removeRedisCaixa(id);
-    invalidateCache(`Caixa ${id} excluída`);
+      invalidateCache(`Caixa ${id} excluída`);
     broadcastSSE('CAIXA_DELETED', { id });
     res.json({ success: true });
   } catch (error: any) {

@@ -1,3 +1,4 @@
+import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import { buildWorkbook } from './workbook';
 import { writeWorkbookIsolated, generateWorkbookIsolated } from './workbookWorker';
@@ -86,6 +87,7 @@ import {
   setOperadorEstadoAtividade,
   getOperadorEstadoAtividade,
   lookupRedisCaixa,
+  removeRedisCaixa,
   updateRedisCaixa
 } from './redis';
 
@@ -304,14 +306,22 @@ class Database {
     this.reiniciosRecoveryBlocked = true;
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
     
+    let caixasRecoveryRequired = false;
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
       const upstashState = await loadDatabaseStateFromUpstash();
       if (upstashState) {
+        caixasRecoveryRequired = Boolean(upstashState.caixasRecoveryRequired);
+        if (caixasRecoveryRequired) {
+          this.data.caixas_base = [];
+          this.cloudCaixasTotal = 0;
+          this.caixasBaseStatus = { ready: false };
+          this.caixasCacheRevision++;
+        }
         this.lancamentosDirtyToken = upstashState.lancamentosDirtyToken;
         this.lancamentosCacheRecoveryError = Boolean(upstashState.lancamentosRecoveryError);
         this.reiniciosCacheRecoveryError = Boolean(upstashState.reiniciosRecoveryError);
-        if (Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
+        if (!caixasRecoveryRequired && Array.isArray(upstashState.caixas_base) && upstashState.caixas_base.length > 0) {
           this.data.caixas_base = upstashState.caixas_base;
           this.cloudCaixasTotal = upstashState.caixas_base.length;
         }
@@ -358,7 +368,7 @@ class Database {
     // Valida a versão do Upstash com um documento no Firebase.
     // Recupera a cópia compacta ou as alterações ausentes quando necessário.
     // Liberação operacional solicitada: não certifica a cópia nem consulta a coleção.
-    if (process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE !== 'false' && this.data.caixas_base.length > 0) {
+    if (!caixasRecoveryRequired && process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE !== 'false' && this.data.caixas_base.length > 0) {
       this.caixasBaseStatus = {
         ready: true,
         validated: false,
@@ -367,10 +377,10 @@ class Database {
         snapshotCount: this.data.caixas_base.length
       };
     }
-    const synced = await this.initFirestoreSync(this.caixasBaseStatus.mode !== 'unverified-cache');
+    const synced = await this.initFirestoreSync(caixasRecoveryRequired || this.caixasBaseStatus.mode !== 'unverified-cache');
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
-    const ready = synced && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
+    const ready = synced && (!caixasRecoveryRequired || this.caixasBaseStatus.validated === true) && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
     if (ready) {
       await saveDatabaseStateToUpstash(this.data);
       if (this.lancamentosDirtyToken) {
@@ -1135,8 +1145,6 @@ class Database {
       const dbFs = getFirestoreDb();
       if (!dbFs) throw new Error('Firestore indisponível para consultar a caixa.');
       {
-        const { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } = await import('firebase/firestore');
-
         // 3a. Busca direta pelo Doc ID no Firestore (O(1), 1 leitura pontual)
         const docRefCx = doc(dbFs, 'caixas_base', `cx_${clean}`);
         const snapDocCx = await getDocFromServer(docRefCx);
@@ -1379,6 +1387,7 @@ class Database {
     this.caixasCacheRevision++;
     this.persist();
     await markCaixaDeletedInFirestore(removed.id, removed.caixa);
+    await removeRedisCaixa(removed.id, removed.caixa);
     return true;
   }
 

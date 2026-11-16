@@ -51,6 +51,8 @@ try {
   assert.equal((await browserFetch('/api/network-storage/download')).status, 403);
   const nextEmail = 'fixture-two@example.invalid';
   await page.getByTitle('Operador Sintético - Clique para opções').click();
+  assert.equal(await page.getByRole('button',{name:'Sincronização com SharePoint / OneDrive'}).count(),0);
+  assert.equal((await browserFetch('/api/sharepoint/config')).status,403);
   await page.getByRole('button', {name:'Entrar com E-mail',exact:true}).click();
   await page.getByPlaceholder('seu.email@cdlog.com').fill(nextEmail);
   await page.getByPlaceholder('Digite sua senha...').fill(password);
@@ -72,5 +74,17 @@ try {
   assert.equal((await relogin).status(), 200);
   await page.getByRole('button', {name:/Ranking/}).first().click();
   await page.getByText('Ranking de Produtividade', {exact:true}).first().waitFor();
+  await page.getByTitle('Operador Sintético - Clique para opções').click();
+  await page.getByRole('button', {name:'Entrar com E-mail',exact:true}).click();
+  await page.getByPlaceholder('seu.email@cdlog.com').fill('fixture-manager@example.invalid');
+  await page.getByPlaceholder('Digite sua senha...').fill('Fixture-manager-password');
+  const managerLogin = page.waitForResponse(res => res.url().endsWith('/api/auth/login') && res.request().method()==='POST');
+  await page.getByRole('button',{name:'Entrar no Sistema',exact:true}).last().click();
+  assert.equal((await managerLogin).status(),200);
+  await page.getByTitle('Fixture Manager - Clique para opções').click();
+  await page.getByRole('button',{name:'Sincronização com SharePoint / OneDrive'}).click();
+  await page.getByRole('heading',{name:/Sincronização com SharePoint/}).waitFor();
+  assert.equal((await browserFetch('/api/sharepoint/config')).status,200);
+  console.log('Chromium: manager opens SharePoint from the header, operational profile excluded.');
   console.log('Chromium: login, cookie, reload, admin denial, account switch, UI logout, re-login and ranking passed.');
 } finally { await browser.close(); }

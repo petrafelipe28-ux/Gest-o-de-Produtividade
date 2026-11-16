@@ -94,3 +94,14 @@ assert.equal((await request('/api/produtos/'+item.id,'DELETE',undefined,manager)
 const afterDelete = await request('/api/produtos?refresh=true','GET',undefined,manager);
 assert.ok(!(await afterDelete.json()).some(p => p.id===item.id));
 console.log('Activity closed and reopened by a new confirmation; product creation, editing, deletion and authoritative reads passed.');
+
+const importCode = 'TEST-IMPORT-JOURNAL';
+const imported = await request('/api/caixas_base/import','POST',{rows:[{caixa:importCode,pedido:'TEST-ORDER-JOURNAL',itens:5}]},manager);
+assert.equal(imported.status,200,await imported.clone().text());
+assert.equal((await imported.json()).inserted,1);
+const lookup = await request('/api/caixas_base/'+importCode,'GET',undefined,manager);
+assert.equal(lookup.status,200,await lookup.clone().text());
+const importedId=(await lookup.json()).caixa.id;
+assert.equal((await request('/api/caixas_base/'+importedId,'DELETE',undefined,manager)).status,200);
+assert.equal((await request('/api/caixas_base/'+importCode,'GET',undefined,manager)).status,404);
+console.log('Import and authorized delete did not resurrect the removed box via the Redis lookup index.');

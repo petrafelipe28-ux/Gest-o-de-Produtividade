@@ -90,7 +90,21 @@ for i in $(seq 1 25); do
 done
 VERIFY_RESTORE=1 timeout 180 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
 
-
+# Add a synthetic broken entry in loopback Redis only. Its bytes must survive startup unchanged.
+add_bad_box_journal() {
+  REDIS_URL=redis://127.0.0.1:16382 node --input-type=module -e '
+    import Redis from "ioredis";
+    const c=new Redis(process.env.REDIS_URL);
+    try { await c.hset("upstash:caixas_base:confirmed_changes:v1","BROKEN-FIXTURE",JSON.stringify({code:"BROKEN-FIXTURE",at:"2026-11-13T12:00:00Z"})); }
+    finally { c.disconnect(); }
+  '
+}
+add_bad_box_journal
 start_app
+grep -Fq 'Cópia legada de caixas rejeitada' "$sandbox/app.log"
+node scripts/diagnosticar-diario-caixas-redis.mjs > "$sandbox/journal-counts.json"
+node -e 'const assert=require("node:assert/strict");const result=require(process.argv[1]);assert.equal(result.diario.missingItem,1);assert.equal(result.invalidos,1);assert.ok(!JSON.stringify(result).includes("BROKEN-FIXTURE"))' "$sandbox/journal-counts.json"
 timeout 50 node tests/isolated-browser.integration.mjs
 timeout 70 node tests/isolated-scans.integration.mjs
+node scripts/diagnosticar-diario-caixas-redis.mjs --compare-durable > "$sandbox/journal-final-counts.json"
+node -e 'const assert=require("node:assert/strict");const result=require(process.argv[1]);assert.equal(result.invalidos,1);assert.equal(result.diario.deletions,1);assert.equal(result.comparacao.exclusoesRefletidas,1);assert.ok(!JSON.stringify(result).includes("TEST-IMPORT-JOURNAL"))' "$sandbox/journal-final-counts.json"

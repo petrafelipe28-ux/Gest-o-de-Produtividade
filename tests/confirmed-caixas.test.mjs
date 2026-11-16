@@ -29,3 +29,19 @@ test('falha e confirmação parcial são propagadas; lotes são limitados',async
 test('registro corrompido não é aplicado silenciosamente',()=>{
  assert.throws(()=>api.mergeConfirmedCaixas([],[encode({id:'x',caixa:'A'},'B','2026-10-26')]),/inválido/);
 });
+test('legacy case and whitespace normalize only when the hash key and payload agree', () => {
+ const updated=box('ABC',9,'2026-10-26T11:00:00Z');
+ const result=api.mergeConfirmedCaixas([box('ABC'),box('DEF')],{
+   ' abc ':encode(updated,'abc',updated.updatedAt),
+   ' def ':encode(null,'def','2026-10-26T11:00:00Z')
+ });
+ assert.equal(result.length,1);assert.equal(result[0].itens,9);
+ assert.throws(()=>api.mergeConfirmedCaixas([],{WRONG:encode(updated)}),e=>e.counts.fieldMismatch===1);
+});
+test('missing item is not confused with a valid tombstone, and no partial base is returned', () => {
+ assert.throws(()=>api.mergeConfirmedCaixas([box('A')],{
+   A:encode(null,'A','2026-10-26T11:00:00Z'),
+   B:JSON.stringify({code:'B',at:'2026-10-26T11:00:00Z'}),
+   C:'{broken',
+ }), e=>e.counts.deletions===1 && e.counts.missingItem===1 && e.counts.invalidJson===1);
+});

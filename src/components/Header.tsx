@@ -29,6 +29,7 @@ import {
   KeyRound,
   Mail
 } from 'lucide-react';
+import { isMasterOrAdmin } from '../utils/hierarchy';
 import { formatTimeSP } from '../utils/dateUtils';
 
 interface HeaderProps {
@@ -321,6 +322,20 @@ export const Header: React.FC<HeaderProps> = ({
                     >
                       <Clock className="w-3.5 h-3.5 text-[#E08B2B]" />
                       <span>Timing de Exportação Fiscal</span>
+                    </button>
+                  )}
+
+                  {onOpenSharePoint && isMasterOrAdmin(currentSupervisor.cargo, currentSupervisor.role, currentSupervisor.email) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMenu(false);
+                        onOpenSharePoint();
+                      }}
+                      className="w-full text-left px-3.5 py-2 hover:bg-[rgba(215,198,180,0.45)] dark:hover:bg-[#2B1B2B] flex items-center gap-2.5 text-[#23121E] dark:text-[#E6D7C3] cursor-pointer font-medium"
+                    >
+                      <Cloud className="w-3.5 h-3.5 text-[#E08B2B]" />
+                      <span>Sincronização com SharePoint / OneDrive</span>
                     </button>
                   )}
 

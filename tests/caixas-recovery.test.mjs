@@ -324,3 +324,22 @@ test('an unconfirmed password change leaves existing credentials valid', async (
  assert.equal(db.getSupervisorById(user.id).passwordHash,'existing-hash');
  assert.equal(db.getSupervisorById(user.id).passwordSalt,'existing-salt');
 });
+
+test('damaged legacy box journal forces authoritative recovery even if unverified cache was allowed', async () => {
+ const db=fresh();
+ process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE='true';
+ try {
+  globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({
+    caixasRecoveryRequired:true,caixas_base:[box('DELETED')],lancamentos:[{id:'kept'}],reinicios_produtividade:[]
+  });
+  globalThis.__caixasMocks.syncFromFirestore=async opts=>{
+    assert.equal(opts.skipCaixasBaseIfHasLocal,false);
+    assert.equal(opts.skipLancamentos,true);
+    return {caixas_base:[box('CURRENT')]};
+  };
+  assert.equal(await db.initialize(),true);
+  assert.equal(db.getFirebaseStatus().caixasBase.validated,true);
+  assert.deepEqual(db.getFullDatabase().caixas_base.map(x=>x.caixa),['CURRENT']);
+  assert.equal(db.getLancamentos()[0].id,'kept');
+ } finally { delete process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE; }
+});
