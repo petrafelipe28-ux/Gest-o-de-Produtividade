@@ -1,3 +1,5 @@
+import { runFirebaseIdentityStep, type IdentityLog } from './firestoreIdentityDiagnostics';
+
 export interface BackendFirebaseUser {
   uid: string;
   getIdTokenResult(forceRefresh?: boolean): Promise<{ expirationTime: string }>;
@@ -10,7 +12,8 @@ export function createFirestoreIdentityLease(options: {
   currentUser: () => BackendFirebaseUser | null;
   probe: () => Promise<unknown>;
   now?: () => number;
-  onFailure?: () => void;
+  logStartup?: IdentityLog;
+  onFailure?: (error: unknown) => void;
 }) {
   const now = options.now || Date.now;
   let expires = 0;
@@ -23,17 +26,20 @@ export function createFirestoreIdentityLease(options: {
   function check(startup = false) {
     if (inFlight) return inFlight;
     inFlight = (async () => {
-      let user = options.currentUser();
-      if (user && user.uid !== options.uid) throw new Error('UID Firebase divergente.');
-      const signedIn = !user;
-      if (!user) user = await options.signIn();
-      if (user.uid !== options.uid || options.currentUser()?.uid !== options.uid) throw new Error('UID Firebase divergente.');
-      // The official SDK refreshes expiring tokens. Force a refresh near expiry
-      // so recovery is exercised before the previous token stops working.
-      const result = await user.getIdTokenResult(!signedIn && !startup && expires - now() <= 5 * 60_000);
-      const expiration = Date.parse(result.expirationTime);
-      if (!(expiration > now()) || options.currentUser()?.uid !== options.uid) throw new Error('Token Firebase inválido.');
-      if (startup || signedIn || !ready()) await options.probe();
+      const log = startup ? options.logStartup : undefined;
+      const current = options.currentUser();
+      const user = current ?? await runFirebaseIdentityStep('auth_sign_in', options.signIn, log);
+      await runFirebaseIdentityStep('auth_uid', () => {
+        if (user.uid !== options.uid || options.currentUser()?.uid !== options.uid) throw new Error('UID Firebase divergente.');
+      }, log);
+      // Force a refresh near expiry; do not replace a still-valid lease on transient failure.
+      const expiration = await runFirebaseIdentityStep('auth_token', async () => {
+        const result = await user.getIdTokenResult(!!current && !startup && expires - now() <= 5 * 60_000);
+        const value = Date.parse(result.expirationTime);
+        if (!(value > now()) || options.currentUser()?.uid !== options.uid) throw new Error('Token Firebase inválido.');
+        return value;
+      }, log);
+      if (startup || !current || !ready()) await runFirebaseIdentityStep('firestore_revision_read', options.probe, log);
       if (options.currentUser()?.uid !== options.uid || !(expiration > now())) throw new Error('Identidade Firebase indisponível.');
       expires = expiration;
     })().finally(() => { inFlight = undefined; });
@@ -47,8 +53,8 @@ export function createFirestoreIdentityLease(options: {
         await check();
         retryMs = 30_000;
         schedule(60_000);
-      } catch {
-        options.onFailure?.();
+      } catch (error) {
+        options.onFailure?.(error);
         schedule(retryMs);
         retryMs = Math.min(retryMs * 2, 5 * 60_000);
       }

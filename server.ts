@@ -2412,7 +2412,7 @@ async function startServer() {
     if (event.result === 'failed' || event.result === 'timeout') writeSync(2, line + '\n');
     else console.info(line);
   };
-  await runStartupStage('firebase_identity', 30000, initializeFirestoreIdentity, log);
+  await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
   console.info('Identidade técnica Firebase validada; acesso de leitura confirmado.');
   await runStartupStage('redis_ping', 20000, async () => {
     const client = getRedisClient();

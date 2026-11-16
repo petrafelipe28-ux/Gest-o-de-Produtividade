@@ -1,6 +1,7 @@
 import { createFirestoreIdentityLease } from './firestoreIdentityLease';
-import { getAuth, connectAuthEmulator, inMemoryPersistence, setPersistence, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { FirebaseIdentityStepError, runFirebaseIdentityStep, type IdentityLog } from './firestoreIdentityDiagnostics';
 import { initializeApp, getApps, getApp } from 'firebase/app';
+import { getAuth, connectAuthEmulator, inMemoryPersistence, setPersistence, signInWithEmailAndPassword } from 'firebase/auth';
 import { 
   getFirestore,
   connectFirestoreEmulator, 
@@ -51,10 +52,10 @@ export function getFirestoreDb() {
     dbFirestore = getFirestore(app, config.firestoreDatabaseId || undefined);
     if (emulator) connectFirestoreEmulator(dbFirestore, '127.0.0.1', 18082);
     isFirebaseInitialized = true;
-    console.log('🔥 Firebase Firestore connected successfully on project:', config.projectId);
+    console.log('Cliente Firestore configurado; acesso ao banco ainda não verificado.');
     return dbFirestore;
   } catch (error) {
-    console.error('Error initializing Firebase Firestore:', error);
+    console.error('Não foi possível carregar o cliente Firestore.');
     return null;
   }
 }
@@ -64,7 +65,7 @@ export function getFirestoreDb() {
 let identity: ReturnType<typeof createFirestoreIdentityLease> | undefined;
 export function isFirestoreIdentityReady() { return identity?.ready() ?? false; }
 
-export async function initializeFirestoreIdentity() {
+export async function initializeFirestoreIdentity(log?: IdentityLog) {
   const email = process.env.FIRESTORE_BACKEND_EMAIL;
   const password = process.env.FIRESTORE_BACKEND_PASSWORD;
   const uid = process.env.FIRESTORE_BACKEND_UID;
@@ -84,21 +85,26 @@ export async function initializeFirestoreIdentity() {
   } else if (process.env.FIRESTORE_BACKEND_ALLOW_CLOUD !== 'true') {
     throw new Error('Conexão de nuvem não habilitada.');
   }
-  const db = getFirestoreDb();
-  if (!db) throw new Error('Firestore indisponível.');
-  const auth = getAuth(db.app);
-  if (emulator) connectAuthEmulator(auth, 'http://127.0.0.1:19099', { disableWarnings: true });
-  await setPersistence(auth, inMemoryPersistence);
+  const db = await runFirebaseIdentityStep('firestore_client', () => {
+    const client = getFirestoreDb();
+    if (!client) throw new Error('Firestore indisponível.');
+    return client;
+  }, log);
+  const auth = await runFirebaseIdentityStep('auth_instance', () => getAuth(db.app), log);
+  if (emulator) await runFirebaseIdentityStep('auth_emulator', () => {
+    connectAuthEmulator(auth, 'http://127.0.0.1:19099', { disableWarnings: true });
+  }, log);
+  await runFirebaseIdentityStep('auth_persistence', () => setPersistence(auth, inMemoryPersistence), log);
   identity = createFirestoreIdentityLease({
     uid,
     currentUser: () => auth.currentUser,
-    signIn: async () => {
-      const { user } = await signInWithEmailAndPassword(auth, email, password);
-      if (user.uid !== uid) { await signOut(auth); throw new Error('UID Firebase divergente.'); }
-      return user;
-    },
+    signIn: async () => (await signInWithEmailAndPassword(auth, email, password)).user,
     probe: () => getDocFromServer(doc(db, 'config', 'caixas_base_revision')),
-    onFailure: () => console.warn('Verificação da identidade Firebase indisponível; nova tentativa com intervalo progressivo.')
+    logStartup: log,
+    onFailure: error => {
+      const detail = error instanceof FirebaseIdentityStepError ? { step: error.step, reason: error.reason } : {};
+      console.warn(JSON.stringify({ event: 'firebase_identity_retry', ...detail }));
+    },
   });
   await identity.start();
 }

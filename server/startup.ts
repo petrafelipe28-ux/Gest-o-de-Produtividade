@@ -1,3 +1,5 @@
+import { FirebaseIdentityStepError, safeFirebaseReason } from './firestoreIdentityDiagnostics';
+
 const safeReasons = new Map([
   ['Identidade Firebase do servidor não configurada.', 'firebase_config_missing'],
   ['Projeto ou banco Firebase divergente.', 'firebase_config_mismatch'],
@@ -7,22 +9,17 @@ const safeReasons = new Map([
   ['redis_unavailable', 'redis_unavailable'],
   ['recovery_incomplete', 'recovery_incomplete'],
 ]);
-const safeCodes = new Set([
-  'permission-denied', 'unavailable', 'deadline-exceeded',
-  'auth/invalid-credential', 'auth/wrong-password', 'auth/user-disabled', 'auth/user-not-found',
-  'auth/operation-not-allowed', 'auth/network-request-failed', 'auth/too-many-requests',
-]);
 type StartupStage = 'firebase_identity' | 'redis_ping' | 'database_recovery';
 
 export function runStartupStage<T>(
   stage: StartupStage,
   timeoutMs: number,
   run: () => Promise<T>,
-  log: (event: { stage: StartupStage; result: string; reason?: string; elapsedMs: number; rssMiB: number }) => void,
+  log: (event: { stage: StartupStage; result: string; reason?: string; step?: string; elapsedMs: number; rssMiB: number }) => void,
 ): Promise<T> {
   const start = Date.now();
-  const report = (result: string, reason?: string) => log({
-    stage, result, reason, elapsedMs: Date.now() - start,
+  const report = (result: string, reason?: string, step?: string) => log({
+    stage, result, reason, step, elapsedMs: Date.now() - start,
     rssMiB: Math.round(process.memoryUsage.rss() / 1048576),
   });
   report('start');
@@ -34,7 +31,8 @@ export function runStartupStage<T>(
     result => { report('ok'); return result; },
     error => {
       if (error instanceof Error && error.message === 'boot_deadline') report('timeout', 'startup_deadline');
-      else report('failed', safeReasons.get(error?.message) || (safeCodes.has(error?.code) ? error.code : 'dependency_error'));
+      else if (error instanceof FirebaseIdentityStepError) report('failed', error.reason, error.step);
+      else report('failed', safeReasons.get(error?.message) || safeFirebaseReason(error));
       throw error;
     },
   ).finally(() => clearTimeout(timer));

@@ -33,3 +33,29 @@ test('wrong UID and denied startup probe do not mark the server ready',async()=>
     await assert.rejects(lease.start());assert.equal(lease.ready(),false);
   }
 });
+
+test('logs the first failed identity operation without exposing Firebase payloads', async () => {
+  const cases = [
+    ['auth_sign_in', {code:'auth/configuration-not-found',message:'synthetic secret'}, 'auth/configuration-not-found'],
+    ['auth_sign_in', {code:'auth/requests-from-referer-<empty>-are-blocked.',message:'synthetic secret'}, 'api_key_referrer_blocked'],
+    ['auth_sign_in', {code:'auth/invalid-credential',message:'synthetic secret'}, 'auth/invalid-credential'],
+    ['auth_uid', null, 'firebase_uid_mismatch'],
+    ['auth_token', {code:'auth/user-token-expired',customData:{token:'synthetic secret'}}, 'auth/user-token-expired'],
+    ['firestore_revision_read', {code:'permission-denied',message:'synthetic secret'}, 'permission-denied'],
+  ];
+  for(const [step, fault, reason] of cases) {
+    const events=[];let current=null;
+    const fixture={uid:'actual',getIdTokenResult:async()=>{
+      if(step==='auth_token') throw fault;
+      return {expirationTime:new Date(Date.now()+100000).toISOString()};
+    }};
+    const lease=createFirestoreIdentityLease({uid:step==='auth_uid'?'wrong':'actual',currentUser:()=>current,
+      signIn:async()=>{if(step==='auth_sign_in')throw fault;return current=fixture;},
+      probe:async()=>{if(step==='firestore_revision_read') throw fault;},logStartup:event=>events.push(event)});
+    await assert.rejects(lease.start(),{step,reason});
+    assert.equal(lease.ready(),false);
+    const failed=events.at(-1);
+    assert.equal(failed.step,step);assert.equal(failed.result,'failed');assert.equal(failed.reason,reason);
+    assert.doesNotMatch(JSON.stringify(events),/synthetic secret|referer-<empty>/);
+  }
+});
