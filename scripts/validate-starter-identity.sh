@@ -17,6 +17,9 @@ mkdir -p .validation
 sandbox=$(mktemp -d "$base/.validation/run.XXXXXX")
 runtime="$sandbox/runtime"
 mkdir -p "$runtime"
+cp package.json "$runtime/package.json"
+ln -s "$base/server" "$runtime/server"
+ln -s "$base/dist" "$runtime/dist"
 printf '%s\n' '{"projectId":"demo-cd-validation","apiKey":"demo-api-key"}' > "$runtime/firebase-applet-config.json"
 export ISOLATED_VALIDATION_RUNTIME="$runtime"
 # Refuse to reuse a service that was not started by this script.
@@ -37,7 +40,7 @@ java -Xmx1536m -XX:ActiveProcessorCount=2 -jar "$FIRESTORE_EMULATOR_JAR" --host 
 firestore_pid=$!
 LD_LIBRARY_PATH="$REDIS_LIB_PATH" "$REDIS_SERVER_BIN" --bind 127.0.0.1 --port 16382 --save '' --appendonly no > "$sandbox/redis.log" 2>&1 &
 redis_pid=$!
-trap 'kill "$firestore_pid" "$redis_pid" "$auth_pid" ${app_pid:-} 2>/dev/null || true' EXIT
+trap 'kill "$firestore_pid" "$redis_pid" "$auth_pid" 2>/dev/null || true; if [[ -n ${app_pid:-} ]]; then kill -- "-$app_pid" 2>/dev/null || true; fi' EXIT
 for i in $(seq 1 30); do
   if curl -fsS --max-time 1 http://127.0.0.1:18082/ >/dev/null 2>&1 && curl -sS --max-time 1 http://127.0.0.1:19099/ >/dev/null 2>&1 && grep -q 'Ready to accept' "$sandbox/redis.log"; then break; fi
   kill -0 "$firestore_pid" "$redis_pid"
@@ -45,21 +48,34 @@ for i in $(seq 1 30); do
 done
 timeout 65 node tests/backend-identity.integration.mjs
 timeout 180 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/starter-seed.integration.mjs")'
-start_app() {
-ln -sfn "$base/dist" "$runtime/dist"
-(
+isolated_start() (
   cd "$runtime"
-  exec env -i PATH="$PATH" NODE_ENV=production FIRESTORE_EMULATOR_HOST="$FIRESTORE_EMULATOR_HOST" FIREBASE_AUTH_EMULATOR_HOST="$FIREBASE_AUTH_EMULATOR_HOST" FIRESTORE_BACKEND_EMAIL="$FIRESTORE_BACKEND_EMAIL" FIRESTORE_BACKEND_PASSWORD="$FIRESTORE_BACKEND_PASSWORD" FIRESTORE_BACKEND_UID="$FIRESTORE_BACKEND_UID" FIRESTORE_BACKEND_PROJECT_ID="$FIRESTORE_BACKEND_PROJECT_ID" FIRESTORE_BACKEND_DATABASE_ID="$FIRESTORE_BACKEND_DATABASE_ID" REDIS_URL="$REDIS_URL" PORT=18382 HOST=127.0.0.1 PUBLIC_APP_ORIGIN=http://127.0.0.1:18382 SESSION_SECRET=isolated-synthetic-session-secret-2026 ADMIN_MASTER_KEY=synthetic-test-only node dist/server.cjs
-) > "$sandbox/app.log" 2>&1 &
+  exec env -i PATH="$PATH" NODE_ENV=production FIRESTORE_EMULATOR_HOST="$FIRESTORE_EMULATOR_HOST" FIREBASE_AUTH_EMULATOR_HOST="$FIREBASE_AUTH_EMULATOR_HOST" FIRESTORE_BACKEND_EMAIL="$FIRESTORE_BACKEND_EMAIL" FIRESTORE_BACKEND_PASSWORD="$FIRESTORE_BACKEND_PASSWORD" FIRESTORE_BACKEND_UID="$FIRESTORE_BACKEND_UID" FIRESTORE_BACKEND_PROJECT_ID="$FIRESTORE_BACKEND_PROJECT_ID" FIRESTORE_BACKEND_DATABASE_ID="$FIRESTORE_BACKEND_DATABASE_ID" REDIS_URL="$REDIS_URL" PORT=18382 PUBLIC_APP_ORIGIN=http://127.0.0.1:18382 SESSION_SECRET=isolated-synthetic-session-secret-2026 ADMIN_MASTER_KEY=synthetic-test-only "$@" npm start
+)
+expect_boot_failure() {
+  local reason="$1"; shift
+  local rc=0
+  isolated_start timeout 35s env "$@" > "$sandbox/failure-$reason.log" 2>&1 || rc=$?
+  [[ "$rc" -eq 1 ]]
+  grep -Fq "\"reason\":\"$reason\"" "$sandbox/failure-$reason.log"
+  if grep -q '"stage":"http_listen","result":"ok"' "$sandbox/failure-$reason.log"; then return 1; fi
+  if curl -fsS --max-time 1 http://127.0.0.1:18382/api/ready >/dev/null 2>&1; then return 1; fi
+  printf 'npm start rejected %s with no listener.\n' "$reason"
+}
+expect_boot_failure firebase_uid_mismatch FIRESTORE_BACKEND_UID=wrong-synthetic-uid
+expect_boot_failure redis_unavailable REDIS_URL=
+expect_boot_failure recovery_incomplete
+
+start_app() {
+isolated_start setsid env RENDER=true HOST=127.0.0.2 > "$sandbox/app.log" 2>&1 &
 app_pid=$!
 for i in $(seq 1 30); do
   if curl -fsS --max-time 1 http://127.0.0.1:18382/api/health >/dev/null 2>&1; then break; fi
   kill -0 "$app_pid"
   sleep 1
 done
+grep -q '"stage":"http_listen","result":"ok","host":"0.0.0.0","port":18382' "$sandbox/app.log"
 }
-start_app
-timeout 50 node tests/isolated-browser.integration.mjs
 timeout 180 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
 kill -TERM "$firestore_pid"
 wait "$firestore_pid" || true
@@ -73,7 +89,6 @@ done
 VERIFY_RESTORE=1 timeout 180 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
 
 
-kill -TERM "$app_pid"
-wait "$app_pid" || true
 start_app
+timeout 50 node tests/isolated-browser.integration.mjs
 timeout 70 node tests/isolated-scans.integration.mjs

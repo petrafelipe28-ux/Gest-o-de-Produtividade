@@ -71,8 +71,10 @@ class SharePointService {
       }
     }
     this.loadQueue();
-    // Inicia worker de reenvio a cada 30 segundos para garantir que nada se perca
-    setInterval(() => this.processQueue(), 30000);
+  }
+
+  public startQueue() {
+    setInterval(() => this.processQueue(), 30000).unref();
   }
 
   private ensureDir() {

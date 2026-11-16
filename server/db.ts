@@ -630,6 +630,10 @@ class Database {
     finally { this.caixasReloadPromise = null; }
   }
 
+  public hasRecoveredOperationalData(): boolean {
+    return this.caixasBaseStatus.ready && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
+  }
+
   public getFirebaseStatus() {
     const config = getFirebaseConfigDetails();
     return {

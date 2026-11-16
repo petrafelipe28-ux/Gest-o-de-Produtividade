@@ -5,8 +5,9 @@ import { getRedisClient } from './server/redis';
 import { summarizeLaunches } from './server/launchSummary';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
+import { writeSync } from 'node:fs';
 import * as xlsx from 'xlsx';
-import { createServer as createViteServer } from 'vite';
+import { runStartupStage } from './server/startup';
 import { db } from './server/db';
 import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor, alterarProdutoFirestore } from './server/firebase';
 import { calculateRanking } from './server/ranking';
@@ -29,6 +30,7 @@ import {
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.RENDER === 'true' ? '0.0.0.0' : process.env.HOST || '0.0.0.0';
 // Express 4 does not forward rejected async route handlers automatically.
 for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
   const register = (app as any)[method].bind(app);
@@ -50,10 +52,15 @@ if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.en
   throw new Error('Configure PUBLIC_APP_ORIGIN, SESSION_SECRET e ADMIN_MASTER_KEY antes de publicar a versão protegida.');
 }
 const security = createSecurity({redis:getRedisClient,findUser:id=>db.getSupervisorById(id),secret:process.env.SESSION_SECRET,origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,production:process.env.NODE_ENV==='production'});
-// No new mutations are accepted after the server identity expires.
+function operationalDataReady() {
+  return isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveredOperationalData();
+}
+
 app.use('/api', (req, res, next) => {
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.path.toLowerCase().replace(/\/+$/, '') !== '/auth/logout' && !isFirestoreIdentityReady()) {
-    return res.status(503).json({ error: 'Identidade Firebase do servidor temporariamente indisponível.' });
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+      req.path.toLowerCase().replace(/\/+$/, '') !== '/auth/logout' &&
+      !operationalDataReady()) {
+    return res.status(503).json({ error: 'Aguarde a recuperação dos dados e da conexão antes de continuar.' });
   }
   next();
 });
@@ -110,8 +117,7 @@ setInterval(() => {
 
 // Local readiness only: no cloud reads, credentials or operational counts exposed.
 app.get('/api/ready', (_req: Request, res: Response) => {
-  const state = db.getFirebaseStatus();
-  const ready = isRedisAvailable() && isFirestoreIdentityReady() && state.caixasBase.ready && state.lancamentosCache.ready && state.reiniciosCache.ready;
+  const ready = operationalDataReady();
   res.setHeader('Cache-Control', 'no-store');
   res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering' });
 });
@@ -2401,22 +2407,24 @@ app.use('/api', (error: any, _req: Request, res: Response, next: NextFunction) =
 
 // --- VITE INTEGRATION & STATIC SERVING ---
 async function startServer() {
-  try {
-    await initializeFirestoreIdentity();
-    console.info('Identidade técnica Firebase validada; acesso de leitura confirmado.');
-  } catch {
-    console.error('Inicialização bloqueada: identidade Firebase do servidor não validada.');
-    process.exit(1);
-  }
-  try {
-    console.log('🚀 [Boot] Conectando ao Firebase Firestore e sincronizando estado oficial...');
-    await db.initialize();
-  } catch (initErr) {
-    console.error('⚠️ [Boot] Falha na sincronização inicial do Firestore:', initErr);
-  }
+  const log = (event: { result: string; [key: string]: unknown }) => {
+    const line = JSON.stringify({ event: 'startup', ...event });
+    if (event.result === 'failed' || event.result === 'timeout') writeSync(2, line + '\n');
+    else console.info(line);
+  };
+  await runStartupStage('firebase_identity', 30000, initializeFirestoreIdentity, log);
+  console.info('Identidade técnica Firebase validada; acesso de leitura confirmado.');
+  await runStartupStage('redis_ping', 20000, async () => {
+    const client = getRedisClient();
+    if (!client || await client.ping() !== 'PONG') throw new Error('redis_unavailable');
+  }, log);
+  await runStartupStage('database_recovery', 120000, async () => {
+    if (!await db.initialize() || !operationalDataReady()) throw new Error('recovery_incomplete');
+  }, log);
 
   if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
+    const { createServer } = await import('vite');
+    const vite = await createServer({
       server: { middlewareMode: true },
       appType: 'spa'
     });
@@ -2431,9 +2439,17 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, process.env.HOST || '0.0.0.0', () => {
-    console.log(`Logistics CD Server running at http://0.0.0.0:${PORT}`);
+  app.listen(PORT, HOST, () => {
+    sharePointService.startQueue();
+    log({ stage: 'http_listen', result: 'ok', host: HOST, port: PORT, rssMiB: Math.round(process.memoryUsage.rss() / 1048576) });
+  }).once('error', (error: NodeJS.ErrnoException) => {
+    const reason = ['EADDRINUSE', 'EACCES', 'EADDRNOTAVAIL'].includes(error.code || '') ? error.code : 'bind_error';
+    log({ stage: 'http_listen', result: 'failed', reason });
+    process.exit(1);
   });
 }
 
-startServer();
+void startServer().catch(() => {
+  console.error('Inicialização interrompida antes de liberar a operação. Confira a última etapa de startup.');
+  process.exit(1);
+});
