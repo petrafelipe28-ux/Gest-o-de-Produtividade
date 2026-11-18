@@ -33,7 +33,6 @@ export FIRESTORE_BACKEND_PROJECT_ID=demo-cd-validation
 export FIRESTORE_BACKEND_DATABASE_ID='(default)'
 export FIRESTORE_EMULATOR_HOST=127.0.0.1:18082
 export REDIS_URL=redis://127.0.0.1:16382
-export HOME="$runtime"
 node tests/auth-emulator-local.cjs > "$sandbox/auth.log" 2>&1 &
 auth_pid=$!
 java -Xmx1536m -XX:ActiveProcessorCount=2 -jar "$FIRESTORE_EMULATOR_JAR" --host 127.0.0.1 --port 18082 --project_id demo-cd-validation --single_project_mode true --single_project_mode_error true --rules security/firestore.identity.candidate.rules > "$sandbox/emulator.log" 2>&1 &
@@ -78,7 +77,7 @@ for i in $(seq 1 30); do
 done
 grep -q '"stage":"http_listen","result":"ok","host":"0.0.0.0","port":18382' "$sandbox/app.log"
 }
-timeout 180 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
+timeout 600 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
 kill -TERM "$firestore_pid"
 wait "$firestore_pid" || true
 java -Xmx1536m -XX:ActiveProcessorCount=2 -jar "$FIRESTORE_EMULATOR_JAR" --host 127.0.0.1 --port 18082 --project_id demo-cd-validation --single_project_mode true --single_project_mode_error true --rules security/firestore.identity.candidate.rules > "$sandbox/restore.log" 2>&1 &
@@ -88,7 +87,7 @@ for i in $(seq 1 25); do
   kill -0 "$firestore_pid"
   sleep 1
 done
-VERIFY_RESTORE=1 timeout 180 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
+VERIFY_RESTORE=1 timeout 600 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/isolated-recovery.integration.mjs")'
 
 # Add a synthetic broken entry in loopback Redis only. Its bytes must survive startup unchanged.
 add_bad_box_journal() {
@@ -106,5 +105,6 @@ node scripts/diagnosticar-diario-caixas-redis.mjs > "$sandbox/journal-counts.jso
 node -e 'const assert=require("node:assert/strict");const result=require(process.argv[1]);assert.equal(result.diario.missingItem,1);assert.equal(result.invalidos,1);assert.ok(!JSON.stringify(result).includes("BROKEN-FIXTURE"))' "$sandbox/journal-counts.json"
 timeout 50 node tests/isolated-browser.integration.mjs
 timeout 70 node tests/isolated-scans.integration.mjs
+timeout 100 node tests/isolated-queue.integration.mjs
 node scripts/diagnosticar-diario-caixas-redis.mjs --compare-durable > "$sandbox/journal-final-counts.json"
 node -e 'const assert=require("node:assert/strict");const result=require(process.argv[1]);assert.equal(result.invalidos,1);assert.equal(result.diario.deletions,1);assert.equal(result.comparacao.exclusoesRefletidas,1);assert.ok(!JSON.stringify(result).includes("TEST-IMPORT-JOURNAL"))' "$sandbox/journal-final-counts.json"

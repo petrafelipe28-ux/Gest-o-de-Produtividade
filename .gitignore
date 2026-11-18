@@ -14,3 +14,7 @@ data/storage_config.json
 data/local_cache.json
 data/database_network_backup.json
 .validation/
+
+# Encrypted backups also contain sensitive operational information.
+*.enc
+backup-manifest*.json

@@ -8,7 +8,7 @@ const s=await readFile('src/components/LancamentosView.tsx','utf8');
 const compiled=(await transform(s.slice(s.indexOf('  const handleAddBatchCode = async'),s.indexOf('  // Continuous scanner:')).replace('const handleAddBatchCode =','globalThis.scan ='),{loader:'ts'})).code;
 function setup(){
  let resolve,reject,calls=0;const promise=new Promise((y,n)=>{resolve=y;reject=n;});const noop=()=>{};
- const c={crypto:{randomUUID},Date,Math,String,saving:false,batchSeparadorId:'s',selectedSeparadorId:'',activeSeparadores:[{id:'s',nome:'Teste'}],pendingScansRef:{current:new Map()},batchItemsRef:{current:[]},scanLockRef:{current:{code:'',time:0}},batchScanInputRef:{current:{value:'NEXT',focus:noop}},findDuplicateInBatch:code=>c.batchItemsRef.current.find(x=>x.caixa===code),findDuplicateInDb:()=>undefined,resolveAndProcessCaixaCode:()=>{calls++;return promise;},publishPendingScans:noop,playScannerBeep:noop,setFlashDuplicateAlert:noop,setDuplicateBlockedError:noop,setBatchItems:noop,setSaveError:noop,setBatchScanInput:()=>{throw Error('Cleared newer input');},addToast:noop,setLastScannedFeedback:noop,setSaveSuccess:noop,setTimeout:noop};
+ const c={draftReadyRef:{current:true},draftOwnerRef:{current:'fixture-one'},persistDraft:()=>true,publishBatchItems:()=>{},crypto:{randomUUID},Date,Math,String,saving:false,batchSeparadorId:'s',selectedSeparadorId:'',activeSeparadores:[{id:'s',nome:'Teste'}],pendingScansRef:{current:new Map()},batchItemsRef:{current:[]},scanLockRef:{current:{code:'',time:0}},batchScanInputRef:{current:{value:'NEXT',focus:noop}},findDuplicateInBatch:code=>c.batchItemsRef.current.find(x=>x.caixa===code),findDuplicateInDb:()=>undefined,resolveAndProcessCaixaCode:()=>{calls++;return promise;},publishPendingScans:noop,playScannerBeep:noop,setFlashDuplicateAlert:noop,setDuplicateBlockedError:noop,setBatchItems:noop,setSaveError:noop,setBatchScanInput:()=>{throw Error('Cleared newer input');},addToast:noop,setLastScannedFeedback:noop,setSaveSuccess:noop,setTimeout:noop};
  vm.createContext(c);vm.runInContext(compiled,c);return {c,resolve,reject,calls:()=>calls};
 }
 const item={tempId:'1',caixa:'ABC',pedido:'P',itens:3,origem:'base',jaLancada:false};
@@ -51,4 +51,17 @@ test('after a lost response, a new scan does not change the retry payload', asyn
  c.batchItemsRef.current=[next,item];await c.confirm();
  assert.equal(calls[0],calls[1]);
  assert.deepEqual([...c.batchItemsRef.current],[next]);
+});
+
+test('a lookup completed after changing accounts cannot enter the new account queue',async()=>{
+ const x=setup();const p=x.c.scan('ABC');x.c.draftOwnerRef.current='fixture-two';x.resolve(item);await p;
+ assert.equal(x.c.batchItemsRef.current.length,0);
+});
+test('failed durable storage blocks scans and requests',async()=>{
+ const x=setup();x.c.persistDraft=()=>false;await x.c.scan('ABC');assert.equal(x.calls(),0);
+});
+test('oversized scan codes and a full queue are rejected before remote lookup',async()=>{
+ const x=setup();await x.c.scan('A'.repeat(101));assert.equal(x.calls(),0);
+ x.c.batchItemsRef.current=Array.from({length:5000},()=>item);
+ await x.c.scan('NEXT');assert.equal(x.calls(),0);
 });

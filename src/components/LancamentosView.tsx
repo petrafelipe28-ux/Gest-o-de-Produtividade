@@ -1,4 +1,5 @@
 import { safeFetchJson } from '../utils/apiUtils';
+import { readScanDraft, writeScanDraft, type ScanDraftItem } from '../utils/scanDraft';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -43,15 +44,10 @@ import { formatDateTimeSP, formatRelativeSP, getPeriodDates } from '../utils/dat
 import { exportLancamentos } from '../utils/exportUtils';
 import { playScannerBeep } from '../utils/audioUtils';
 
-interface BatchItem {
-  tempId: string;
-  caixa: string;
-  pedido: string;
-  itens: number;
-  cep_entrega?: string;
-  rota?: string;
-  origem: 'base' | 'manual';
-  jaLancada: boolean;
+type BatchItem = ScanDraftItem;
+
+function readLocalPreference(key: string): string | null {
+  try { return localStorage.getItem(key); } catch { return null; }
 }
 
 interface LancamentosViewProps {
@@ -112,7 +108,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const [batchScanning, setBatchScanning] = useState(false);
   const pendingScansRef = useRef(new Map<string, { id: string; error?: string }>());
   const [pendingScans, setPendingScans] = useState<Array<{ code: string; id: string; error?: string }>>([]);
-  const publishPendingScans = () => setPendingScans(Array.from(pendingScansRef.current, ([code, value]) => ({ code, ...value })));
+  const publishPendingScans = () => {
+    setPendingScans(Array.from(pendingScansRef.current, ([code, value]) => ({ code, ...value })));
+    persistDraft();
+  };
 
   const [lastScannedFeedback, setLastScannedFeedback] = useState<{
     caixa: string;
@@ -146,11 +145,11 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   // Operational Indicators State (WMS Clean Operation)
   const [showTechnicalPanel, setShowTechnicalPanel] = useState<boolean>(false);
   const [pedidosPendentes, setPedidosPendentes] = useState<number>(() => {
-    const saved = localStorage.getItem('wms_pedidos_pendentes');
+    const saved = readLocalPreference('wms_pedidos_pendentes');
     return saved ? Number(saved) : 1250;
   });
   const [metaPorColaborador, setMetaPorColaborador] = useState<number>(() => {
-    const saved = localStorage.getItem('wms_meta_colaborador');
+    const saved = readLocalPreference('wms_meta_colaborador');
     return saved ? Number(saved) : 150;
   });
   const [isEditingOperationalConfig, setIsEditingOperationalConfig] = useState<boolean>(false);
@@ -190,6 +189,112 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const isSubmittingSingleRef = useRef<boolean>(false);
   const scanLockRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
 
+  const draftOwnerRef = useRef('');
+  const draftReadyRef = useRef(false);
+  const draftFieldsRef = useRef({ separadorId: '', observacoes: '' });
+  const [draftReady, setDraftReady] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+
+  // Save synchronously before accepting another scan or sending a confirmation.
+  // A local draft is not a confirmed server record or a remote backup.
+  function persistDraft(): boolean {
+    if (!draftReadyRef.current || !draftOwnerRef.current) return false;
+    try {
+      const retry = retryBatchRef.current;
+      writeScanDraft(localStorage, {
+        version: 1, owner: draftOwnerRef.current, savedAt: new Date().toISOString(),
+        ...draftFieldsRef.current, items: batchItemsRef.current,
+        pending: Array.from(pendingScansRef.current, ([code, value]) => ({code, ...value})),
+        retry: retry ? {...retry, ids: [...retry.ids]} : null
+      });
+      setDraftError(null);
+      return true;
+    } catch {
+      setDraftError('Não foi possível salvar a fila neste navegador. Novas bipagens e confirmações estão bloqueadas. Preserve esta aba, libere espaço e tente salvar novamente.');
+      return false;
+    }
+  }
+  const publishBatchItems = () => {
+    setBatchItems(batchItemsRef.current);
+    persistDraft();
+  };
+  const changeBatchSeparador = (id: string) => {
+    setBatchSeparadorId(id);
+    draftFieldsRef.current.separadorId = id;
+    persistDraft();
+  };
+  const changeBatchObs = (value: string) => {
+    setBatchObs(value);
+    draftFieldsRef.current.observacoes = value;
+    persistDraft();
+  };
+
+  useEffect(() => {
+    const owner = currentSupervisor?.id;
+    let disposed = false;
+    let release: (() => void) | undefined;
+    draftReadyRef.current = false;
+    draftOwnerRef.current = '';
+    setDraftReady(false);
+    setDraftRestored(false);
+    setDraftError(null);
+    batchItemsRef.current = [];
+    pendingScansRef.current.clear();
+    retryBatchRef.current = null;
+    setBatchItems([]);
+    setPendingScans([]);
+    setBatchObs('');
+    if (!owner) return;
+    if (!navigator.locks) {
+      setDraftError('Abra o sistema no Google Chrome atualizado, pelo endereço HTTPS, para proteger a fila entre abas.');
+      return;
+    }
+    void navigator.locks.request('cd-scan-queue:' + owner, {ifAvailable: true}, async lock => {
+      if (disposed) return;
+      if (!lock) {
+        setDraftError('A fila desta conta está aberta em outra aba. Feche a outra aba e recarregue esta página.');
+        return;
+      }
+      try {
+        const draft = readScanDraft(localStorage, owner);
+        // Probe storage even when the queue is empty (private mode/quota failures).
+        const probe = 'cd_scan_probe:' + owner;
+        localStorage.setItem(probe, '1');
+        localStorage.removeItem(probe);
+        draftOwnerRef.current = owner;
+        draftFieldsRef.current = {
+          separadorId: draft?.separadorId || '', observacoes: draft?.observacoes || ''
+        };
+        if (draft) {
+          batchItemsRef.current = draft.items;
+          retryBatchRef.current = draft.retry ? {...draft.retry, ids: new Set(draft.retry.ids)} : null;
+          pendingScansRef.current = new Map(draft.pending.map(p => [p.code, {
+            id: p.id, error: p.error || 'Consulta interrompida. Tente novamente antes de confirmar.'
+          }]));
+          setBatchItems(draft.items);
+          setPendingScans(Array.from(pendingScansRef.current, ([code, value]) => ({code, ...value})));
+          setBatchSeparadorId(draft.separadorId);
+          setBatchObs(draft.observacoes);
+          setDraftRestored(true);
+        }
+        draftReadyRef.current = true;
+        setDraftReady(true);
+      } catch {
+        setDraftError('A fila salva não pôde ser recuperada. Ela foi preservada. Não limpe os dados do navegador; solicite suporte.');
+      }
+      await new Promise<void>(resolve => { release = resolve; });
+    }).catch(() => {
+      if (!disposed) setDraftError('Não foi possível proteger a fila. Recarregue a página antes de bipar.');
+    });
+    return () => {
+      disposed = true;
+      draftReadyRef.current = false;
+      draftOwnerRef.current = '';
+      release?.();
+    };
+  }, [currentSupervisor?.id]);
+
   // Mantém os refs sempre sincronizados em tempo real com o estado
   useEffect(() => {
     lancamentosRef.current = lancamentos;
@@ -205,7 +310,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   // Auto-select active separador on mount and keep persisted
   useEffect(() => {
     if (activeSeparadores.length > 0) {
-      const saved = localStorage.getItem('last_active_separador_id');
+      const saved = readLocalPreference('last_active_separador_id');
       const foundSaved = saved && activeSeparadores.find(s => s.id === saved);
       const defaultId = foundSaved ? foundSaved.id : activeSeparadores[0].id;
 
@@ -213,15 +318,19 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         setSelectedSeparadorId(defaultId);
       }
       if (!batchSeparadorId) {
-        setBatchSeparadorId(defaultId);
+        changeBatchSeparador(defaultId);
       }
     }
-  }, [activeSeparadores]);
+    if (draftReadyRef.current && batchSeparadorId && !draftFieldsRef.current.separadorId) {
+      draftFieldsRef.current.separadorId = batchSeparadorId;
+      persistDraft();
+    }
+  }, [activeSeparadores, draftReady, batchSeparadorId]);
 
   const handleSelectSeparador = (id: string) => {
     setSelectedSeparadorId(id);
-    setBatchSeparadorId(id);
-    localStorage.setItem('last_active_separador_id', id);
+    changeBatchSeparador(id);
+    try { localStorage.setItem('last_active_separador_id', id); } catch { /* Draft storage reports the actionable error. */ }
   };
 
   // Comparador e normalizador rigoroso para detecção de duplicidades
@@ -660,7 +769,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const handleAddBatchCode = async (rawCode: string) => {
     const now = Date.now();
     const code = String(rawCode || '').replace(/[\x00-\x1F\x7F]/g, '').trim();
-    if (!code || saving) return;
+    if (!code || saving || !draftReadyRef.current || !persistDraft()) return;
+    const owner = draftOwnerRef.current;
+    if (code.length > 100 || batchItemsRef.current.length + pendingScansRef.current.size >= 5000) {
+      setSaveError(code.length > 100 ? 'O código deve ter no máximo 100 caracteres.' : 'O limite da fila foi atingido. Confirme ou revise o lote antes de continuar.');
+      return;
+    }
 
     const clean = code.toUpperCase();
 
@@ -684,7 +798,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
           itens: original.itens, origem: queued?.origem || 'base', jaLancada: true
         };
         batchItemsRef.current = [duplicate, ...batchItemsRef.current];
-        setBatchItems(batchItemsRef.current);
+        publishBatchItems();
       }
       setDuplicateBlockedError({ caixa: original?.caixa || clean, pedido: original?.pedido || 'Em consulta',
         detalhes: original ? 'Código duplicado identificado na fila ou nos lançamentos já carregados.' : 'Este código já está sendo consultado. Aguarde o resultado.' });
@@ -699,7 +813,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     try {
       newItem = await resolveAndProcessCaixaCode(code);
     } catch (lookupErr: any) {
-      if (pendingScansRef.current.get(clean)?.id !== scanId) return;
+      if (draftOwnerRef.current !== owner || pendingScansRef.current.get(clean)?.id !== scanId) return;
       const message = lookupErr?.message || 'Falha na consulta. Tente novamente.';
       pendingScansRef.current.set(clean, { id: scanId, error: message });
       publishPendingScans();
@@ -707,7 +821,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       addToast({ title: 'FALHA DE COMUNICAÇÃO', message: `Caixa ${clean}: ${message}. Não foi registrada como avulsa.`, type: 'error' });
       return;
     }
-    if (pendingScansRef.current.get(clean)?.id !== scanId) return;
+    if (draftOwnerRef.current !== owner || pendingScansRef.current.get(clean)?.id !== scanId) return;
     pendingScansRef.current.delete(clean);
     publishPendingScans();
     const targetCaixa = newItem.caixa;
@@ -762,7 +876,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       // Adiciona na fila com jaLancada=true para aparecer em VERMELHO destacado na fila de bipados
       const dupItem = { ...newItem, jaLancada: true };
       batchItemsRef.current = [dupItem, ...batchItemsRef.current];
-      setBatchItems(batchItemsRef.current);
+      publishBatchItems();
 
       setDuplicateBlockedError({
         caixa: originalCx,
@@ -795,7 +909,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
     // ATUALIZA O REF SÍNCRONO IMEDIATAMENTE antes do próximo bip
     batchItemsRef.current = [newItem, ...batchItemsRef.current];
-    setBatchItems(batchItemsRef.current);
+    publishBatchItems();
 
     setDuplicateBlockedError(null);
     setLastScannedFeedback({
@@ -822,7 +936,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
   // Process pasted list of picklists with automatic duplicate exclusion
   const handleProcessPastedCodes = async () => {
-    if (!batchPasteInput.trim()) return;
+    if (!batchPasteInput.trim() || !draftReadyRef.current || !persistDraft()) return;
 
     // Split by newlines, tabs, commas, or spaces
     const codes = batchPasteInput
@@ -839,44 +953,9 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       return;
     }
 
-    const acceptedItems: BatchItem[] = [];
-    const rejectedDuplicatesList: Array<{ caixa: string; pedido: string; motivo: string }> = [];
-
-    for (const rawCode of codes) {
-      const clean = rawCode.trim().toUpperCase();
-      const newItem = await resolveAndProcessCaixaCode(rawCode);
-      const targetCaixa = newItem.caixa;
-      const targetPedido = newItem.pedido;
-
-      const dupDb = findDuplicateInDb(targetCaixa, targetPedido) || findDuplicateInDb(clean, targetPedido);
-      const dupBatch = findDuplicateInBatch(targetCaixa, targetPedido) || findDuplicateInBatch(clean, targetPedido) ||
-        acceptedItems.some(it => areCodesMatching(it.caixa, targetCaixa) || areCodesMatching(it.pedido, targetPedido) || areCodesMatching(it.caixa, clean));
-
-      if (dupDb || dupBatch) {
-        newItem.jaLancada = true;
-        rejectedDuplicatesList.push({
-          caixa: targetCaixa,
-          pedido: targetPedido,
-          motivo: dupDb ? `Já lançado anteriormente` : `Repetido no lote`
-        });
-      }
-      acceptedItems.push(newItem);
-    }
-
-    if (acceptedItems.length > 0) {
-      batchItemsRef.current = [...acceptedItems, ...batchItemsRef.current];
-      setBatchItems(batchItemsRef.current);
-      playScannerBeep(rejectedDuplicatesList.length > 0 ? 'error' : 'success');
-      setSaveSuccess(`${acceptedItems.length} picklist(s) processados. Itens duplicados aparecem destacados na fila.`);
-      setTimeout(() => setSaveSuccess(null), 4000);
-    }
-
-    if (rejectedDuplicatesList.length > 0) {
-      setDuplicateBlockedError({
-        caixa: rejectedDuplicatesList[0].caixa,
-        pedido: rejectedDuplicatesList[0].pedido,
-        detalhes: `${rejectedDuplicatesList.length} duplicidade(s) detectadas e destacadas na fila (${rejectedDuplicatesList.map(d => d.pedido).slice(0, 4).join(', ')}...).`
-      });
+    for (const code of codes) {
+      if (!draftReadyRef.current || draftOwnerRef.current !== currentSupervisor?.id) return;
+      await handleAddBatchCode(code);
     }
 
     setBatchPasteInput('');
@@ -885,15 +964,17 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   };
 
   const handleRemoveBatchItem = (tempId: string) => {
+    if (!draftReadyRef.current) return;
     if (retryBatchRef.current?.ids.has(tempId)) {
       setSaveError('Confirme novamente o lote pendente antes de remover suas caixas.');
       return;
     }
     batchItemsRef.current = batchItemsRef.current.filter(item => item.tempId !== tempId);
-    setBatchItems(batchItemsRef.current);
+    publishBatchItems();
   };
 
   const handleClearBatch = () => {
+    if (!draftReadyRef.current) return;
     if (retryBatchRef.current) {
       setSaveError('Confirme novamente o lote pendente antes de limpar a fila.');
       return;
@@ -901,12 +982,13 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     pendingScansRef.current.clear();
     publishPendingScans();
     batchItemsRef.current = [];
-    setBatchItems([]);
+    publishBatchItems();
     setLastScannedFeedback(null);
   };
 
   const handleConfirmBatchLaunch = async () => {
-    if (submittingBatchRef.current || saving) return;
+    if (submittingBatchRef.current || saving || !draftReadyRef.current || !persistDraft()) return;
+    const owner = draftOwnerRef.current;
     const submitted = batchItemsRef.current;
     if (!retryBatchRef.current && pendingScansRef.current.size > 0) {
       setSaveError('Aguarde as consultas e resolva ou remova as caixas com erro antes de confirmar.');
@@ -940,7 +1022,9 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       }));
 
       retryBatchRef.current ||= { ids: new Set(submitted.map(item => item.tempId)), sepId, payload };
+      if (!persistDraft()) return;
       const res = await addLancamentoBatch(payload);
+      if (draftOwnerRef.current !== owner) return;
       const confirmedIds = retryBatchRef.current.ids;
       retryBatchRef.current = null;
 
@@ -966,16 +1050,18 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       );
 
       batchItemsRef.current = batchItemsRef.current.filter(item => !confirmedIds.has(item.tempId));
-      setBatchItems(batchItemsRef.current);
+      publishBatchItems();
       if (!batchItemsRef.current.length && !pendingScansRef.current.size) {
-        setBatchObs('');
+        changeBatchObs('');
         setLastScannedFeedback(null);
       }
       batchScanInputRef.current?.focus();
       setTimeout(() => setSaveSuccess(null), 6000);
     } catch (err: any) {
+      if (draftOwnerRef.current !== owner) return;
       // A definitive rejection permits editing. A timeout or expired session retries the exact same payload.
       if ([400, 403, 409, 422].includes(err.status)) retryBatchRef.current = null;
+      persistDraft();
       playScannerBeep('error');
       setSaveError(retryBatchRef.current ? (err.message || 'Confirmação indisponível.') + ' Confirme novamente para recuperar o mesmo lote.' : (err.message || 'Erro ao lançar lote de picklists no Firebase'));
     } finally {
@@ -1442,6 +1528,13 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         {/* ============================================================== */}
         {scanMode === 'batch' && (
           <div className="p-3.5 space-y-3">
+            <div role="status" data-testid="scan-draft-status" className="text-xs p-3 rounded border border-current/20">
+              {draftError || (!draftReady ? 'Preparando a proteção da fila…' :
+                (draftRestored ? 'Fila recuperada neste dispositivo. ' : '') +
+                'A fila é salva neste navegador, por conta. Só vira lançamento após a confirmação do servidor. Não limpe os dados do Chrome com caixas pendentes.')}
+              {draftError && draftReady && <button type="button" className="underline ml-2" onClick={() => persistDraft()}>Tentar salvar novamente</button>}
+            </div>
+            <fieldset disabled={!draftReady || !!draftError} className="contents">
             {/* Top controls: Separator & Barcode Input */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
               {/* Separador Select */}
@@ -1455,7 +1548,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   <select
                     required
                     value={batchSeparadorId}
-                    onChange={e => setBatchSeparadorId(e.target.value)}
+                    onChange={e => changeBatchSeparador(e.target.value)}
                     className="w-full pl-9 pr-4 py-2.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-sm font-semibold text-[#F7EFE5] focus:outline-none focus:border-[#E08B2B] transition-colors cursor-pointer"
                   >
                     <option value="" disabled hidden aria-label="Selecione o separador"></option>
@@ -1508,6 +1601,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                     ref={batchScanInputRef}
                     type="text"
                     autoFocus
+                    maxLength={100}
                     placeholder="Bipe o código do picklist ou caixa aqui..."
                     value={batchScanInput}
                     onChange={e => {
@@ -1687,6 +1781,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                           {scan.error ? 'Consulta falhou — não confirmado' : 'Consultando dados…'}
                         </span>
                         {scan.error && <button type="button" className="underline" onClick={() => {
+                          if (!draftReadyRef.current || !persistDraft()) return;
                           pendingScansRef.current.delete(scan.code);
                           publishPendingScans();
                           void handleAddBatchCode(scan.code);
@@ -1798,9 +1893,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 <div className="flex-1 w-full sm:w-auto">
                   <input
                     type="text"
+                    maxLength={2000}
                     placeholder="Observação opcional para todo o lote..."
                     value={batchObs}
-                    onChange={e => setBatchObs(e.target.value)}
+                    onChange={e => changeBatchObs(e.target.value)}
                     className="w-full px-3 py-1.5 bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] rounded-[6px] text-xs text-[#F7EFE5] placeholder-[#D4C3B3]/40 focus:outline-none focus:border-[#E08B2B]"
                   />
                 </div>
@@ -1815,7 +1911,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                   <button
                     type="button"
                     onClick={handleConfirmBatchLaunch}
-                    disabled={saving || (!retryBatchRef.current && pendingScans.length > 0) || batchItems.length === 0}
+                    disabled={!draftReady || !!draftError || saving || (!retryBatchRef.current && pendingScans.length > 0) || batchItems.length === 0}
                     className="btn-confirmar-lote w-full sm:w-auto px-5 py-2 rounded-[6px] font-extrabold text-xs uppercase tracking-wide flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer shadow-md"
                   >
                     {saving ? (
@@ -1833,6 +1929,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                 </div>
               </div>
             </div>
+            </fieldset>
           </div>
         )}
 

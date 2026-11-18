@@ -1,9 +1,9 @@
+import { captureBackup, restoreBackupToEmulator, validateBackup } from '../scripts/firestore-backup.mjs';
 import { encryptBackup, decryptBackup } from '../scripts/protect-backup.mjs';
 import assert from 'node:assert/strict';
 import { getFirestoreDb, initializeFirestoreIdentity, checkpointCaixasRestauradas } from '../server/firebase.ts';
 import { getRedisClient } from '../server/redis.ts';
-import { collection, getDocs, writeBatch, doc, terminate } from 'firebase/firestore';
-import { createHash } from 'node:crypto';
+import { writeBatch, doc, terminate, Timestamp, GeoPoint, Bytes, setDoc } from 'firebase/firestore';
 import { writeFile, readFile } from 'node:fs/promises';
 
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:18082');
@@ -12,32 +12,24 @@ assert.deepEqual(config, {projectId:'demo-cd-validation',apiKey:'demo-api-key'})
 await initializeFirestoreIdentity();
 const db = getFirestoreDb();
 const fixturePassphrase = 'synthetic-recovery-fixture-only';
-const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const groups = ['caixas_base', 'supervisores', 'separadores', 'lancamentos', 'produtos', 'config'];
-async function readGroups() {
-  return Object.fromEntries(await Promise.all(groups.map(async name =>
-    [name, (await getDocs(collection(db, name))).docs.map(doc => [doc.id, doc.data()])])));
-}
-const fingerprints = data => Object.fromEntries(Object.entries(data).map(([name, docs]) =>
-  [name, { count:docs.length, digest:hash(docs) }]));
 
 try {
   if (process.env.VERIFY_RESTORE === '1') {
     const expected = JSON.parse(await readFile('expected-recovery.json','utf8'));
     const backup = JSON.parse(decryptBackup(await readFile('synthetic-backup.enc'), fixturePassphrase).toString('utf8'));
-    assert.deepEqual(fingerprints(backup), expected);
-    const empty = await readGroups();
-    assert.ok(Object.values(empty).every(docs => docs.length === 0), 'Destination must be empty.');
-    for (const name of groups) {
-      const docs = backup[name];
-      for (let start = 0; start < docs.length; start += 400) {
-        const batch = writeBatch(db);
-        for (const [id, data] of docs.slice(start, start + 400)) batch.set(doc(db, name, id), data);
-        await batch.commit();
-      }
-    }
-    assert.deepEqual(fingerprints(await readGroups()), expected);
-    assert.equal(await checkpointCaixasRestauradas(backup.caixas_base.map(([id,data]) => ({id,...data}))), true);
+    await restoreBackupToEmulator(db, backup);
+    const decoded = validateBackup(backup, db);
+    const values = decoded.config.find(([id]) => id === 'typed-backup-fixture')[1];
+    assert.ok(values.at instanceof Timestamp);
+    // Firestore storage truncates timestamps to microseconds; preserve the value actually read.
+    assert.equal(values.at.nanoseconds, 123456000);
+    assert.ok(values.position instanceof GeoPoint);
+    assert.ok(values.bytes instanceof Bytes);
+    assert.equal(values.reference.path, 'config/fixture');
+    const actual = await captureBackup(db);
+    assert.deepEqual(Object.fromEntries(Object.entries(actual.collections).map(([name,g]) => [name,{count:g.count,digest:g.sha256}])),expected);
+    assert.equal(await checkpointCaixasRestauradas(decoded.caixas_base.map(([id,data]) => ({id,...data}))), true);
+    await assert.rejects(restoreBackupToEmulator(db,backup), /Destino não está vazio/);
     console.log('Emulator restore verified:', Object.fromEntries(Object.entries(expected).map(([name, info]) => [name, info.count])));
   } else {
     // Synthetic codes only; this process is pinned to the loopback emulator.
@@ -49,11 +41,18 @@ try {
       }
       await batch.commit();
     }
-    const data = await readGroups();
-    const snapshot = fingerprints(data);
+    await setDoc(doc(db,'config','typed-backup-fixture'), {
+      at:new Timestamp(1700000000,123456789), position:new GeoPoint(-23.55,-46.63),
+      bytes:Bytes.fromUint8Array(new Uint8Array([0,255,10])), reference:doc(db,'config','fixture'),
+      nested:{type:'timestamp', values:[null, true, 'synthetic']}, unusual:[NaN,Infinity,-Infinity]
+    });
+    console.log('30,000 synthetic boxes written; capturing full backup.');
+    const data = await captureBackup(db);
+    const snapshot = Object.fromEntries(Object.entries(data.collections).map(([name,g]) => [name,{count:g.count,digest:g.sha256}]));
     await writeFile('synthetic-backup.enc', encryptBackup(Buffer.from(JSON.stringify(data)), fixturePassphrase), { mode:0o600, flag:'wx' });
     assert.equal(snapshot.caixas_base.count, 30000);
-    for (const group of groups.filter(x => x !== "lancamentos")) assert.ok(snapshot[group].count > 0, group);
+    assert.equal(Object.keys(snapshot).length, 14);
+    for (const group of ['supervisores','separadores','produtos','config']) assert.ok(snapshot[group].count > 0, group);
     await writeFile('expected-recovery.json', JSON.stringify(snapshot), { mode:0o600 });
     console.log('Backup manifest prepared for 30,000 synthetic boxes.');
   }
