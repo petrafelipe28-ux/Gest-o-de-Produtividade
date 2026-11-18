@@ -1351,10 +1351,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error('Sessão expirada por inatividade de 20 minutos. Por favor, confirme sua senha.');
     }
     recordActivity();
-    const supervisor = currentSupervisor || (supervisores.length > 0 ? supervisores[0] : FELIPE_PETRA_SUPERVISOR);
+    const supervisor = currentSupervisor;
+    if (!supervisor?.id) throw new Error('Entre na sua conta antes de confirmar lançamentos.');
 
-    const confirmationPayload = { data, autor: supervisor.name, autor_email: supervisor.email };
-    const confirmacaoId = pendingConfirmationId('single', confirmationPayload);
+    const confirmationPayload = { data, actorId: supervisor.id };
+    const confirmacaoId = pendingConfirmationId('single', confirmationPayload, supervisor.id);
 
     const result = await safeFetchJson<{
       lancamento: Lancamento;
@@ -1381,7 +1382,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return [result.lancamento, ...prev];
     });
 
-    completeConfirmation('single', confirmacaoId);
+    completeConfirmation('single', confirmacaoId, supervisor.id);
     return result;
   };
 
@@ -1396,10 +1397,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       throw new Error('Sessão expirada por inatividade de 20 minutos. Por favor, confirme sua senha.');
     }
     recordActivity();
-    const supervisor = currentSupervisor || (supervisores.length > 0 ? supervisores[0] : FELIPE_PETRA_SUPERVISOR);
+    const supervisor = currentSupervisor;
+    if (!supervisor?.id) throw new Error('Entre na sua conta antes de confirmar lançamentos.');
 
-    const confirmationPayload = { entries, autor: supervisor.name, autor_email: supervisor.email };
-    const confirmacaoId = pendingConfirmationId('batch', confirmationPayload);
+    const confirmationPayload = { entries, actorId: supervisor.id };
+    const confirmacaoId = pendingConfirmationId('batch', confirmationPayload, supervisor.id);
 
     const result = await safeFetchJson<{
       lancamentos: Lancamento[];
@@ -1429,7 +1431,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
-    completeConfirmation('batch', confirmacaoId);
+    completeConfirmation('batch', confirmacaoId, supervisor.id);
     return result;
   };
 
