@@ -21,6 +21,14 @@ A fila local não é backup remoto: apagar dados do navegador, trocar de computa
 
 O validador prepara somente serviços locais nas portas 18082, 19099, 16382 e 18382 e recusa reaproveitar processos existentes. Confere autenticação, negação a usuários não autorizados, inicialização segura, backup/restauração de 30 mil caixas, telas no Chrome, cinco operadores simultâneos e repetição de confirmações. Também testa fechar/reabrir a aba, isolamento das contas e resposta perdida após a gravação do lote.
 
+## Resultados desta revisão em 18/11/2026
+
+- 216 testes passaram; TypeScript e build passaram; auditoria de dependências sem vulnerabilidades conhecidas.
+- Backup criptografado e restauração em destino vazio: 14 coleções e 30.000 caixas fictícias, com inventário e hashes conferidos. Algumas coleções do cenário estavam vazias; isso não substitui o ensaio de uma cópia completa de produção.
+- Cinco operadores simultâneos confirmaram 50 caixas; cinco reenvios conservaram os mesmos registros. O teste ocorreu junto de uma exportação Excel de 30.000 caixas. As primeiras confirmações locais ficaram entre 757 e 1.138 ms e a exportação em 2.618 ms; não são garantias para os recursos, dados ou rede do Render.
+- No Chrome, passaram login/logout, troca de conta, ranking, acesso ao painel SharePoint somente pelo gestor e recuperação da fila após fechar a aba. Também passaram o bloqueio entre abas da mesma conta, consultas interrompidas e a repetição do mesmo recibo após o servidor gravar e a resposta se perder.
+- Pausas, encerramento/reabertura de atividade, alterações de produtos, importação e exclusão sem reaparecimento da caixa no índice Redis passaram no ambiente isolado.
+
 ## OneDrive/SharePoint: configuração ainda necessária
 
 A integração já existente envia eventos/bipagens para uma lista. Ela **não é um backup completo**; sua fila em arquivo local também pode se perder em uma substituição de instância do Render. Não tratar essa lista como proteção de todas as coleções.
