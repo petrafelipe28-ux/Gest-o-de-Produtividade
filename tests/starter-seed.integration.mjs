@@ -10,7 +10,7 @@ assert.deepEqual(JSON.parse(await readFile('firebase-applet-config.json','utf8')
 await initializeFirestoreIdentity();
 const db = getFirestoreDb();
 try {
-  for (const [id, name] of [['one','Operador Sintético'],['two','Segundo Operador Sintético'],['manager','Fixture Manager'],...Array.from({length:5}, (_,i)=>['scan-'+i,'Fixture Scanner '+i])]) {
+  for (const [id, name] of [['one','Operador Sintético'],['two','Segundo Operador Sintético'],['manager','Fixture Manager'],...Array.from({length:15}, (_,i)=>['scan-'+i,'Fixture Scanner '+i])]) {
     const manager = id === 'manager';
     const {hash,salt} = hashPassword(manager ? 'Fixture-manager-password' : 'Fixture-password-2026');
     await setDoc(doc(db,'supervisores','fixture-'+id),{

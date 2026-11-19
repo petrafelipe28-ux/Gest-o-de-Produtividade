@@ -115,6 +115,12 @@ try {
     .getByText(/Confirme novamente para recuperar o mesmo lote/)
     .first()
     .waitFor();
+  // The queue and its ID must suffice even if the older, separate key is gone.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('cd_pending_confirmation_v2_') && key.endsWith('_batch')) localStorage.removeItem(key);
+    }
+  });
   await page.close();
   page = await open();
   await ready(page);

@@ -3,7 +3,7 @@ import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, connectAuthEmulator, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { getFirestore, connectFirestoreEmulator, doc, setDoc, getDocFromServer, deleteDoc, terminate, collection, getCountFromServer } from 'firebase/firestore';
 import { randomUUID } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { backupCollections } from '../scripts/firestore-backup.mjs';
 
 const projectId = 'demo-cd-validation';
 assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST,'127.0.0.1:19099');
@@ -45,26 +45,33 @@ try {
     tempos_ociosos:{separador_id:'s1',tipo:'Almoço',data:'2026-11-13',hora_inicio:'13:00',status:'em_andamento'},
     produtos:{codigo:'SYN',validade:'2026-11-13'},
     tempos_operacao:{synthetic:true},
-    config:{synthetic:true}
+    config:{synthetic:true},
+    _cache_snapshots:{synthetic:true},
+    reinicios_produtividade:{periodo:'diario',timestampReinicio:'2020-01-01T00:00:00.000Z',adminEmail:'fixture@example.invalid',tipoEscopo:'individual',colaboradoresAfetados:[]},
+    exclusoes_metricas_antigas:{synthetic:true},
+    caixas_base_changes:{synthetic:true},
+    zeragens_metricas:{synthetic:true},
+    estados_atividade:{status:'encerrado'},
   };
+  assert.deepEqual(Object.keys(fixtures).sort(), [...backupCollections].sort());
   for (const [name, fixture] of Object.entries(fixtures)) {
-    const ref = x => doc(x.db,name,'fixture');
+    const ref = x => doc(x.db,name,'fixture-rules');
     await setDoc(ref(backend),fixture);
     assert.ok((await getDocFromServer(ref(backend))).exists());
+    await setDoc(ref(backend),{ ...fixture, ruleCheck:true });
+    assert.equal((await getDocFromServer(ref(backend))).data().ruleCheck, true);
     for (const outsider of [ordinary,anonymous]) {
       await assert.rejects(getDocFromServer(ref(outsider)),denied);
       await assert.rejects(getCountFromServer(collection(outsider.db,name)),denied);
       await assert.rejects(setDoc(ref(outsider),fixture),denied);
       await assert.rejects(deleteDoc(ref(outsider)),denied);
     }
-    await deleteDoc(ref(backend));
+    if (['reinicios_produtividade', 'caixas_base_changes', 'estados_atividade'].includes(name)) {
+      await assert.rejects(deleteDoc(ref(backend)), denied);
+    } else {
+      await deleteDoc(ref(backend));
+    }
   }
-  const state = x => doc(x.db, 'estados_atividade', 'fixture');
-  await setDoc(state(backend), {status:'encerrado'});
-  assert.equal((await getDocFromServer(state(backend))).data().status, 'encerrado');
-  await assert.rejects(getDocFromServer(state(ordinary)), denied);
-  await assert.rejects(setDoc(state(anonymous), {status:'ativo'}), denied);
-  await assert.rejects(deleteDoc(state(backend)), denied);
   await assert.rejects(setDoc(doc(backend.db,'caixas_base','invalid'), {itens:-1}),denied);
   await assert.rejects(setDoc(doc(backend.db,'unlisted','fixture'), {synthetic:true}),denied);
   const renewed = await backend.auth.currentUser.getIdTokenResult(true);
@@ -75,7 +82,7 @@ try {
   console.log('SDK renovou o token Firebase e manteve acesso após a renovação forçada.');
   await signOut(backend.auth);
   await assert.rejects(getDocFromServer(doc(backend.db,'config','fixture')),denied);
-  console.log('Firebase Auth e Firestore: 8 coleções protegidas de anônimos e usuários comuns; UID do backend permitido; regras de formato e negação padrão preservadas.');
+  console.log('Firebase Auth e Firestore: 14 coleções verificadas para UID técnico, anônimo e usuário comum; regras de formato e exclusão exercitadas.');
 } finally {
   await Promise.all(instances.map(async ({app,db})=>{await terminate(db);await deleteApp(app);}));
 }

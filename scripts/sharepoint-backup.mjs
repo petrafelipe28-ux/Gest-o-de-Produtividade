@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { decryptBackup } from "./protect-backup.mjs";
 
 export function validateBackupWebhook(value) {
   try {
@@ -20,16 +21,18 @@ export function validateBackupWebhook(value) {
 }
 // Dedicated backup flow, separate from the existing spreadsheet/event synchronization.
 // A 202 Accepted is not evidence that a file was saved.
-export async function uploadEncryptedBackup(bytes, webhook, send = fetch) {
-  const magic = Buffer.from("CD-LOGISTICA-BACKUP-v1\n");
+export async function uploadEncryptedBackup(bytes, webhook, passphrase, send = fetch) {
   if (
     !validateBackupWebhook(webhook) ||
     !Buffer.isBuffer(bytes) ||
-    bytes.length < magic.length + 44 ||
-    bytes.length > 50 * 1024 * 1024 ||
-    !bytes.subarray(0, magic.length).equals(magic)
+    bytes.length > 50 * 1024 * 1024
   )
     throw new Error("Arquivo criptografado ou destino inválido.");
+  try {
+    decryptBackup(bytes, passphrase).fill(0);
+  } catch {
+    throw new Error("Não foi possível autenticar a integridade do arquivo criptografado.");
+  }
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const filename = `cd-logistica-${sha256}.enc`;
   const response = await send(webhook, {
@@ -74,6 +77,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const result = await uploadEncryptedBackup(
       await readFile(filename),
       process.env.CD_BACKUP_WEBHOOK_URL,
+      process.env.CD_BACKUP_PASSPHRASE,
     );
     console.log(JSON.stringify(result));
   } catch {

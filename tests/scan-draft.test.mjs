@@ -56,6 +56,16 @@ test("corrupt and mismatched retry data is preserved instead of silently discard
   assert.throws(() => writeScanDraft(storage, draft));
   assert.equal(storage.getItem(scanDraftKey("one")), "{corrupt");
 });
+test("confirmation ID is stored together with its payload, and older drafts still load", () => {
+  const storage = store();
+  const draft = fixture();
+  writeScanDraft(storage, draft);
+  assert.equal(readScanDraft(storage, "one").retry.confirmationId, undefined);
+  draft.retry.confirmationId = 'synthetic-attempt-0001';
+  writeScanDraft(storage, draft);
+  assert.deepEqual(readScanDraft(storage, "one").retry, draft.retry);
+  assert.throws(() => validateScanDraft({ ...draft, retry: { ...draft.retry, confirmationId: 'short' } }, 'one'));
+});
 test("empty queue clears only its account; quota errors are propagated to block new scans", () => {
   const storage = store(),
     draft = fixture();

@@ -17,6 +17,7 @@ export interface ScanDraft {
   items: ScanDraftItem[];
   pending: Array<{ code: string; id: string; error?: string }>;
   retry: null | {
+    confirmationId?: string;
     ids: string[];
     sepId: string;
     payload: Array<{
@@ -88,6 +89,9 @@ export function validateScanDraft(value: unknown, owner: string): ScanDraft {
     const r = d.retry;
     if (
       !r ||
+      (r.confirmationId !== undefined &&
+        (typeof r.confirmationId !== "string" ||
+          !/^[a-zA-Z0-9_-]{16,100}$/.test(r.confirmationId))) ||
       !text(r.sepId) ||
       !Array.isArray(r.ids) ||
       !r.ids.length ||

@@ -9,6 +9,7 @@ const compiled=(await transform(s.slice(s.indexOf('  const handleAddBatchCode = 
 function setup(){
  let resolve,reject,calls=0;const promise=new Promise((y,n)=>{resolve=y;reject=n;});const noop=()=>{};
  const c={draftReadyRef:{current:true},draftOwnerRef:{current:'fixture-one'},persistDraft:()=>true,publishBatchItems:()=>{},crypto:{randomUUID},Date,Math,String,saving:false,batchSeparadorId:'s',selectedSeparadorId:'',activeSeparadores:[{id:'s',nome:'Teste'}],pendingScansRef:{current:new Map()},batchItemsRef:{current:[]},scanLockRef:{current:{code:'',time:0}},batchScanInputRef:{current:{value:'NEXT',focus:noop}},findDuplicateInBatch:code=>c.batchItemsRef.current.find(x=>x.caixa===code),findDuplicateInDb:()=>undefined,resolveAndProcessCaixaCode:()=>{calls++;return promise;},publishPendingScans:noop,playScannerBeep:noop,setFlashDuplicateAlert:noop,setDuplicateBlockedError:noop,setBatchItems:noop,setSaveError:noop,setBatchScanInput:()=>{throw Error('Cleared newer input');},addToast:noop,setLastScannedFeedback:noop,setSaveSuccess:noop,setTimeout:noop};
+ Object.assign(c, { pendingConfirmationId: () => randomUUID(), completeConfirmation: noop });
  vm.createContext(c);vm.runInContext(compiled,c);return {c,resolve,reject,calls:()=>calls};
 }
 const item={tempId:'1',caixa:'ABC',pedido:'P',itens:3,origem:'base',jaLancada:false};
@@ -41,16 +42,37 @@ test('confirmation timeout leaves the whole queue in place', async () => {
 test('after a lost response, a new scan does not change the retry payload', async () => {
  const {c}=setup(); const calls=[];
  Object.assign(c,{submittingBatchRef:{current:false},retryBatchRef:{current:null},batchObs:'',separadores:[],
-   setSaving:()=>{},setBatchObs:()=>{},addLancamentoBatch:async payload=>{
-     calls.push(payload);
+   setSaving:()=>{},setBatchObs:()=>{},addLancamentoBatch:async (payload, id)=>{
+     calls.push({ payload, id });
      if(calls.length===1) throw Error('timeout');
      return {totalInserted:1,lancamentos:[]};
    }});
  const next={...item,tempId:'next',caixa:'NEXT'};
  c.batchItemsRef.current=[item];vm.runInContext(confirmation,c);await c.confirm();
  c.batchItemsRef.current=[next,item];await c.confirm();
- assert.equal(calls[0],calls[1]);
+ assert.equal(calls.length, 2);
+ assert.equal(calls[0].payload, calls[1].payload);
+ assert.equal(calls[0].id, calls[1].id);
  assert.deepEqual([...c.batchItemsRef.current],[next]);
+});
+
+test('if local storage fails after a server receipt, the same attempt stays queued', async () => {
+ const {c} = setup();
+ let saved = 0;
+ let completed = false;
+ Object.assign(c, {
+   submittingBatchRef: {current:false}, retryBatchRef:{current:null}, batchObs:'', setSaving:()=>{},
+   persistDraft: () => ++saved < 3,
+   addLancamentoBatch: async () => ({totalInserted:1,lancamentos:[]}),
+   completeConfirmation: () => { completed = true; },
+ });
+ c.batchItemsRef.current = [item];
+ vm.runInContext(confirmation, c);
+ await c.confirm();
+ assert.equal(saved, 3);
+ assert.equal(completed, false);
+ assert.deepEqual(c.batchItemsRef.current, [item]);
+ assert.ok(c.retryBatchRef.current.confirmationId);
 });
 
 test('a lookup completed after changing accounts cannot enter the new account queue',async()=>{

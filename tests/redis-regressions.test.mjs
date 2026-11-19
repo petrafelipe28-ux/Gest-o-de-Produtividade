@@ -13,7 +13,8 @@ const result = await build({
     b.onLoad({ filter: /server\/redis\.ts$/ }, async ({path}) => {
       const source = await readFile(path, 'utf8');
       const start = source.indexOf('export function getRedisClient()');
-      const end = source.indexOf('// Inicializa a conexão', start);
+      const end = source.indexOf('export function isRedisAvailable()', start);
+      assert.ok(start >= 0 && end > start);
       return { loader: 'ts', contents: source.slice(0, start) +
         'export function getRedisClient(): any { return globalThis.__redisRegressionClient; }\n' + source.slice(end) };
     });

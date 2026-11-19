@@ -61,16 +61,29 @@ export function createSecurity(options: { redis:()=>any; findUser:(id:string)=>S
       req.query.user_email=user.email;
       req.query.autor=user.name;
       if(p==='/events'){req.query.name=user.name;req.query.email=user.email;}
-      if(req.body && typeof req.body==='object') {
-        if(level<3) req.body.adminKey=undefined;
-        req.body.requesterEmail=user.email;req.body.user_email=user.email;
-        req.body.autor=user.name;req.body.autor_nome=user.name;req.body.autor_email=user.email;
-        if(/zerar|reiniciar|excluir-metricas|excluir-intervalos/.test(p)){req.body.email=user.email;req.body.emailAdministrador=user.email;}
-      }
       if(mutable)res.once('finish',()=>console.info(JSON.stringify({event:'security_action',userId:user.id,method:req.method,route:req.route?.path || p,status:res.statusCode,at:new Date().toISOString()})));
       next();
     } catch {res.status(503).json({error:'Não foi possível validar a sessão. Tente novamente.'});}
   };
+  const bindActor = (req: Request, res: Response, next: NextFunction) => {
+    const user = req.authenticatedUser;
+    if (!user || !req.body || typeof req.body !== 'object') return next();
+    const path = req.path.toLowerCase().replace(/\/+$/, '');
+    if (req.method === 'POST' && ['/lancamentos', '/lancamentos/batch'].includes(path) &&
+        req.body.expectedActorId !== undefined && req.body.expectedActorId !== user.id) {
+      return res.status(401).json({error:'A conta ativa mudou. Confirme sua senha para continuar com esta fila.',sessionExpired:true});
+    }
+    if (getHierarchyLevel(user.cargo, user.role, user.email) < 3) req.body.adminKey = undefined;
+    Object.assign(req.body, {
+      requesterEmail: user.email, user_email: user.email,
+      autor: user.name, autor_nome: user.name, autor_email: user.email,
+    });
+    if (/zerar|reiniciar|excluir-metricas|excluir-intervalos/.test(path)) {
+      req.body.email = user.email;
+      req.body.emailAdministrador = user.email;
+    }
+    next();
+  };
   const logout=async(req:Request,res:Response)=>{await sessions.revoke(readSessionCookie(req.headers.cookie));res.setHeader('Set-Cookie',clearSessionCookie(options.production));res.json({success:true});};
-  return {middleware,issue,logout,sessions};
+  return {middleware,bindActor,issue,logout,sessions};
 }

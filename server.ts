@@ -13,7 +13,7 @@ import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor, a
 import { calculateRanking } from './server/ranking';
 import { sharePointService } from './server/sharepoint';
 import { myCache, invalidateCache } from './server/cache';
-import { redis, redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvailable, isUpstashCloudActive, updateRedisCaixa, updateRedisCaixasLote, DEFAULT_REDIS_TTL } from './server/redis';
+import { redisGet, redisSet, redisDel, invalidateRedisCaixas, isRedisAvailable, isUpstashCloudActive, updateRedisCaixa, updateRedisCaixasLote, DEFAULT_REDIS_TTL } from './server/redis';
 import { SSEMessage, Supervisor } from './src/types';
 import { 
   ADMIN_MASTER_KEY, 
@@ -31,6 +31,9 @@ import {
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.RENDER === 'true' ? '0.0.0.0' : process.env.HOST || '0.0.0.0';
+const allowLocalRecovery = process.env.RENDER !== 'true' &&
+  process.env.FIRESTORE_EMULATOR_HOST === '127.0.0.1:18082' &&
+  process.env.FIRESTORE_BACKEND_PROJECT_ID === 'demo-cd-validation';
 // Express 4 does not forward rejected async route handlers automatically.
 for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
   const register = (app as any)[method].bind(app);
@@ -44,9 +47,6 @@ for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
 
 
 
-
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.env.ADMIN_MASTER_KEY) {
   throw new Error('Configure PUBLIC_APP_ORIGIN, SESSION_SECRET e ADMIN_MASTER_KEY antes de publicar a versão protegida.');
@@ -65,6 +65,8 @@ app.use('/api', (req, res, next) => {
   next();
 });
 app.use('/api', security.middleware);
+app.use('/api/auth', express.json({ limit: '16kb' }), express.urlencoded({ extended: true, limit: '16kb' }));
+app.use('/api', express.json({ limit: '50mb' }), express.urlencoded({ extended: true, limit: '50mb' }), security.bindActor);
 app.post('/api/auth/logout', security.logout);
 app.post('/api/auth/activity', (_req,res)=>res.json({success:true}));
 app.get('/api/auth/session', (req,res)=>res.json(sanitizeSupervisor(req.authenticatedUser as Supervisor)));
@@ -2212,6 +2214,9 @@ app.post('/api/cache/flush', (_req: Request, res: Response) => {
 
 // Reset seed data endpoint (for testing/demo)
 app.post('/api/admin/reset-seeds', (req: Request, res: Response) => {
+  if (!allowLocalRecovery) {
+    return res.status(403).json({ error: 'A reinicialização de demonstração exige um ambiente isolado.' });
+  }
   const fresh = db.resetToSeeds();
   broadcastSSE('FULL_SYNC', { action: 'seeds_reset' }, 'Admin');
   res.json({ success: true, message: 'Dados de demonstração restaurados com sucesso!' });
@@ -2263,6 +2268,9 @@ app.get('/api/network-storage/download-excel', async (_req: Request, res: Respon
 });
 
 app.post('/api/network-storage/restore', async (req: Request, res: Response) => {
+  if (!allowLocalRecovery) {
+    return res.status(403).json({ error: 'A restauração de um arquivo exige um ambiente isolado.' });
+  }
   try {
     const { database, autor } = req.body;
     if (!database) {

@@ -39,7 +39,14 @@ java -Xmx1536m -XX:ActiveProcessorCount=2 -jar "$FIRESTORE_EMULATOR_JAR" --host 
 firestore_pid=$!
 LD_LIBRARY_PATH="$REDIS_LIB_PATH" "$REDIS_SERVER_BIN" --bind 127.0.0.1 --port 16382 --save '' --appendonly no > "$sandbox/redis.log" 2>&1 &
 redis_pid=$!
-trap 'kill "$firestore_pid" "$redis_pid" "$auth_pid" 2>/dev/null || true; if [[ -n ${app_pid:-} ]]; then kill -- "-$app_pid" 2>/dev/null || true; fi' EXIT
+cleanup() {
+  if [[ -n ${app_pid:-} ]]; then
+    kill -- "-$app_pid" 2>/dev/null || kill "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+  fi
+  kill "$firestore_pid" "$redis_pid" "$auth_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
 for i in $(seq 1 30); do
   if curl -fsS --max-time 1 http://127.0.0.1:18082/ >/dev/null 2>&1 && curl -sS --max-time 1 http://127.0.0.1:19099/ >/dev/null 2>&1 && grep -q 'Ready to accept' "$sandbox/redis.log"; then break; fi
   kill -0 "$firestore_pid" "$redis_pid"
@@ -47,14 +54,14 @@ for i in $(seq 1 30); do
 done
 timeout 65 node tests/backend-identity.integration.mjs
 timeout 180 node --import "$base/node_modules/tsx/dist/loader.mjs" -e 'process.chdir(process.env.ISOLATED_VALIDATION_RUNTIME); import("./tests/starter-seed.integration.mjs")'
-isolated_start() (
+isolated_start() {
   cd "$runtime"
   exec env -i PATH="$PATH" NODE_ENV=production FIRESTORE_EMULATOR_HOST="$FIRESTORE_EMULATOR_HOST" FIREBASE_AUTH_EMULATOR_HOST="$FIREBASE_AUTH_EMULATOR_HOST" FIRESTORE_BACKEND_EMAIL="$FIRESTORE_BACKEND_EMAIL" FIRESTORE_BACKEND_PASSWORD="$FIRESTORE_BACKEND_PASSWORD" FIRESTORE_BACKEND_UID="$FIRESTORE_BACKEND_UID" FIRESTORE_BACKEND_PROJECT_ID="$FIRESTORE_BACKEND_PROJECT_ID" FIRESTORE_BACKEND_DATABASE_ID="$FIRESTORE_BACKEND_DATABASE_ID" REDIS_URL="$REDIS_URL" PORT=18382 PUBLIC_APP_ORIGIN=http://127.0.0.1:18382 SESSION_SECRET=isolated-synthetic-session-secret-2026 ADMIN_MASTER_KEY=synthetic-test-only "$@" npm start
-)
+}
 expect_boot_failure() {
   local reason="$1"; shift
   local rc=0
-  isolated_start timeout 35s env "$@" > "$sandbox/failure-$reason.log" 2>&1 || rc=$?
+  (isolated_start timeout 35s env "$@") > "$sandbox/failure-$reason.log" 2>&1 || rc=$?
   [[ "$rc" -eq 1 ]]
   grep -Fq "\"reason\":\"$reason\"" "$sandbox/failure-$reason.log"
   if grep -q '"stage":"http_listen","result":"ok"' "$sandbox/failure-$reason.log"; then return 1; fi
@@ -108,3 +115,38 @@ timeout 70 node tests/isolated-scans.integration.mjs
 timeout 100 node tests/isolated-queue.integration.mjs
 node scripts/diagnosticar-diario-caixas-redis.mjs --compare-durable > "$sandbox/journal-final-counts.json"
 node -e 'const assert=require("node:assert/strict");const result=require(process.argv[1]);assert.equal(result.invalidos,1);assert.equal(result.diario.deletions,1);assert.equal(result.comparacao.exclusoesRefletidas,1);assert.ok(!JSON.stringify(result).includes("TEST-IMPORT-JOURNAL"))' "$sandbox/journal-final-counts.json"
+
+verify_failed_confirmation() {
+  PROVIDER_DOWN="$1" timeout 35 node --input-type=module <<'NODE'
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+const origin = 'http://127.0.0.1:18382';
+const post = (path, data, cookie) => fetch(origin + path, {
+  method: 'POST',
+  headers: { Origin: origin, 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+  body: JSON.stringify(data),
+  signal: AbortSignal.timeout(25_000),
+});
+const login = await post('/api/auth/login', { email: 'fixture-one@example.invalid', password: 'Fixture-password-2026' });
+if (process.env.PROVIDER_DOWN === 'Redis') {
+  assert.equal(login.status, 503);
+  const ready = await fetch(origin + '/api/ready');
+  assert.equal(ready.status, 503);
+} else {
+  assert.equal(login.status, 200);
+}
+const cookie = login.headers.get('set-cookie')?.split(';')[0];
+const reply = await post('/api/lancamentos/batch', {
+  expectedActorId: 'fixture-one', confirmacaoId: randomUUID(),
+  entries: [{ caixa: '7000029999', separador_id: 'fixture-operator' }],
+}, cookie);
+assert.ok(reply.status >= 500, `Unexpected response ${reply.status}`);
+console.log(`${process.env.PROVIDER_DOWN} stopped: confirmation refused with HTTP ${reply.status}.`);
+NODE
+}
+kill -TERM "$firestore_pid"
+wait "$firestore_pid" || true
+verify_failed_confirmation Firestore
+kill -TERM "$redis_pid"
+wait "$redis_pid" || true
+verify_failed_confirmation Redis

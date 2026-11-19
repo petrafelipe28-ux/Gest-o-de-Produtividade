@@ -33,7 +33,7 @@ export function getRedisClient(): Redis | null {
   }
 
   try {
-    const isUpstash = redisUrl.includes('upstash.io');
+    const isUpstash = new URL(redisUrl).hostname.endsWith('.upstash.io');
     if (isUpstash && redisUrl.startsWith('redis://')) {
       redisUrl = redisUrl.replace('redis://', 'rediss://');
     }
@@ -52,43 +52,36 @@ export function getRedisClient(): Redis | null {
       }
     });
 
-    redisClient.on('connect', () => {
-      isRedisConnected = true;
-      console.log('⚡ [Upstash Redis Cloud] Conectado com sucesso ao cluster oficial Upstash!');
-    });
-
     redisClient.on('ready', () => {
       isRedisConnected = true;
+      console.info(isUpstash ? 'Conexão Upstash Redis pronta.' : 'Conexão Redis pronta.');
       void redisClient!.eval("for _, key in ipairs(KEYS) do local ttl = redis.call('TTL', key); if ttl == -1 or ttl > tonumber(ARGV[1]) then redis.call('EXPIRE', key, ARGV[1]) end end return 1", 2, 'metricas:reinicios', 'upstash:reinicios_produtividade', REINICIOS_CACHE_TTL).catch(err => console.warn('Prazo do cache de reinícios pendente:', err.message));
       void applyLegacyCaixaExpiry(redisClient!).catch((err) =>
         console.warn('⚠️ [Upstash Redis] Prazo das cópias antigas pendente:', err.message));
     });
 
-    redisClient.on('error', (err) => {
+    redisClient.on('error', () => {
       isRedisConnected = false;
-      console.warn('⚠️ [Upstash Redis] Erro de conexão:', err.message);
+      console.warn('Falha de conexão com Redis.');
     });
 
     redisClient.on('close', () => {
       isRedisConnected = false;
     });
 
-    redisClient.connect().catch((err) => {
+    redisClient.connect().catch(() => {
       isRedisConnected = false;
-      console.warn('⚠️ [Upstash Redis] Falha na conexão inicial:', err.message);
+      console.warn('Conexão inicial com Redis não confirmada.');
     });
 
     return redisClient;
-  } catch (err: any) {
-    console.warn('⚠️ [Upstash Redis] Erro ao instanciar ioredis:', err?.message);
+  } catch {
+    console.warn('Não foi possível configurar o cliente Redis.');
     redisClient = null;
     isRedisConnected = false;
     return null;
   }
 }
-
-// Inicializa a conexão
-export const redis = getRedisClient();
 
 export function isRedisAvailable(): boolean {
   return isRedisConnected && redisClient !== null;

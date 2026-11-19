@@ -1,5 +1,6 @@
 import { safeFetchJson } from '../utils/apiUtils';
-import { readScanDraft, writeScanDraft, type ScanDraftItem } from '../utils/scanDraft';
+import { readScanDraft, writeScanDraft, type ScanDraft, type ScanDraftItem } from '../utils/scanDraft';
+import { completeConfirmation, pendingConfirmationId } from '../utils/pendingConfirmation';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -184,7 +185,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   // Refs síncronos para conferência instantânea em milissegundos (evita atraso de ciclo do React e rajadas de leitor)
   const batchItemsRef = useRef<BatchItem[]>([]);
   const submittingBatchRef = useRef(false);
-  const retryBatchRef = useRef<{ ids: Set<string>; sepId: string; payload: Parameters<typeof addLancamentoBatch>[0] } | null>(null);
+  const retryBatchRef = useRef<(Omit<NonNullable<ScanDraft['retry']>, 'ids'> & { ids: Set<string> }) | null>(null);
   const lancamentosRef = useRef<Lancamento[]>([]);
   const isSubmittingSingleRef = useRef<boolean>(false);
   const scanLockRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
@@ -1012,8 +1013,9 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     setDuplicateBlockedError(null);
 
     submittingBatchRef.current = true;
+    let attempt = retryBatchRef.current;
     try {
-      const payload = retryBatchRef.current?.payload || submitted.map(item => ({
+      const payload = attempt?.payload || submitted.map(item => ({
         separador_id: sepId,
         caixa: item.caixa,
         pedido: item.pedido,
@@ -1021,12 +1023,26 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         observacoes: batchObs.trim() || undefined
       }));
 
-      retryBatchRef.current ||= { ids: new Set(submitted.map(item => item.tempId)), sepId, payload };
+      attempt ??= { ids: new Set(submitted.map(item => item.tempId)), sepId, payload };
+      retryBatchRef.current = attempt;
+      // A draft from PR #19 may still have its confirmation ID in the previous storage key.
+      const confirmationId = attempt.confirmationId ?? pendingConfirmationId('batch', { entries: payload, actorId: owner }, owner);
+      attempt.confirmationId = confirmationId;
       if (!persistDraft()) return;
-      const res = await addLancamentoBatch(payload);
-      if (draftOwnerRef.current !== owner) return;
-      const confirmedIds = retryBatchRef.current.ids;
+      const res = await addLancamentoBatch(payload, confirmationId);
+      if (draftOwnerRef.current !== owner || retryBatchRef.current !== attempt) return;
+
+      const queued = batchItemsRef.current;
+      batchItemsRef.current = queued.filter(item => !attempt.ids.has(item.tempId));
       retryBatchRef.current = null;
+      if (!persistDraft()) {
+        batchItemsRef.current = queued;
+        retryBatchRef.current = attempt;
+        setSaveError('O servidor confirmou o lote. Salve a fila neste navegador e confirme novamente para recuperar o mesmo recibo.');
+        return;
+      }
+      setBatchItems(batchItemsRef.current);
+      completeConfirmation('batch', confirmationId, owner);
 
       // Sincroniza imediatamente o ref com os novos lançamentos confirmados
       if (res?.lancamentos && res.lancamentos.length > 0) {
@@ -1049,8 +1065,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         res.totalInserted > 0 ? `Lote de ${res.totalInserted} caixas gravado com sucesso para ${sepName}.` : 'Nenhuma caixa nova foi gravada. Todas as entradas já estavam registradas.'
       );
 
-      batchItemsRef.current = batchItemsRef.current.filter(item => !confirmedIds.has(item.tempId));
-      publishBatchItems();
       if (!batchItemsRef.current.length && !pendingScansRef.current.size) {
         changeBatchObs('');
         setLastScannedFeedback(null);
@@ -1058,9 +1072,9 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       batchScanInputRef.current?.focus();
       setTimeout(() => setSaveSuccess(null), 6000);
     } catch (err: any) {
-      if (draftOwnerRef.current !== owner) return;
+      if (draftOwnerRef.current !== owner || retryBatchRef.current !== attempt) return;
       // A definitive rejection permits editing. A timeout or expired session retries the exact same payload.
-      if ([400, 403, 409, 422].includes(err.status)) retryBatchRef.current = null;
+      if ([400, 409, 422].includes(err.status)) retryBatchRef.current = null;
       persistDraft();
       playScannerBeep('error');
       setSaveError(retryBatchRef.current ? (err.message || 'Confirmação indisponível.') + ' Confirme novamente para recuperar o mesmo lote.' : (err.message || 'Erro ao lançar lote de picklists no Firebase'));

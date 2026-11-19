@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, open, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
 
 const magic = Buffer.from('CD-LOGISTICA-BACKUP-v1\n');
 const derive = (passphrase, salt) => {
@@ -28,9 +29,27 @@ export function decryptBackup(payload, passphrase) {
   return Buffer.concat([decipher.update(payload.subarray(start + 44)), decipher.final()]);
 }
 
+export async function writeNewBackupFile(destination, bytes) {
+  const directory = await mkdtemp(path.join(path.dirname(destination), '.cd-backup-'));
+  const temporary = path.join(directory, 'backup');
+  try {
+    const file = await open(temporary, 'wx', 0o600);
+    try {
+      await file.writeFile(bytes);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    // Publish the complete file atomically. An existing path makes link() fail.
+    await link(temporary, destination);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 export async function protectBackupFile(operation, source, destination, passphrase) {
   if (!['encrypt', 'decrypt'].includes(operation) || !source || !destination) throw new Error('Uso: encrypt|decrypt origem destino');
   const input = await readFile(source);
   const output = operation === 'encrypt' ? encryptBackup(input, passphrase) : decryptBackup(input, passphrase);
-  await writeFile(destination, output, { flag: 'wx', mode: 0o600 });
+  await writeNewBackupFile(destination, output);
 }

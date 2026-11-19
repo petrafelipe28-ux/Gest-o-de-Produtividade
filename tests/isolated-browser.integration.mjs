@@ -49,6 +49,12 @@ try {
   await page.reload();
   assert.equal((await restored).status(), 200);
   assert.equal((await browserFetch('/api/network-storage/download')).status, 403);
+  for (const viewport of [{width:1440,height:900}, {width:768,height:1024}, {width:390,height:844}]) {
+    await page.setViewportSize(viewport);
+    await page.getByPlaceholder('Bipe o código do picklist ou caixa aqui...').waitFor({state:'visible'});
+  }
+  await page.setViewportSize({width:1280,height:720});
+  console.log('Chromium: campo de bipagem disponível em desktop, tablet e celular emulados.');
   const nextEmail = 'fixture-two@example.invalid';
   await page.getByTitle('Operador Sintético - Clique para opções').click();
   assert.equal(await page.getByRole('button',{name:'Sincronização com SharePoint / OneDrive'}).count(),0);

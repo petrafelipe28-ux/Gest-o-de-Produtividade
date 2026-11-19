@@ -1,5 +1,5 @@
 // Run only in the trusted server/admin environment, never in the browser.
-import { writeFile, lstat, realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 import { deleteApp } from "firebase/app";
 import { terminate } from "firebase/firestore";
@@ -8,7 +8,7 @@ import {
   initializeFirestoreIdentity,
 } from "../server/firebase";
 import { captureBackup } from "./firestore-backup.mjs";
-import { encryptBackup } from "./protect-backup.mjs";
+import { encryptBackup, writeNewBackupFile } from "./protect-backup.mjs";
 
 let db: ReturnType<typeof getFirestoreDb>;
 try {
@@ -37,19 +37,24 @@ try {
   const emulator = process.env.FIRESTORE_EMULATOR_HOST === "127.0.0.1:18082";
   if (!emulator && process.env.CD_BACKUP_ALLOW_PRODUCTION_READ !== "true")
     throw Error();
+  // Refuse a reused name before spending Firestore reads. Publication also checks exclusively.
+  const existing = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (existing) throw Error();
   await initializeFirestoreIdentity();
   db = getFirestoreDb();
   const backup = await captureBackup(
     db,
     process.env.FIRESTORE_BACKEND_DATABASE_ID,
   );
-  await writeFile(
+  await writeNewBackupFile(
     target,
     encryptBackup(
       Buffer.from(JSON.stringify(backup)),
       process.env.CD_BACKUP_PASSPHRASE,
     ),
-    { flag: "wx", mode: 0o600 },
   );
   console.log(
     JSON.stringify({

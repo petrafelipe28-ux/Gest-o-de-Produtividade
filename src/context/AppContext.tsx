@@ -121,7 +121,7 @@ interface AppContextType {
     pedido?: string;
     itens?: number;
     observacoes?: string;
-  }[]) => Promise<{ lancamentos: Lancamento[]; totalInserted: number; duplicatesCount: number }>;
+  }[], confirmacaoId: string) => Promise<{ lancamentos: Lancamento[]; totalInserted: number; duplicatesCount: number }>;
   updateLancamento: (id: string, updates: Partial<Lancamento>) => Promise<void>;
   deleteLancamento: (id: string) => Promise<void>;
   deleteLancamentosBatch: (ids: string[]) => Promise<{ deletedCount: number }>;
@@ -1369,6 +1369,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         body: JSON.stringify({
           confirmacaoId,
           ...data,
+          expectedActorId: supervisor.id,
           autor: supervisor.name,
           autor_email: supervisor.email
         })
@@ -1392,16 +1393,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     pedido?: string;
     itens?: number;
     observacoes?: string;
-  }[]) => {
+  }[], confirmacaoId: string) => {
     if (isSessionExpired) {
       throw new Error('Sessão expirada por inatividade de 20 minutos. Por favor, confirme sua senha.');
     }
     recordActivity();
     const supervisor = currentSupervisor;
     if (!supervisor?.id) throw new Error('Entre na sua conta antes de confirmar lançamentos.');
-
-    const confirmationPayload = { entries, actorId: supervisor.id };
-    const confirmacaoId = pendingConfirmationId('batch', confirmationPayload, supervisor.id);
 
     const result = await safeFetchJson<{
       lancamentos: Lancamento[];
@@ -1415,6 +1413,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           confirmacaoId,
+          expectedActorId: supervisor.id,
           entries,
           autor: supervisor.name,
           autor_email: supervisor.email
@@ -1431,7 +1430,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     }
 
-    completeConfirmation('batch', confirmacaoId, supervisor.id);
     return result;
   };
 
