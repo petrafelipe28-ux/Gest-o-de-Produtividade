@@ -60,6 +60,12 @@ Procedimento do responsável técnico, fora do computador dos operadores:
 
 A captura pagina as coleções e compara contagens antes/depois; alterações que mantêm a mesma contagem não são detectadas. Por isso a suspensão de gravações é obrigatória. O exportador consulta todas as coleções utilizadas pelo aplicativo, incluindo configurações, auditoria e snapshots; não é um exportador genérico de qualquer subcoleção que terceiros venham a criar no Firebase.
 
+### Restaurar a cópia baixada em um ensaio
+
+Preparar um diretório de execução separado com o projeto `demo-cd-validation`, Auth em `127.0.0.1:19099`, Firestore em `127.0.0.1:18082` e as regras candidatas com um UID fictício. Provisionar no Auth emulado apenas a conta técnica fictícia, manter o Firestore vazio e configurar `FIRESTORE_BACKEND_*` para o emulador. O validador `scripts/validate-starter-identity.sh` exemplifica esse ambiente. Na execução isolada, usar o comando `backup:restore:emulator` com o caminho absoluto do arquivo `.enc` baixado e `CD_BACKUP_PASSPHRASE` no ambiente. O script deve executar com `firebase-applet-config.json` do projeto de ensaio como configuração no diretório corrente. Se o diretório de execução estiver fora do checkout, invocar `node --import /checkout/node_modules/tsx/dist/loader.mjs /checkout/scripts/restore-firestore-backup.ts /diretorio-privado/copia.enc` a partir dele.
+
+O recibo `emulator_restore_verified` informa a contagem por coleção depois da validação dos hashes. Se o ensaio falhar após uma gravação parcial, conservar o arquivo e criar um novo destino vazio para repetir.
+
 Ainda é necessário definir janela de manutenção, frequência, retenção, responsável, espaço e alertas de falha e configurar um agendador adequado. **Nenhum agendamento ou backup de produção foi ativado por esta revisão.** O processo pode usar memória, leituras e armazenamento; conferir as cotas antes da primeira captura real.
 
 ## Critérios obrigatórios antes de chamar de liberado

@@ -18,12 +18,23 @@ const db = getFirestoreDb();
 const fixturePassphrase = 'synthetic-recovery-fixture-only';
 const encryptedPath = path.resolve('../synthetic-backup.enc');
 const readArchive = async () => JSON.parse(decryptBackup(await readFile(encryptedPath), fixturePassphrase).toString('utf8'));
+const runBackupCommand = async (script, env = {}) => {
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    '--import', fileURLToPath(new URL('../node_modules/tsx/dist/loader.mjs', import.meta.url)),
+    fileURLToPath(new URL(`../scripts/${script}`, import.meta.url)), encryptedPath,
+  ], {
+    env: { ...process.env, CD_BACKUP_PASSPHRASE: fixturePassphrase, ...env },
+    timeout: 300_000,
+  });
+  assert.doesNotMatch(stdout, /Conexão.*Redis/);
+  return stdout;
+};
 
 try {
   if (process.env.VERIFY_RESTORE === '1') {
     const expected = JSON.parse(await readFile('expected-recovery.json','utf8'));
     const backup = await readArchive();
-    await restoreBackupToEmulator(db, backup);
+    assert.match(await runBackupCommand('restore-firestore-backup.ts'), /emulator_restore_verified/);
     const decoded = validateBackup(backup, db);
     const values = decoded.config.find(([id]) => id === 'typed-backup-fixture')[1];
     assert.ok(values.at instanceof Timestamp);
@@ -53,15 +64,7 @@ try {
       nested:{type:'timestamp', values:[null, true, 'synthetic']}, unusual:[NaN,Infinity,-Infinity]
     });
     console.log('30,000 synthetic boxes written; capturing full backup.');
-    const { stdout } = await promisify(execFile)(process.execPath, [
-      '--import', fileURLToPath(new URL('../node_modules/tsx/dist/loader.mjs', import.meta.url)),
-      fileURLToPath(new URL('../scripts/export-firestore-backup.ts', import.meta.url)), encryptedPath,
-    ], {
-      env: { ...process.env, CD_BACKUP_MAINTENANCE_CONFIRMED: 'true', CD_BACKUP_PASSPHRASE: fixturePassphrase },
-      timeout: 300_000,
-    });
-    assert.match(stdout, /encrypted_backup_created/);
-    assert.doesNotMatch(stdout, /Conexão.*Redis/);
+    assert.match(await runBackupCommand('export-firestore-backup.ts', { CD_BACKUP_MAINTENANCE_CONFIRMED: 'true' }), /encrypted_backup_created/);
     const data = await readArchive();
     const snapshot = Object.fromEntries(Object.entries(data.collections).map(([name,g]) => [name,{count:g.count,digest:g.sha256}]));
     assert.equal(snapshot.caixas_base.count, 30000);
@@ -72,5 +75,5 @@ try {
   }
 } finally {
   await terminate(db);
-  getRedisClient()?.disconnect();
+  if (process.env.VERIFY_RESTORE === '1') getRedisClient()?.disconnect();
 }

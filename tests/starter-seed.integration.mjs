@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises';
 import { doc, setDoc, terminate } from 'firebase/firestore';
 import { getFirestoreDb, initializeFirestoreIdentity } from '../server/firebase.ts';
 import { hashPassword } from '../server/authSecurity.ts';
-import { getRedisClient } from '../server/redis.ts';
 
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:18082');
 assert.deepEqual(JSON.parse(await readFile('firebase-applet-config.json','utf8')), {projectId:'demo-cd-validation',apiKey:'demo-api-key'});
@@ -23,5 +22,4 @@ try {
   await setDoc(doc(db,'config','fixture'),{synthetic:true});
 } finally {
   await terminate(db);
-  getRedisClient()?.disconnect();
 }
