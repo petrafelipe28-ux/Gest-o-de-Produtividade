@@ -1,5 +1,5 @@
-// Browser-native audio feedback using Web Audio API synthesis
-// Does not require external audio files or network requests
+
+
 
 export function playScannerBeep(type: 'success' | 'warning' | 'error' = 'success') {
   try {
@@ -14,7 +14,7 @@ export function playScannerBeep(type: 'success' | 'warning' | 'error' = 'success
     gain.connect(ctx.destination);
 
     if (type === 'success') {
-      // Pleasant high-pitch quick barcode confirmation beep
+
       osc.type = 'sine';
       osc.frequency.setValueAtTime(1200, ctx.currentTime);
       gain.gain.setValueAtTime(0.15, ctx.currentTime);
@@ -22,7 +22,7 @@ export function playScannerBeep(type: 'success' | 'warning' | 'error' = 'success
       osc.start(ctx.currentTime);
       osc.stop(ctx.currentTime + 0.12);
     } else if (type === 'warning') {
-      // Double beep for warning / duplicate
+
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(600, ctx.currentTime);
       gain.gain.setValueAtTime(0.15, ctx.currentTime);
@@ -30,7 +30,7 @@ export function playScannerBeep(type: 'success' | 'warning' | 'error' = 'success
       osc.start(ctx.currentTime);
       osc.stop(ctx.currentTime + 0.18);
     } else {
-      // Distinct industrial barcode scanner error tone: double low buzz (240Hz -> 180Hz)
+
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(240, ctx.currentTime);
       osc.frequency.setValueAtTime(180, ctx.currentTime + 0.12);
@@ -46,6 +46,6 @@ export function playScannerBeep(type: 'success' | 'warning' | 'error' = 'success
       ctx.close().catch(() => {});
     }, 500);
   } catch {
-    // Audio feedback is non-blocking
+
   }
 }

@@ -90,9 +90,9 @@ export const getToleranciaMinutos = (tipo: string): number => {
   return item?.toleranciaMinutos ?? 10;
 };
 
-// Helper para calcular a ociosidade efetiva:
-// Se a pausa estiver dentro da tolerância permitida (Almoço 60m, Café 15m, Banheiro 10m, etc.), NÃO CONTA OCIOSIDADE (0 min).
-// Se ultrapassar a tolerância, APENAS O EXCEDENTE conta como tempo ocioso!
+
+
+
 export const getMinutosOciososEfetivos = (t: TempoOcioso): number => {
   const duracao = t.duracao_minutos || 0;
   const tolerancia = getToleranciaMinutos(t.tipo);
@@ -120,7 +120,7 @@ export const formatDurationFriendly = (minutes: number | undefined | null): stri
 export const formatTimeDisplay = (timeStr?: string): string => {
   if (!timeStr) return '—';
   const clean = timeStr.trim();
-  // Se for ISO string ou timestamp com data (ex: 2026-10-09T17:52:38.000Z ou com hífen/T)
+
   if (clean.includes('T') || clean.includes('-')) {
     const formatted = formatTimeSP(clean);
     return formatted === '-' ? '—' : formatted;
@@ -156,29 +156,29 @@ export const TempoOciosoView: React.FC = () => {
 
   const todayStr = getSaoPauloNow().dateStr;
 
-  // Estados para encerramento de atividade de separadores
+
   const [isZerandoMetricas, setIsZerandoMetricas] = useState(false);
   const [closingSeparador, setClosingSeparador] = useState<MetricasProdutividadeOperador | null>(null);
   const [isSubmittingEncerramento, setIsSubmittingEncerramento] = useState<boolean>(false);
   const [encerramentoFeedback, setEncerramentoFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  // Estados para zeragem de métricas de produtividade (Exclusivo Administrador)
+
   const [showZerarModal, setShowZerarModal] = useState<boolean>(false);
   const [zerarTargetOperadorId, setZerarTargetOperadorId] = useState<string | undefined>(undefined);
 
-  // Estado para exclusão de métricas antigas (Exclusivo Cargos de Maior Nível / Administrador)
+
   const [showExcluirAntigasModal, setShowExcluirAntigasModal] = useState<boolean>(false);
 
-  // Estados para exportação de CSV
+
   const [isExportingPausasCsv, setIsExportingPausasCsv] = useState<boolean>(false);
   const [isExportingBipesCsv, setIsExportingBipesCsv] = useState<boolean>(false);
 
-  // Permissões Hierárquicas Oficiais
+
   const userLevel = currentSupervisor ? getHierarchyLevel(currentSupervisor.cargo, currentSupervisor.role, currentSupervisor.email) : 1;
   const isDirectSuperior = userLevel >= 2;
   const isMasterHighestLevel = currentSupervisor ? isMasterOrAdmin(currentSupervisor.cargo, currentSupervisor.role, currentSupervisor.email) : false;
 
-  // Admin Authorization State & Helpers
+
   const [isAdminAuthorized, setIsAdminAuthorized] = useState(false);
   const [adminPromptOpen, setAdminPromptOpen] = useState(false);
   const [pendingAdminAction, setPendingAdminAction] = useState<(() => void) | null>(null);
@@ -198,7 +198,7 @@ export const TempoOciosoView: React.FC = () => {
     }
   };
 
-  // Quick Start Form State
+
   const [selectedSeparadorId, setSelectedSeparadorId] = useState<string>('');
   const [selectedTipo, setSelectedTipo] = useState<TipoTempoOcioso>('Almoço');
   const [observacao, setObservacao] = useState<string>('');
@@ -206,13 +206,13 @@ export const TempoOciosoView: React.FC = () => {
   const [useCustomHoraInicio, setUseCustomHoraInicio] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Painel Ao Vivo & Configurações de Limiar de Pausa
+ 
   const [expandedOperadorId, setExpandedOperadorId] = useState<string | null>(null);
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [limiarMinutosInput, setLimiarMinutosInput] = useState<number>(configTemposOperacao?.limiarPausaProlongadaMinutos || 60);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
 
-  // Live timer tick for active pauses and live idle detection
+ 
   const [nowTime, setNowTime] = useState<number>(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNowTime(Date.now()), 1000);
@@ -223,30 +223,24 @@ export const TempoOciosoView: React.FC = () => {
     fetchMetricasProdutividade();
   }, [fetchMetricasProdutividade]);
 
-  // Sincroniza limiar quando atualizado via SSE
+
   useEffect(() => {
     if (configTemposOperacao?.limiarPausaProlongadaMinutos) {
       setLimiarMinutosInput(configTemposOperacao.limiarPausaProlongadaMinutos);
     }
   }, [configTemposOperacao?.limiarPausaProlongadaMinutos]);
 
-  // Currently active pauses (status === 'em_andamento')
+ 
   const ativasHoje = useMemo(() => {
     return temposOciosos.filter(t => t.status === 'em_andamento');
   }, [temposOciosos]);
 
-  // Set of separador IDs currently in pause
+ 
   const emPausaIds = useMemo(() => {
     return new Set(ativasHoje.map(t => t.separador_id));
   }, [ativasHoje]);
 
-  // Helper centralizado para calcular o status operacional observável:
-  // - Tempo ativo desde a última confirmação (descontando automaticamente almoço e pausas)
-  // - Congelamento exato do contador durante pausas da supervisão
-  // - Retomada contínua pós-pausa sem incluir o período pausado
-  // - Retorno antecipado às 13h42 com cálculo de 30 min às 14h12
-  // - Média entre confirmações como informação estritamente descritiva
-  // - Não classifica excesso sobre a média como ociosidade automática
+ 
   const getOperadorAtividadeStatus = (metrica?: MetricasProdutividadeOperador, isPaused: boolean = false) => {
     if (!metrica) {
       return {
@@ -338,7 +332,7 @@ export const TempoOciosoView: React.FC = () => {
 
   const getOperadorIdleStatus = getOperadorAtividadeStatus;
 
-  // Resumo de Produtividade entre lotes (Hoje)
+ 
   const productivitySummary = useMemo(() => {
     const totalLotes = metricasProdutividade.reduce((acc, m) => acc + (m.totalLotesHoje || 0), 0);
     const totalCaixas = metricasProdutividade.reduce((acc, m) => acc + (m.totalCaixasHoje || 0), 0);
@@ -380,7 +374,7 @@ const mediaGeral = totalIntervalos > 0
     };
   }, [metricasProdutividade]);
 
-  // Estados & Memo para a tabela "Monitoramento de Confirmação de Lotes"
+
   const [searchMediaBipes, setSearchMediaBipes] = useState<string>('');
   const [filtroMediaBipesStatus, setFiltroMediaBipesStatus] = useState<'todos' | 'operando' | 'em_pausa' | 'com_confirmacoes'>('todos');
   const [sortMediaBipes, setSortMediaBipes] = useState<'lotes' | 'tempo_decorrido' | 'media' | 'nome'>('lotes');
@@ -427,13 +421,13 @@ const mediaGeral = totalIntervalos > 0
     return list;
   }, [metricasProdutividade, searchMediaBipes, filtroMediaBipesStatus, sortMediaBipes, emPausaIds, nowTime]);
 
-  // Modals state
+
   const [finishingRecord, setFinishingRecord] = useState<TempoOcioso | null>(null);
   const [deletingRecord, setDeletingRecord] = useState<TempoOcioso | null>(null);
   const [showManualModal, setShowManualModal] = useState(false);
   const [editingRecord, setEditingRecord] = useState<TempoOcioso | null>(null);
 
-  // Filters State
+
   const [filtroData, setFiltroData] = useState<'hoje' | 'custom'>('hoje');
   const [customDataInicio, setCustomDataInicio] = useState<string>(todayStr);
   const [filtroSeparador, setFiltroSeparador] = useState<string>('todos');
@@ -441,10 +435,10 @@ const mediaGeral = totalIntervalos > 0
   const [filtroStatus, setFiltroStatus] = useState<'todos' | 'em_andamento' | 'finalizado'>('todos');
   const [searchTerm, setSearchTerm] = useState<string>('');
 
-  // Navegação de Abas do Histórico
+
   const [activeTabHistorico, setActiveTabHistorico] = useState<'pausas' | 'bipes'>('pausas');
 
-  // Estados exclusivos da consulta de "Histórico de Bipes"
+
   const [periodoBipes, setPeriodoBipes] = useState<PeriodoHistoricoBipes>('hoje');
   const [customDataBipes, setCustomDataBipes] = useState<string>(todayStr);
   const [customInicioBipes, setCustomInicioBipes] = useState<string>(todayStr);
@@ -503,12 +497,12 @@ const mediaGeral = totalIntervalos > 0
     }
   }, [activeTabHistorico, loadHistoricoBipes, lancamentos]);
 
-  // Quick list of active separators
+
   const activeSeparadores = useMemo(() => {
     return separadores.filter(s => s.ativo).sort((a, b) => a.nome.localeCompare(b.nome));
   }, [separadores]);
 
-  // Unknown/loading/error is never synthesized into a zero-valued report.
+
   const effectiveRelatorioBipes = !isLoadingBipes && !erroBipes && bipesResultKey === bipesFilterKey ? relatorioBipes : null;
 
   const filteredSeparadoresBipes = useMemo(() => {
@@ -523,7 +517,7 @@ const mediaGeral = totalIntervalos > 0
     return list;
   }, [effectiveRelatorioBipes, filtroSeparadorBipes, searchBipes]);
 
-  // Filtered records for history table
+
   const filteredRecords = useMemo(() => {
     return temposOciosos.filter(t => {
   const dataSelecionada =
@@ -546,7 +540,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     });
   }, [temposOciosos, filtroData, todayStr, customDataInicio, filtroSeparador, filtroTipo, filtroStatus, searchTerm]);
 
-  // Tempo Ocioso Acumulado de cada colaborador
+
   const tempoAcumuladoPorSeparador = useMemo(() => {
     const map = new Map<string, { 
       totalMinutos: number; 
@@ -581,7 +575,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     return map;
   }, [temposOciosos, filtroData, todayStr, customDataInicio]);
 
-  // Metrics summary
+
   const metrics = useMemo(() => {
     const todayRecords = temposOciosos.filter(t => t.data === todayStr);
     const totalOciosoEfetivoHoje = todayRecords.reduce((acc, t) => acc + getMinutosOciososEfetivos(t), 0);
@@ -595,7 +589,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     };
   }, [temposOciosos, todayStr, ativasHoje]);
 
-  // Handle Quick Start Pause
+
   const handleIniciarPausa = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSeparadorId) {
@@ -621,7 +615,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     }
   };
 
-  // Confirmar encerramento de atividade do separador
+
   const handleConfirmEncerramento = async () => {
     if (!closingSeparador || isSubmittingEncerramento) return;
     setIsSubmittingEncerramento(true);
@@ -646,7 +640,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     }
   };
 
-  // Export filtered table to Excel
+
   const handleExportExcel = () => {
     const rows = filteredRecords.map((t, idx) => {
       const tol = getToleranciaMinutos(t.tipo);
@@ -674,7 +668,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     XLSX.writeFile(wb, `TEMPO_OCIOSO_${filtroData === 'hoje' ? todayStr : 'RELATORIO'}.xlsx`);
   };
 
-  // Helper universal para geração e download de arquivos CSV no padrão UTF-8 com BOM e separador ';'
+
   const exportCsvFile = (
     headers: string[],
     rows: (string | number | undefined | null)[][],
@@ -701,7 +695,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     URL.revokeObjectURL(url);
   };
 
-  // Exportar dados filtrados de Pausas e Saídas em formato CSV (UTF-8 com BOM, delimitador ';')
+
   const handleExportPausasCsv = async () => {
     if (isExportingPausasCsv) return;
 
@@ -712,7 +706,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
 
     setIsExportingPausasCsv(true);
     try {
-      // Validação de permissões no backend
+
       if (currentSupervisor?.email) {
         try {
           const authRes = await fetch('/api/tempos-operacao/validar-exportacao', {
@@ -803,7 +797,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     }
   };
 
-  // Exportar dados filtrados do Histórico de Bipes em formato CSV (UTF-8 com BOM, delimitador ';')
+
   const handleExportHistoricoBipesCsv = async (porLote = false) => {
     if (isExportingBipesCsv) return;
 
@@ -814,7 +808,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
 
     setIsExportingBipesCsv(true);
     try {
-      // Validação de permissões no backend
+
       if (currentSupervisor?.email) {
         try {
           const authRes = await fetch('/api/tempos-operacao/validar-exportacao', {
@@ -898,7 +892,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     }
   };
 
-  // Export table Monitoramento de Confirmação de Lotes to Excel
+
   const handleExportMediaBipesExcel = () => {
     const rows = filteredMediaBipesList.map((m, idx) => {
       const isPaused = emPausaIds.has(m.operadorId);
@@ -944,7 +938,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     XLSX.writeFile(wb, `CONFIRMACOES_RITMO_${todayStr}.xlsx`);
   };
 
-  // Exportar somente o resumo e as picklists por lote dos filtros selecionados.
+
   const handleExportHistoricoBipesExcel = () => {
     if (!relatorioBipes || !filteredSeparadoresBipes.length) {
       alert('Nenhum dado de bipes disponível para exportação.');
@@ -964,8 +958,8 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     };
 
     const resumoRows = filteredSeparadoresBipes.map((s, idx) => {
-      // Compare data + hora, sem depender da ordem da API nem alterar o histórico.
-      // Os dois horários sempre vêm do mesmo intervalo; não estimamos o próximo bipe.
+
+
       const ultimoIntervalo = (s.intervalos ?? []).reduce<DetalheIntervaloBipe | undefined>((latest, intervalo) => {
         const timestamp = instanteIntervalo(intervalo);
         return timestamp > (latest ? instanteIntervalo(latest) : -Infinity) ? intervalo : latest;
@@ -1016,7 +1010,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         'Menor Picklist (Itens)': lote.menorItens ?? '—'
       }))
     );
-    // A segunda aba permanece disponível com cabeçalhos mesmo sem lotes identificados.
+
     const wsPicklists = XLSX.utils.json_to_sheet(picklistsPorLoteRows, {
       header: ['Separador', 'Lote Confirmado (ID)', 'Data da Confirmação', 'Quantidade de Picklists',
         'Total de Itens do Lote', 'Média de Itens por Picklist', 'Maior Picklist (Itens)', 'Menor Picklist (Itens)']
@@ -1027,7 +1021,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
     XLSX.writeFile(wb, `HISTORICO_BIPES_${relatorioBipes.periodo || 'CONSULTA'}_${todayStr}.xlsx`);
   };
 
-  // Calculate elapsed time info for active pauses
+
   const getElapsedInfo = (record: TempoOcioso) => {
     if (!record.hora_inicio) return { elapsedStr: '00:00', minutes: 0, isExceeded: false, excessMin: 0, tolerancia: 10 };
     try {
@@ -1145,9 +1139,9 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
   };
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Top Banner / Metrics Overview */}
+
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-        {/* Metric 1: Em Pausa Agora */}
+
         <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[10px] p-4 flex items-center justify-between shadow-lg">
           <div>
             <span className="text-[11px] font-semibold text-[#D4C3B3] uppercase tracking-wider block">
@@ -1165,7 +1159,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
           </div>
         </div>
 
-        {/* Metric 2: Ociosidade Excedente Hoje */}
+
         <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[10px] p-4 flex items-center justify-between shadow-lg">
           <div>
             <span className="text-[11px] font-semibold text-[#D4C3B3] uppercase tracking-wider block">
@@ -1185,7 +1179,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
           </div>
         </div>
 
-        {/* Metric 3: Total Pausas */}
+
         <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[10px] p-4 flex items-center justify-between shadow-lg">
           <div>
             <span className="text-[11px] font-semibold text-[#D4C3B3] uppercase tracking-wider block">
@@ -1207,9 +1201,9 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         </div>
       </div>
 
-      {/* Main Grid: Left = Iniciar Pausa / Saída (Compact Clean) | Right = Active Pauses Live Monitor */}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left: Quick Start Form - Compact, Clean & Minimalist */}
+
         <div className="lg:col-span-6 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] p-5 shadow-xl flex flex-col justify-between">
           <div>
             {/* Header */}
@@ -1230,7 +1224,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
             </div>
 
             <form onSubmit={handleIniciarPausa} className="space-y-4">
-              {/* 1. Colaborador */}
+
               <div>
                 <label className="block text-xs font-semibold text-[#D4C3B3] uppercase tracking-wider mb-1">
                   Colaborador
@@ -1258,7 +1252,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 </div>
               </div>
 
-              {/* 2. Motivo da Saída (Clean Minimalist Grid) */}
+
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="block text-[10px] font-semibold text-[#D4C3B3] uppercase tracking-wider">
@@ -1299,7 +1293,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 </div>
               </div>
 
-              {/* 3. Observação Opcional */}
+
               <div>
                 <input
                   type="text"
@@ -1310,7 +1304,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 />
               </div>
 
-              {/* 4. Retroactive start time toggle (Admin Only) */}
+
               <div className="pt-0.5">
                 <div className="flex items-center justify-between bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[6px] px-3 py-2.5 text-sm">
                   <button
@@ -1355,7 +1349,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 </div>
               </div>
 
-              {/* 5. Clean Action Button */}
+
               <button
                 type="submit"
                 disabled={isSubmitting || !selectedSeparadorId}
@@ -1373,7 +1367,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
             </form>
           </div>
 
-          {/* Minimal Footer */}
+
           <div className="mt-2.5 pt-2 border-t border-[rgba(230,215,195,0.1)] flex items-center justify-between text-[10px] text-[#D4C3B3]">
             <span className="flex items-center gap-1">
               <Info className="w-3 h-3 text-[#E08B2B]" />
@@ -1382,7 +1376,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
           </div>
         </div>
 
-        {/* Right: Active Live Pauses Monitor */}
+
         <div className="lg:col-span-6 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] p-5 shadow-xl flex flex-col justify-between">
           <div className="flex flex-col flex-1 min-h-0">
             <div className="flex items-center justify-between pb-2.5 border-b border-[rgba(230,215,195,0.1)] mb-3 flex-wrap gap-2">
@@ -1398,7 +1392,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 </div>
               </div>
 
-              {/* Status de colaboradores em pausa ao vivo */}
+
               <div className="flex items-center gap-2">
                 <span className={`px-2.5 py-1 rounded-[6px] text-[11px] font-mono font-bold flex items-center gap-1.5 border ${
                   ativasHoje.length > 0
@@ -1411,7 +1405,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
               </div>
             </div>
 
-            {/* Pausas em Andamento */}
+
             {ativasHoje.length === 0 ? (
                   <div className="flex flex-1 min-h-[280px] flex-col items-center justify-center text-center px-4 py-10">
   <div className="w-16 h-16 rounded-[12px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] flex items-center justify-center mb-4">
@@ -1455,7 +1449,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                             </div>
                           </div>
 
-                          {/* Tolerance & Status Pill */}
+
                           <div className="flex items-center justify-between text-[10px] my-1 bg-[#140C14] px-2 py-1 rounded-[4px] border border-[rgba(230,215,195,0.1)]">
                             <span className="text-[#D4C3B3]">
                               Tolerância: <strong className="text-[#F7EFE5] font-mono">{elapsed.tolerancia} min</strong>
@@ -1477,7 +1471,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                             </p>
                           )}
 
-                          {/* Área complementar de produtividade de lotes deste colaborador */}
+
                           <div className="my-1 border-t border-[rgba(230,215,195,0.08)] pt-1">
                             <button
                               type="button"
@@ -1539,7 +1533,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                           </div>
 
                           <div className="mt-2 pt-2 border-t border-[rgba(230,215,195,0.1)] flex items-center justify-between">
-                            {/* Live Timer badge */}
+
                             <div className="flex items-center gap-1.5">
                               <Timer className={`w-3 h-3 ${elapsed.isExceeded ? 'text-rose-400 animate-spin' : 'text-[#E08B2B] animate-spin'}`} />
                               <span className={`font-mono text-xs font-black tracking-wider ${elapsed.isExceeded ? 'text-rose-400' : 'text-[#E08B2B]'}`}>
@@ -1547,7 +1541,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                               </span>
                             </div>
 
-                            {/* Card Actions */}
+
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
@@ -1588,7 +1582,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         </div>
       </div>
 
-      {/* Seção Dedicada: Acompanhamento de Confirmação de Lotes e Ritmo de Separação */}
+
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] shadow-xl overflow-hidden">
         {/* Table Header & Controls */}
         <div className="p-4 border-b border-[rgba(230,215,195,0.15)] flex flex-col md:flex-row md:items-center md:justify-between gap-3">
@@ -1639,7 +1633,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
           </div>
         </div>
 
-        {/* Diretriz Operacional / Aviso Obrigatório */}
+
         <div className="mx-4 my-3 px-3.5 py-2.5 rounded-[8px] bg-amber-500/10 border border-amber-500/25 flex items-start gap-2.5 text-xs text-[#F7EFE5]">
           <Info className="w-4 h-4 text-[#E08B2B] shrink-0 mt-0.5" />
           <div className="leading-relaxed">
@@ -1647,7 +1641,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
           </div>
         </div>
 
-        {/* Filters Bar */}
+
         <div className="flex flex-wrap items-center gap-3 px-4 py-2 bg-[#1D101D] border-y border-[rgba(230,215,195,0.15)] text-xs">
           <div className="flex flex-wrap items-center gap-1">
             {([
@@ -1701,7 +1695,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
           </div>
         </div>
 
-        {/* Records Table: 7 Observable Columns */}
+
         <div className="overflow-x-auto max-h-[620px] overflow-y-auto">
           <table className="w-full text-left text-sm border-collapse">
             <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] text-xs uppercase tracking-wider backdrop-blur-md shadow-sm">
@@ -1733,7 +1727,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
 
                   return (
                     <tr key={m.operadorId} className="hover:bg-[#2C192C]/70 transition-colors">
-                      {/* 1. Separador */}
+
                       <td className="px-4 py-2.5 whitespace-nowrap">
                         <div className="flex items-center gap-3">
                           <div className="w-8 h-8 rounded-[8px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
@@ -1747,7 +1741,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                         </div>
                       </td>
 
-                      {/* 2. Produção Registrada (Lotes, Caixas, Itens) */}
+
                       <td className="px-4 py-2.5 whitespace-nowrap">
                         <div className="flex flex-col gap-0.5">
                           <div className="flex items-baseline gap-1.5">
@@ -1762,7 +1756,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                         </div>
                       </td>
 
-                      {/* 3. Ritmo Médio entre Bipes (Informativo / Descritivo) */}
+
                       <td className="px-4 py-2.5 whitespace-nowrap">
                         {!temBipes ? (
                           <span className="text-sm text-[#B8A898]">—</span>
@@ -1780,7 +1774,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                         )}
                       </td>
 
-                      {/* 4. Tempo desde a Última Confirmação (Ao Vivo com Descontos) */}
+
                       <td className="px-4 py-2.5 whitespace-nowrap">
                         {!temBipes ? (
                           <span className="text-sm text-[#B8A898]">—</span>
@@ -1812,7 +1806,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
   )}
                       </td>
 
-                      {/* 5. Situação Atual */}
+
                       <td className="px-4 py-2.5 whitespace-nowrap">
                         {m.atividadeEncerrada ? (
                           <div className="flex flex-col gap-0.5">
@@ -1851,7 +1845,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                         )}
                       </td>
 
-                      {/* 6. Última Confirmação */}
+
                       <td className="px-4 py-2.5 whitespace-nowrap font-mono text-sm">
                         {m.ultimoBipTimestamp ? (
                           <div>
@@ -1865,7 +1859,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                         )}
                       </td>
 
-                      {/* 7. Ações (Encerrar Atividade) */}
+
                       <td className="px-4 py-2.5 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
 
@@ -1905,7 +1899,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
 
       </div>
 
-      {/* History & Detailed Records: 2 Abas (Pausas e Saídas vs Histórico de Bipes) */}
+
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] shadow-xl overflow-hidden">
         {/* Navigation Tabs Header */}
         <div className="border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] px-4 pt-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -1945,7 +1939,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
             </button>
           </div>
 
-          {/* Quick Actions Right Side */}
+
           {activeTabHistorico === 'pausas' ? (
             <div className="flex items-center gap-2 pb-2">
               <button
@@ -2044,7 +2038,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 <span>{isExportingBipesCsv ? 'Exportando CSV...' : 'CSV por lote'}</span>
               </button>
 
-              {/* Botão "Excluir métricas antigas" - Apenas para cargos de maior nível (Nível 3 / Administrador) */}
+
               {isMasterHighestLevel && (
                 <button
                   type="button"
@@ -2060,7 +2054,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
           )}
         </div>
 
-        {/* Conteúdo da Aba 1: Pausas e Saídas */}
+
         {activeTabHistorico === 'pausas' && (
           <div>
             {/* Filters Bar */}
@@ -2101,7 +2095,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 />
               )}
 
-              {/* Filter Separador */}
+
               <select
                 value={filtroSeparador}
                 onChange={(e) => setFiltroSeparador(e.target.value)}
@@ -2115,7 +2109,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 ))}
               </select>
 
-              {/* Filter Tipo */}
+
               <select
                 value={filtroTipo}
                 onChange={(e) => setFiltroTipo(e.target.value)}
@@ -2129,7 +2123,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 ))}
               </select>
 
-              {/* Filter Status */}
+
               <select
                 value={filtroStatus}
                 onChange={(e) => setFiltroStatus(e.target.value as any)}
@@ -2140,7 +2134,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 <option value="finalizado">Finalizados</option>
               </select>
 
-              {/* Search Input */}
+
               <div className="relative flex-1 min-w-[180px]">
                 <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#D4C3B3]" />
                 <input
@@ -2153,7 +2147,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
               </div>
             </div>
 
-            {/* Records Table */}
+
             <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 z-10 bg-[#1D101D] text-[#D4C3B3] font-semibold border-b border-[rgba(230,215,195,0.15)] uppercase tracking-wider text-[10px] backdrop-blur-md shadow-sm">
@@ -2174,7 +2168,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                   {filteredRecords.length === 0 ? (
                     <tr>
                       <td colSpan={10} className="py-10 text-center text-[#D4C3B3]">
-                        Nenhum registro encontrado para os filtros selecionados.
+
                       </td>
                     </tr>
                   ) : (
@@ -2309,12 +2303,12 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
           </div>
         )}
 
-        {/* Conteúdo da Aba 2: Histórico de Bipes (Média entre bipes e tempo ocioso por período) */}
+
         {activeTabHistorico === 'bipes' && (
           <div>
-            {/* Filters Bar Exclusivo do Histórico de Bipes */}
+
             <div className="p-3.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] space-y-2.5 text-xs">
-              {/* Seletores de Período Pré-definidos */}
+
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[11px] text-[#D4C3B3] font-semibold mr-1">Período:</span>
                 {(
@@ -2343,7 +2337,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                 ))}
               </div>
 
-              {/* Controles de Datas Customizadas e Filtros de Separador */}
+
               <div className="flex flex-wrap items-center gap-2.5 pt-1 border-t border-[rgba(230,215,195,0.08)]">
                 {periodoBipes === 'data_especifica' && (
                   <div className="flex items-center gap-1.5 bg-[#1A0E1A] px-2.5 py-1 rounded-[6px] border border-[rgba(230,215,195,0.2)]">
@@ -2378,7 +2372,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                   </div>
                 )}
 
-                {/* Filtro Separador */}
+
                 <select
                   value={filtroSeparadorBipes}
                   onChange={(e) => setFiltroSeparadorBipes(e.target.value)}
@@ -2392,7 +2386,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                   ))}
                 </select>
 
-                {/* Busca por Nome */}
+
                 <div className="relative flex-1 min-w-[200px]">
                   <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#D4C3B3]" />
                   <input
@@ -2406,7 +2400,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
               </div>
             </div>
 
-            {/* Resumo Consolidado do Período */}
+
             {effectiveRelatorioBipes && (
               <div className="px-4 py-2.5 bg-[#1A0E1A] border-b border-[rgba(230,215,195,0.12)] flex flex-wrap items-center gap-3 text-xs">
                 <div className="flex items-center gap-2 px-3 py-1 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)]">
@@ -2440,7 +2434,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
               </div>
             )}
 
-            {/* Aviso de diretriz */}
+
             <div className="px-4 py-2 bg-[#1A0E1A]/80 border-b border-[rgba(230,215,195,0.08)] flex items-center gap-2 text-xs text-[#D4C3B3]">
               <Info className="w-3.5 h-3.5 text-[#E08B2B] shrink-0" />
             <span className="text-white">
@@ -2448,7 +2442,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
   </span>
 </div>
 
-            {/* Tabela do Resumo por Separador com Detalhamento de Intervalos */}
+
             <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
               {erroBipes ? (
                 <div role="alert" className="py-12 text-center text-[#D4C3B3]">
@@ -2492,9 +2486,9 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
 
                       return (
                         <React.Fragment key={sep.operadorId}>
-                          {/* Linha Principal de Resumo do Separador */}
+
                           <tr className={`transition-colors ${isExpanded ? 'bg-[#2A182A]' : 'hover:bg-[#2C192C]/70'}`}>
-                            {/* 1. Separador */}
+
                             <td className="px-2 py-3 whitespace-normal break-words align-top">
                               <div className="flex items-center gap-2">
                                 <div className="w-7 h-7 rounded-[7px] bg-[#2E1C2E] border border-[rgba(230,215,195,0.2)] flex items-center justify-center text-xs font-bold text-[#E08B2B] shrink-0 shadow-sm">
@@ -2511,7 +2505,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                               </div>
                             </td>
 
-                            {/* 2. Produção Registrada */}
+
                             <td className="px-2 py-3 whitespace-normal break-words align-top">
                               <div className="flex flex-col">
                                 <div className="flex items-baseline gap-1">
@@ -2525,7 +2519,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                               </div>
                             </td>
 
-                            {/* 3. Intervalos Válidos */}
+
                             <td className="px-2 py-3 whitespace-normal break-words align-top">
                               <div className="flex items-baseline gap-1">
                                 <span className="font-mono font-bold text-sm text-[#F7EFE5]">
@@ -2537,7 +2531,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                               </div>
                             </td>
 
-                            {/* 4. Ritmo Médio entre Bipes no Período */}
+
                             <td className="px-2 py-3 whitespace-normal break-words align-top">
                               {sep.totalLotes === 0 ? (
                                 <span className="text-xs text-[#B8A898]">—</span>
@@ -2552,7 +2546,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
                               )}
                             </td>
 
-                            {/* 5. Ação: Detalhamento */}
+
                             <td className="px-2 py-3 whitespace-normal break-words align-top text-right">
                               <button
                                 type="button"
@@ -2718,7 +2712,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         )}
       </div>
 
-      {/* Admin Authorization Prompt Modal */}
+
       <AdminPromptModal
         isOpen={adminPromptOpen}
         onClose={() => {
@@ -2735,7 +2729,8 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         description={adminPromptDesc}
       />
 
-      {/* Reusable Modals */}
+  
+  
       <TempoOciosoModals
         finishingRecord={finishingRecord}
         onCloseFinishing={() => setFinishingRecord(null)}
@@ -2760,7 +2755,8 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         activeSeparadores={activeSeparadores}
       />
 
-      {/* Modal de Confirmação de Encerramento de Atividade */}
+     
+     
       {closingSeparador && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
           <div
@@ -2835,15 +2831,14 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
               </div>
 
               <div className="bg-[#E08B2B]/10 border border-[#E08B2B]/30 p-4 rounded-[8px] text-sm text-[#F7EFE5] leading-relaxed">
-                Ao encerrar, a contagem de tempo deste colaborador fica congelada
-                neste horário. A produção e a média são preservadas.
-                No próximo bipe, a atividade será reaberta automaticamente,
-                sem contar o período em que esteve encerrada.
+               
+               
               </div>
 {currentSupervisor?.role === 'administrador' && (
   <details className="border border-[#E08B2B]/30 rounded-[8px] bg-[#E08B2B]/5">
     <summary className="p-4 text-sm font-bold text-[#F7EFE5] cursor-pointer">
-      Zerar métricas — somente administradores
+     
+     
     </summary>
 
     <form onSubmit={handleZerarMetricas} className="px-4 pb-4">
@@ -2852,9 +2847,8 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         className="space-y-4 disabled:opacity-60"
       >
         <p className="text-sm text-[#F7EFE5] leading-relaxed">
-          Reinicia os indicadores de tempo, lotes e ociosidade do
-          período selecionado. Os bipes e picklists originais
-          permanecem no sistema.
+        
+        
         </p>
 
         <label className="block text-sm text-[#F7EFE5]">
@@ -2969,7 +2963,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         </div>
       )}
 
-      {/* Modal de Zeragem de Métricas de Produtividade (Exclusivo Administrador) */}
+
       <ZerarMetricasModal
         isOpen={showZerarModal}
         onClose={() => {
@@ -2987,7 +2981,7 @@ if (!dataSelecionada || t.data !== dataSelecionada) return false;
         }}
       />
 
-      {/* Modal de Exclusão de Métricas Antigas (Exclusivo Cargos de Maior Nível / Administrador) */}
+
       <ExcluirMetricasAntigasModal
         isOpen={showExcluirAntigasModal}
         onClose={() => setShowExcluirAntigasModal(false)}

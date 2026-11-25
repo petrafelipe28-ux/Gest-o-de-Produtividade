@@ -16,7 +16,7 @@ function triggerDownload(blob: Blob, filename: string) {
 export function exportToExcel(data: any[], filename: string, sheetName = 'Dados') {
   const ws = XLSX.utils.json_to_sheet(data);
 
-  // Auto column width calculation
+
   if (data.length > 0) {
     const colWidths = Object.keys(data[0]).map(key => {
       const maxLen = Math.max(
@@ -47,7 +47,7 @@ export function exportToCSV(data: any[], filename: string) {
     }).join(';')
   );
 
-  // Add UTF-8 BOM so Excel opens Portuguese accents cleanly
+
   const csvContent = '\uFEFF' + [headers.map(h => `"${h}"`).join(';'), ...rows].join('\r\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   triggerDownload(blob, `${filename}.csv`);

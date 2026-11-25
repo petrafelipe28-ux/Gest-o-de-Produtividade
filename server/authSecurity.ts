@@ -1,16 +1,16 @@
 import crypto from 'node:crypto';
 import { Supervisor } from '../src/types';
 
-// Chave Mestra Administrativa oficial do sistema CD Logistics
+
 export const ADMIN_MASTER_KEY = process.env.ADMIN_MASTER_KEY || '';
 
-// Senha padrão/inicial da conta master de Felipe Petra
+
 export const FELIPE_DEFAULT_PASSWORD = process.env.FELIPE_DEFAULT_PASSWORD || '';
 
-// E-mail oficial do Gestor Logístico e Administrador Geral
+
 export const MASTER_ADMIN_EMAIL = 'petrafelipe28@gmail.com';
 
-// Funções Padrão do CD (visíveis para todos os níveis operacionais)
+
 export const STANDARD_CARGOS = [
   'Colaborador',
   'Jovem Aprendiz',
@@ -19,7 +19,7 @@ export const STANDARD_CARGOS = [
 ];
 
 
-// Funções de Nível Superior (Estritamente restritas e exclusivas para Gestor / Master)
+
 export const SUPERIOR_CARGOS = [
   'Líder Logístico',
   'Gestor Logístico',
@@ -27,9 +27,7 @@ export const SUPERIOR_CARGOS = [
 ];
 
 export type HierarchyLevel = 1 | 2 | 3;
-// Nível 1: Operacional (Jovem Aprendiz, Colaborador, Analista, Encarregado, Outro) -> apenas visualização e lançamento
-// Nível 2: Liderança / Supervisão (Supervisor, Líder Operacional, Líder de Turno, Coordenador, Gerente) -> gestão operacional
-// Nível 3: Gestão Superior / Master (Líder Logístico, Gestor Logístico, Administrador Geral, Felipe Petra, ou autorização Master)
+
 
 export function getHierarchyLevel(cargo?: string, role?: string, email?: string): HierarchyLevel {
   if (email && email.toLowerCase().trim() === MASTER_ADMIN_EMAIL) return 3;
@@ -66,18 +64,19 @@ export function getHierarchyLevel(cargo?: string, role?: string, email?: string)
   return 1;
 }
 
-/**
- * Gera hash criptográfico seguro com salting usando scrypt nativo do Node.js
- */
+
+
+
 export function hashPassword(password: string, customSalt?: string): { hash: string; salt: string } {
   const salt = customSalt || crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(password.trim(), salt, 64).toString('hex');
   return { hash, salt };
 }
 
-/**
- * Validação com comparação constante no tempo para mitigar timing attacks
- */
+
+
+
+
 export function verifyPassword(password: string, hash?: string, salt?: string): boolean {
   if (!password || !hash || !salt) return false;
   try {
@@ -92,9 +91,12 @@ export function verifyPassword(password: string, hash?: string, salt?: string): 
   }
 }
 
-/**
- * Verifica se a função solicitada é de Nível Superior (Exclusiva do Felipe / Master)
- */
+
+
+  
+
+
+ 
 export function isSuperiorRole(cargo?: string, role?: string): boolean {
   if (role === 'administrador') return true;
   if (!cargo) return false;
@@ -114,28 +116,27 @@ export function isSuperiorRole(cargo?: string, role?: string): boolean {
   );
 }
 
-/**
- * Verifica se o usuário autenticado ou autorização possui nível para visualizar/atribuir funções superiores
- */
+
+*
+ 
+
 export function canViewSuperiorRoles(requester?: { cargo?: string; role?: string; email?: string } | null, adminKey?: string): boolean {
   if (adminKey && adminKey.trim() === ADMIN_MASTER_KEY) return true;
   if (!requester) return false;
   return getHierarchyLevel(requester.cargo, requester.role, requester.email) >= 3;
 }
 
-/**
- * Verifica se quem está requisitando possui autorização de Gestor Logístico ou chave mestra
- */
+
+
+ 
 export function isMasterAuthorized(requesterEmail?: string, adminKey?: string): boolean {
   if (adminKey && adminKey.trim() === ADMIN_MASTER_KEY) return true;
   if (requesterEmail && requesterEmail.toLowerCase().trim() === MASTER_ADMIN_EMAIL) return true;
   return false;
 }
 
-/**
- * Verifica se o solicitante possui permissão para editar informações de outro colaborador
- */
-export function canEditUser(
+
+ort function canEditUser(
   requester?: { cargo?: string; role?: string; email?: string } | null, 
   target?: { cargo?: string; role?: string; email?: string } | null,
   adminKey?: string
@@ -147,7 +148,8 @@ export function canEditUser(
   if (reqEmail === MASTER_ADMIN_EMAIL) return true;
 
   const reqLevel = getHierarchyLevel(requester.cargo, requester.role, requester.email);
-  // Funcionários comuns (Nível 1) não podem editar outros colaboradores
+  
+
   if (reqLevel < 2) return false;
 
   if (target) {
@@ -160,9 +162,8 @@ export function canEditUser(
   return true;
 }
 
-/**
- * Remove dados sensíveis (hash e salt) antes de devolver qualquer perfil para a interface
- */
+
+
 export function sanitizeSupervisor(supervisor: Supervisor): Supervisor {
   const { id, name, email, cargo, turno, avatarColor, role, online, lastActive, createdAt, passwordHash, passwordSalt } = supervisor;
   return { id, name, email, cargo, turno, avatarColor, role, online, lastActive, createdAt, hasPassword: Boolean(passwordHash && passwordSalt) };

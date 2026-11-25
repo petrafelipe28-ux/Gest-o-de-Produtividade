@@ -37,17 +37,17 @@ const TIPOS_PAUSA: { tipo: TipoTempoOcioso; label: string; icon: any; color: str
 ];
 
 interface TempoOciosoModalsProps {
-  // Finalizar Modal
+ 
   finishingRecord: TempoOcioso | null;
   onCloseFinishing: () => void;
   onConfirmFinalizar: (id: string, horaFim?: string, obs?: string) => Promise<void>;
 
-  // Delete Modal
+  
   deletingRecord: TempoOcioso | null;
   onCloseDeleting: () => void;
   onConfirmDelete: (id: string) => Promise<void>;
 
-  // Manual Modal
+
   showManualModal: boolean;
   onCloseManual: () => void;
   onSaveManual: (data: {
@@ -59,7 +59,7 @@ interface TempoOciosoModalsProps {
     observacao?: string;
   }) => Promise<void>;
 
-  // Edit Modal
+
   editingRecord: TempoOcioso | null;
   onCloseEditing: () => void;
   onSaveEdit: (id: string, updates: Partial<TempoOcioso>) => Promise<void>;
@@ -109,10 +109,10 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
   const [finishingHora, setFinishingHora] = useState('');
   const [isFinishingSubmitting, setIsFinishingSubmitting] = useState(false);
 
-  // Deleting State
+
   const [isDeletingSubmitting, setIsDeletingSubmitting] = useState(false);
 
-  // Manual State
+
   const brNow = getSaoPauloNow();
   const todayStr = brNow.dateStr;
   const [manualData, setManualData] = useState({
@@ -125,18 +125,18 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
   });
   const [isManualSubmitting, setIsManualSubmitting] = useState(false);
 
-  // Edit State
+
   const [editData, setEditData] = useState<Partial<TempoOcioso>>({});
   const [isEditSubmitting, setIsEditSubmitting] = useState(false);
 
-  // Sync editData when editingRecord changes
+ 
   React.useEffect(() => {
     if (editingRecord) {
       setEditData({ ...editingRecord });
     }
   }, [editingRecord]);
 
-  // Sync finishing time when opening modal
+ 
   React.useEffect(() => {
     if (finishingRecord) {
       const sp = getSaoPauloNow();
@@ -147,7 +147,7 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
 
   return (
     <>
-      {/* 1. Modal: FINALIZAR PAUSA */}
+      
       {finishingRecord && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] max-w-md w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
@@ -219,7 +219,7 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
 
               <div>
                 <label className="block font-bold text-[#D4C3B3] mb-1">
-                  Observação de Retorno (opcional)
+                  
                 </label>
                 <input
                   type="text"
@@ -253,7 +253,8 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
         </div>
       )}
 
-      {/* 2. Modal: EXCLUIR REGISTRO */}
+     
+     
       {deletingRecord && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#231523] border border-rose-900/60 rounded-[12px] max-w-md w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
@@ -286,7 +287,8 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
                 disabled={isDeletingSubmitting}
                 className="px-4 py-2 rounded-[6px] bg-[#2E1C2E] hover:bg-[#3B243B] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)] text-xs font-semibold transition-colors cursor-pointer"
               >
-                Cancelar
+               
+               
               </button>
               <button
                 type="button"
@@ -312,7 +314,8 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
         </div>
       )}
 
-      {/* 3. Modal: NOVO REGISTRO MANUAL */}
+    
+    
       {showManualModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] max-w-md w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
@@ -320,11 +323,13 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
               <div>
                 <h3 className="font-bold text-[#F7EFE5] text-sm flex items-center gap-2">
                   <Plus className="w-5 h-5 text-[#E08B2B]" />
-                  <span>Lançamento Manual de Ociosidade / Pausa</span>
+                  <span>
+                  </span>
                 </h3>
                 <div className="flex items-center gap-1.5 text-[10px] text-[#E08B2B] mt-0.5">
                   <ShieldCheck className="w-3 h-3" />
-                  <span>Ação autorizada para administradores</span>
+                  <span>
+                  </span>
                 </div>
               </div>
               <button
@@ -377,7 +382,9 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
                   required
                   className="w-full bg-[#1A0E1A] border border-[rgba(230,215,195,0.2)] focus:border-[#E08B2B] rounded-[6px] px-3 py-2 text-[#F7EFE5]"
                 >
-                  <option value="">Selecione o Colaborador...</option>
+                  <option value="">
+
+                  </option>
                   {activeSeparadores.map((s) => (
                     <option key={s.id} value={s.id} className="bg-[#231523] text-[#F7EFE5]">
                       {s.nome}
@@ -479,7 +486,7 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
         </div>
       )}
 
-      {/* 4. Modal: EDITAR REGISTRO */}
+     
       {editingRecord && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[12px] max-w-md w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150">
@@ -487,11 +494,13 @@ export const TempoOciosoModals: React.FC<TempoOciosoModalsProps> = ({
               <div>
                 <h3 className="font-bold text-[#F7EFE5] text-sm flex items-center gap-2">
                   <Edit2 className="w-5 h-5 text-sky-400" />
-                  <span>Editar Registro de Ociosidade</span>
+                  <span>
+                  </span>
                 </h3>
                 <div className="flex items-center gap-1.5 text-[10px] text-[#E08B2B] mt-0.5">
                   <ShieldCheck className="w-3 h-3" />
-                  <span>Ação autorizada para administradores</span>
+                  <span>
+                  </span>
                 </div>
               </div>
               <button

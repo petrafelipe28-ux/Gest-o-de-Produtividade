@@ -54,7 +54,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successFeedback, setSuccessFeedback] = useState<string | null>(null);
 
-  // Sincroniza escopo e colaborador inicial quando o modal abre
+
   useEffect(() => {
     if (isOpen) {
       if (initialColaboradorId && initialColaboradorId !== 'todos') {
@@ -81,7 +81,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
   const spNow = getSaoPauloNow();
   const weekBounds = getSaoPauloWeekBoundaries();
 
-  // Informações do colaborador ou lista afetada
+
   const selectedColaborador = activeSeparadores.find(s => s.id === colaboradorId);
   const totalAfetados = escopo === 'todos' ? activeSeparadores.length : 1;
 
@@ -130,7 +130,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
         onSuccess(res.reinicio);
       }
 
-      // Fecha o modal após feedback visual
+
       setTimeout(() => {
         onClose();
       }, 1400);
@@ -149,7 +149,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
         aria-labelledby="modal-zerar-metricas-title"
         className="w-full max-w-xl bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[14px] shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
       >
-        {/* Header */}
+
         <div className="p-4 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-[8px] bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
@@ -181,9 +181,9 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
           </button>
         </div>
 
-        {/* Content Form */}
+
         <form onSubmit={handleSubmit} className="p-5 overflow-y-auto space-y-4 flex-1 text-sm text-[#F7EFE5]">
-          {/* Validação de Perfil Não-Admin */}
+
           {!isAdminRole && (
             <div className="p-3.5 rounded-[8px] bg-red-500/15 border border-red-500/30 text-rose-300 text-xs flex items-start gap-2.5">
               <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -197,7 +197,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
             </div>
           )}
 
-          {/* 1. Escolha do Escopo de Colaboradores */}
+
           <div>
             <label className="block text-xs font-semibold text-[#D4C3B3] mb-2 flex items-center gap-1.5">
               <Users className="w-3.5 h-3.5 text-[#E08B2B]" />
@@ -249,7 +249,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
               </button>
             </div>
 
-            {/* Dropdown de colaborador individual */}
+
             {escopo === 'individual' && (
               <div className="mt-2.5">
                 <label className="block text-[11px] font-semibold text-[#D4C3B3] mb-1">
@@ -273,7 +273,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
             )}
           </div>
 
-          {/* 2. Escolha do Período */}
+
           <div>
             <label className="block text-xs font-semibold text-[#D4C3B3] mb-2 flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-[#E08B2B]" />
@@ -326,7 +326,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
             </div>
           </div>
 
-          {/* 3. Destaque / Resumo do Impacto da Zeragem */}
+
           <div className="p-3.5 rounded-[10px] bg-[#1A0E1A] border border-amber-500/25 space-y-2 text-xs">
             <div className="flex items-center gap-2 text-amber-400 font-bold text-xs uppercase tracking-wider">
               <AlertTriangle className="w-4 h-4" />
@@ -368,7 +368,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
             </div>
           </div>
 
-          {/* 4. Confirmação Explícita */}
+
           <div className="pt-1">
             <label className="flex items-start gap-2.5 p-3 rounded-[8px] bg-[#2E1C2E]/60 border border-[rgba(230,215,195,0.2)] hover:border-[#E08B2B]/50 transition-colors cursor-pointer">
               <input
@@ -383,7 +383,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
             </label>
           </div>
 
-          {/* 5. Senha do Administrador (Obrigatória no Servidor) */}
+
           <div>
             <label className="block text-xs font-semibold text-[#D4C3B3] mb-1.5 flex items-center justify-between">
               <span className="flex items-center gap-1.5">
@@ -412,7 +412,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
             </div>
           </div>
 
-          {/* 6. Motivo da Zeragem (Opcional para auditoria) */}
+
           <div>
             <label className="block text-xs font-semibold text-[#D4C3B3] mb-1 flex items-center gap-1.5">
               <HelpCircle className="w-3.5 h-3.5 text-[#B8A898]" />
@@ -428,7 +428,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
             />
           </div>
 
-          {/* Feedback messages */}
+
           {errorMessage && (
             <div className="p-3 rounded-[8px] bg-red-500/15 border border-red-500/30 text-rose-300 text-xs flex items-center gap-2 animate-in fade-in">
               <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
@@ -443,7 +443,7 @@ export const ZerarMetricasModal: React.FC<ZerarMetricasModalProps> = ({
             </div>
           )}
 
-          {/* Action Buttons */}
+
           <div className="pt-2 border-t border-[rgba(230,215,195,0.15)] flex items-center justify-end gap-2.5">
             <button
               type="button"

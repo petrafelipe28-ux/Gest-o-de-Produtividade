@@ -1,4 +1,4 @@
-/** Converte falhas técnicas conhecidas em orientações para quem usa o sistema. */
+
 export function mensagemErroPortugues(value: unknown, fallback = 'Não foi possível concluir a operação. Tente novamente mais tarde.'): string {
   const message = typeof value === 'string' ? value : '';
   if (/quota.*exceed|resource.exhausted/i.test(message)) return 'O limite de leituras do Firebase foi atingido. A consulta está temporariamente indisponível. Aguarde a renovação da cota para tentar novamente.';
@@ -22,11 +22,11 @@ export function getLastActivityTimestamp(): number {
   }
 }
 
-/**
- * Utilitário seguro para chamadas de API do sistema de logística.
- * Evita o erro 'Unexpected token < in JSON at position 0' caso o backend
- * retorne status HTML ou página de erro temporária.
- */
+
+
+
+
+
 export async function safeFetchJson<T = any>(
   input: RequestInfo | URL,
   init?: RequestInit,
@@ -39,7 +39,7 @@ export async function safeFetchJson<T = any>(
       customHeaders['x-session-last-active'] = String(lastActive);
     }
   } catch {
-    // ignore
+
   }
 
   const modifiedInit: RequestInit = {
