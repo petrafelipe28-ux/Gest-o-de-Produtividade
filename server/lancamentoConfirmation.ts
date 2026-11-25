@@ -30,7 +30,6 @@ export async function getLancamentoConfirmation(identity: { id: string; fingerpr
   const snapshot = await getDocFromServer(doc(requireDb(), 'config', `confirmacao_lancamento_${identity.id}`));
   const receipt = readReceipt(snapshot, identity.fingerprint);
   if (!receipt) return null;
-  // A retry must not resurrect launches or intervals explicitly deleted later.
   const rows: Lancamento[] = receipt.response.lancamentos || [receipt.response.lancamento].filter(Boolean);
   const existingRows: Lancamento[] = [];
   for (const row of rows) {
@@ -48,8 +47,6 @@ export async function getLancamentoConfirmation(identity: { id: string; fingerpr
   return { ...receipt, tempos };
 }
 
-// A receipt and all business records commit together. A lost HTTP response can
-// be retried using the same ID, even after a server restart, without another write.
 export async function commitLancamentoConfirmation<T>(
   identity: { id: string; fingerprint: string },
   lancamentos: Lancamento[],
@@ -58,7 +55,6 @@ export async function commitLancamentoConfirmation<T>(
 ): Promise<{ response: T; tempos: TempoOperacao[]; replayed: boolean }> {
   const db = requireDb();
   const operadores = [...new Set(lancamentos.map(l => l.separador_id))];
-  // One receipt, each launch, one interval and one cursor per operator.
   if (lancamentos.length + operadores.length * 2 + 1 > 500) {
     throw Object.assign(new Error('Lote muito grande para confirmação única. Divida em lotes menores.'), { statusCode: 400 });
   }

@@ -1,4 +1,4 @@
-/** Aliases preserve the scanner's existing matching rules and first-row precedence. */
+
 export function caixaAliases(value: string): string[] {
   const raw = String(value || '').trim().toUpperCase();
   const clean = raw.replace(/[\x00-\x1F\x7F]/g, '').trim();

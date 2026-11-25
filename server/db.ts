@@ -181,7 +181,7 @@ function generateInitialData(): DatabaseSchema {
   };
 }
 
-// Helper to get formatted local time and date in America/Sao_Paulo
+
   const timeFormatter = new Intl.DateTimeFormat('pt-BR', {
     timeZone: 'America/Sao_Paulo',
     hour: '2-digit',
@@ -205,10 +205,7 @@ function getBrazilLocalTime(date: Date = new Date()) {
   };
 }
 
-/**
- * Calcula o desconto do intervalo de almoço das 13:00 às 14:00 no fuso de São Paulo (America/Sao_Paulo)
- * entre startMs e endMs. Garante não descontar duas vezes e não exceder o intervalo.
- */
+
 export function calcularDescontoAlmocoMs(startMs: number, endMs: number): number {
   if (!startMs || !endMs || startMs >= endMs) return 0;
 
@@ -256,16 +253,16 @@ export function areCodesMatching(codeA: string | undefined | null, codeB: string
   if (!a || !b) return false;
   if (a === b) return true;
 
-  // Ignore generic placeholders
+
   if (a === 'PED-000' || b === 'PED-000' || a === 'PED-' || b === 'PED-') return false;
 
-  // Strip common prefixes: CX-, PED-, BOX-, CAIXA-, PEDIDO-
+
   const stripPrefix = (str: string) => str.replace(/^(CX|PED|BOX|CAIXA|PEDIDO)[-_:\s]*/i, '');
   const stripA = stripPrefix(a);
   const stripB = stripPrefix(b);
   if (stripA && stripB && stripA === stripB) return true;
 
-  // Compare numeric digits
+
   const digA = extractDigitsOnly(stripA);
   const digB = extractDigitsOnly(stripB);
   if (digA && digB) {
@@ -307,7 +304,7 @@ class Database {
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
     
     let caixasRecoveryRequired = false;
-    // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
+
     try {
       const upstashState = await loadDatabaseStateFromUpstash();
       if (upstashState) {
@@ -441,12 +438,12 @@ class Database {
     try {
       console.log('🔥 [Firestore Sincronização Autoritativa] Consultando cadastros oficiais na nuvem...');
       const hasLocalCaixas = this.data.caixas_base && this.data.caixas_base.length >= 10000;
-      // Quando solicitado, valida a cópia permanente do Upstash sem varrer a coleção.
+
       const skipCaixas = this.caixasBaseStatus.mode === 'unverified-cache' || (hasLocalCaixas && !forceFull);
       const cloudData = await syncFromFirestore({ skipCaixasBaseIfHasLocal: skipCaixas, recoverAllLancamentos: true, skipLancamentos: this.lancamentosCacheRecoveryError || !this.lancamentosRecoveryBlocked, skipReinicios: this.reiniciosCacheRecoveryError || !this.reiniciosRecoveryBlocked });
 
       if (cloudData) {
-        // 1. Supervisores: preserva contas locais e combina com Firestore para NUNCA perder novas contas
+
         if (Array.isArray(cloudData.supervisores) && cloudData.supervisores.length > 0) {
           const map = new Map<string, Supervisor>();
           for (const s of this.data.supervisores) {
@@ -468,7 +465,7 @@ class Database {
           this.data.supervisores = Array.from(map.values());
         }
 
-        // 2. Separadores: preserva separadores locais e combina com Firestore para NUNCA perder novos
+
         if (Array.isArray(cloudData.separadores) && cloudData.separadores.length > 0) {
           const tombstones = this.data.deleted_separadores || ['flavia', 'flávia'];
           const sepMap = new Map<string, Separador>();
@@ -498,7 +495,7 @@ class Database {
         for (const estado of Array.isArray(cloudData.estados_atividade) ? cloudData.estados_atividade : []) {
           if (estado?.operadorId) estados.set(estado.operadorId, estado);
         }
-        // Existing states stored before this release are still available through their original Redis keys.
+
         if (!this.activityStatesLoaded) {
           await Promise.all(this.data.separadores.filter(s => s.ativo && !estados.has(s.id)).map(async s => {
             const legacy = await getOperadorEstadoAtividade(s.id);
@@ -515,7 +512,7 @@ class Database {
           }
         }
         if (cloudData.caixas_base_status) this.caixasBaseStatus = cloudData.caixas_base_status;
-        // 3. Substitui a base pelo resultado confirmado da coleção permanente.
+
         if (!skipCaixas && Array.isArray(cloudData.caixas_base)) {
           this.caixasBaseStatus = { ready: true, validated: true };
           this.data.caixas_base = cloudData.caixas_base;
@@ -523,13 +520,13 @@ class Database {
           this.caixasCacheRevision++;
         }
 
-        // Only a complete recovery can unblock publication, including an empty collection.
+
         if (Array.isArray(cloudData.lancamentos) && !this.lancamentosCacheRecoveryError) {
           this.data.lancamentos = cloudData.lancamentos;
           this.lancamentosRecoveryBlocked = false;
         }
 
-        // 5. Tempos Ociosos:
+
         if (Array.isArray(cloudData.tempos_ociosos) && cloudData.tempos_ociosos.length > 0) {
           const toMap = new Map<string, TempoOcioso>();
           for (const t of this.data.tempos_ociosos) {
@@ -541,7 +538,7 @@ class Database {
           this.data.tempos_ociosos = Array.from(toMap.values());
         }
 
-        // 6. Tempos de Operação (Intervalo entre lotes):
+
         if (Array.isArray(cloudData.tempos_operacao) && cloudData.tempos_operacao.length > 0) {
           const topMap = new Map<string, TempoOperacao>();
           for (const t of this.data.tempos_operacao) {
@@ -572,7 +569,7 @@ class Database {
   }
 
   public async forceReloadFromFirestore(): Promise<boolean> {
-    // Explicit retry permits one new recovery attempt, without a background retry loop.
+
     this.lancamentosCacheRecoveryError = false;
     this.reiniciosCacheRecoveryError = false;
     this.lancamentosRecoveryBlocked = true;
@@ -617,7 +614,7 @@ class Database {
       if (validated) snapshot = await carregarSnapshotCaixas();
       if (!snapshot || snapshot.complete === false) throw new Error('Cópia de caixas indisponível.');
       if (snapshot.revision === this.caixasCloudRevision) return { revision: snapshot.revision, validated };
-      // Preserva gravações e exclusões locais que terminaram durante a leitura.
+
       const currentIds = new Set(this.data.caixas_base.map(c => c.id));
       const deletedIds = new Set([...originalIds].filter(id => !currentIds.has(id)));
       const merged = new Map<string, CaixaBase>();
@@ -709,7 +706,7 @@ class Database {
     if (this.reiniciosRecoveryBlocked || !this.caixasBaseStatus.ready) {
       throw new Error('Dados ainda não estão prontos para exportação completa.');
     }
-    // Concurrent downloads share one snapshot and one worker; no completed result is cached.
+
     if (this.manualExcelPromise) return this.manualExcelPromise;
     const { lancamentos, separadores, supervisores, caixas_base, tempos_ociosos } = this.data;
     this.manualExcelPromise = generateWorkbookIsolated({ lancamentos, separadores, supervisores, caixas_base, tempos_ociosos })
@@ -771,7 +768,7 @@ class Database {
       return updated;
     }
 
-    // Grava primeiro no Firestore e aguarda confirmação oficial
+
     await saveDocumentToFirestore('supervisores', supervisor.id, supervisor);
     this.data.supervisores.push(supervisor);
     this.persist();
@@ -786,10 +783,10 @@ class Database {
     const updated: Supervisor = {
       ...existing,
       ...updates,
-      id: existing.id // preserve ID
+      id: existing.id 
     };
 
-    // Grava no Firestore e aguarda confirmação oficial
+
     await saveDocumentToFirestore('supervisores', updated.id, updated);
     this.data.supervisores[supIndex] = updated;
     this.persist();
@@ -809,7 +806,7 @@ class Database {
       return { success: false, error: 'Supervisor não encontrado' };
     }
 
-    // Exclui do Firestore primeiro e aguarda confirmação oficial
+
     await deleteDocumentFromFirestore('supervisores', id);
     this.data.supervisores.splice(supIndex, 1);
     this.persist();
@@ -824,7 +821,7 @@ class Database {
     return felipe;
   }
 
-  // --- Separadores ---
+
   public getSeparadores(): Separador[] {
     return this.data.separadores;
   }
@@ -860,10 +857,10 @@ class Database {
       updatedAt: now
     };
     
-    // Atualiza imediatamente na memória local
+
     this.data.separadores.push(newSep);
     
-    // Grava de forma assíncrona/concorrente no Firestore e Upstash sem travar o usuário
+
     Promise.all([
       saveDocumentToFirestore('separadores', newSep.id, newSep),
       saveSeparadoresToUpstash(this.data.separadores)
@@ -890,7 +887,7 @@ class Database {
     if (updates.ativo !== undefined) sep.ativo = updates.ativo;
     sep.updatedAt = new Date().toISOString();
 
-    // Grava de forma rápida no Firestore e Upstash
+
     Promise.all([
       saveDocumentToFirestore('separadores', sep.id, sep),
       saveSeparadoresToUpstash(this.data.separadores)
@@ -971,7 +968,7 @@ class Database {
       s.nome.trim().toLowerCase() === cleanId.toLowerCase()
     );
 
-    // Registra tombstone para NUNCA recarregar do Firestore ou Upstash
+
     for (const rem of removedList) {
       if (rem.id && !this.data.deleted_separadores.includes(rem.id.toLowerCase())) {
         this.data.deleted_separadores.push(rem.id.toLowerCase());
@@ -985,7 +982,7 @@ class Database {
       this.data.deleted_separadores.push(cleanId.toLowerCase());
     }
 
-    // Remove da lista em memória
+
     this.data.separadores = this.data.separadores.filter(s => 
       s.id !== cleanId && 
       s.id.toLowerCase() !== cleanId.toLowerCase() && 
@@ -995,7 +992,7 @@ class Database {
     // Persiste imediatamente no Upstash Redis
     await saveSeparadoresToUpstash(this.data.separadores).catch(console.warn);
 
-    // Exclui do Firestore
+
     for (const rem of removedList) {
       await deleteDocumentFromFirestore('separadores', rem.id).catch(console.warn);
     }
@@ -1004,7 +1001,7 @@ class Database {
     return true;
   }
 
-  // --- Caixas Base ---
+
   private readonly caixasCacheInstance = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   private caixasCacheRevision = 0;
 
@@ -1041,7 +1038,7 @@ class Database {
     let list = this.data.caixas_base;
     const totalBase = list.length;
 
-    // Filtro por termo de busca se informado
+
     if (options?.search) {
       const term = options.search.toLowerCase().trim();
       list = list.filter(c =>
@@ -1082,7 +1079,7 @@ class Database {
     ultimoId: string | null;
     temMais: boolean;
   } {
-    // Ordena de forma ascendente por validade ou data_captacao
+
     const sorted = [...this.data.caixas_base].sort((a, b) => {
       const valA = (a as any).validade || a.data_captacao || '';
       const valB = (b as any).validade || b.data_captacao || '';
@@ -1113,11 +1110,11 @@ class Database {
     await this.ensureCaixasAtualizadas();
     const clean = caixaCode.trim().toUpperCase();
 
-    // 1. Busca síncrona na memória local
+
     const inMem = this.findCaixaByCodeSync(clean);
     if (inMem) return inMem;
 
-    // 2. Consulta no cluster Upstash Redis (Cache de altíssima velocidade)
+
     try {
       const fromRedis = await lookupRedisCaixa(clean);
       if (fromRedis?.data_captacao && fromRedis.caixa && fromRedis.pedido) {
@@ -1140,12 +1137,11 @@ class Database {
       console.warn('Notice querying Redis for caixa:', rErr);
     }
 
-    // 3. Se não estiver em memória nem no Redis, consulta pontual e autoritativa no Firestore
     try {
       const dbFs = getFirestoreDb();
       if (!dbFs) throw new Error('Firestore indisponível para consultar a caixa.');
       {
-        // 3a. Busca direta pelo Doc ID no Firestore (O(1), 1 leitura pontual)
+
         const docRefCx = doc(dbFs, 'caixas_base', `cx_${clean}`);
         const snapDocCx = await getDocFromServer(docRefCx);
         if (snapDocCx.exists()) {
@@ -1190,7 +1186,7 @@ class Database {
           return cloudBox;
         }
 
-        // 3b. Busca por campo 'caixa' (String e Number)
+
         const qCx = query(collection(dbFs, 'caixas_base'), where('caixa', '==', clean), limit(1));
         const snapCx = await getDocsFromServer(qCx);
         if (!snapCx.empty) {
@@ -1214,7 +1210,7 @@ class Database {
           return cloudBox;
         }
 
-        // 3c. Busca por pedido
+
         const qPed = query(collection(dbFs, 'caixas_base'), where('pedido', '==', clean), limit(1));
         const snapPed = await getDocsFromServer(qPed);
         if (!snapPed.empty) {
@@ -1313,7 +1309,7 @@ class Database {
     const now = new Date().toISOString();
     const toSave: CaixaBase[] = [];
 
-    // O(1) Map para processamento instantâneo mesmo com 50.000+ caixas
+
     const existingMap = new Map<string, CaixaBase>();
     for (const c of this.data.caixas_base) {
       existingMap.set(c.caixa.toUpperCase(), c);
@@ -1357,7 +1353,8 @@ class Database {
       }
     }
 
-    // Não apresenta importação como concluída antes de confirmar a persistência.
+   
+
     if (toSave.length > 0) {
       const saved = await batchSaveToFirestore('caixas_base', toSave);
       if (saved !== toSave.length) throw new Error('A importação não foi confirmada integralmente pelo Firestore.');
@@ -1428,15 +1425,15 @@ class Database {
       const lCaixa = l.caixa.trim().toUpperCase();
       const lPedido = l.pedido ? l.pedido.trim().toUpperCase() : '';
 
-      // 1. Confronto Caixa <-> Caixa
+
       if (areCodesMatching(cleanCaixa, lCaixa)) return true;
       if (knownCaixa && areCodesMatching(knownCaixa, lCaixa)) return true;
 
-      // 2. Confronto Pedido <-> Pedido
+
       if (cleanPedido && areCodesMatching(cleanPedido, lPedido)) return true;
       if (knownPedido && areCodesMatching(knownPedido, lPedido)) return true;
 
-      // 3. Cruzamento Caixa <-> Pedido (caso operador bipe pedido no lugar de caixa ou vice-versa)
+
       if (areCodesMatching(cleanCaixa, lPedido)) return true;
       if (cleanPedido && areCodesMatching(cleanPedido, lCaixa)) return true;
       if (knownCaixa && areCodesMatching(knownCaixa, lPedido)) return true;
@@ -1473,8 +1470,7 @@ class Database {
     const novosTempos = tempos.filter(tempo => !this.data.tempos_operacao.some(t => t.id === tempo.id));
     for (const tempo of novosTempos) this.data.tempos_operacao.unshift(tempo);
     this.persist();
-    // Firebase is already committed. Cache failure must not turn a saved lot into
-    // a failed confirmation or invite the operator to submit it as a new lot.
+ 
     await Promise.allSettled([
       saveLancamentosToUpstash(this.data.lancamentos),
       saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000)),
@@ -1493,8 +1489,8 @@ class Database {
 
   private async confirmLancamentos<T>(identity: { id: string; fingerprint: string }, rows: Lancamento[], response: T) {
     const porOperador = [...new Map(rows.map(row => [row.separador_id, row])).values()];
-    // Read legacy Redis fallback before the transaction; no side effects while staging.
-    const prepared = new Map<string, TempoOperacao>();
+  
+  const prepared = new Map<string, TempoOperacao>();
     for (const row of porOperador) {
       prepared.set(row.separador_id, await this.prepararConfirmacaoLote({
         operadorId: row.separador_id, nomeOperador: row.separador_nome,
@@ -1544,7 +1540,7 @@ class Database {
     const separador_nome = sep ? sep.nome : 'Separador Desconhecido';
     const cleanCaixa = entry.caixa.trim().toUpperCase();
     
-    // Lookup box in caixas_base if items or pedido not provided
+  
     let pedido = entry.pedido?.trim();
     let itens = Number(entry.itens);
 
@@ -1557,7 +1553,7 @@ class Database {
     if (!pedido) pedido = `PED-${cleanCaixa.replace(/\D/g, '') || '000'}`;
     if (isNaN(itens) || itens <= 0) itens = 1;
 
-    // IMPEDE DUPLICIDADE: Verifica se a Caixa OU o Pedido já foram bipados anteriormente
+
     const existingDuplicate = this.findDuplicateLancamento(cleanCaixa, pedido);
     if (existingDuplicate) {
       const dataHoraOrig = new Date(existingDuplicate.data).toLocaleString('pt-BR');
@@ -1620,7 +1616,7 @@ class Database {
     let duplicatesCount = 0;
     const now = new Date();
 
-    // Sets to prevent duplicates inside the batch itself
+
     const loteConfirmacaoId = identity.id;
     const batchCaixasSeen = new Set<string>();
     const batchPedidosSeen = new Set<string>();
@@ -1647,7 +1643,7 @@ class Database {
       const knownCaixa = baseBox?.caixa?.trim().toUpperCase();
       const knownPedido = baseBox?.pedido?.trim().toUpperCase();
 
-      // 1. CHECAGEM CONTRA O BANCO DE DADOS: se já existe, descarta a duplicidade
+
       const existingInDb = this.findDuplicateLancamento(cleanCaixa, cleanPedido);
       if (existingInDb) {
         duplicatesCount++;
@@ -1658,10 +1654,10 @@ class Database {
           motivo: `Já bipado por ${existingInDb.separador_nome} em ${timeFormatted}. Primeiro registro mantido.`,
           originalId: existingInDb.id
         });
-        continue; // DESCARTA AUTOMATICAMENTE A DUPLICIDADE!
+        continue; 
       }
 
-      // 2. CHECAGEM CONTRA O PRÓPRIO LOTE: se a caixa ou pedido repetiu no lote, mantém só a primeira
+
       const isDuplicatedInBatch = 
         batchCaixasSeen.has(cleanCaixa) || 
         (knownCaixa && batchCaixasSeen.has(knownCaixa)) ||
@@ -1679,7 +1675,7 @@ class Database {
           pedido,
           motivo: `Repetido mais de uma vez no mesmo lote. Apenas o primeiro bip foi mantido.`
         });
-        continue; // DESCARTA AUTOMATICAMENTE A DUPLICIDADE!
+        continue; 
       }
 
       batchCaixasSeen.add(cleanCaixa);
@@ -1830,7 +1826,7 @@ class Database {
     return initial;
   }
 
-  // --- NETWORK STORAGE & SERVER DRIVE (F:\) INTEGRATION ---
+  
   private getSavedNetworkPath(): string {
     try {
       if (fs.existsSync(CONFIG_PATH)) {
@@ -1929,7 +1925,7 @@ class Database {
       record.observacao = record.observacao ? `${record.observacao} | ${observacao}` : observacao;
     }
 
-    // Calculate duration in minutes with seconds precision
+
     try {
       const [hIni, mIni, sIni] = record.hora_inicio.split(':').map(Number);
       const [hFim, mFim, sFim] = horaFimStr.split(':').map(Number);
@@ -1939,8 +1935,9 @@ class Database {
         record.duracao_minutos = Math.max(0, Math.round(diffSecs / 60));
       }
     } catch {
-      // Fallback
+
     }
+  
 
     record.updatedAt = new Date().toISOString();
     await saveDocumentToFirestore('tempos_ociosos', record.id, record);
@@ -2022,7 +2019,7 @@ class Database {
     if (updates.status) record.status = updates.status;
     if (updates.observacao !== undefined) record.observacao = updates.observacao?.trim() || undefined;
 
-    // Recalculate duration if both start and end exist
+
     if (record.hora_inicio && record.hora_fim) {
       try {
         const [hIni, mIni, sIni] = record.hora_inicio.split(':').map(Number);
@@ -2032,8 +2029,8 @@ class Database {
           if (diffSecs < 0) diffSecs += 24 * 3600;
           record.duracao_minutos = Math.max(0, Math.round(diffSecs / 60));
         }
-      } catch {
-        // keep old
+  
+    } catch {
       }
     } else if (!record.hora_fim) {
       record.duracao_minutos = undefined;
@@ -2056,7 +2053,7 @@ class Database {
     return true;
   }
 
-  // --- TEMPOS DE OPERAÇÃO E INTERVALO ENTRE LOTES BIPADOS ---
+
 
   public getConfigTemposOperacao(): ConfigTemposOperacao {
     if (!this.data.config_tempos_operacao) {
@@ -2105,13 +2102,13 @@ class Database {
     const nowMs = params.customTimestamp ? new Date(params.customTimestamp).getTime() : Date.now();
     const boundaries = getSaoPauloDayBoundaries(nowMs);
 
-    // 1. Verifica se a atividade do operador estava encerrada manualmente
+
     const estadoAtividade = this.getEstadoAtividadeOperador(params.operadorId);
     const estavaEncerrado = Boolean(estadoAtividade && estadoAtividade.status === 'encerrado');
 
     let prevRecord = estavaEncerrado ? null : (previous || await getOperadorUltimoBip(params.operadorId));
 
-    // Se não encontrou no Redis e não estava encerrado, busca no histórico em memória daquele operador hoje
+
     if (!prevRecord && !estavaEncerrado) {
       const recent = [...(this.data.tempos_operacao || [])].sort((a, b) => Date.parse(b.timestampConfirmacao) - Date.parse(a.timestampConfirmacao)).find(t => 
         t.operadorId === params.operadorId && 
@@ -2122,22 +2119,20 @@ class Database {
       }
     }
 
-    // Verifica se houve reinício / zeragem de indicadores para este operador
+
     const reinicio = this.getReinicioAtivo(params.operadorId, boundaries.dateStr);
     if (reinicio && prevRecord && prevRecord.timestamp < reinicio.timestampReinicioMs) {
-      // O bipe anterior ocorreu ANTES da zeragem dos indicadores.
-      // Regra: novos bipes devem alimentar os indicadores normalmente, sem recuperar valores antigos
-      // nem contar intervalos anteriores ao reinício.
+   
       prevRecord = null;
     }
 
     let diffMs = 0;
 
     if (prevRecord && prevRecord.timestamp > 0) {
-      const prevDateStr = getSaoPauloDayBoundaries(prevRecord.timestamp).dateStr;
-      // Valida se o bipe anterior ocorreu no mesmo dia operacional em São Paulo
+  
+    const prevDateStr = getSaoPauloDayBoundaries(prevRecord.timestamp).dateStr;
       if (prevDateStr === boundaries.dateStr && nowMs > prevRecord.timestamp) {
-        // Encontra se houve retorno antecipado durante o almoço (bipe entre 13:00 e 14:07)
+ 
         const opBipesToday = (this.data.tempos_operacao || []).filter(t => 
           t.operadorId === params.operadorId && 
           getSaoPauloDayBoundaries(Date.parse(t.timestampConfirmacao)).dateStr === boundaries.dateStr
@@ -2165,7 +2160,7 @@ class Database {
       }
     }
 
-    // Prepara o registro; publicação e avanço do cursor ocorrem somente após o commit.
+
     const prevTimestampIso = (prevRecord && prevRecord.timestamp > 0) ? new Date(prevRecord.timestamp).toISOString() : null;
     const record: TempoOperacao = {
       id: `top_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
@@ -2201,7 +2196,7 @@ class Database {
 
   private isDeletedConfirmation(t: TempoOperacao): boolean {
     if (t.loteExcluido) return true;
-    // This ID is emitted only by confirmLancamentos for identified confirmations.
+ 
     const prefix = `top_${t.loteId}_`;
     const identified = Boolean(t.id?.startsWith(prefix) && /^\d+$/.test(t.id.slice(prefix.length)) && t.loteId?.length >= 16);
     return identified && !this.data.lancamentos.some(l => l.loteConfirmacaoId === t.loteId && l.separador_id === t.operadorId);
@@ -2269,11 +2264,10 @@ class Database {
     const nowIso = now.toISOString();
     const nowMs = now.getTime();
 
-    // 1. Busca estado atual do operador
+
     const estadoAtual = this.getEstadoAtividadeOperador(params.operadorId);
 
-    // Proteção contra cliques repetidos / encerramento duplicado:
-    // Se já estiver encerrado hoje, não calcula nem duplica nada!
+  
     if (estadoAtual && estadoAtual.status === 'encerrado') {
       return {
         success: true,
@@ -2282,11 +2276,11 @@ class Database {
       };
     }
 
-    // 2. Busca métrica atual do operador hoje para obter último bipe e média
+
     const separador = this.data.separadores.find(s => s.id === params.operadorId);
     const nomeOperador = separador?.nome || estadoAtual?.nomeOperador || 'Operador';
     
-    // Obtém métricas atuais sem o encerramento
+ 
     const metricas = this.getMetricasProdutividadeOperadores();
     const metrica = metricas.find(m => m.operadorId === params.operadorId);
 
@@ -2299,8 +2293,8 @@ class Database {
         const netDiffMs = calcularTempoAtivoIntervalo(lastBipMs, nowMs);
         const netDiffMin = netDiffMs / 60000;
 
-        const mediaMin = metrica?.mediaIntervaloMinutos || 0;
-        // Regra operacional: se passou da média individual, a diferença vira ociosidade consolidada
+ 
+       const mediaMin = metrica?.mediaIntervaloMinutos || 0;
         if (mediaMin > 0 && netDiffMin > mediaMin) {
           ociosidadeAdicionalConsolidadaMinutos = Number((netDiffMin - mediaMin).toFixed(1));
         }
@@ -2319,8 +2313,8 @@ class Database {
       updatedAt: nowIso
     };
 
-    await salvarEstadoAtividadeFirestore(novoEstado);
-    // Atualiza na base de dados
+ 
+   await salvarEstadoAtividadeFirestore(novoEstado);
     const existingIdx = this.data.estados_atividade.findIndex(e => e.operadorId === params.operadorId);
     if (existingIdx >= 0) {
       this.data.estados_atividade[existingIdx] = novoEstado;
@@ -2328,7 +2322,7 @@ class Database {
       this.data.estados_atividade.push(novoEstado);
     }
 
-    // Persiste no Redis Upstash
+
     setOperadorEstadoAtividade(novoEstado).catch(console.warn);
 
     return {
@@ -2391,7 +2385,7 @@ class Database {
   }
 
   public async reiniciarMetricasProdutividade(params: {
-    colaboradorId: string; // 'todos' ou ID específico
+    colaboradorId: string; 
     periodo: 'hoje' | 'esta_semana';
     adminEmail: string;
     adminNome: string;
@@ -2409,7 +2403,7 @@ class Database {
     const dataInicio = params.periodo === 'hoje' ? weekBounds.todayDateStr : weekBounds.mondayDateStr;
     const dataFim = weekBounds.todayDateStr;
 
-    // Determina colaboradores afetados
+  
     let colaboradoresAfetados: Array<{ id: string; nome: string }> = [];
     if (params.colaboradorId === 'todos') {
       const activeSeps = this.data.separadores.filter(s => s.ativo);
@@ -2438,8 +2432,7 @@ class Database {
       criadoEm: nowIso
     };
 
-    // O marcador preserva o corte dos relatórios derivados de lançamentos operacionais.
-    // Os tempos originais são removidos fisicamente, antes de confirmar sucesso.
+
     await excluirTemposOperacaoFirestore({
       inicio: new Date(`${dataInicio}T00:00:00-03:00`).toISOString(),
       fimExclusivo: new Date(nowMs + 1).toISOString(),
@@ -2576,14 +2569,14 @@ class Database {
       throw new Error('Data de corte inválida. Formato esperado: AAAA-MM-DD');
     }
 
-    // 1. Tempos de operação que serão purgados (< dataCorte)
+   
     const temposParaExcluir = (this.data.tempos_operacao || []).filter(t => {
       if (!t.timestampConfirmacao) return false;
       const dt = getBrazilLocalTime(new Date(t.timestampConfirmacao));
       return dt.date < dataCorte;
     });
 
-    // 2. Coleta de datas mínimas e máximas afetadas
+
     let minDate: string | null = null;
     let maxDate: string | null = null;
     const updateMinMax = (d: string) => {
@@ -2596,7 +2589,7 @@ class Database {
       updateMinMax(dt.date);
     }
 
-    // 3. Verifica também lançamentos históricos que geravam intervalos antes de dataCorte
+
     const lancamentosAntes = (this.data.lancamentos || []).filter(l => {
       if (!l.data) return false;
       const dt = getBrazilLocalTime(new Date(l.data));
@@ -2608,7 +2601,7 @@ class Database {
       updateMinMax(dt.date);
     }
 
-    // 4. Calcula quantidade de intervalos de histórico afetados
+  
     let intervalosHistoricoCount = 0;
     const operadoresAfetadosSet = new Set<string>();
 
@@ -2667,7 +2660,7 @@ class Database {
     await excluirTemposOperacaoFirestore({ fimExclusivo: new Date(`${params.dataCorte}T00:00:00-03:00`).toISOString() });
     await saveDocumentToFirestore('config', 'metricas_controle', { corte_metricas_data: this.data.corte_metricas_data && this.data.corte_metricas_data > params.dataCorte ? this.data.corte_metricas_data : params.dataCorte });
 
-    // 1. Purga fisicamente tempos_operacao anteriores à data de corte
+
     const antesCount = (this.data.tempos_operacao || []).length;
     this.data.tempos_operacao = (this.data.tempos_operacao || []).filter(t => {
       if (!t.timestampConfirmacao) return false;
@@ -2676,12 +2669,12 @@ class Database {
     });
     const purgedTempos = antesCount - this.data.tempos_operacao.length;
 
-    // 2. Define o marco de corte para relatórios históricos de bipes
+  
     if (!this.data.corte_metricas_data || params.dataCorte > this.data.corte_metricas_data) {
       this.data.corte_metricas_data = params.dataCorte;
     }
 
-    // 3. Purga reinícios de produtividade antigos anteriores à data de corte
+ 
     if (this.data.reinicios_produtividade && this.data.reinicios_produtividade.length > 0) {
       this.data.reinicios_produtividade = this.data.reinicios_produtividade.filter(r => {
         return r.dataFim >= params.dataCorte;
@@ -2690,7 +2683,7 @@ class Database {
 
     const totalExcluido = previa.totalRegistros > 0 ? previa.totalRegistros : purgedTempos;
 
-    // 4. Cria registro oficial de auditoria
+
     const auditRecord: RegistroExclusaoMetricasAntigas = {
       id: `excl_metricas_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
       dataOperacao: new Date().toISOString(),
@@ -2711,10 +2704,10 @@ class Database {
     }
     this.data.exclusoes_metricas_antigas.unshift(auditRecord);
 
-    // 5. Persiste localmente
+
     this.persist();
 
-    // Falha de persistência retorna erro, nunca sucesso aparente.
+
     await saveDocumentToFirestore('exclusoes_metricas_antigas', auditRecord.id, auditRecord);
     await confirmarExclusaoMetricasUpstash(this.data.tempos_operacao, this.data.reinicios_produtividade || [], {
       corte_metricas_data: this.data.corte_metricas_data,
@@ -2740,8 +2733,8 @@ class Database {
     const auditorias = (this.data.exclusoes_metricas_antigas || [])
       .filter(a => a.dataCorte === corte)
       .map(a => Date.parse(a.dataOperacao || a.criadoEm))
-      .filter(Number.isFinite);
-    // Sem auditoria não há como distinguir dado antigo de novo: preserva o bloqueio.
+ 
+     .filter(Number.isFinite);
     return auditorias.length > 0 && timestamp > Math.max(...auditorias);
   }
 
@@ -2778,7 +2771,7 @@ class Database {
       return sec > 0 ? `${m} min ${sec} s` : `${m} min`;
     };
 
-    // Filtra separadores a incluir
+
     let targetSeparadores = this.data.separadores;
     if (params.operadorId && params.operadorId !== 'todos') {
       targetSeparadores = targetSeparadores.filter(s => s.id === params.operadorId);
@@ -2811,7 +2804,7 @@ class Database {
       const spToday = getBrazilLocalTime().date;
       const corteValido = (this.data.corte_metricas_data && this.data.corte_metricas_data <= spToday) ? this.data.corte_metricas_data : '';
 
-      // A. Coleta dos lançamentos
+
       if (Array.isArray(this.data.lancamentos)) {
         for (const lanc of this.data.lancamentos) {
           if (lanc.separador_id !== sep.id || !lanc.data) continue;
@@ -2833,7 +2826,7 @@ class Database {
         }
       }
 
-      // B. Coleta de tempos_operacao
+
       if (Array.isArray(this.data.tempos_operacao)) {
         for (const top of this.data.tempos_operacao) {
           if (this.isDeletedConfirmation(top) || top.operadorId !== sep.id || !top.timestampConfirmacao) continue;
@@ -2857,30 +2850,29 @@ class Database {
         }
       }
 
-      // Verifica reinício de produtividade para o separador no período consultado
+ 
       let reinicioSep: RegistroReinicioProdutividade | null = null;
       if (this.data.reinicios_produtividade && this.data.reinicios_produtividade.length > 0) {
         const matches = this.data.reinicios_produtividade.filter(r => {
           if (!r) return false;
           const affects = r.tipoEscopo === 'todos' || r.colaboradorId === sep.id || (Array.isArray(r.colaboradoresAfetados) && r.colaboradoresAfetados.some(c => c.id === sep.id));
           if (!affects) return false;
-          // Verifica se o período do reinício sobrepõe [startDate, endDate]
+
           return r.dataInicio <= endDate && r.dataFim >= startDate;
         });
         if (matches.length > 0) {
           reinicioSep = matches.sort((a, b) => b.timestampReinicioMs - a.timestampReinicioMs)[0];
         }
-      }
+      }      const allBipes = Array.from(bipesMap.values()).sort((a, b) => a.timestamp - b.timestamp);
 
-      const allBipes = Array.from(bipesMap.values()).sort((a, b) => a.timestamp - b.timestamp);
-      // Lotes contabilizados: se houve reinício no período, apenas bipes posteriores ao reinício contam
+
       const bipesContabilizados = reinicioSep
         ? allBipes.filter(b => b.timestamp >= reinicioSep!.timestampReinicioMs)
         : allBipes;
       const totalLotes = bipesContabilizados.length;
       totalLotesGeral += totalLotes;
 
-      // Agrupa bipes por dia para nunca cruzar a virada do dia ou períodos fora da jornada
+
       const bipesPorDia = new Map<string, RawBipe[]>();
       for (const b of allBipes) {
         const arr = bipesPorDia.get(b.dateStr) || [];
@@ -2890,7 +2882,7 @@ class Database {
 
       const diasComAtividade = bipesPorDia.size;
 
-      // 2. Constrói intervalos entre bipes consecutivos para cada dia
+
       const intervalos: DetalheIntervaloBipe[] = [];
 
       for (const [dayStr, dayBipes] of bipesPorDia.entries()) {
@@ -2910,14 +2902,14 @@ if (
 ) {
   continue;
 }
-          if (!this.intervaloAposCorte(prev.timestamp) || !this.intervaloAposCorte(curr.timestamp)) continue;
-          // Never bridge the time occupied by an explicitly deleted confirmation.
+
+if (!this.intervaloAposCorte(prev.timestamp) || !this.intervaloAposCorte(curr.timestamp)) continue;
           if ((this.data.tempos_operacao || []).some(t => this.isDeletedConfirmation(t) && t.operadorId === sep.id &&
             Date.parse(t.timestampConfirmacao) > prev.timestamp && Date.parse(t.timestampConfirmacao) < curr.timestamp)) continue;
           const rawDiffMs = curr.timestamp - prev.timestamp;
           if (rawDiffMs <= 0) continue;
 
-          // Coleta pausas da supervisão do operador neste dia
+
           const opPausasSupervisao = (this.data.tempos_ociosos || []).filter(to => to.separador_id === sep.id && to.data === dayStr);
           const pausasSupervisaoSegmentos = opPausasSupervisao.map(to => ({
             inicioMs: parseHoraToMs(dayStr, to.hora_inicio),
@@ -2925,7 +2917,7 @@ if (
             tipo: to.tipo
           })).filter(p => p.inicioMs > 0);
 
-          // Cálculo unificado com desconto de almoço, parada 16:40 e pausas da supervisão (sobreposições unificadas)
+ 
           const calc = calcularIntervaloComPausas({
             startMs: prev.timestamp,
             endMs: curr.timestamp,
@@ -2983,8 +2975,7 @@ if (
         }
       }
 
-      // 3. Calcula a média dos intervalos válidos concluídos:
-      // média = soma dos intervalos operacionais válidos concluídos ÷ quantidade desses intervalo
+
 
 const validIntervals = intervalos.filter(it => it.entraNaMedia);
 const totalIntervalosValidos = validIntervals.length;
@@ -3082,7 +3073,7 @@ opLancamentosPeriodo = opLancamentosPeriodo.filter(
       });
     }
 
-    // Ordena separadores: primeiro os que mais biparam, depois por ritmo
+  
     separadoresResumo.sort((a, b) => {
       if (b.totalLotes !== a.totalLotes) return b.totalLotes - a.totalLotes;
       return a.mediaIntervaloMinutos - b.mediaIntervaloMinutos;
@@ -3147,7 +3138,7 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
         lastModified = stats.mtime.toISOString();
       }
     } catch {
-      // ignore
+ 
     }
 
     let networkAccessible = false;
@@ -3160,7 +3151,7 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
         networkStatusMsg = 'Unidade de rede conectada e acessível diretamente';
       }
     } catch {
-      // On cloud containers, F:\ is a remote client mount path
+
       networkAccessible = false;
     }
 
@@ -3203,7 +3194,7 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
     const jsonStr = JSON.stringify(this.data, null, 2);
     fs.writeFileSync(snapshotPath, jsonStr, { encoding: 'utf-8', mode: 0o600 });
 
-    // Attempt direct write if mounted locally (e.g. on Windows with F: drive)
+
     let wroteToDirectPath = false;
     try {
       if (!this.canWriteNetworkTarget(target)) throw new Error('Destino externo não configurado no servidor.');
@@ -3213,14 +3204,14 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
       }
       fs.writeFileSync(target, jsonStr, { encoding: 'utf-8', mode: 0o600 });
 
-      // Also write Excel directly to the network folder
+
       const netExcelPath = path.join(targetDir, 'EXPEDICAO_BASE_COMPLETA.xlsx');
       const excelBuf = this.generateExcelBuffer();
       fs.writeFileSync(netExcelPath, excelBuf);
 
       wroteToDirectPath = true;
     } catch {
-      // Expected when running in standard cloud sandbox without direct Samba mount
+ 
     }
 
     this.saveNetworkConfig({ networkPath: target, lastSync: now });
@@ -3257,7 +3248,7 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
       corte_metricas_data: imported.corte_metricas_data || this.data.corte_metricas_data || ''
     };
 
-    // Confirma as gravações antes de publicar sucesso e substituir a memória.
+
     for (const collectionName of ['supervisores', 'separadores', 'caixas_base', 'lancamentos', 'tempos_ociosos'] as const) {
       if (collectionName === 'supervisores' && !Array.isArray(imported.supervisores)) continue;
       const records = newData[collectionName];
@@ -3289,9 +3280,7 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
     };
   }
 
-  // -------------------------------------------------------------
-  // PRODUTOS (Rotas /api/bipar, /api/produtos/lote, /api/produtos)
-  // -------------------------------------------------------------
+
   public addProduto(item: { id?: string; codigo: string; validade: string; operador?: string; criadoEm?: string }): ProdutoEstoque {
     if (!this.data.produtos) this.data.produtos = [];
     const novo: ProdutoEstoque = {
@@ -3322,7 +3311,7 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
 
   public getProdutos(limite: number = 50): ProdutoEstoque[] {
     if (!this.data.produtos) return [];
-    // Ordena por validade crescente (o que vence primeiro vem na frente)
+
     const sorted = [...this.data.produtos].sort((a, b) => {
       return a.validade.localeCompare(b.validade);
     });

@@ -57,10 +57,11 @@ export const SessionExpiredModal: React.FC<SessionExpiredModalProps> = ({
       aria-labelledby="session-expired-title"
     >
       <div className="bg-[#FAF6F0] dark:bg-[#1A0E1A] text-[#140C14] dark:text-[#F7EFE5] border-2 border-[#E08B2B]/60 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl relative overflow-hidden">
-        {/* Glow Accent Top */}
+       
         <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#E08B2B] via-[#E89E48] to-[#E08B2B]" />
 
-        {/* Header with Warning Icon */}
+       
+       
         <div className="text-center mb-6">
           <div className="w-16 h-16 rounded-2xl bg-[#E08B2B]/15 border border-[#E08B2B]/40 flex items-center justify-center mx-auto mb-3 shadow-inner">
             <ShieldAlert className="w-9 h-9 text-[#E08B2B] animate-pulse" />
@@ -73,7 +74,8 @@ export const SessionExpiredModal: React.FC<SessionExpiredModalProps> = ({
           </p>
         </div>
 
-        {/* Active Account Card */}
+      
+      
         <div className="mb-6 p-4 rounded-2xl bg-white dark:bg-[#140C14] border border-[rgba(90,45,60,0.18)] dark:border-[rgba(230,215,195,0.18)] flex items-center gap-3.5 shadow-sm">
           <div 
             className="w-12 h-12 rounded-xl flex items-center justify-center text-white font-bold text-base shadow-sm shrink-0"
@@ -99,7 +101,8 @@ export const SessionExpiredModal: React.FC<SessionExpiredModalProps> = ({
           </div>
         </div>
 
-        {/* Error Alert */}
+        
+        
         {error && (
           <div className="mb-4 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-semibold flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
@@ -107,7 +110,8 @@ export const SessionExpiredModal: React.FC<SessionExpiredModalProps> = ({
           </div>
         )}
 
-        {/* Password Form */}
+        
+        
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-bold text-[#140C14] dark:text-[#F7EFE5] mb-1.5">
@@ -154,7 +158,8 @@ export const SessionExpiredModal: React.FC<SessionExpiredModalProps> = ({
               className="w-full py-2 px-3 rounded-xl text-xs font-semibold text-[#23121E]/80 dark:text-[#D4C3B3] hover:bg-black/5 dark:hover:bg-white/5 transition-all flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span>Trocar de Conta / Entrar como outro colaborador</span>
+              <span>
+              </span>
             </button>
           </div>
         </form>

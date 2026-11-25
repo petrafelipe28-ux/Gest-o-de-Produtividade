@@ -42,9 +42,9 @@ export function createSecurity(options: { redis:()=>any; findUser:(id:string)=>S
         const count=await r.eval("local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end return n",1,key);
         if(Number(count)>60){res.setHeader('Retry-After','60');return res.status(429).json({error:'Muitas tentativas. Aguarde um minuto.'});}
         if(p!=='/auth/register')return next();
-        // Account creation is an authenticated manager operation.
+ 
       }
-      // Logout can clear an already-expired cookie; origin checks still apply.
+      
       if(p==='/auth/logout' && req.method==='POST') return next();
       const user=await sessions.validate(readSessionCookie(req.headers.cookie),options.findUser,mutable);
       if(!user)return res.status(401).json({error:'Confirme sua senha atual para continuar.',sessionExpired:true});
@@ -56,7 +56,7 @@ export function createSecurity(options: { redis:()=>any; findUser:(id:string)=>S
         delete req.headers['x-admin-key'];
         delete req.query.adminKey;
       }
-      // Replace actor claims, but preserve target account email/name and operational data.
+ 
       req.query.requesterEmail=user.email;
       req.query.user_email=user.email;
       req.query.autor=user.name;

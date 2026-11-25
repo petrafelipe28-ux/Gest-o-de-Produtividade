@@ -1,7 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import { buildWorkbook, type WorkbookData } from './workbook';
 
-/** CPU-heavy XLSX generation and file I/O never run on the HTTP event loop. */
+
 export function writeWorkbookIsolated(data: WorkbookData, targets: string[]): Promise<void> {
   const code = `
     const { parentPort, workerData, threadId } = require('node:worker_threads');
@@ -46,7 +46,7 @@ export function writeWorkbookIsolated(data: WorkbookData, targets: string[]): Pr
   });
 }
 
-/** Manual downloads use the same six-sheet builder, outside the HTTP event loop. */
+
 export function generateWorkbookIsolated(data: WorkbookData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(`

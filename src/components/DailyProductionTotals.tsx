@@ -5,8 +5,9 @@ import { safeFetchJson } from '../utils/apiUtils';
 
 type DailyTotals = { data: string; totalItensHoje: number; totalPedidosHoje: number; atualizadoEm: string };
 
-/** Daily production is independent of ranking filters and uses the complete server list. */
-export const DailyProductionTotals: React.FC = () => {
+
+
+xport const DailyProductionTotals: React.FC = () => {
   const { lancamentos, isConnected } = useApp();
   const [day, setDay] = useState(() => getSaoPauloNow().dateStr);
   const [result, setResult] = useState<DailyTotals | null>(null);
@@ -37,7 +38,7 @@ export const DailyProductionTotals: React.FC = () => {
         if (!disposed) setRefreshing(false);
       }
     };
-    // Coalesce bursts of SSE updates; polling also recovers missed events, without Firestore reads.
+
     const debounce = window.setTimeout(refresh, 150);
     const interval = window.setInterval(refresh, 30000);
     const onVisible = () => { setDay(getSaoPauloNow().dateStr); void refresh(); };

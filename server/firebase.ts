@@ -62,8 +62,7 @@ export function getFirestoreDb() {
   }
 }
 
-// The Render process is the only Firebase Auth user allowed by the candidate
-// rules. Application accounts keep their existing password and Redis session.
+
 let identity: ReturnType<typeof createFirestoreIdentityLease> | undefined;
 export function isFirestoreIdentityReady() { return identity?.ready() ?? false; }
 
@@ -119,10 +118,7 @@ export interface SyncOptions {
   skipReinicios?: boolean;
 }
 
-/**
- * Realiza contagem nativa de documentos usando a agregação do Firestore (Count Aggregation).
- * A agregação evita baixar documentos individuais; a cobrança depende das entradas de índice lidas.
- */
+
 export async function getFirestoreCollectionCount(collectionName: string): Promise<number> {
   const db = getFirestoreDb();
   if (!db) return 0;
@@ -137,7 +133,7 @@ export async function getFirestoreCollectionCount(collectionName: string): Promi
   }
 }
 
-/** Count only: a failed aggregation is unavailable, not an empty collection. */
+
 export async function getFirestoreAggregateStats() {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firestore indisponível para contagem.');
@@ -152,13 +148,7 @@ export async function getFirestoreAggregateStats() {
   return Object.fromEntries(entries);
 }
 
-/**
- * Blindagem do Cache no Boot (Eliminar Picos de Leituras):
- * Adiciona uma trava no carregamento inicial: verifica com .limit(1) se o Firestore
- * já possui dados em caixas_base ou separadores.
- * Se já contiver dados, QUALQUER script de seed (reset da base original) ou sobrescrita
- * é ESTRITAMENTE BLOQUEADO, respeitando 100% as planilhas importadas anteriormente.
- */
+
 export async function verificarSeFirestoreTemDados(): Promise<boolean> {
   const db = getFirestoreDb();
   if (!db) return false;
@@ -183,7 +173,7 @@ export async function verificarSeFirestoreTemDados(): Promise<boolean> {
     return false;
   } catch (err) {
     console.error('Erro ao verificar registros no Firestore:', err);
-    // Em caso de erro na checagem, por segurança NUNCA autoriza seed
+   
     return true;
   }
 }
@@ -198,11 +188,7 @@ export async function verificarECarregarDadosIniciais(): Promise<boolean> {
   return true;
 }
 
-/**
- * Salva snapshot compacto das caixas em documentos particionados (1.500 itens por doc).
- * Isso permite que um Cold Start no Render recupere todas as ~20.000 caixas em apenas ~14 leituras,
- * em vez de disparar 20.000 leituras individuais no Firestore.
- */
+
 export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void> {
   const db = getFirestoreDb();
   if (!db || !Array.isArray(caixas) || caixas.length === 0) return;
@@ -231,13 +217,12 @@ export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void
       updatedAt: nowIso
     });
 
-    // Quando geramos um novo snapshot compacto completo, limpamos a lista de exclusões pendentes
-    // pois o novo snapshot já reflete com fidelidade 100% o estado atual
+ 
     try {
       const delDocRef = doc(db, '_cache_snapshots', 'deleted_caixas');
       await setDoc(delDocRef, { ids: [], updatedAt: nowIso });
     } catch {
-      // non-blocking
+
     }
 
     console.log(`⚡ [Firestore Snapshot] Snapshot salvo com sucesso: ${caixas.length} caixas divididas em ${totalParts} partes.`);
@@ -246,10 +231,7 @@ export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void
   }
 }
 
-/**
- * Marca uma caixa na lista permanente de exclusões no Firestore para que
- * nenhum snapshot anterior a ressuscite após um restart ou recarregamento.
- */
+
 export async function markCaixaDeletedInFirestore(id: string, caixaCode?: string): Promise<void> {
   const db = getFirestoreDb();
   if (!db) return;
@@ -272,9 +254,7 @@ export async function markCaixaDeletedInFirestore(id: string, caixaCode?: string
   }
 }
 
-/**
- * Remove uma caixa da lista de exclusões se ela for recriada / adicionada novamente.
- */
+
 export async function unmarkCaixaDeletedInFirestore(id: string, caixaCode?: string): Promise<void> {
   const db = getFirestoreDb();
   if (!db) return;
@@ -296,9 +276,7 @@ export async function unmarkCaixaDeletedInFirestore(id: string, caixaCode?: stri
   }
 }
 
-/**
- * Carrega o snapshot particionado das caixas do Firestore junto com o timestamp do manifesto.
- */
+
 export async function loadCaixasSnapshotFromFirestore(): Promise<{ items: any[]; updatedAt?: string; sourceCount?: number; totalItems?: number } | null> {
   const db = getFirestoreDb();
   if (!db) return null;
@@ -339,12 +317,9 @@ export async function loadCaixasSnapshotFromFirestore(): Promise<{ items: any[];
   }
 }
 
-/**
- * Carrega caixas novas ou atualizadas no Firestore após uma data de referência (Delta Sync).
- * Blindado: desativado para garantir zero leituras em caixas_base no Firestore.
- */
+
 export async function carregarNovasCaixasFirestore(afterDate: string): Promise<any[]> {
-  // Blindado: as caixas são gerenciadas na nuvem via Upstash Redis
+
   return [];
 }
 
@@ -361,14 +336,14 @@ let caixasRecovery: Promise<import('./caixasUpstashCache').CaixasSnapshot> | nul
 let caixasRecoveryBlockedUntil = 0;
 let caixasRecoveryError: any = null;
 
-/** Upstash sem TTL; apenas mudanças ausentes são recuperadas no Firebase. */
+
 export async function carregarTodasCaixasFirestore(): Promise<any[]> {
   return (await carregarSnapshotCaixas()).items;
 }
 
 export async function carregarSnapshotCaixas(): Promise<import('./caixasUpstashCache').CaixasSnapshot> {
   if (caixasRecovery) return caixasRecovery;
-  // Protege também boot e sincronização manual, que não passam por CaixasFreshness.
+ 
   if (Date.now() < caixasRecoveryBlockedUntil) throw caixasRecoveryError;
   caixasRecovery = (async () => {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -408,7 +383,7 @@ function revisionSequence(revision: string): number {
   return sequence;
 }
 
-/** Diário transacional: recupera somente lotes que não chegaram ao Upstash. */
+
 async function recuperarMudancasCaixas(items: any[], cachedRevision: string, targetRevision: string): Promise<any[]> {
   const start = revisionSequence(cachedRevision);
   const end = revisionSequence(targetRevision);
@@ -428,7 +403,7 @@ async function recuperarMudancasCaixas(items: any[], cachedRevision: string, tar
   return Array.from(map.values());
 }
 
-/** Migração econômica: usa o snapshot compacto existente, nunca varre a coleção. */
+
 export async function migrarSnapshotLegadoCaixas(): Promise<any[]> {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firestore indisponível.');
@@ -436,7 +411,7 @@ export async function migrarSnapshotLegadoCaixas(): Promise<any[]> {
   if (!snapshot || !snapshot.updatedAt || !Number.isFinite(Date.parse(snapshot.updatedAt))) {
     throw Object.assign(new Error('Não há uma cópia compacta válida para recuperar a base sem leitura completa. Restaure a base no Upstash por uma exportação; nenhuma varredura automática foi realizada.'), { code: 'CAIXAS_RECOVERY_REQUIRED' });
   }
-  // updatedAt é ISO UTC nas gravações do sistema. A sobreposição inclui o instante do snapshot.
+
   const changed = await getDocs(query(collection(db, 'caixas_base'),
     where('updatedAt', '>=', snapshot.updatedAt), orderBy('updatedAt'), limit(501)));
   if (changed.size > 500) {
@@ -451,13 +426,12 @@ export async function migrarSnapshotLegadoCaixas(): Promise<any[]> {
   // Documentos encontrados na coleção oficial prevalecem, inclusive caixas recriadas.
   for (const item of changed.docs) map.set(item.id, { ...item.data(), id: item.id });
   const count = (await getCountFromServer(collection(db, 'caixas_base'))).data().count;
-  // A coleção original caixas_base possui registros duplicados históricos (2.703 duplicatas de importações anteriores).
   // Deduplicados no snapshot compacto, a contagem líquida preserva as caixas únicas oficiais.
   const expectedDuplicates = (snapshot.sourceCount && snapshot.totalItems)
     ? (snapshot.sourceCount - snapshot.totalItems)
     : (count > map.size && count - map.size === 2703 ? 2703 : 0);
   const effectiveCount = count - expectedDuplicates;
-  // Cópias antigas podem ter sido publicadas depois dos registros que não incluíram.
+  
   // Confere até 200 registros recentes, dentro do orçamento total de 500 documentos.
   const remainingBudget = Math.min(200, 500 - changed.size);
   if (effectiveCount > map.size && effectiveCount - map.size <= remainingBudget) {
@@ -556,7 +530,7 @@ export async function carregarTodosSeparadoresFirestore(): Promise<any[]> {
   }
 }
 
-/** Recuperação apenas de lançamentos; nunca consulta caixas_base. Falhas não viram lista vazia. */
+
 export async function recuperarLancamentosFirestore(month?: string): Promise<any[]> {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firebase indisponível para recuperar lançamentos.');
@@ -677,10 +651,10 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
   try {
     const result: Record<string, any> = {};
 
-    // 1. Supervisores (carrega todos os cadastros oficiais)
+    // 1. Supervisores 
     result['supervisores'] = await carregarTodosSupervisoresFirestore();
 
-    // 2. Separadores (carrega todos os colaboradores oficiais)
+    // 2. Separadores 
     result['separadores'] = await carregarTodosSeparadoresFirestore();
     try { result['estados_atividade'] = await carregarEstadosAtividadeFirestore(); }
     catch { console.warn('Estado de atividade indisponível no Firestore durante a sincronização.'); }
@@ -702,10 +676,10 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
     deletedLots.docs.forEach(item => operationMap.set(item.id, {...item.data(), id:item.id}));
     result['tempos_operacao'] = Array.from(operationMap.values());
 
-    // 3.8 Reinícios de Produtividade (Persistência permanente de zeragens)
+
     if (!options?.skipReinicios) result['reinicios_produtividade'] = await recuperarReiniciosFirestore();
 
-    // A recuperação das caixas é independente: uma cópia incompleta não apaga os demais cadastros.
+
     try {
       result['caixas_base'] = options?.skipCaixasBaseIfHasLocal ? [] : await carregarTodasCaixasFirestore();
     } catch (error: any) {
@@ -718,7 +692,7 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
       console.error('Base Geral não recuperada; continuando os demais dados:', error);
     }
 
-    // 5. Lançamentos
+
     if (!options?.skipLancamentos) result['lancamentos'] = options?.recoverAllLancamentos
       ? await recuperarLancamentosFirestore()
       : await carregarTodosLancamentosFirestore(options?.maxLancamentos || 2000);
@@ -743,7 +717,7 @@ function cleanForFirestore(obj: any): any {
   return cleaned;
 }
 
-/** Exclui somente tempos no escopo solicitado; nunca consulta caixas ou lançamentos. */
+
 export async function excluirTemposOperacaoFirestore(filtro: { inicio?: string; fimExclusivo: string; operadorId?: string }): Promise<number> {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firebase indisponível. Exclusão não confirmada.');
@@ -811,7 +785,7 @@ export async function deleteDocumentFromFirestore(collectionName: string, docId:
     else await deleteDoc(docRef);
     console.log(`🔥 [Firestore] Documento ${docId} excluído permanentemente de [${collectionName}]`);
 
-    // Para coleções de cadastro (separadores, supervisores), verifica se há registros remanescentes com esse id
+    
     if (collectionName === 'separadores' || collectionName === 'supervisores') {
       try {
         const snap = await getDocs(collection(db, collectionName));
@@ -823,7 +797,7 @@ export async function deleteDocumentFromFirestore(collectionName: string, docId:
           }
         }
       } catch {
-        // ignora erro no scan secundário
+
       }
     }
 
@@ -862,8 +836,8 @@ export async function batchSaveToFirestore(collectionName: string, items: { id: 
   const db = getFirestoreDb();
   if (!db || items.length === 0) return 0;
 
-  try {
-    // Firestore batch limit is 500 operations
+ try {
+ 
     const chunkSize = 400;
     let saved = 0;
     for (let i = 0; i < items.length; i += chunkSize) {
@@ -908,9 +882,7 @@ export function getFirebaseConfigDetails() {
   }
 }
 
-// -------------------------------------------------------------
-// FIRESTORE: Rota 1 - Bipar produto individual
-// -------------------------------------------------------------
+
 export async function biparProduto(item: { codigo: string; validade: string; operador?: string }): Promise<string> {
   const db = getFirestoreDb();
   if (!db) {
@@ -930,9 +902,7 @@ export async function biparProduto(item: { codigo: string; validade: string; ope
   return docRef.id;
 }
 
-// -------------------------------------------------------------
-// FIRESTORE: Rota 2 - Lote de produtos (Batch Write até 500 por transação)
-// -------------------------------------------------------------
+
 export async function salvarProdutosLote(produtos: Array<{ codigo: string; validade: string; operador?: string }>) {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firestore não inicializado');
@@ -963,9 +933,7 @@ export async function alterarProdutoFirestore(id: string, updates?: Record<strin
   });
 }
 
-// -------------------------------------------------------------
-// FIRESTORE: Rota 3 - Listagem ordenada por validade com limite
-// -------------------------------------------------------------
+
 export async function listarProdutos(limite: number = 50): Promise<any[]> {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firestore não inicializado');
@@ -974,9 +942,7 @@ export async function listarProdutos(limite: number = 50): Promise<any[]> {
   return snapshot.docs.map(docSnap => ({ ...docSnap.data(), id: docSnap.id }));
 }
 
-// -------------------------------------------------------------
-// FIRESTORE: Rota /api/caixas - Paginação por Cursor (startAfter)
-// -------------------------------------------------------------
+
 export async function listarCaixasCursor(ultimoId?: string, limite: number = 50): Promise<{
   caixas: any[];
   ultimoId: string | null;
@@ -991,11 +957,11 @@ export async function listarCaixasCursor(ultimoId?: string, limite: number = 50)
     const limiteSeguro = Math.min(Math.max(1, limite || 50), 50);
     const collectionName = 'caixas_base';
     const colRef = collection(db, collectionName);
+ 
     
-    // Consulta base na coleção caixas_base limitada estritamente a 50 itens
     let q = query(colRef, limit(limiteSeguro));
 
-    // Se ultimoId for informado, busca o snapshot do documento para startAfter
+ 
     if (ultimoId) {
       const docRef = doc(db, collectionName, ultimoId);
       const ultimoDocSnap = await getDoc(docRef);
@@ -1061,7 +1027,7 @@ export async function salvarZeragemMetricas(
 }
 
 
-/** Atomic deletion of selected launches and invalidation of emptied confirmations. */
+
 export async function excluirLancamentosConfirmados(ids: string[], lotes: {operadorId: string; loteId: string; timestampConfirmacao: string}[]) {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firestore indisponível. Exclusão não confirmada.');

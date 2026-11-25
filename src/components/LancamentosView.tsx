@@ -83,26 +83,27 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     addToast
   } = useApp();
 
-  // Mode: 'single' (Bipagem Única Direta) or 'batch' (Bipagem Múltipla / Vários Picklists)
+  
+  
   const [scanMode, setScanMode] = useState<'single' | 'batch'>('batch');
 
   const [recentSaved, setRecentSaved] = useState<Array<{ id: string; caixa: string; separador: string; itens: number; time: string }>>([]);
 
-  // Single Form State
+
   const [caixaInput, setCaixaInput] = useState('');
   const [selectedSeparadorId, setSelectedSeparadorId] = useState('');
   const [pedidoInput, setPedidoInput] = useState('');
   const [itensInput, setItensInput] = useState<number | ''>('');
   const [observacoesInput, setObservacoesInput] = useState('');
 
-  // Single Lookup result state
+  
   const [lookupLoading, setLookupLoading] = useState(false);
   const [foundCaixa, setFoundCaixa] = useState<CaixaBase | null>(null);
   const [isDuplicateWarning, setIsDuplicateWarning] = useState(false);
   const [duplicateHistory, setDuplicateHistory] = useState<Lancamento[]>([]);
   const [lookupFeedback, setLookupFeedback] = useState<string | null>(null);
 
-  // Batch Form State
+ 
   const [batchSeparadorId, setBatchSeparadorId] = useState('');
   const [batchScanInput, setBatchScanInput] = useState('');
   const [batchPasteInput, setBatchPasteInput] = useState('');
@@ -120,7 +121,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     found: boolean;
   } | null>(null);
 
-  // Global feedback and loading
+
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [duplicateBlockedError, setDuplicateBlockedError] = useState<{
@@ -133,7 +134,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const [flashDuplicateAlert, setFlashDuplicateAlert] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Filters state
+
   const [periodo, setPeriodo] = useState<PeriodoFiltro>('hoje');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
@@ -143,7 +144,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const [filterOnlyDuplicates, setFilterOnlyDuplicates] = useState<boolean>(false);
   const [batchFilterOnlyDuplicates, setBatchFilterOnlyDuplicates] = useState<boolean>(false);
 
-  // Operational Indicators State (WMS Clean Operation)
+ 
   const [showTechnicalPanel, setShowTechnicalPanel] = useState<boolean>(false);
   const [pedidosPendentes, setPedidosPendentes] = useState<number>(() => {
     const saved = localStorage.getItem('wms_pedidos_pendentes');
@@ -157,7 +158,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const [tempPendentes, setTempPendentes] = useState<number>(1250);
   const [tempMeta, setTempMeta] = useState<number>(150);
 
-  // Edit Modal State
+
   const [editingLancamento, setEditingLancamento] = useState<Lancamento | null>(null);
   const [editSepId, setEditSepId] = useState('');
   const [editCaixa, setEditCaixa] = useState('');
@@ -165,11 +166,11 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const [editItens, setEditItens] = useState<number>(1);
   const [editObs, setEditObs] = useState('');
 
-  // Delete Modal State
+  
   const [lancamentoToDelete, setLancamentoToDelete] = useState<Lancamento | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Bulk Selection & Operations State
+  
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
   const [isBulkEditModalOpen, setIsBulkEditModalOpen] = useState(false);
@@ -182,7 +183,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const singleCaixaInputRef = useRef<HTMLInputElement>(null);
   const batchScanInputRef = useRef<HTMLInputElement>(null);
 
-  // Refs síncronos para conferência instantânea em milissegundos (evita atraso de ciclo do React e rajadas de leitor)
+
   const batchItemsRef = useRef<BatchItem[]>([]);
   const submittingBatchRef = useRef(false);
   const retryBatchRef = useRef<{ ids: Set<string>; sepId: string; payload: Parameters<typeof addLancamentoBatch>[0] } | null>(null);
@@ -190,19 +191,19 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   const isSubmittingSingleRef = useRef<boolean>(false);
   const scanLockRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
 
-  // Mantém os refs sempre sincronizados em tempo real com o estado
+
   useEffect(() => {
     lancamentosRef.current = lancamentos;
   }, [lancamentos]);
 
-  // Active pickers sorted alphabetically (memoizado para evitar re-render loop)
+
   const activeSeparadores = useMemo(() => {
     return separadores
       .filter(s => s.ativo)
       .sort((a, b) => a.nome.localeCompare(b.nome));
   }, [separadores]);
 
-  // Auto-select active separador on mount and keep persisted
+
   useEffect(() => {
     if (activeSeparadores.length > 0) {
       const saved = localStorage.getItem('last_active_separador_id');
@@ -224,26 +225,26 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     localStorage.setItem('last_active_separador_id', id);
   };
 
-  // Comparador e normalizador rigoroso para detecção de duplicidades
+
   const areCodesMatching = (codeA: string | undefined | null, codeB: string | undefined | null): boolean => {
     if (!codeA || !codeB) return false;
-    // Remove caracteres de controle do leitor de código de barras e espaços
+
     const cleanStr = (s: any) => String(s || '').replace(/[\x00-\x1F\x7F]/g, '').trim().toUpperCase();
     const a = cleanStr(codeA);
     const b = cleanStr(codeB);
     if (!a || !b) return false;
     if (a === b) return true;
 
-    // Desconsidera placeholders genéricos
+
     if (a === 'PED-000' || b === 'PED-000' || a === 'PED-' || b === 'PED-') return false;
 
-    // Compara removendo prefixos usuais (CX-, PED-, BOX-, CAIXA-, PEDIDO-)
+
     const stripPrefix = (str: string) => str.replace(/^(CX|PED|BOX|CAIXA|PEDIDO)[-_:\s]*/i, '');
     const stripA = stripPrefix(a);
     const stripB = stripPrefix(b);
     if (stripA && stripB && stripA === stripB) return true;
 
-    // Compara apenas dígitos numéricos se ambos possuírem dígitos
+
     const digA = stripA.replace(/\D/g, '');
     const digB = stripB.replace(/\D/g, '');
     if (digA && digB) {
@@ -254,7 +255,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     return false;
   };
 
-  // Mapa de busca ultra-rápido com suporte a códigos com ou sem prefixo
+
   const caixasMap = React.useMemo(() => {
     const map = new Map<string, CaixaBase>();
     caixasBase.forEach(c => {
@@ -282,10 +283,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     return set;
   }, [lancamentos]);
 
-  // Cache dinâmico para caixas consultadas via API/Firestore que não estavam na página inicial da paginação
+
   const dynamicCaixasRef = React.useRef<Map<string, CaixaBase>>(new Map());
 
-  // Helper para verificar duplicidade contra lançamentos já salvos (combina SEMPRE estado e ref síncrono)
+
   const findDuplicateInDb = (caixaCode: string, pedidoCode?: string): Lancamento | undefined => {
     const cleanCaixa = caixaCode.trim().toUpperCase();
     const cleanPedido = pedidoCode ? pedidoCode.trim().toUpperCase() : '';
@@ -294,7 +295,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     const knownCaixa = baseBox?.caixa?.trim().toUpperCase();
     const knownPedido = baseBox?.pedido?.trim().toUpperCase();
 
-    // Combina SEMPRE todos os lançamentos do estado do app e do ref local síncrono sem deixar nenhum de fora
+
     const combinedMap = new Map<string, Lancamento>();
     (lancamentos || []).forEach(l => combinedMap.set(l.id, l));
     (lancamentosRef.current || []).forEach(l => combinedMap.set(l.id, l));
@@ -304,15 +305,15 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       const lCaixa = l.caixa.trim().toUpperCase();
       const lPedido = l.pedido ? l.pedido.trim().toUpperCase() : '';
 
-      // 1. Confronto Caixa <-> Caixa
+
       if (areCodesMatching(cleanCaixa, lCaixa)) return true;
       if (knownCaixa && areCodesMatching(knownCaixa, lCaixa)) return true;
 
-      // 2. Confronto Pedido <-> Pedido
+
       if (cleanPedido && areCodesMatching(cleanPedido, lPedido)) return true;
       if (knownPedido && areCodesMatching(knownPedido, lPedido)) return true;
 
-      // 3. Cruzamento Caixa <-> Pedido (caso operador tenha bipado o código de barras do pedido)
+
       if (areCodesMatching(cleanCaixa, lPedido)) return true;
       if (cleanPedido && areCodesMatching(cleanPedido, lCaixa)) return true;
       if (knownCaixa && areCodesMatching(knownCaixa, lPedido)) return true;
@@ -322,7 +323,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     });
   };
 
-  // Helper para verificar duplicidade contra a fila de conferência em lote atual (combina fila do estado e ref síncrono)
+
   const findDuplicateInBatch = (caixaCode: string, pedidoCode?: string): BatchItem | undefined => {
     const cleanCaixa = caixaCode.trim().toUpperCase();
     const cleanPedido = pedidoCode ? pedidoCode.trim().toUpperCase() : '';
@@ -331,7 +332,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     const knownCaixa = baseBox?.caixa?.trim().toUpperCase();
     const knownPedido = baseBox?.pedido?.trim().toUpperCase();
 
-    // Combina a fila do estado e a fila síncrona
+
     const combinedMap = new Map<string, BatchItem>();
     (batchItems || []).forEach(item => combinedMap.set(item.tempId, item));
     (batchItemsRef.current || []).forEach(item => combinedMap.set(item.tempId, item));
@@ -341,15 +342,15 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       const itemCaixa = item.caixa.trim().toUpperCase();
       const itemPedido = item.pedido ? item.pedido.trim().toUpperCase() : '';
 
-      // 1. Confronto Caixa <-> Caixa
+
       if (areCodesMatching(cleanCaixa, itemCaixa)) return true;
       if (knownCaixa && areCodesMatching(knownCaixa, itemCaixa)) return true;
 
-      // 2. Confronto Pedido <-> Pedido
+
       if (cleanPedido && areCodesMatching(cleanPedido, itemPedido)) return true;
       if (knownPedido && areCodesMatching(knownPedido, itemPedido)) return true;
 
-      // 3. Cruzamento Caixa <-> Pedido
+
       if (areCodesMatching(cleanCaixa, itemPedido)) return true;
       if (cleanPedido && areCodesMatching(cleanPedido, itemCaixa)) return true;
       if (knownCaixa && areCodesMatching(knownCaixa, itemPedido)) return true;
@@ -359,8 +360,10 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     });
   };
 
-  // -------------------------------------------------------------
-  // SINGLE SCAN MODE LOOKUP
+  //
+  
+  
+
   // -------------------------------------------------------------
   useEffect(() => {
     if (scanMode !== 'single') return;
@@ -585,14 +588,14 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     const clean = rawCode.trim().toUpperCase();
     let jaLancada = lancamentosSet.has(clean);
 
-    // 1. Procura na memória local da página ou no cache dinâmico
+
     let matched = findCaixaLocally(clean);
 
-    // 2. Se não encontrar na página atual (devido à paginação), consulta a API / Firestore que possui toda a base oficial
+
     if (!matched) {
       const lookupRes = await lookupCaixa(clean);
       if (lookupRes.error) {
-        // Falha real de conexão ou servidor - NUNCA transformar em Avulso!
+
         throw new Error(lookupRes.error);
       }
       jaLancada = jaLancada || Boolean(lookupRes.jaLancada);
@@ -616,7 +619,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         jaLancada
       };
     } else {
-      // 3. Somente cria avulso quando realmente NÃO existir em nenhum lugar da Base Geral / Firestore
+
       return {
         tempId: `${clean}-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         caixa: clean,
@@ -656,7 +659,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     }
   };
 
-  // Função centralizada para adicionar picklist/caixa na fila em lote com verificação rigorosa de duplicidade
+
   const handleAddBatchCode = async (rawCode: string) => {
     const now = Date.now();
     const code = String(rawCode || '').replace(/[\x00-\x1F\x7F]/g, '').trim();
@@ -671,7 +674,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       return;
     }
 
-    // Repetições conhecidas são respondidas antes de qualquer chamada de rede.
+
     const queued = findDuplicateInBatch(clean);
     const saved = findDuplicateInDb(clean);
     if (queued || saved || pendingScansRef.current.has(clean)) {
@@ -694,7 +697,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     const scanId = crypto.randomUUID();
     pendingScansRef.current.set(clean, { id: scanId });
     publishPendingScans();
-    // A resposta só pertence à fila se a consulta não foi removida/limpa.
+
     let newItem: BatchItem;
     try {
       newItem = await resolveAndProcessCaixaCode(code);
@@ -713,7 +716,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     const targetCaixa = newItem.caixa;
     const targetPedido = newItem.pedido;
 
-    // 1. CHECAGEM ANTI-REPETIÇÃO RÁPIDA (se bipar o mesmo código duas vezes em menos de 1.5s)
+
     if (scanLockRef.current.code === clean && (now - scanLockRef.current.time) < 1500) {
       playScannerBeep('error');
       setFlashDuplicateAlert(true);
@@ -738,13 +741,13 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       return;
     }
 
-    // 2. CHECAGEM DE DUPLICIDADE CONTRA LANÇAMENTOS JÁ SALVOS NO BANCO/FIREBASE
+
     const duplicateInDb = findDuplicateInDb(clean, targetPedido) || findDuplicateInDb(targetCaixa, targetPedido);
-    // 3. CHECAGEM DE DUPLICIDADE CONTRA A FILA ATUAL (LOTE PENDENTE)
+
     const duplicateInBatch = findDuplicateInBatch(clean, targetPedido) || findDuplicateInBatch(targetCaixa, targetPedido);
 
     if (duplicateInDb || duplicateInBatch || newItem.jaLancada) {
-      // SOM DE ERRO INDUSTRIAL NO LEITOR
+
       playScannerBeep('error');
       setFlashDuplicateAlert(true);
 
@@ -759,7 +762,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       const originalPed = duplicateInDb ? duplicateInDb.pedido : (duplicateInBatch ? duplicateInBatch.pedido : targetPedido);
       const originalCx = duplicateInDb ? duplicateInDb.caixa : (duplicateInBatch ? duplicateInBatch.caixa : targetCaixa);
 
-      // Adiciona na fila com jaLancada=true para aparecer em VERMELHO destacado na fila de bipados
+
       const dupItem = { ...newItem, jaLancada: true };
       batchItemsRef.current = [dupItem, ...batchItemsRef.current];
       setBatchItems(batchItemsRef.current);
@@ -778,22 +781,22 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         type: 'error'
       });
 
-      // Limpa feedbacks de sucesso anteriores
+
       setLastScannedFeedback(null);
       setSaveSuccess(null);
 
-      // Limpa o input no DOM e no state para o operador continuar bipando o próximo pedido
+   
       batchScanInputRef.current?.focus();
       return;
     }
 
-    // Registra o lock para o código atual
+
     scanLockRef.current = { code: clean, time: now };
 
-    // Se é um código único e válido:
+
     playScannerBeep('success');
 
-    // ATUALIZA O REF SÍNCRONO IMEDIATAMENTE antes do próximo bip
+
     batchItemsRef.current = [newItem, ...batchItemsRef.current];
     setBatchItems(batchItemsRef.current);
 
@@ -807,7 +810,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     setTimeout(() => setLastScannedFeedback(null), 3500);
   };
 
-  // Continuous scanner: adds to batch queue on Enter/Beep
+
   const handleBatchScanKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -820,11 +823,11 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     }
   };
 
-  // Process pasted list of picklists with automatic duplicate exclusion
+
   const handleProcessPastedCodes = async () => {
     if (!batchPasteInput.trim()) return;
 
-    // Split by newlines, tabs, commas, or spaces
+
     const codes = batchPasteInput
       .split(/[\n\r,\t; ]+/)
       .map(c => c.trim().toUpperCase())
@@ -944,7 +947,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       const confirmedIds = retryBatchRef.current.ids;
       retryBatchRef.current = null;
 
-      // Sincroniza imediatamente o ref com os novos lançamentos confirmados
+
       if (res?.lancamentos && res.lancamentos.length > 0) {
         lancamentosRef.current = [...res.lancamentos, ...lancamentosRef.current];
       }
@@ -974,7 +977,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
       batchScanInputRef.current?.focus();
       setTimeout(() => setSaveSuccess(null), 6000);
     } catch (err: any) {
-      // A definitive rejection permits editing. A timeout or expired session retries the exact same payload.
+
       if ([400, 403, 409, 422].includes(err.status)) retryBatchRef.current = null;
       playScannerBeep('error');
       setSaveError(retryBatchRef.current ? (err.message || 'Confirmação indisponível.') + ' Confirme novamente para recuperar o mesmo lote.' : (err.message || 'Erro ao lançar lote de picklists no Firebase'));
@@ -984,7 +987,6 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     }
   };
 
-  // Edit Modal Handlers
   const handleOpenEdit = (l: Lancamento) => {
     setEditingLancamento(l);
     setEditSepId(l.separador_id);
@@ -1014,7 +1016,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     }
   };
 
-  // Delete Modal Handler
+
   const handleConfirmDelete = async () => {
     if (!lancamentoToDelete) return;
     setIsDeleting(true);
@@ -1109,8 +1111,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     }
   };
 
-  // Filtered Lancamentos calculations
-  const { startDate, endDate, label: periodoLabel } = getPeriodDates(periodo, customStart, customEnd);
+ const { startDate, endDate, label: periodoLabel } = getPeriodDates(periodo, customStart, customEnd);
 
   const historyKey = JSON.stringify([startDate, endDate, filterSeparador, currentSupervisor?.email]);
   const [history, setHistory] = useState<{ key: string; rows: Lancamento[] } | null>(null);
@@ -1174,8 +1175,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     });
   }, [history, historyReady, startDate, endDate, filterSupervisor, filterSeparador, searchTerm]);
 
-  // Agrupamento O(N) de alta performance por número de pedido para detectar duplicidades
-  const { duplicateOrdersSet, duplicateOrdersCount, orderOccurrencesMap } = React.useMemo(() => {
+ const { duplicateOrdersSet, duplicateOrdersCount, orderOccurrencesMap } = React.useMemo(() => {
     const counts = new Map<string, number>();
     for (const l of baseFilteredLancamentos) {
       const p = (l.pedido || '').trim().toUpperCase();
@@ -1198,8 +1198,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     };
   }, [baseFilteredLancamentos]);
 
-  // Aplica filtro visual de "Mostrar apenas duplicados"
-  const filteredLancamentos = React.useMemo(() => {
+ 
+ const filteredLancamentos = React.useMemo(() => {
     if (!filterOnlyDuplicates) return baseFilteredLancamentos;
     return baseFilteredLancamentos.filter(l => {
       const p = (l.pedido || '').trim().toUpperCase();
@@ -1234,8 +1234,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
 
   const uniqueSupervisors = Array.from(new Set(lancamentos.map(l => l.autor)));
 
-  // Batch queue calculations & duplicate detection
-  const batchTotalItems = batchItems.reduce((acc, i) => acc + i.itens, 0);
+ const batchTotalItems = batchItems.reduce((acc, i) => acc + i.itens, 0);
 
   const { batchDuplicateOrdersSet, batchDuplicateOrdersCount, batchOrderOccurrencesMap } = React.useMemo(() => {
     const counts = new Map<string, number>();
@@ -1260,8 +1259,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     };
   }, [batchItems]);
 
-  // Recompute queue badges only when actual queue/launch data changes, not on every render.
-  const duplicateFlags = useMemo(() => {
+ const duplicateFlags = useMemo(() => {
     const flags = new Map<string, boolean>();
     for (const item of batchItems) {
       const inQueue = batchItems.some(other => other.tempId !== item.tempId && (
@@ -1287,16 +1285,13 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
     });
   }, [batchItems, batchFilterOnlyDuplicates, batchDuplicateOrdersSet, duplicateFlags]);
 
-  // Cálculos Operacionais WMS
-  const colaboradoresAtivos = activeSeparadores.length; // Ex: 21 ativos
+
+  const colaboradoresAtivos = activeSeparadores.length; 
   const colaboradoresNecessarios = metaPorColaborador > 0
     ? (pedidosPendentes > 0 ? Math.round(pedidosPendentes / metaPorColaborador) : 0)
-    : 0; // Ex: 740 / 80 = 9.25 -> 9 colaboradores (>= 9.50 arredonda para 10)
-
-  return (
+    : 0; 
     <div className="space-y-3">
-      {/* BARRA DE INDICADORES OPERACIONAIS COMPACTA (GRUPO PETRA) */}
-      <div className="flex flex-wrap items-center justify-between gap-y-1.5 gap-x-4 py-2 px-4 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl text-xs text-[#D4C3B3] shadow-md">
+     <div className="flex flex-wrap items-center justify-between gap-y-1.5 gap-x-4 py-2 px-4 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl text-xs text-[#D4C3B3] shadow-md">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           
   

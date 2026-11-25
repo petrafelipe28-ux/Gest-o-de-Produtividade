@@ -26,7 +26,7 @@ export const AdminPromptModal: React.FC<AdminPromptModalProps> = ({
     setError(null);
     const pass = password.trim();
     
-    // Validação da Chave Administrativa Mestra Oficial do Sistema
+   
     if (pass === 'Vdaxis2018') {
       setPassword('');
       setError(null);

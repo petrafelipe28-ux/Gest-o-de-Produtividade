@@ -27,7 +27,7 @@ export const RankingView: React.FC = () => {
   const rankingData = resultFilter === filterKey ? rankingResult : null;
   const [loading, setLoading] = useState(true);
 
-  // Selected collaborator for detail modal
+
   const [selectedColab, setSelectedColab] = useState<RankingItem | null>(null);
 
   const [error, setError] = useState<string | null>(null);
@@ -44,14 +44,14 @@ export const RankingView: React.FC = () => {
       .then(summary => { if (active) { setRankingData(summary); setResultFilter(filter); } })
       .catch(err => { if (active) setError(err?.message || 'Não foi possível carregar o ranking.'); })
       .finally(() => { if (active) setLoading(false); });
-    // Old responses must never overwrite a newer filter or an unmounted view.
-    return () => { active = false; };
+
+      return () => { active = false; };
   }, [periodo, customStart, customEnd, onlyActive, getRanking, retry]);
 
   const items = rankingData?.items || [];
 
 
-  // Helper for status badge color - Discreet & Executive
+
   const getClassBadge = (classificacao: RankingItem['classificacao']) => {
     switch (classificacao) {
       case 'Alta Performance':
@@ -74,7 +74,7 @@ export const RankingView: React.FC = () => {
     }
   };
 
-  // Get collaborator's launched boxes in the period
+
   const selectedColabLaunches: Lancamento[] = (selectedColab && Array.isArray(selectedColab.lancamentos_ids))
     ? lancamentos.filter(l => l && selectedColab.lancamentos_ids.includes(l.id))
     : [];
@@ -87,9 +87,9 @@ export const RankingView: React.FC = () => {
         <button type="button" className="ml-3 underline" onClick={() => setRetry(n => n + 1)}>Tentar novamente</button>
       </div>}
       {loading && rankingData && <p role="status" className="text-xs opacity-70">Atualizando ranking…</p>}
-      {/* SECTION 1: COMPACT CONTROLS & FILTER BAR */}
+
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl px-5 py-3 shadow-md flex flex-wrap items-center justify-between gap-3">
-        {/* Period Dropdown Selector */}
+
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <Filter className="w-3.5 h-3.5 text-[#E08B2B]" />
@@ -136,11 +136,12 @@ export const RankingView: React.FC = () => {
               onChange={e => setOnlyActive(e.target.checked)}
               className="rounded-[4px] border-[rgba(230,215,195,0.3)] bg-[#1A0E1A] text-[#E08B2B] focus:ring-0 w-3.5 h-3.5 cursor-pointer accent-[#E08B2B]"
             />
-            <span>Apenas colaboradores ativos</span>
+            <span>
+            </span>
           </label>
         </div>
 
-        {/* Export Buttons - Clean & Subtle */}
+
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -166,11 +167,12 @@ export const RankingView: React.FC = () => {
         </div>
       </div>
 
-      {/* SECTION 2: COMPACT OPERATIONAL INDICATORS BAR (Single Compact Bar) */}
+
       <div className="flex flex-wrap items-center justify-between gap-y-2 gap-x-6 px-5 py-2.5 bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl text-xs text-[#D4C3B3] shadow-sm">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
           <div className="flex items-center gap-1.5">
-            <span className="text-[#D4C3B3]/80">Colaboradores:</span>
+            <span className="text-[#D4C3B3]/80">
+            </span>
             <span className="font-mono font-bold text-[#F7EFE5]">{rankingData ? items.length : '—'}</span>
           </div>
 
@@ -185,18 +187,18 @@ export const RankingView: React.FC = () => {
         </div>
       </div>
 
-      {/* SECTION 3: PRODUCTIVITY & PERFORMANCE TABLE (Streamlined & Grouped) */}
+
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl shadow-xl overflow-hidden">
-        {/* Table Header Strip */}
+
         <div className="px-5 py-3.5 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Trophy className="w-4 h-4 text-[#E08B2B]" />
             <h3 className="text-sm font-bold text-[#F7EFE5]">
-              Ranking de Produtividade
+
             </h3>
           </div>
           <span className="text-xs text-[#D4C3B3] hidden sm:inline">
-            Clique na linha para visualizar lançamentos detalhados
+
           </span>
         </div>
 
@@ -247,7 +249,7 @@ export const RankingView: React.FC = () => {
                       onClick={() => setSelectedColab(row)}
                       className="hover:bg-[#2C1A2C] cursor-pointer transition-colors group"
                     >
-                      {/* Posição - Clean and executive */}
+
                       <td className="py-3.5 px-4 text-center font-mono">
                         {row.posicao === 1 ? (
                           <span className="w-6 h-6 rounded-[6px] bg-[#E08B2B] text-[#140C14] font-black inline-flex items-center justify-center text-xs shadow-sm">
@@ -268,7 +270,7 @@ export const RankingView: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Separador + Status & Caixas agrupados */}
+
                       <td className="py-3.5 px-4">
                         <div className="flex flex-col">
                           <span className="font-bold text-[#F7EFE5] group-hover:text-[#E08B2B] transition-colors">
@@ -289,7 +291,7 @@ export const RankingView: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Itens + Normalização */}
+
                       <td className="py-3.5 px-4 text-right font-mono">
                         <span className="font-bold text-[#F7EFE5] block">
                           {row.total_itens.toLocaleString('pt-BR')}
@@ -299,7 +301,7 @@ export const RankingView: React.FC = () => {
                         </span>
                       </td>
 
-                      {/* Pedidos + Média de itens por pedido agrupada */}
+
                       <td className="py-3.5 px-4 text-right font-mono">
                         <span className="font-bold text-[#F7EFE5] block">
                           {row.total_pedidos.toLocaleString('pt-BR')}
@@ -309,7 +311,7 @@ export const RankingView: React.FC = () => {
                         </span>
                       </td>
 
-                      {/* Desempenho Porcentagem + Barra elegante */}
+
                       <td className="py-3.5 px-4">
                         <div className="w-32 mx-auto">
                           <div className="flex items-center justify-between text-[11px] font-mono mb-1">
@@ -326,7 +328,7 @@ export const RankingView: React.FC = () => {
                         </div>
                       </td>
 
-                      {/* Classificação - Clean neutral badge */}
+
                       <td className="py-3.5 px-4 text-center">
                         <span
                           className={`px-2.5 py-0.5 rounded-[6px] text-[11px] border inline-block whitespace-nowrap ${getClassBadge(
@@ -337,7 +339,7 @@ export const RankingView: React.FC = () => {
                         </span>
                       </td>
 
-                      {/* Ação */}
+
                       <td className="py-3.5 px-4 text-center text-[#D4C3B3] group-hover:text-[#E08B2B] transition-colors">
                         <ChevronRight className="w-4 h-4 mx-auto" />
                       </td>
@@ -350,7 +352,7 @@ export const RankingView: React.FC = () => {
         </div>
       </div>
 
-      {/* MODAL: COLLABORATOR LAUNCH HISTORY (Clean Executive Theme) */}
+
       {selectedColab && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
           <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-2xl shadow-2xl p-6 text-[#F7EFE5] max-h-[90vh] flex flex-col">
@@ -389,7 +391,7 @@ export const RankingView: React.FC = () => {
               </button>
             </div>
 
-            {/* Breakdown Cards */}
+
             <div className="grid grid-cols-3 gap-3 my-4">
               <div className="p-3 rounded-[6px] bg-[#1D101D] border border-[rgba(230,215,195,0.15)]">
                 <span className="text-[10px] text-[#D4C3B3] block uppercase font-semibold">Itens (Peso 50%)</span>
@@ -422,7 +424,7 @@ export const RankingView: React.FC = () => {
               </div>
             </div>
 
-            {/* Launches List */}
+
             <div className="flex-1 overflow-y-auto pr-1">
               <h4 className="text-xs font-semibold text-[#D4C3B3] uppercase tracking-wider mb-2">
                 Caixas Lançadas no Período ({selectedColabLaunches.length})

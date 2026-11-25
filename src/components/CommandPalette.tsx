@@ -41,7 +41,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Global shortcut listener: Ctrl+K or Cmd+K
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -49,7 +49,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         if (isOpen) {
           onClose();
         } else {
-          // Open handled by parent or state
+
         }
       } else if (e.key === 'Escape' && isOpen) {
         onClose();
@@ -60,7 +60,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  // Focus input on open
+
   useEffect(() => {
     if (isOpen) {
       setQuery('');
@@ -73,7 +73,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const normalizedQuery = query.toLowerCase().trim();
 
-  // Navigation Items
+
   const navItems = [
     {
       id: 'tab-lancamentos',
@@ -132,7 +132,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   ];
 
-  // Action Items
+
   const actionItems = [
     {
       id: 'action-theme',
@@ -169,7 +169,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
   ];
 
-  // Collaborator items matching query
+
   const collaboratorItems = separadores
     .filter(s => {
       if (!normalizedQuery) return false;
@@ -230,7 +230,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         className="bg-[#231523] border border-[rgba(230,215,195,0.25)] rounded-2xl w-full max-w-xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh] text-[#F7EFE5]"
         onClick={e => e.stopPropagation()}
       >
-        {/* Search input bar */}
+
         <div className="p-4 border-b border-[rgba(230,215,195,0.15)] flex items-center gap-3 bg-[#1D101D]">
           <Search className="w-5 h-5 text-[#E08B2B] shrink-0" />
           <input
@@ -258,7 +258,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </div>
         </div>
 
-        {/* Results List */}
+
         <div className="overflow-y-auto p-2 space-y-1 flex-1">
           {allFiltered.length === 0 ? (
             <div className="py-12 text-center text-[#D4C3B3]">
@@ -306,7 +306,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           )}
         </div>
 
-        {/* Footer shortcuts hint */}
+
         <div className="p-3 border-t border-[rgba(230,215,195,0.12)] bg-[#1D101D] flex items-center justify-between text-[11px] text-[#D4C3B3]">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1">

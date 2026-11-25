@@ -1,7 +1,7 @@
 import type Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
 
-// Chave exclusiva: nunca participa do TTL de listas, métricas ou estado antigo.
+
 export const CAIXAS_DURABLE_KEY = 'base:caixas:v2';
 export interface CaixasSnapshot { revision: string; items: any[]; complete?: boolean }
 
@@ -30,7 +30,7 @@ export async function publishCaixasSnapshot(client: Redis, snapshot: CaixasSnaps
       const fields = snapshot.items.slice(offset, offset + 100).flatMap(item => [`box:${item.id}`, JSON.stringify(item)]);
       if (fields.length) await client.hset(temporary, ...fields);
     }
-    // Uma reconstrução antiga não pode substituir uma gravação mais recente.
+
     return Number(await client.eval(`
       local current = redis.call('HGET', KEYS[1], '__revision') or ''
       if current ~= ARGV[1] then return 0 end
@@ -42,7 +42,7 @@ export async function publishCaixasSnapshot(client: Redis, snapshot: CaixasSnaps
 }
 
 export async function patchCaixasSnapshot(client: Redis, before: string, after: string, items: any[], deletedIds: string[]): Promise<boolean> {
-  // O patch só é válido sobre a versão exata que antecedeu a transação Firebase.
+
   return Number(await client.eval(`
     if redis.call('HGET', KEYS[1], '__revision') ~= ARGV[1] then return 0 end
     local items = cjson.decode(ARGV[3])

@@ -5,7 +5,6 @@ export interface BackendFirebaseUser {
   getIdTokenResult(forceRefresh?: boolean): Promise<{ expirationTime: string }>;
 }
 
-/** Checks Firebase Auth away from the request and Firestore hot paths. */
 export function createFirestoreIdentityLease(options: {
   uid: string;
   signIn: () => Promise<BackendFirebaseUser>;
@@ -32,7 +31,6 @@ export function createFirestoreIdentityLease(options: {
       await runFirebaseIdentityStep('auth_uid', () => {
         if (user.uid !== options.uid || options.currentUser()?.uid !== options.uid) throw new Error('UID Firebase divergente.');
       }, log);
-      // Force a refresh near expiry; do not replace a still-valid lease on transient failure.
       const expiration = await runFirebaseIdentityStep('auth_token', async () => {
         const result = await user.getIdTokenResult(!!current && !startup && expires - now() <= 5 * 60_000);
         const value = Date.parse(result.expirationTime);

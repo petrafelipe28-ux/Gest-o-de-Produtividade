@@ -17,8 +17,7 @@ export function safeFirebaseReason(error: unknown): string {
   if (error instanceof MissingFirestoreBackendApiKey) return 'firebase_backend_api_key_missing';
   if (typeof error !== 'object' || error === null) return 'dependency_error';
   const { code, message } = error as { code?: unknown; message?: unknown };
-  // Google can return a prose error where Identity Toolkit normally returns an enum.
-  // Match fixed markers only; neither the original code nor message is logged verbatim in that case.
+ 
   for (const hint of [code, message]) {
     if (typeof hint !== 'string') continue;
     if (/API_KEY_HTTP_REFERRER_BLOCKED|requests[- ]from[- ](?:referer|referrer)/i.test(hint)) return 'api_key_referrer_blocked';

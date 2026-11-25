@@ -199,7 +199,8 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[12px] w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-[#F7EFE5]">
-        {/* Modal Header */}
+    
+    
         <div className="px-6 py-4 border-b border-[rgba(230,215,195,0.1)] bg-[#1A0E1A] flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-[6px] bg-[#E08B2B]/15 text-[#E08B2B] border border-[#E08B2B]/30 flex items-center justify-center shadow-lg">
@@ -207,13 +208,15 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-[#F7EFE5] flex items-center gap-2">
-                <span>Sincronização com SharePoint / OneDrive</span>
+                <span>
+                </span>
                 <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-[4px] bg-[#2D8A66]/20 text-[#2D8A66] border border-[#2D8A66]/30 font-mono">
-                  100% Blindado
+                
                 </span>
               </h2>
               <p className="text-xs text-[#D4C3B3] mt-0.5">
-                Envio automático em segundo plano sem travar a operação nem a tela
+              
+              
               </p>
             </div>
           </div>
@@ -225,15 +228,17 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
           </button>
         </div>
 
-        {/* Modal Body */}
+
         <div className="p-6 overflow-y-auto space-y-5 text-xs text-[#D4C3B3]">
-          {/* Status Banner */}
+          
+          
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {/* Box 1: Status */}
+           
             <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-3.5 flex items-center justify-between">
               <div>
                 <span className="text-[10px] uppercase tracking-wider text-[#B8A898] font-bold block">
-                  Status do Envio
+        
+        
                 </span>
                 <div className="flex items-center gap-1.5 mt-1 font-bold">
                   {config.enabled && config.webhookConfigured ? (
@@ -243,15 +248,17 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
                       </span>
                     ) : config.lastStatus === 'error' ? (
                       <span className="text-amber-400 flex items-center gap-1">
-                        <AlertCircle className="w-4 h-4" /> Instabilidade (Fila Ativa)
+                        <AlertCircle className="w-4 h-4" /> 
                       </span>
                     ) : (
                       <span className="text-[#E08B2B] flex items-center gap-1">
-                        <Zap className="w-4 h-4" /> Pronto para Sincronizar
+                        <Zap className="w-4 h-4" /> 
                       </span>
                     )
                   ) : (
-                    <span className="text-[#B8A898]">Pausado / Desativado</span>
+                    <span className="text-[#B8A898]">
+
+                    </span>
                   )}
                 </div>
               </div>
@@ -260,11 +267,11 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
               </div>
             </div>
 
-            {/* Box 2: Total Sincronizados */}
+         
             <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-3.5 flex items-center justify-between">
               <div>
                 <span className="text-[10px] uppercase tracking-wider text-[#B8A898] font-bold block">
-                  Total Enviado com Sucesso
+                 
                 </span>
                 <div className="text-xl font-extrabold font-mono text-emerald-400 mt-0.5">
                   {config.totalSyncedCount || 0}
@@ -275,11 +282,11 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
               </div>
             </div>
 
-            {/* Box 3: Fila de Contingência */}
+
             <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-3.5 flex items-center justify-between">
               <div>
                 <span className="text-[10px] uppercase tracking-wider text-[#B8A898] font-bold block">
-                  Fila de Retentativa
+                 
                 </span>
                 <div className="flex items-baseline gap-1 mt-0.5">
                   <span className="text-xl font-extrabold font-mono text-[#E08B2B]">
@@ -294,7 +301,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             </div>
           </div>
 
-          {/* Blindagem Explanation */}
+
           <div className="bg-[#2D8A66]/15 border border-[#2D8A66]/30 rounded-[8px] p-3 flex items-start gap-2.5 text-[#F7EFE5]">
             <ShieldCheck className="w-4 h-4 text-[#2D8A66] shrink-0 mt-0.5" />
             <div className="text-[11px] leading-relaxed">
@@ -302,11 +309,12 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             </div>
           </div>
 
-          {/* Form Configuration */}
+         
+         
           <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-4 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-[#F7EFE5] text-xs uppercase tracking-wider">
-                Configuração do Webhook
+             
               </h3>
               <label className="flex items-center gap-2 cursor-pointer select-none">
                 <input
@@ -323,7 +331,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
 
             <div>
               <label className="block text-[11px] font-semibold text-[#D4C3B3] uppercase tracking-wider mb-1">
-                URL HTTP POST do Power Automate
+               
               </label>
               <div className="flex gap-2">
                 <input
@@ -344,14 +352,16 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
                 </button>
               </div>
               <p className="text-[10px] text-[#B8A898] mt-1">
-                Copie esta URL gerada na etapa <em>"Quando uma solicitação HTTP é recebida"</em> do Power Automate.
+                <em>
+                  </em> 
               </p>
             </div>
 
-            {/* Event Filter Options */}
+         
             <div className="pt-2 border-t border-[rgba(230,215,195,0.1)]">
               <label className="block text-[11px] font-semibold text-[#D4C3B3] uppercase tracking-wider mb-2">
-                Quais dados enviar automaticamente:
+             
+
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="flex items-center gap-2 p-2.5 rounded-[6px] bg-[#231523] border border-[rgba(230,215,195,0.15)] cursor-pointer">
@@ -382,7 +392,8 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
               </div>
             </div>
 
-            {/* Sync History & Diagnostics */}
+            
+            
             <div className="pt-2 border-t border-[rgba(230,215,195,0.1)] flex items-center justify-between gap-3">
               <div>
                 <span className="font-semibold text-[#F7EFE5] block text-xs">Sincronizar Histórico Já Lançado</span>
@@ -429,13 +440,14 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             )}
           </div>
 
-          {/* Quick Guide / JSON Schema for Power Automate */}
+       
+       
           <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
                 <FileSpreadsheet className="w-4 h-4 text-[#2D8A66]" />
                 <h3 className="font-bold text-[#F7EFE5] text-xs">
-                  Esquema JSON do Power Automate (Copiar e Colar)
+                 
                 </h3>
               </div>
               <button
@@ -453,7 +465,8 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             </div>
 
             <p className="text-[11px] text-[#D4C3B3]">
-              No seu fluxo do Power Automate, clique em <strong>"Usar amostra de carga para gerar o esquema"</strong> e cole este código:
+              <strong>
+                </strong> 
             </p>
 
             <pre className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[6px] p-3 text-[10px] font-mono text-[#F7EFE5] overflow-x-auto max-h-36">
