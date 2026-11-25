@@ -3034,8 +3034,8 @@ opLancamentosPeriodo = opLancamentosPeriodo.filter(
       }
 
     const lotesConfirmados = resumirLotesConfirmados(opLancamentosPeriodo);
-      // Não reutiliza um grupo antigo quando o lançamento mais recente não tem vínculo.
-      const ultimoRegistro = [...opLancamentosPeriodo].sort((a, b) =>
+
+    const ultimoRegistro = [...opLancamentosPeriodo].sort((a, b) =>
         Date.parse(b.createdAt || b.data) - Date.parse(a.createdAt || a.data))[0];
       const ultimoLoteConfirmado = ultimoRegistro?.loteConfirmacaoId
         ? lotesConfirmados.find(l => l.id === ultimoRegistro.loteConfirmacaoId)
@@ -3063,8 +3063,8 @@ opLancamentosPeriodo = opLancamentosPeriodo.filter(
         temDados,
         motivoSemDados,
         diasComAtividade,
-        intervalos: intervalos.reverse(), // mais recentes primeiro
-        reinicioAplicado: reinicioSep ? {
+        intervalos: intervalos.reverse(),
+        
           data: reinicioSep.timestampReinicio,
           admin: reinicioSep.adminNome,
           periodo: reinicioSep.periodo

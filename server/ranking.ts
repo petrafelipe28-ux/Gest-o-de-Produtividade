@@ -129,7 +129,7 @@ export function calculateRanking(
       itens_por_pedido_normalizados: Number(itens_por_pedido_normalizados.toFixed(4)),
       score: Number(score.toFixed(4)),
       classificacao,
-      posicao: 1, // will be assigned after sort
+      posicao: 1, 
       lancamentos_ids: r.lancamentos_ids
     };
   });

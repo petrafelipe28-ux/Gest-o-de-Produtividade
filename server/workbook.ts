@@ -1,7 +1,7 @@
 import type * as Spreadsheet from 'xlsx';
 import type { Lancamento, Separador, Supervisor, TempoOcioso } from '../src/types';
 export interface WorkbookData { lancamentos: Lancamento[]; separadores: Separador[]; supervisores: Supervisor[]; caixas_base: any[]; tempos_ociosos?: TempoOcioso[]; }
-/** Pure builder shared by manual exports and the isolated automatic writer. */
+
 export function buildWorkbook(dataToExport: WorkbookData, XLSX: typeof Spreadsheet): Buffer {
     const wb = XLSX.utils.book_new();
 
@@ -62,7 +62,7 @@ export function buildWorkbook(dataToExport: WorkbookData, XLSX: typeof Spreadshe
     const wsResumo = XLSX.utils.json_to_sheet(resumoRows);
     XLSX.utils.book_append_sheet(wb, wsResumo, 'Resumo Produtividade');
 
-    // BASE GERAL DE CAIXAS (Imported reference boxes)
+
     const caixasRows = dataToExport.caixas_base.map((c, idx) => {
       const d = c.data_captacao ? new Date(c.data_captacao) : null;
       const dataCap = d && !isNaN(d.getTime()) ? d.toLocaleDateString('pt-BR') : (c.data_captacao || '');
@@ -80,7 +80,7 @@ export function buildWorkbook(dataToExport: WorkbookData, XLSX: typeof Spreadshe
     const wsCaixas = XLSX.utils.json_to_sheet(caixasRows);
     XLSX.utils.book_append_sheet(wb, wsCaixas, 'Base de Caixas Geral');
 
-    // SEPARADORES CADASTRADOS
+
     const separadoresRows = dataToExport.separadores.map((s, idx) => ({
       'ID': idx + 1,
       'Nome Completo': s.nome,
@@ -90,7 +90,7 @@ export function buildWorkbook(dataToExport: WorkbookData, XLSX: typeof Spreadshe
     const wsSeparadores = XLSX.utils.json_to_sheet(separadoresRows);
     XLSX.utils.book_append_sheet(wb, wsSeparadores, 'Equipe Separadores');
 
-    // SUPERVISORES
+
     const supervisoresRows = dataToExport.supervisores.map((sup, idx) => ({
       'ID': idx + 1,
       'Nome': sup.name,
@@ -102,7 +102,7 @@ export function buildWorkbook(dataToExport: WorkbookData, XLSX: typeof Spreadshe
     const wsSupervisores = XLSX.utils.json_to_sheet(supervisoresRows);
     XLSX.utils.book_append_sheet(wb, wsSupervisores, 'Supervisores');
 
-    //  TEMPO OCIOSO E ALMOÇO
+
     const tempoOciosoRows = (dataToExport.tempos_ociosos || []).map((t, idx) => {
       return {
         'Nº': idx + 1,

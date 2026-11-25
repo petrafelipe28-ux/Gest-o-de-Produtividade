@@ -354,7 +354,7 @@ export async function carregarSnapshotCaixas(): Promise<import('./caixasUpstashC
         ? await recuperarMudancasCaixas(cached.items, cached.revision, before)
         : await migrarSnapshotLegadoCaixas();
       const after = await getCaixasRevision();
-      if (before !== after) continue; // Houve gravação durante a paginação: nunca publica mistura.
+      if (before !== after) continue; 
       const persisted = await saveDurableCaixasToUpstash({ revision: after, items }, cached?.revision || null);
       if (!persisted) console.warn('Base recuperada do Firebase; Upstash não confirmou persistência.');
       return { revision: after, items };
@@ -423,16 +423,17 @@ export async function migrarSnapshotLegadoCaixas(): Promise<any[]> {
   for (const item of snapshot.items) {
     if (item.id && item.caixa && !deletedIds.has(item.id) && !deletedIds.has(item.caixa.trim().toUpperCase())) map.set(item.id, item);
   }
-  // Documentos encontrados na coleção oficial prevalecem, inclusive caixas recriadas.
+ 
+  
   for (const item of changed.docs) map.set(item.id, { ...item.data(), id: item.id });
   const count = (await getCountFromServer(collection(db, 'caixas_base'))).data().count;
-  // Deduplicados no snapshot compacto, a contagem líquida preserva as caixas únicas oficiais.
+
   const expectedDuplicates = (snapshot.sourceCount && snapshot.totalItems)
     ? (snapshot.sourceCount - snapshot.totalItems)
     : (count > map.size && count - map.size === 2703 ? 2703 : 0);
   const effectiveCount = count - expectedDuplicates;
   
-  // Confere até 200 registros recentes, dentro do orçamento total de 500 documentos.
+
   const remainingBudget = Math.min(200, 500 - changed.size);
   if (effectiveCount > map.size && effectiveCount - map.size <= remainingBudget) {
     const recent = await getDocs(query(collection(db, 'caixas_base'), orderBy('updatedAt', 'desc'), limit(remainingBudget)));
@@ -446,7 +447,7 @@ export async function migrarSnapshotLegadoCaixas(): Promise<any[]> {
   return Array.from(map.values());
 }
 
-/** Usado somente após confirmar a gravação de TODOS os registros do backup. */
+
 export async function checkpointCaixasRestauradas(items: any[]): Promise<boolean> {
   const unique = new Map(items.map(item => [item.id, cleanForFirestore(item)]));
   if ([...unique.values()].some(item => !item.id || !item.caixa)) throw new Error('Backup de caixas inválido.');
@@ -457,7 +458,7 @@ export async function checkpointCaixasRestauradas(items: any[]): Promise<boolean
   return saveDurableCaixasToUpstash({ revision: before, items: [...unique.values()] }, cached?.revision || null);
 }
 
-/** Fonte e versão mudam juntas; queda no Redis fica detectável na próxima validação. */
+
 async function mutateCaixas(items: any[], deletedIds: string[] = []): Promise<void> {
   const db = getFirestoreDb();
   if (!db) throw new Error('Banco de dados Firestore não conectado.');
@@ -477,7 +478,7 @@ async function mutateCaixas(items: any[], deletedIds: string[] = []): Promise<vo
   await patchDurableCaixasInUpstash(before, after, items, deletedIds);
 }
 
-/** Recupera a fonte permanente em páginas limitadas, sem depender do cache. */
+
 export async function lerColecaoCompletaCaixasFirestore(): Promise<any[]> {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firestore indisponível para recuperar a Base Geral.');
@@ -651,26 +652,25 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
   try {
     const result: Record<string, any> = {};
 
-    // 1. Supervisores 
+
     result['supervisores'] = await carregarTodosSupervisoresFirestore();
 
-    // 2. Separadores 
+
     result['separadores'] = await carregarTodosSeparadoresFirestore();
     try { result['estados_atividade'] = await carregarEstadosAtividadeFirestore(); }
     catch { console.warn('Estado de atividade indisponível no Firestore durante a sincronização.'); }
 
-    // Um único documento preserva o corte histórico após reinícios do servidor.
+
     try {
       const controle = await getDoc(doc(db, 'config', 'metricas_controle'));
       if (controle.exists()) result['corte_metricas_data'] = controle.data().corte_metricas_data;
     } catch (error) { console.warn('Não foi possível conferir corte de métricas; preservando cópia local.', error); }
 
-    // 3. Tempos Ociosos
     result['tempos_ociosos'] = await carregarTodosTemposOciososFirestore();
 
-    // 3.5 Tempos de Operação (Intervalo entre lotes bipados)
+
     result['tempos_operacao'] = await carregarTodosTemposOperacaoFirestore(1000);
-    // Deletion markers must survive the rolling 1000-record history window.
+
     const deletedLots = await getDocsFromServer(query(collection(getFirestoreDb(), 'tempos_operacao'), where('loteExcluido', '==', true)));
     const operationMap = new Map(result['tempos_operacao'].map((t: any) => [t.id, t]));
     deletedLots.docs.forEach(item => operationMap.set(item.id, {...item.data(), id:item.id}));
@@ -760,7 +760,6 @@ export async function saveDocumentToFirestore(collectionName: string, docId: str
 
   try {
     const docRef = doc(db, collectionName, docId);
-    // Preserva o id permanentemente no documento
     const dataWithId = { ...data, id: docId };
     const cleaned = cleanForFirestore(dataWithId);
     if (collectionName === 'caixas_base') await mutateCaixas([cleaned]);
