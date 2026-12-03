@@ -1,4 +1,5 @@
 import { DailyProductionTotals } from './DailyProductionTotals';
+import { RankingRace } from './RankingRace';
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -7,6 +8,7 @@ import {
   FileSpreadsheet,
   Download,
   ChevronRight,
+  CarFront,
   X
 } from 'lucide-react';
 import { RankingSummary, RankingItem, PeriodoFiltro, Lancamento } from '../types';
@@ -20,6 +22,7 @@ export const RankingView: React.FC = () => {
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [onlyActive, setOnlyActive] = useState(true);
+  const [viewMode, setViewMode] = useState<'table' | 'race'>('table');
 
   const [rankingResult, setRankingData] = useState<RankingSummary | null>(() => getCachedRanking('hoje', undefined, undefined, true) || null);
   const filterKey = JSON.stringify([periodo, customStart, customEnd, onlyActive]);
@@ -141,7 +144,16 @@ export const RankingView: React.FC = () => {
         </div>
 
         {/* Export Buttons - Clean & Subtle */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={viewMode === 'race'}
+            onClick={() => setViewMode(mode => mode === 'race' ? 'table' : 'race')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border text-xs font-semibold transition-colors cursor-pointer shadow-sm ${viewMode === 'race' ? 'mode-btn-active border-transparent' : 'bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] border-[rgba(230,215,195,0.15)]'}`}
+          >
+            {viewMode === 'race' ? <Trophy className="w-3.5 h-3.5" /> : <CarFront className="w-3.5 h-3.5" />}
+            <span>{viewMode === 'race' ? 'Voltar à tabela' : 'Corrida dos Separadores'}</span>
+          </button>
           <button
             type="button"
             disabled={!rankingData || loading || Boolean(error)}
@@ -186,6 +198,9 @@ export const RankingView: React.FC = () => {
       </div>
 
       {/* SECTION 3: PRODUCTIVITY & PERFORMANCE TABLE (Streamlined & Grouped) */}
+      {viewMode === 'race' ? (
+        <RankingRace summary={rankingData} loading={loading} error={error} onSelect={setSelectedColab} />
+      ) : (
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl shadow-xl overflow-hidden">
         {/* Table Header Strip */}
         <div className="px-5 py-3.5 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between">
@@ -350,6 +365,7 @@ export const RankingView: React.FC = () => {
         </div>
       </div>
 
+      )}
       {/* MODAL: COLLABORATOR LAUNCH HISTORY (Clean Executive Theme) */}
       {selectedColab && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
