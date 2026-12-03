@@ -1,6 +1,6 @@
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
 import { CaixaLookupIndex } from './caixaLookupIndex';
-import { modoContingencia, readContingencia, loadContingencia, commitContingencia, type Receipt, type Identity } from './lancamentosContingencia';
+import { modoContingencia, readContingencia, loadContingencia, commitContingencia, corrigirSeparadorContingencia, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
 import { CAIXAS_IMPORTACAO_PENDENTE_KEY, parseCaixasPendentes, combinarCaixasPendentes } from './caixasImportacaoPendente';
 import { buildWorkbook } from './workbook';
@@ -407,7 +407,10 @@ class Database {
   private aplicarContingencia(r: Receipt) {
     for (const item of r.rows) {
       const same = this.data.lancamentos.find(l => l.id === item.id);
-      if (!same) {
+      if (same && r.correctedIds?.includes(item.id)) {
+        if (same.caixa !== item.caixa || same.pedido !== item.pedido) throw new Error('Correção de contingência incompatível com o histórico.');
+        Object.assign(same, item);
+      } else if (!same) {
         const conflict = this.findDuplicateLancamento(item.caixa, item.pedido);
         if (conflict) throw new Error('Conflito entre diário de contingência e histórico oficial; conciliação necessária.');
         this.data.lancamentos.push(item);
@@ -1539,6 +1542,7 @@ class Database {
     if (!modoContingencia()) throw new Error('Contingência não habilitada.');
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
+    if (input?.id === 'admin_20261203_transfer_31_v1' && input?.transfer === true) return this.transferirLoteAdministrativo(input.pairs);
     if (!/^[a-zA-Z0-9_-]{16,100}$/.test(input.id || '') || !Array.isArray(input.groups) || !input.groups.length || input.groups.some((g: any) => typeof g?.name !== 'string' || !Array.isArray(g.pairs))) throw new Error('Lote administrativo inválido.');
     const total = input.groups.reduce((n: number, g: any) => n + g.pairs.length, 0);
     if (!total || total > 498) throw new Error('Quantidade de caixas inválida.');
@@ -1579,6 +1583,30 @@ class Database {
     const result = await this.bulkAddLancamentos(entries, batchId);
     console.info('[Contingência] lote administrativo:', JSON.stringify({ solicitadas: total, validas: entries.length, inseridas: result.totalInserted, duplicadas: result.duplicatesCount, pendentes: total-entries.length, replayed: result.replayed, porSeparador: Object.fromEntries([...new Set(result.lancamentos.map((l: Lancamento) => l.separador_nome))].map(nome => [nome, result.lancamentos.filter((l: Lancamento) => l.separador_nome === nome).length])) }));
     return result;
+  }
+
+  private async transferirLoteAdministrativo(pairs: unknown) {
+    if (!Array.isArray(pairs) || pairs.length !== 31 || new Set(pairs).size !== 31 || pairs.some(p=>typeof p !== 'string' || !/^\d{10}:\d{9}$/.test(p))) throw new Error('Lista de transferência inválida.');
+    return this.runLancamentosWrite(async () => {
+      const norm = (s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
+      const from = this.data.separadores.filter(s=>norm(s.nome)==='HUMBERTO');
+      const to = this.data.separadores.filter(s=>norm(s.nome)==='DEISE');
+      if(from.length!==1 || to.length!==1 || !to[0].ativo) throw new Error('Cadastro de origem ou destino não confirmado.');
+      const selected: Lancamento[] = [];
+      for(const pair of pairs) {
+        const [caixa,pedido] = String(pair).split(':');
+        const rows = this.data.lancamentos.filter(l=>l.caixa===caixa && l.pedido===pedido);
+        if(rows.length!==1 || ![from[0].id,to[0].id].includes(rows[0].separador_id)) throw new Error('Lançamento não corresponde à transferência: '+caixa);
+        selected.push(rows[0]);
+      }
+      const saved = await corrigirSeparadorContingencia('admin_20261203_transfer_31_v1',selected,from[0],to[0]);
+      const replacements = new Map(saved.rows.map(row=>[row.id,row]));
+      this.data.lancamentos = this.data.lancamentos.map(row=>replacements.get(row.id)||row);
+      this.persist();
+      await saveLancamentosToUpstash(this.data.lancamentos);
+      console.info('[Contingência] transferência administrativa:',JSON.stringify({solicitadas:31,transferidas:saved.changed,confirmadas:saved.rows.length,replayed:saved.replayed,origem:from[0].nome,destino:to[0].nome,itens:saved.rows.reduce((sum,row)=>sum+row.itens,0)}));
+      return saved;
+    });
   }
 
   public addLancamento(entry: Parameters<Database['performAddLancamento']>[0], confirmacaoId?: string) {
