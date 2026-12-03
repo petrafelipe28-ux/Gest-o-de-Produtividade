@@ -1,5 +1,6 @@
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
 import { CaixaLookupIndex } from './caixaLookupIndex';
+import { modoContingencia, readContingencia, loadContingencia, commitContingencia, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
 import { CAIXAS_IMPORTACAO_PENDENTE_KEY, parseCaixasPendentes, combinarCaixasPendentes } from './caixasImportacaoPendente';
 import { buildWorkbook } from './workbook';
@@ -385,6 +386,7 @@ class Database {
     // 3. Salva o estado oficial consolidado no Upstash Redis
     const ready = synced && (!caixasRecoveryRequired || this.caixasBaseStatus.validated === true) && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
     if (ready) {
+      await this.recuperarContingencia();
       await saveDatabaseStateToUpstash(this.data);
       if (this.lancamentosDirtyToken) {
         await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
@@ -392,6 +394,36 @@ class Database {
       }
     }
     return ready;
+  }
+
+  private pendingLancamentosCount = 0;
+  private contingenciaAtiva() { return modoContingencia() || this.pendingLancamentosCount > 0; }
+  private async recuperarContingencia() {
+    const receipts = await loadContingencia();
+    this.pendingLancamentosCount = receipts.reduce((n, r) => n + r.rows.length, 0);
+    for (const r of receipts) this.aplicarContingencia(r);
+    if (receipts.length) console.info('[Contingência] diário recuperado:', this.pendingLancamentosCount);
+  }
+  private aplicarContingencia(r: Receipt) {
+    for (const item of r.rows) {
+      const same = this.data.lancamentos.find(l => l.id === item.id);
+      if (!same) {
+        const conflict = this.findDuplicateLancamento(item.caixa, item.pedido);
+        if (conflict) throw new Error('Conflito entre diário de contingência e histórico oficial; conciliação necessária.');
+        this.data.lancamentos.push(item);
+      }
+    }
+    if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
+    for (const t of r.tempos) if (!this.data.tempos_operacao.some(old => old.id === t.id)) this.data.tempos_operacao.unshift(t);
+  }
+  private async consultarConfirmacao(identity: Identity): Promise<any> {
+    const pending = await readContingencia(identity);
+    if (pending) {
+      this.aplicarContingencia(pending);
+      return { ...pending, response: { ...pending.response, pendenteFirebase: true } };
+    }
+    if (this.contingenciaAtiva()) return null;
+    return getLancamentoConfirmation(identity);
   }
 
   private lancamentosDirtyToken: string | undefined;
@@ -583,6 +615,7 @@ class Database {
     const synced = await this.initFirestoreSync(true);
     const ready = synced && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
     if (ready) {
+      await this.recuperarContingencia();
       await saveDatabaseStateToUpstash(this.data);
       if (this.lancamentosDirtyToken) {
         await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
@@ -689,7 +722,7 @@ class Database {
       firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
       lastSync: this.lastFirebaseSync,
       caixasBase: { ...this.caixasBaseStatus, importacaoPendente: { totalLote: this.pendingCaixas.length, novasOperacionais: Math.max(0, this.getCaixasBase().length - this.data.caixas_base.length) } },
-      lancamentosCache: { ready: !this.lancamentosRecoveryBlocked },
+      lancamentosCache: { ready: !this.lancamentosRecoveryBlocked, contingencia: this.contingenciaAtiva(), pendentesFirebase: this.pendingLancamentosCount },
       reiniciosCache: { ready: !this.reiniciosRecoveryBlocked },
       counts: {
         lancamentos: this.data.lancamentos.length,
@@ -1503,6 +1536,33 @@ class Database {
     return result;
   }
 
+  public async importarLoteContingencia(raw: string) {
+    if (!modoContingencia()) throw new Error('Contingência não habilitada.');
+    this.requireLancamentosReady();
+    const input = JSON.parse(raw);
+    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(input.id || '') || !Array.isArray(input.groups) || !input.groups.length) throw new Error('Lote administrativo inválido.');
+    const norm = (v: string) => v.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().toUpperCase();
+    const entries: Parameters<Database['performBulkAddLancamentos']>[0] = [];
+    const active = this.data.separadores.filter(sep => sep.ativo);
+    for (const group of input.groups) {
+      const requested = norm(group.name);
+      const exact = active.filter(sep => norm(sep.nome) === requested);
+      const matches = exact.length ? exact : active.filter(sep => norm(sep.nome).split(/\\s+/).includes(requested));
+      if (matches.length !== 1) throw new Error('Separador não localizado de forma inequívoca: ' + requested);
+      if (!Array.isArray(group.pairs)) throw new Error('Lista de caixas inválida.');
+      for (const pair of group.pairs) {
+        const [caixa, pedido] = String(pair).split(':');
+        const box = this.getCaixasBase().find(b => b.caixa === caixa);
+        if (!box || box.pedido !== pedido || !Number.isSafeInteger(box.itens) || box.itens < 1) throw new Error('Caixa/pedido não confere com a Base Geral: ' + caixa);
+        entries.push({ separador_id: matches[0].id, caixa, pedido, itens: box.itens, autor: 'Importação administrativa (contingência)', autor_email: '', observacoes: 'Registro administrativo de lista informada pelo responsável.' });
+      }
+    }
+    if (!entries.length || entries.length > 498) throw new Error('Quantidade de caixas inválida.');
+    const result = await this.bulkAddLancamentos(entries, input.id);
+    console.info('[Contingência] lote administrativo:', JSON.stringify({ solicitadas: entries.length, inseridas: result.totalInserted, duplicadas: result.duplicatesCount, replayed: result.replayed, porSeparador: Object.fromEntries([...new Set(result.lancamentos.map((l: Lancamento) => l.separador_nome))].map(nome => [nome, result.lancamentos.filter((l: Lancamento) => l.separador_nome === nome).length])) }));
+    return result;
+  }
+
   public addLancamento(entry: Parameters<Database['performAddLancamento']>[0], confirmacaoId?: string) {
     return this.runLancamentosWrite(() => this.performAddLancamento(entry, confirmacaoId));
   }
@@ -1511,7 +1571,7 @@ class Database {
     return this.runLancamentosWrite(() => this.performBulkAddLancamentos(entries, confirmacaoId));
   }
 
-  private async publishConfirmedLancamentos(lancamentos: Lancamento[], tempos: TempoOperacao[]) {
+  private async publishConfirmedLancamentos(lancamentos: Lancamento[], tempos: TempoOperacao[], emergency = false) {
     for (const item of lancamentos) {
       if (!this.data.lancamentos.some(l => l.id === item.id)) this.data.lancamentos.push(item);
     }
@@ -1530,7 +1590,7 @@ class Database {
         const estado = this.getEstadoAtividadeOperador(tempo.operadorId);
         if (estado?.status === 'encerrado' && Date.parse(estado.updatedAt) > timestamp) return;
         if (estado?.status === 'encerrado') {
-          await this.reabrirAtividadeOperador(tempo.operadorId, tempo.nomeOperador);
+          if (!emergency) await this.reabrirAtividadeOperador(tempo.operadorId, tempo.nomeOperador);
         }
         await setOperadorUltimoBip(tempo.operadorId, Date.parse(tempo.timestampConfirmacao), tempo.loteId);
       })
@@ -1546,6 +1606,13 @@ class Database {
         operadorId: row.separador_id, nomeOperador: row.separador_nome,
         loteId: identity.id, customTimestamp: row.loteConfirmadoEm
       }));
+    }
+    if (this.contingenciaAtiva()) {
+      const tempos = porOperador.map((row, i) => ({ ...prepared.get(row.separador_id)!, id: `top_${identity.id}_${i}` }));
+      const saved = await commitContingencia(identity, rows, response, tempos);
+      this.pendingLancamentosCount += saved.rows.length;
+      await this.publishConfirmedLancamentos(saved.rows, saved.tempos, true);
+      return { ...saved.response, pendenteFirebase: true, replayed: false };
     }
     const committed = await commitLancamentoConfirmation(identity, rows, response, async previous => {
       const tempos: TempoOperacao[] = [];
@@ -1581,9 +1648,9 @@ class Database {
     observacoes?: string;
   }, confirmacaoId?: string) {
     const identity = confirmationIdentity('single', entry, confirmacaoId);
-    const receipt = await getLancamentoConfirmation(identity);
+    const receipt = await this.consultarConfirmacao(identity);
     if (receipt) {
-      await this.publishConfirmedLancamentos([receipt.response.lancamento], receipt.tempos);
+      await this.publishConfirmedLancamentos([receipt.response.lancamento], receipt.tempos, Boolean(receipt.response.pendenteFirebase));
       return { ...receipt.response, replayed: true };
     }
     const sep = this.getSeparadorById(entry.separador_id);
@@ -1656,9 +1723,9 @@ class Database {
       throw Object.assign(new Error('Informe de 1 a 498 picklists por confirmação.'), { statusCode: 400 });
     }
     const identity = confirmationIdentity('batch', entries, confirmacaoId);
-    const receipt = await getLancamentoConfirmation(identity);
+    const receipt = await this.consultarConfirmacao(identity);
     if (receipt) {
-      await this.publishConfirmedLancamentos(receipt.response.lancamentos, receipt.tempos);
+      await this.publishConfirmedLancamentos(receipt.response.lancamentos, receipt.tempos, Boolean(receipt.response.pendenteFirebase));
       return { ...receipt.response, replayed: true };
     }
     const results: Lancamento[] = [];
@@ -1795,6 +1862,7 @@ class Database {
 
   private async commitLancamentoEdits(items: Lancamento[]) {
     if (!items.length) return;
+    if (this.contingenciaAtiva()) throw Object.assign(new Error('Edição bloqueada enquanto houver lançamentos pendentes de conciliação.'), {statusCode:503});
     // One Firestore batch: prevent a reported failure after only part of the edit commits.
     if (items.length > 400) throw Object.assign(new Error('Edite até 400 lançamentos por vez.'), { status: 400 });
     this.lancamentosDirtyToken = await marcarMutacaoLancamentos();
@@ -1824,6 +1892,7 @@ class Database {
   public bulkDeleteLancamentos(ids: string[]): Promise<{ deletedCount: number; deletedIds: string[] }> {
     return this.runLancamentosWrite(async () => {
       this.requireLancamentosReady();
+      if (this.contingenciaAtiva()) throw Object.assign(new Error('Exclusão bloqueada durante a contingência.'), {statusCode:503});
       const selected = new Set(ids);
       const removed = this.data.lancamentos.filter(l => selected.has(l.id));
       const remaining = this.data.lancamentos.filter(l => !selected.has(l.id));
@@ -3293,6 +3362,7 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
       await this.refreshCaixasPendentes();
       if (this.pendingCaixas.length) throw new Error('Concilie a importação pendente antes de restaurar a Base Geral.');
     }
+    if (this.contingenciaAtiva()) throw new Error('Restauração bloqueada durante a contingência de lançamentos.');
     const newData: DatabaseSchema = {
       supervisores: Array.isArray(imported.supervisores) ? imported.supervisores : this.data.supervisores,
       separadores: Array.isArray(imported.separadores) ? imported.separadores : this.data.separadores,

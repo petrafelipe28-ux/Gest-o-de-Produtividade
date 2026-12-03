@@ -2418,6 +2418,13 @@ async function startServer() {
   await runStartupStage('database_recovery', 120000, async () => {
     if (!await db.initialize() || !operationalDataReady()) throw new Error('recovery_incomplete');
   }, log);
+  if (process.env.LANCAMENTOS_CONTINGENCIA_LOTE) {
+    try {
+      await db.importarLoteContingencia(process.env.LANCAMENTOS_CONTINGENCIA_LOTE);
+    } catch (error) {
+      console.error('[Contingência] Lote administrativo não confirmado:', error instanceof Error ? error.message : 'erro desconhecido');
+    }
+  }
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer } = await import('vite');
