@@ -1553,7 +1553,7 @@ class Database {
         ? ['ITALO','ITALLO','ITALO ALVEZ','ITALO ALVES','ITALLO ALVEZ','ITALLO ALVES']
         : requested === 'LUCAS CONDE' || requested === 'CONDE' ? ['CONDE','LUCAS CONDE'] : [requested];
       // Explicit administrative authorization for this historical batch only; never reactivate the collaborator.
-      const authorizedInactive = input.id === 'admin_20261203_itallo_20_v1' && requested === 'ITALLO' && group.allowInactiveExact === true;
+      const authorizedInactive = ['admin_20261203_itallo_20_v1', 'admin_20261203_adicional_108_v1'].includes(input.id) && requested === 'ITALLO' && group.allowInactiveExact === true;
       const exact = (authorizedInactive ? this.data.separadores : active).filter(sep => norm(sep.nome) === requested);
       const alternative = active.filter(sep => aliases.includes(norm(sep.nome)));
       const matches = authorizedInactive ? exact : exact.length ? exact : alternative.length ? alternative :
