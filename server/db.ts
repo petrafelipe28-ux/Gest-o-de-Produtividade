@@ -603,6 +603,7 @@ class Database {
   private combinedCaixas: CaixaBase[] = [];
   private combinedOfficial: CaixaBase[] | null = null;
   private combinedPending: CaixaBase[] | null = null;
+  private combinedRevision = -1;
 
   private async refreshCaixasPendentes(): Promise<void> {
     if (this.pendingRead) return this.pendingRead;
@@ -684,7 +685,7 @@ class Database {
       projectId: config?.projectId || 'giga-wharf-3xfhk',
       firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
       lastSync: this.lastFirebaseSync,
-      caixasBase: this.caixasBaseStatus,
+      caixasBase: { ...this.caixasBaseStatus, importacaoPendente: { totalLote: this.pendingCaixas.length, novasOperacionais: Math.max(0, this.getCaixasBase().length - this.data.caixas_base.length) } },
       lancamentosCache: { ready: !this.lancamentosRecoveryBlocked },
       reiniciosCache: { ready: !this.reiniciosRecoveryBlocked },
       counts: {
@@ -1047,7 +1048,8 @@ class Database {
 
   public getCaixasBase(): CaixaBase[] {
     if (!this.caixasBaseStatus.ready || !this.pendingCaixas.length) return this.data.caixas_base;
-    if (this.combinedOfficial !== this.data.caixas_base || this.combinedPending !== this.pendingCaixas) {
+    if (this.combinedOfficial !== this.data.caixas_base || this.combinedPending !== this.pendingCaixas || this.combinedRevision !== this.caixasCacheRevision) {
+      this.combinedRevision = this.caixasCacheRevision;
       this.combinedOfficial = this.data.caixas_base;
       this.combinedPending = this.pendingCaixas;
       this.combinedCaixas = combinarCaixasPendentes(this.data.caixas_base, this.pendingCaixas);
@@ -3278,6 +3280,10 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
       throw new Error('Conteúdo inválido para restauração de banco de dados');
     }
 
+    if (Array.isArray(imported.caixas_base)) {
+      await this.refreshCaixasPendentes();
+      if (this.pendingCaixas.length) throw new Error('Concilie a importação pendente antes de restaurar a Base Geral.');
+    }
     const newData: DatabaseSchema = {
       supervisores: Array.isArray(imported.supervisores) ? imported.supervisores : this.data.supervisores,
       separadores: Array.isArray(imported.separadores) ? imported.separadores : this.data.separadores,
