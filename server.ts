@@ -263,10 +263,10 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
     const limite = Math.min(Math.max(1, rawLimit), 50); // Limite obrigatório (máximo 50)
     const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
 
-    const isInitialList = !ultimoId && page === 1;
-
-    const redisKey = isInitialList ? 'caixas:lista' : `caixas:lista_${ultimoId || 'start'}_p${page}_l${limite}`;
-    const cacheKey = `caixas_cursor_${ultimoId || 'start'}_page_${page}_limit_${limite}`;
+    await db.ensureCaixasAtualizadas(isRefresh);
+    const version = db.getCaixasBaseCacheVersion();
+    const redisKey = `caixas:lista_cursor:${version}:${ultimoId || 'start'}:p${page}:l${limite}`;
+    const cacheKey = `${version}:caixas_cursor_${ultimoId || 'start'}_page_${page}_limit_${limite}`;
 
 
     if (!isRefresh) {
@@ -284,7 +284,6 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
     }
 
 
-    await db.ensureCaixasAtualizadas();
     let resultado: any = db.getCaixasPaginadasCursor(ultimoId, limite);
 
 

@@ -1,5 +1,7 @@
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
 import { CaixaLookupIndex } from './caixaLookupIndex';
+import { getRedisClient } from './redis';
+import { CAIXAS_IMPORTACAO_PENDENTE_KEY, parseCaixasPendentes, combinarCaixasPendentes } from './caixasImportacaoPendente';
 import { buildWorkbook } from './workbook';
 import { writeWorkbookIsolated, generateWorkbookIsolated } from './workbookWorker';
 import { confirmationIdentity, getLancamentoConfirmation, commitLancamentoConfirmation } from './lancamentoConfirmation';
@@ -375,6 +377,7 @@ class Database {
       };
     }
     const synced = await this.initFirestoreSync(caixasRecoveryRequired || this.caixasBaseStatus.mode !== 'unverified-cache');
+    if (this.caixasBaseStatus.ready) await this.refreshCaixasPendentes();
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
     const ready = synced && (!caixasRecoveryRequired || this.caixasBaseStatus.validated === true) && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
@@ -593,10 +596,44 @@ class Database {
     reload: validate => this.reloadCaixasSnapshot(validate)
   });
 
+  private pendingCaixas: CaixaBase[] = [];
+  private pendingRaw: string | null = null;
+  private pendingCheckedUntil = 0;
+  private pendingRead: Promise<void> | null = null;
+  private combinedCaixas: CaixaBase[] = [];
+  private combinedOfficial: CaixaBase[] | null = null;
+  private combinedPending: CaixaBase[] | null = null;
+  private combinedRevision = -1;
+
+  private async refreshCaixasPendentes(): Promise<void> {
+    if (this.pendingRead) return this.pendingRead;
+    if (Date.now() < this.pendingCheckedUntil) return;
+    this.pendingRead = (async () => {
+      try {
+        const redis = getRedisClient();
+        if (!redis) return;
+        const raw = await redis.get(CAIXAS_IMPORTACAO_PENDENTE_KEY);
+        if (raw !== this.pendingRaw) {
+          const items = parseCaixasPendentes(raw);
+          this.pendingCaixas = items;
+          this.pendingRaw = raw;
+          this.caixasCacheRevision++;
+        }
+      } catch {
+        // Do not replace official data or accept a partially parsed import.
+        console.warn('[Caixas pendentes] Leitura inválida ou indisponível; mantendo última cópia operacional válida.');
+      } finally {
+        this.pendingCheckedUntil = Date.now() + 60_000;
+      }
+    })();
+    try { await this.pendingRead; }
+    finally { this.pendingRead = null; }
+  }
+
   public async ensureCaixasAtualizadas(force = false): Promise<void> {
     // Não consome leituras de validação enquanto a liberação excepcional estiver ativa.
-    if (this.caixasBaseStatus.mode === 'unverified-cache') return;
-    return this.caixasFreshness.ensure(force);
+    if (this.caixasBaseStatus.mode !== 'unverified-cache') await this.caixasFreshness.ensure(force);
+    if (this.caixasBaseStatus.ready) await this.refreshCaixasPendentes();
   }
 
   public async recarregarCaixasBase(): Promise<void> {
@@ -648,13 +685,13 @@ class Database {
       projectId: config?.projectId || 'giga-wharf-3xfhk',
       firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
       lastSync: this.lastFirebaseSync,
-      caixasBase: this.caixasBaseStatus,
+      caixasBase: { ...this.caixasBaseStatus, importacaoPendente: { totalLote: this.pendingCaixas.length, novasOperacionais: Math.max(0, this.getCaixasBase().length - this.data.caixas_base.length) } },
       lancamentosCache: { ready: !this.lancamentosRecoveryBlocked },
       reiniciosCache: { ready: !this.reiniciosRecoveryBlocked },
       counts: {
         lancamentos: this.data.lancamentos.length,
         separadores: this.data.separadores.length,
-        caixas_base: Math.max(this.data.caixas_base.length, this.cloudCaixasTotal),
+        caixas_base: Math.max(this.getCaixasBase().length, this.cloudCaixasTotal),
         supervisores: this.data.supervisores.length,
         tempos_ociosos: this.data.tempos_ociosos.length
       }
@@ -1010,13 +1047,20 @@ class Database {
   }
 
   public getCaixasBase(): CaixaBase[] {
-    return this.data.caixas_base;
+    if (!this.caixasBaseStatus.ready || !this.pendingCaixas.length) return this.data.caixas_base;
+    if (this.combinedOfficial !== this.data.caixas_base || this.combinedPending !== this.pendingCaixas || this.combinedRevision !== this.caixasCacheRevision) {
+      this.combinedRevision = this.caixasCacheRevision;
+      this.combinedOfficial = this.data.caixas_base;
+      this.combinedPending = this.pendingCaixas;
+      this.combinedCaixas = combinarCaixasPendentes(this.data.caixas_base, this.pendingCaixas);
+    }
+    return this.combinedCaixas;
   }
 
   public getCaixasBaseStats(): { total: number; totalSeparadas: number; totalPendentes: number } {
-    const total = this.cloudCaixasTotal > 0 ? this.cloudCaixasTotal : this.data.caixas_base.length;
+    const total = Math.max(this.cloudCaixasTotal, this.getCaixasBase().length);
     const launchedBoxesSet = new Set(this.data.lancamentos.map(l => l.caixa.trim().toUpperCase()));
-    const totalSeparadas = this.data.caixas_base.filter(c => launchedBoxesSet.has(c.caixa.trim().toUpperCase())).length;
+    const totalSeparadas = this.getCaixasBase().filter(c => launchedBoxesSet.has(c.caixa.trim().toUpperCase())).length;
     const totalPendentes = Math.max(0, total - totalSeparadas);
     return { total, totalSeparadas, totalPendentes };
   }
@@ -1035,7 +1079,7 @@ class Database {
     pageSize: number;
     totalPages: number;
   } {
-    let list = this.data.caixas_base;
+    let list = this.getCaixasBase();
     const totalBase = list.length;
 
 
@@ -1059,7 +1103,7 @@ class Database {
 
     // Estatísticas de separação em tempo real (0ms, em memória)
     const launchedBoxesSet = new Set(this.data.lancamentos.map(l => l.caixa.trim().toUpperCase()));
-    const totalSeparadas = this.data.caixas_base.filter(c => launchedBoxesSet.has(c.caixa.trim().toUpperCase())).length;
+    const totalSeparadas = this.getCaixasBase().filter(c => launchedBoxesSet.has(c.caixa.trim().toUpperCase())).length;
     const totalPendentes = totalBase - totalSeparadas;
 
     return {
@@ -1080,7 +1124,7 @@ class Database {
     temMais: boolean;
   } {
 
-    const sorted = [...this.data.caixas_base].sort((a, b) => {
+    const sorted = [...this.getCaixasBase()].sort((a, b) => {
       const valA = (a as any).validade || a.data_captacao || '';
       const valB = (b as any).validade || b.data_captacao || '';
       return String(valA).localeCompare(String(valB));
@@ -1246,7 +1290,7 @@ class Database {
 
   public findCaixaByCodeSync(caixaCode: string): CaixaBase | undefined {
     if (!caixaCode) return undefined;
-    return this.caixaLookupIndex.find(this.data.caixas_base, caixaCode);
+    return this.caixaLookupIndex.find(this.getCaixasBase(), caixaCode);
   }
 
   private caixasWriteTail: Promise<void> = Promise.resolve();
@@ -1373,6 +1417,7 @@ class Database {
 
   private async performDeleteCaixa(id: string): Promise<boolean> {
     await this.ensureCaixasAtualizadas();
+    if (this.pendingCaixas.length) throw new Error('Concilie a importação pendente antes de excluir caixas.');
     const cleanId = (id || '').trim();
     const index = this.data.caixas_base.findIndex(c => c.id === cleanId || c.caixa.toUpperCase() === cleanId.toUpperCase());
     if (index === -1) return false;
@@ -1390,6 +1435,7 @@ class Database {
 
   private async performClearAllCaixas(): Promise<void> {
     await this.ensureCaixasAtualizadas();
+    if (this.pendingCaixas.length) throw new Error('Concilie a importação pendente antes de limpar a base.');
     const ids = this.data.caixas_base.map(c => c.id);
     if (ids.length > 0) {
       await batchDeleteFromFirestore('caixas_base', ids);
@@ -3234,6 +3280,10 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
       throw new Error('Conteúdo inválido para restauração de banco de dados');
     }
 
+    if (Array.isArray(imported.caixas_base)) {
+      await this.refreshCaixasPendentes();
+      if (this.pendingCaixas.length) throw new Error('Concilie a importação pendente antes de restaurar a Base Geral.');
+    }
     const newData: DatabaseSchema = {
       supervisores: Array.isArray(imported.supervisores) ? imported.supervisores : this.data.supervisores,
       separadores: Array.isArray(imported.separadores) ? imported.separadores : this.data.separadores,
