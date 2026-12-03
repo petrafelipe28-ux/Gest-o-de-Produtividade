@@ -6,7 +6,10 @@ interface PetraLogoProps {
   variant?: 'icon' | 'full';
 }
 
-
+/**
+ * Logotipo oficial do Grupo Petra com as 3 pedras zen empilhadas e tipografia.
+ * Reprodução fiel da identidade corporativa do Grupo Petra.
+ */
 export const PetraLogo: React.FC<PetraLogoProps> = ({
   className = '',
   size = 36,
@@ -22,28 +25,32 @@ export const PetraLogo: React.FC<PetraLogoProps> = ({
         className={`shrink-0 select-none ${className}`}
         aria-label="Grupo Petra"
       >
-                <rect width="160" height="180" rx="20" fill="#582449" />
+        {/* Card background in wine */}
+        <rect width="160" height="180" rx="20" fill="#582449" />
         
-       <path
+        {/* Top stone (ivory/white) */}
+        <path
           d="M62 34 C62 27, 98 27, 98 34 C98 40, 62 40, 62 34 Z"
           fill="#F7EFE5"
         />
         <ellipse cx="80" cy="34" rx="16" ry="6.5" fill="#FFFFFF" />
         <ellipse cx="80" cy="33.5" rx="14" ry="5.5" fill="#F7EFE5" />
 
-      <path
+        {/* Middle stone (vibrant terracotta/ochre) */}
+        <path
           d="M52 56 C52 46, 108 46, 108 56 C108 66, 52 66, 52 56 Z"
           fill="#E08B2B"
         />
         <ellipse cx="80" cy="56" rx="26" ry="10" fill="#E08B2B" />
 
-      <path
+        {/* Bottom stone (warm sand/tan) */}
+        <path
           d="M42 82 C42 69, 118 69, 118 82 C118 95, 42 95, 42 82 Z"
           fill="#C6B29C"
         />
         <ellipse cx="80" cy="82" rx="36" ry="13" fill="#C6B29C" />
 
-
+        {/* Text 'grupo' */}
         <text
           x="122"
           y="114"
@@ -57,7 +64,7 @@ export const PetraLogo: React.FC<PetraLogoProps> = ({
           grupo
         </text>
 
-
+        {/* Text 'Petra' */}
         <text
           x="80"
           y="152"
@@ -74,7 +81,7 @@ export const PetraLogo: React.FC<PetraLogoProps> = ({
     );
   }
 
-
+  // Variant === 'icon' (Compact badge for headers and small spaces)
   return (
     <div
       style={{ width: size, height: size }}
@@ -87,17 +94,17 @@ export const PetraLogo: React.FC<PetraLogoProps> = ({
         xmlns="http://www.w3.org/2000/svg"
         className="w-[88%] h-[88%]"
       >
-
+        {/* Top stone (ivory/white) */}
         <ellipse cx="50" cy="24" rx="16" ry="7" fill="#FFFFFF" />
         <ellipse cx="50" cy="23.5" rx="14" ry="6" fill="#F7EFE5" />
 
-
+        {/* Middle stone (vibrant terracotta/ochre) */}
         <ellipse cx="50" cy="45" rx="26" ry="10.5" fill="#E08B2B" />
 
-
+        {/* Bottom stone (warm sand/tan) */}
         <ellipse cx="50" cy="71" rx="36" ry="13.5" fill="#C6B29C" />
 
-
+        {/* Tiny subtle text 'Petra' */}
         <text
           x="50"
           y="93"

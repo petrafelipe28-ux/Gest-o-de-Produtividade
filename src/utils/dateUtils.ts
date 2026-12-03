@@ -74,8 +74,10 @@ export function formatTimeSP(dateStrOrObj: string | Date | undefined): string {
   }).format(date);
 }
 
-
-
+/**
+ * Converte data e hora de São Paulo (ex: data='2026-10-14', hora='10:15:30') em timestamp milissegundos preciso.
+ * America/Sao_Paulo opera em UTC-3 fixo (sem horário de verão desde 2019).
+ */
 export function parseSaoPauloDateTime(dateStr?: string, timeStr?: string): number {
   if (!timeStr) return 0;
   const cleanTime = timeStr.trim();
@@ -94,8 +96,9 @@ export function parseSaoPauloDateTime(dateStr?: string, timeStr?: string): numbe
   return isNaN(parsed) ? 0 : parsed;
 }
 
-
-
+/**
+ * Formata minutos ociosos em string amigável e precisa (segundos quando < 1min, minutos e segundos quando < 1h, e horas/minutos).
+ */
 export function formatMinutosOciosos(minutes: number | undefined | null): string {
   if (minutes === undefined || minutes === null || isNaN(minutes) || minutes <= 0) return '0 min';
   const totalSeconds = Math.round(minutes * 60);
@@ -135,7 +138,7 @@ export function formatRelativeSP(dateStrOrObj: string | Date | undefined): strin
 export function getPeriodDates(periodo: PeriodoFiltro, customStart?: string, customEnd?: string): { startDate?: string; endDate?: string; label: string } {
   const now = new Date();
 
-
+  // Helper to get local date boundaries in SP
   const getDayStart = (d: Date) => {
     const res = new Date(d);
     res.setHours(0, 0, 0, 0);
@@ -209,7 +212,10 @@ export function getPeriodDates(periodo: PeriodoFiltro, customStart?: string, cus
   }
 }
 
-
+/**
+ * Normaliza nomes para formato legível (Capitalizado), evitando textos inteiramente em maiúsculas.
+ * Mantém conectores comuns em minúsculas (de, da, do, dos, das, e).
+ */
 export function formatNormalName(name?: string): string {
   if (!name) return '—';
   const clean = name.trim();
@@ -228,7 +234,12 @@ export function formatNormalName(name?: string): string {
     .join(' ');
 }
 
-
+/**
+ * Padroniza a exibição de durações no formato exigido pela operação:
+ * Ex: “8 min 12 s”, “25 min” e “2 h 15 min”.
+ * Quando zero: "0 min".
+ * Quando < 1 min: "45 s", "12 s".
+ */
 export function formatDurationStandard(minutes: number | undefined | null): string {
   if (minutes === undefined || minutes === null || isNaN(minutes) || minutes < 0) {
     return 'Sem dados para calcular';
@@ -257,10 +268,10 @@ export function formatDurationStandard(minutes: number | undefined | null): stri
   return remainingSec > 0 ? `${mins} min ${remainingSec} s` : `${mins} min`;
 }
 
-
-
-
-
+/**
+ * Retorna os intervalos de data em YYYY-MM-DD para os períodos de consulta do Histórico de Bipes:
+ * Hoje, Ontem, Esta Semana, Semana Anterior, Este Mês, Mês Anterior, Data Específica, Período Personalizado.
+ */
 export function getPeriodoHistoricoBipesDates(
   periodo: PeriodoHistoricoBipes,
   customData?: string,
@@ -297,7 +308,7 @@ export function getPeriodoHistoricoBipesDates(
     }
 
     case 'esta_semana': {
-
+      // Semana começa na segunda-feira (1)
       const current = new Date(now);
       const day = current.getDay(); // 0 = Domingo, 1 = Segunda, ...
       const diffToMonday = current.getDate() - day + (day === 0 ? -6 : 1);
@@ -310,7 +321,7 @@ export function getPeriodoHistoricoBipesDates(
     }
 
     case 'semana_anterior': {
-
+      // Segunda-feira a Domingo da semana passada
       const current = new Date(now);
       const day = current.getDay();
       const diffToMondayThisWeek = current.getDate() - day + (day === 0 ? -6 : 1);
@@ -378,11 +389,9 @@ export interface SaoPauloDayBoundaries {
   expedienteEndMs: number;   // 16:40:00.000 (America/Sao_Paulo)
 }
 
-
-
-
-
-
+/**
+ * Retorna a data no formato YYYY-MM-DD no fuso America/Sao_Paulo
+ */
 export function getSaoPauloDateStr(timestampMs: number = Date.now()): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: SAO_PAULO_TZ,
@@ -392,9 +401,9 @@ export function getSaoPauloDateStr(timestampMs: number = Date.now()): string {
   }).format(new Date(timestampMs));
 }
 
-
-
-
+/**
+ * Retorna os marcos operacionais de São Paulo (13:00, 14:07 e 16:40) para o timestamp dado
+ */
 export function getSaoPauloDayBoundaries(timestampMs: number = Date.now()): SaoPauloDayBoundaries {
   const dateStr = getSaoPauloDateStr(timestampMs);
   const lunchStartMs = new Date(`${dateStr}T13:00:00-03:00`).getTime();
@@ -419,27 +428,28 @@ export interface CalculoIntervaloResult {
   intervaloDescontadoMs: number;
   intervaloDescontadoMinutos: number;
   intervaloDescontadoFormatado: string;
-
+  // Campos de compatibilidade
   intervaloMs: number;
   intervaloMinutos: number;
   intervaloFormatado: string;
 }
 
-
-
-
+/**
+ * Converte data (YYYY-MM-DD) e horário (HH:mm, HH:mm:ss ou ISO) para timestamp em milissegundos
+ * considerando o fuso horário America/Sao_Paulo (-03:00).
+ */
 export function parseHoraToMs(dateStr: string, horaStr?: string | null): number {
   if (!horaStr) return 0;
   const clean = horaStr.trim();
   if (!clean) return 0;
 
-
+  // Se já for ISO com data e fuso
   if (clean.includes('T')) {
     const t = new Date(clean).getTime();
     if (!isNaN(t) && t > 0) return t;
   }
 
-
+  // Se for apenas horário HH:mm ou HH:mm:ss
   const parts = clean.split(':');
   if (parts.length >= 2) {
     const h = parts[0].padStart(2, '0');
@@ -453,15 +463,16 @@ export function parseHoraToMs(dateStr: string, horaStr?: string | null): number 
   return 0;
 }
 
-
-
+/**
+ * Une intervalos de pausas sobrepostos ou adjacentes para garantir que
+ * nenhum minuto/milissegundo seja descontado mais de uma vez.
+ */
 export function unirIntervalosPausas(
   segmentos: { inicioMs: number; fimMs: number }[]
 ): { inicioMs: number; fimMs: number }[] {
   if (!segmentos || segmentos.length === 0) return [];
 
- 
-  
+  // Filtra segmentos válidos (fim > inicio)
   const validos = segmentos
     .filter(s => typeof s.inicioMs === 'number' && typeof s.fimMs === 'number' && s.fimMs > s.inicioMs)
     .sort((a, b) => a.inicioMs - b.inicioMs);
@@ -486,8 +497,16 @@ export function unirIntervalosPausas(
   return unificados;
 }
 
-
-
+/**
+ * Calcula os três valores obrigatórios para qualquer intervalo entre confirmações:
+ * 1. Tempo entre bipes: diferença completa entre as confirmações.
+ * 2. Pausas descontadas: duração dos períodos descontáveis dentro do intervalo (almoço, 16:40 e pausas da supervisão).
+ * 3. Intervalo descontando pausas: tempo entre bipes menos os descontos.
+ *
+ * Desconta pausas sobrepostas uma única vez.
+ * Considera somente a parte da pausa que pertence ao intervalo analisado.
+ * Retorno antecipado no almoço (ex: 13h42) reabre o trabalho ativo imediatamente.
+ */
 export function calcularIntervaloComPausas(params: {
   startMs: number;
   endMs: number;
@@ -528,15 +547,16 @@ export function calcularIntervaloComPausas(params: {
 
   const rawPauseSegments: { inicioMs: number; fimMs: number }[] = [];
 
- 
-  
+  // A) Desconto do Almoço Automático:
+  // Se houve retorno antecipado (ex: bipe às 13h42), o almoço encerra às 13h42!
+  // Para qualquer intervalo que comece após o retorno do almoço, o almoço NÃO tem sobreposição!
   if (descontarAlmocoAuto) {
     const lunchResumeMs = (primeiroBipeAlmocoMs && primeiroBipeAlmocoMs >= lunchStartMs && primeiroBipeAlmocoMs < lunchAutoResumeMs)
       ? primeiroBipeAlmocoMs
       : lunchAutoResumeMs;
 
-
-      if (startMs < lunchResumeMs) {
+    // Apenas se o intervalo começou antes do término do almoço
+    if (startMs < lunchResumeMs) {
       const segStart = Math.max(startMs, lunchStartMs);
       const segEnd = Math.min(endMs, lunchResumeMs);
       if (segEnd > segStart) {

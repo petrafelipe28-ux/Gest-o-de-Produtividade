@@ -1,4 +1,4 @@
-
+/** Short-lived, bounded cache. Failed requests never become cached results. */
 export class QueryCache<T> {
   private entries = new Map<string, { until: number; promise: Promise<T>; value?: T }>();
   constructor(private ttlMs = 15000, private capacity = 20) {}

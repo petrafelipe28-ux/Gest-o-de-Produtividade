@@ -1,6 +1,6 @@
 export const CAIXAS_CHANGES_KEY = 'upstash:caixas_base:confirmed_changes:v1';
 
-
+// Uma única chave: atualizações de códigos distintos não sobrescrevem umas às outras.
 export const APPLY_CAIXAS_CHANGES = `
 local changes = cjson.decode(ARGV[1])
 for _, change in ipairs(changes) do

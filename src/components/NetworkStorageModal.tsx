@@ -289,7 +289,9 @@ pause`;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
       <div className="bg-[#FAF6F0] dark:bg-[#151923] border border-[rgba(90,45,60,0.25)] dark:border-slate-700/80 rounded-2xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-      <div className="px-5 sm:px-6 py-4 border-b border-[rgba(90,45,60,0.15)] dark:border-slate-800 bg-[#F3ECE2] dark:bg-[#0f131c] flex items-center justify-between">
+        
+        {/* Modal Header com Alto Contraste */}
+        <div className="px-5 sm:px-6 py-4 border-b border-[rgba(90,45,60,0.15)] dark:border-slate-800 bg-[#F3ECE2] dark:bg-[#0f131c] flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-600/15 dark:bg-emerald-500/10 text-emerald-800 dark:text-emerald-400 border border-emerald-600/30 dark:border-emerald-500/30 flex items-center justify-center shadow-xs shrink-0">
               <HardDrive className="w-5 h-5" />
@@ -317,7 +319,7 @@ pause`;
           </button>
         </div>
 
-      
+        {/* Tab Navigation com Cores Vivas e Legíveis */}
         <div className="flex border-b border-[rgba(90,45,60,0.15)] dark:border-slate-800 bg-[#EFE6DC] dark:bg-[#121622] px-6 text-xs font-bold overflow-x-auto">
           <button
             onClick={() => setActiveTab('status')}
@@ -354,7 +356,7 @@ pause`;
           </button>
         </div>
 
-  
+        {/* Content Area */}
         <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1 text-xs bg-[#FAF6F0] dark:bg-[#151923]">
           {activeTab === 'status' && (
             <div className="space-y-4">
@@ -400,7 +402,7 @@ pause`;
                 </div>
               </div>
 
-            
+              {/* Destination Path Setting */}
               <div className="space-y-2 bg-white dark:bg-slate-900/90 p-4 rounded-xl border border-[rgba(90,45,60,0.18)] dark:border-slate-800 shadow-xs">
                 <label className="block font-extrabold text-[#140C14] dark:text-[#F7EFE5] text-xs">
                   Caminho do Arquivo de Dados no Servidor / OneDrive / SharePoint:
@@ -422,7 +424,7 @@ pause`;
                   </button>
                 </div>
                 
-               
+                {/* Presets de 1 Clique */}
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <span className="text-[11px] text-[#140C14] dark:text-slate-200 font-extrabold">Atalhos rápidos:</span>
                   <button
@@ -458,16 +460,16 @@ pause`;
                 </div>
               </div>
 
-      
+              {/* Quick Actions */}
               <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-500/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
                 <div>
                   <h4 className="font-extrabold text-emerald-950 dark:text-emerald-300 text-sm flex items-center gap-1.5">
                     <ShieldCheck className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                    <span>
-                      </span>
+                    <span>Sincronização Imediata com a Unidade F:\</span>
                   </h4>
                   <p className="text-xs text-emerald-950 dark:text-emerald-200/90 mt-0.5 font-medium">
-                </p>
+                    Gera um snapshot completo da base atual com todos os lançamentos e configurações para o servidor da empresa.
+                  </p>
                 </div>
                 <button
                   onClick={handleSyncToNetwork}
@@ -479,12 +481,11 @@ pause`;
                 </button>
               </div>
 
-              
+              {/* Server Advantage Card */}
               <div className="p-4 rounded-xl bg-white dark:bg-slate-900/60 border border-[rgba(90,45,60,0.18)] dark:border-slate-800 text-xs text-[#140C14] dark:text-slate-200 space-y-2 shadow-2xs">
                 <div className="font-extrabold text-[#140C14] dark:text-slate-100 flex items-center gap-1.5 text-sm">
                   <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                  <span>
-                </span>
+                  <span>Benefícios de usar o Servidor da Empresa (\\serverapd):</span>
                 </div>
                 <ul className="list-disc list-inside space-y-1 pl-1 text-[#23121E]/90 dark:text-slate-300 font-medium">
                   <li><strong>Segurança total:</strong> Seus dados não dependem de um único computador pessoal;</li>
@@ -497,7 +498,7 @@ pause`;
 
           {activeTab === 'scripts' && (
             <div className="space-y-4">
-             
+              {/* One-click quick CMD command */}
               <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-[rgba(90,45,60,0.18)] dark:border-slate-700/80 space-y-3 shadow-xs">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div>
@@ -522,7 +523,7 @@ pause`;
                 </div>
               </div>
 
-              
+              {/* Automatic Windows .BAT Script */}
               <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-[rgba(90,45,60,0.18)] dark:border-slate-800 space-y-3 shadow-xs">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div>
@@ -569,7 +570,7 @@ pause`;
 
           {activeTab === 'restore' && (
             <div className="space-y-4">
-             
+              {/* Excel Direct Banner */}
               <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-500/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-xl bg-emerald-600/15 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 border border-emerald-600/30 dark:border-emerald-500/40 flex items-center justify-center shrink-0">
@@ -616,7 +617,7 @@ pause`;
                   </button>
                 </div>
 
-
+                {/* Import / Restore */}
                 <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-[rgba(90,45,60,0.18)] dark:border-slate-800 flex flex-col justify-between space-y-3 shadow-xs">
                   <div>
                     <div className="w-8 h-8 rounded-lg bg-amber-100 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-500/30 flex items-center justify-center mb-2">
@@ -653,6 +654,7 @@ pause`;
           )}
         </div>
 
+        {/* Modal Footer */}
         <div className="px-5 sm:px-6 py-3.5 border-t border-[rgba(90,45,60,0.15)] dark:border-slate-800 bg-[#F3ECE2] dark:bg-[#0f131c] flex items-center justify-between text-xs">
           <div className="flex items-center gap-2 text-[#140C14] dark:text-slate-200 font-bold">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 dark:bg-emerald-400 animate-pulse" />

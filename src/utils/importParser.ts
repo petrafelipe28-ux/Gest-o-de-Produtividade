@@ -5,9 +5,8 @@ export function normalizeColumnKey(key: string): string {
   return key
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') 
-    .replace(/[^a-z0-9]/g, ''); 
-     
+    .replace(/[\u0300-\u036f]/g, '') // remove accents
+    .replace(/[^a-z0-9]/g, ''); // remove symbols and spaces
 }
 
 export function parseDateTimeFlexible(raw: any): string {
@@ -21,7 +20,7 @@ export function parseDateTimeFlexible(raw: any): string {
   const str = String(raw).trim();
   if (!str) return new Date().toISOString();
 
-
+  // Excel serial number (e.g. 45520.5)
   if (/^\d{5}(\.\d+)?$/.test(str)) {
     const serial = parseFloat(str);
     const excelEpoch = new Date(1899, 11, 30);
@@ -30,7 +29,7 @@ export function parseDateTimeFlexible(raw: any): string {
     if (!isNaN(dateObj.getTime())) return dateObj.toISOString();
   }
 
-
+  // Brazilian Date Format: DD/MM/YYYY or DD/MM/YYYY HH:mm:ss or DD/MM/YYYY HH:mm
   const brMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
   if (brMatch) {
     const day = parseInt(brMatch[1], 10);
@@ -43,7 +42,7 @@ export function parseDateTimeFlexible(raw: any): string {
     if (!isNaN(dateObj.getTime())) return dateObj.toISOString();
   }
 
-
+  // Standard ISO / JavaScript parse
   const parsed = new Date(str);
   if (!isNaN(parsed.getTime())) {
     return parsed.toISOString();
@@ -72,7 +71,7 @@ export function detectColumnMapping(headers: string[]): {
   for (const header of headers) {
     const norm = normalizeColumnKey(header);
 
-
+    // Caixa detection
     if (!mapping.caixaKey) {
       if (['caixa', 'codigocaixa', 'codcaixa', 'idcaixa', 'volume', 'etiqueta', 'barcode', 'box', 'codigo', 'picklist'].includes(norm) ||
           norm.includes('caixa') || norm.includes('etiqueta') || norm.includes('barcode') || norm.includes('picklist')) {
@@ -81,7 +80,7 @@ export function detectColumnMapping(headers: string[]): {
       }
     }
 
-
+    // Pedido detection
     if (!mapping.pedidoKey) {
       if (['pedido', 'numpedido', 'numeropedido', 'ordem', 'numordem', 'order', 'doc', 'numdoc'].includes(norm) ||
           norm.includes('pedido') || norm.includes('ordem')) {
@@ -90,7 +89,7 @@ export function detectColumnMapping(headers: string[]): {
       }
     }
 
-
+    // Itens detection
     if (!mapping.itensKey) {
       if (['itens', 'qtditens', 'quantidade', 'qtd', 'totalitens', 'unidades', 'items', 'qty', 'volumeitens', 'pecas'].includes(norm) ||
           norm.includes('iten') || norm.includes('qtd') || norm.includes('quant')) {
@@ -99,7 +98,7 @@ export function detectColumnMapping(headers: string[]): {
       }
     }
 
-
+    // CEP Entrega detection (check before generic fields)
     if (!mapping.cepKey) {
       if (['cepentrega', 'cepdeentrega', 'cep', 'cepedestino', 'cepdestion', 'codigopostal', 'zipcode', 'zip', 'cependereco'].includes(norm) ||
           norm.includes('cep') || norm.includes('postal')) {
@@ -108,8 +107,7 @@ export function detectColumnMapping(headers: string[]): {
       }
     }
 
-
-    
+    // Rota detection
     if (!mapping.rotaKey) {
       if (['rota', 'rotas', 'itinerario', 'linha', 'route', 'codrota', 'nomedeentrega'].includes(norm) ||
           norm.includes('rota') || norm.includes('route')) {
@@ -118,7 +116,7 @@ export function detectColumnMapping(headers: string[]): {
       }
     }
 
-
+    // Data Captação detection
     if (!mapping.dataKey) {
       if (['datacaptacao', 'datacaptacao', 'captacao', 'data', 'datahora', 'datacriacao', 'captura', 'date', 'datetime', 'emissao'].includes(norm) ||
           norm.includes('captacao') || norm.includes('data') || norm.includes('date')) {
@@ -128,7 +126,7 @@ export function detectColumnMapping(headers: string[]): {
     }
   }
 
-
+  // Fallback defaults if exact match not found
   if (!mapping.caixaKey && headers.length > 0) mapping.caixaKey = headers[0];
   if (!mapping.pedidoKey && headers.length > 1) mapping.pedidoKey = headers[1];
   if (!mapping.itensKey && headers.length > 2) mapping.itensKey = headers[2];
@@ -150,11 +148,11 @@ export async function parseBaseFile(file: File, existingCaixas: Set<string>): Pr
   const arrayBuffer = await file.arrayBuffer();
   const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
   
-
+  // Use first sheet
   const sheetName = workbook.SheetNames[0];
   const worksheet = workbook.Sheets[sheetName];
   
-
+  // Parse JSON rows
   const rawData = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '', raw: false });
   if (rawData.length === 0) {
     throw new Error('O arquivo selecionado está vazio.');
@@ -236,7 +234,7 @@ export async function parseBaseFile(file: File, existingCaixas: Set<string>): Pr
   };
 }
 
-
+// --- SEPARADORES IMPORT PARSER ---
 
 export function detectSeparadorColumnMapping(headers: string[]): {
   idKey?: string;
@@ -252,7 +250,7 @@ export function detectSeparadorColumnMapping(headers: string[]): {
   for (const header of headers) {
     const norm = normalizeColumnKey(header);
 
-
+    // ID detection
     if (!mapping.idKey) {
       if (['id', 'codigo', 'cod', 'identificador', 'idcolaborador', 'idseparador', 'matricula'].includes(norm) ||
           norm === 'id' || norm.startsWith('id_') || norm.startsWith('cod_')) {
@@ -261,7 +259,7 @@ export function detectSeparadorColumnMapping(headers: string[]): {
       }
     }
 
-
+    // Nome detection
     if (!mapping.nomeKey) {
       if (['nome', 'nomedocolaborador', 'colaborador', 'separador', 'name', 'funcionario', 'operador', 'nomecompleto'].includes(norm) ||
           norm.includes('nome') || norm.includes('colaborador') || norm.includes('separador')) {
@@ -270,7 +268,7 @@ export function detectSeparadorColumnMapping(headers: string[]): {
       }
     }
 
-
+    // Status detection
     if (!mapping.statusKey) {
       if (['status', 'ativo', 'situacao', 'estado', 'active', 'habilitado', 'situacaocolaborador'].includes(norm) ||
           norm.includes('status') || norm.includes('ativo') || norm.includes('situacao')) {
@@ -280,9 +278,9 @@ export function detectSeparadorColumnMapping(headers: string[]): {
     }
   }
 
-
+  // Fallbacks if not auto-detected
   if (!mapping.nomeKey) {
-
+    // If column 0 looks like an ID, column 1 is likely the name
     if (mapping.idKey && headers.length > 1) {
       mapping.nomeKey = headers[1];
     } else if (headers.length > 0) {
@@ -358,7 +356,7 @@ export async function parseSeparadoresFile(
       continue;
     }
 
-
+    // Match by ID first, then by exact case-insensitive Name
     let matched: Separador | undefined;
     if (idVal) {
       matched = existingSeparadores.find(s => s.id.toLowerCase() === idVal.toLowerCase());

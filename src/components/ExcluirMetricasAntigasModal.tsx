@@ -35,7 +35,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
 }) => {
   const { getPreviaExclusaoMetricasAntigas, excluirMetricasAntigas } = useApp();
 
-
+  // Data de corte padrão (30 dias atrás em relação à data atual)
   const getDefaultCutoff = () => {
     const d = new Date();
     d.setDate(d.getDate() - 30);
@@ -54,7 +54,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successFeedback, setSuccessFeedback] = useState<string | null>(null);
 
-
+  // Permissão estrita: apenas cargos de maior nível (Nível 3 / Administrador)
   const isAuthorized = currentSupervisor ? isMasterOrAdmin(currentSupervisor.cargo, currentSupervisor.role, currentSupervisor.email) : false;
 
   const formatDateBR = (isoDate: string) => {
@@ -80,7 +80,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
     }
   }, [getPreviaExclusaoMetricasAntigas, isAuthorized]);
 
-
+  // Carrega a prévia sempre que o modal abre ou a data de corte muda
   useEffect(() => {
     if (isOpen) {
       setPassword('');
@@ -150,7 +150,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
         onSuccess();
       }
 
-
+      // Atualiza a prévia após exclusão
       await carregarPrevia(dataCorte);
     } catch (err: any) {
       console.error('Erro na exclusão de métricas antigas:', err);
@@ -197,9 +197,9 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
           </div>
         </div>
 
-
-       
-   <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs sm:text-sm">
+        {/* Form & Content */}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs sm:text-sm">
+          {/* Instruções */}
           <p className="text-[#D4C3B3] leading-relaxed">
             Selecione uma data de corte. Todas as métricas de tempo de operação e intervalos calculados <strong className="text-[#F7EFE5]">anteriores a essa data</strong> serão removidos desta funcionalidade.
           </p>
@@ -222,7 +222,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
                 />
               </div>
 
-
+              {/* Botões de Atalho */}
               <div className="flex flex-wrap items-center gap-1 text-[11px]">
                 <button
                   type="button"
@@ -260,7 +260,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
             </div>
           </div>
 
-
+          {/* Card de Prévia dos Registros e Período Afetado */}
           <div className="bg-[#1A0E1A] p-4 rounded-[8px] border border-[rgba(230,215,195,0.15)] space-y-2.5">
             <div className="flex items-center justify-between border-b border-[rgba(230,215,195,0.1)] pb-2">
               <span className="font-semibold text-xs text-[#E08B2B] flex items-center gap-1.5">
@@ -320,7 +320,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
             ) : null}
           </div>
 
-
+          {/* Garantia de Integridade e Preservação de Lançamentos Compartilhados */}
           <div className="p-3.5 rounded-[8px] bg-emerald-500/10 border border-emerald-500/25 text-emerald-900 text-xs leading-relaxed flex items-start gap-2.5">
             <ShieldCheck className="w-4 h-4 text-emerald-800 shrink-0 mt-0.5" />
             <div>
@@ -331,7 +331,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
             </div>
           </div>
 
-
+          {/* Alerta de Irreversibilidade */}
           <div className="p-3 rounded-[8px] bg-rose-500/10 border border-rose-500/30 text-rose-900 text-xs leading-relaxed flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-rose-800 shrink-0 mt-0.5" />
             <div>
@@ -340,7 +340,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
             </div>
           </div>
 
-
+          {/* Campos de Confirmação Exclusiva */}
           <div className="space-y-3 pt-1">
             <div>
               <label className="block text-xs font-semibold text-[#F7EFE5] mb-1">
@@ -385,7 +385,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
             </div>
           </div>
 
-
+          {/* Feedback de Erro ou Sucesso */}
           {errorMessage && (
             <div className="p-3 rounded-[6px] bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-medium leading-relaxed">
               {errorMessage}
@@ -399,7 +399,7 @@ export const ExcluirMetricasAntigasModal: React.FC<ExcluirMetricasAntigasModalPr
             </div>
           )}
 
-
+          {/* Footer Actions */}
           <div className="pt-3 border-t border-[rgba(230,215,195,0.15)] flex flex-wrap items-center justify-end gap-2.5">
             <button
               type="button"

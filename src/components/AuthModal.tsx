@@ -37,7 +37,7 @@ interface AuthModalProps {
 
 const MASTER_ADMIN_EMAIL = 'petrafelipe28@gmail.com';
 
-
+// Funções Padrão disponíveis para qualquer colaborador
 const STANDARD_CARGOS = [
   'Colaborador',
   'Jovem Aprendiz',
@@ -46,7 +46,7 @@ const STANDARD_CARGOS = [
 ];
 
 
-
+// Funções de Nível Superior - Exclusivas de Líder/Gestor Logístico e Administrador Geral
 const SUPERIOR_ROLES = [
   'Líder Logístico',
   'Gestor Logístico',
@@ -110,12 +110,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const [tab, setTab] = useState<'login' | 'register' | 'manage'>('login');
 
-
+  // Login manual com e-mail e senha
   const [emailInput, setEmailInput] = useState('');
   const [emailPassInput, setEmailPassInput] = useState('');
   const [showEmailPass, setShowEmailPass] = useState(false);
 
-
+  // Elevação administrativa sob demanda
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [enteredAdminKey, setEnteredAdminKey] = useState('');
   const [showPromptModal, setShowPromptModal] = useState(false);
@@ -123,13 +123,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [promptError, setPromptError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
 
-
+  // Feedback states
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const isRegisteringRef = React.useRef(false);
 
-
+  // Register state
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regCargoSelect, setRegCargoSelect] = useState('Colaborador');
@@ -141,14 +141,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [regConfirmPassword, setRegConfirmPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
 
-
+  // Recovery / Forgot state
   const [showRecoveryDrawer, setShowRecoveryDrawer] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
   const [forgotAdminKey, setForgotAdminKey] = useState('');
   const [forgotNewPassword, setForgotNewPassword] = useState('');
   const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
 
-
+  // Manage / Edit state
   const [editingSup, setEditingSup] = useState<Supervisor | null>(null);
   const [editName, setEditName] = useState('');
   const [editEmail, setEditEmail] = useState('');
@@ -158,13 +158,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [editColor, setEditColor] = useState('#6B1D2F');
   const [editNewPassword, setEditNewPassword] = useState('');
 
-
+  // Delete & Purge state
   const [supToDelete, setSupToDelete] = useState<Supervisor | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [showPurgeConfirm, setShowPurgeConfirm] = useState(false);
   const [purgeKeyInput, setPurgeKeyInput] = useState('');
 
- const currentHierarchy = currentSupervisor 
+  // Cálculo de hierarquia e permissões
+  const currentHierarchy = currentSupervisor 
     ? getHierarchyLevel(currentSupervisor.cargo, currentSupervisor.role, currentSupervisor.email) 
     : 0;
   const isFelipeLogged = currentSupervisor?.email?.toLowerCase().trim() === MASTER_ADMIN_EMAIL;
@@ -173,7 +174,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const hasAdminElevation = hasElevatedHierarchy || adminUnlocked;
   const canViewSuperiorRoles = hasAdminElevation;
 
-
+  // Sincroniza estado inicial ao abrir modal
   useEffect(() => {
     if (isOpen) {
       if (initialTab === 'register' || initialTab === 'manage') {
@@ -202,7 +203,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   if (!isOpen) return null;
 
-
+  // Execução de autorização com Chave Administrativa Mestra (sob demanda)
   const triggerMasterAuth = (actionToPerform: () => void) => {
     if (hasAdminElevation) {
       actionToPerform();
@@ -221,8 +222,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       const response = await fetch('/api/auth/verify-admin-key', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: promptKeyInput.trim() }) });
       authorized = response.ok;
-    } catch
-  }
+    } catch { /* The server must validate administrative authorization. */ }
     if (authorized) {
       setEnteredAdminKey(promptKeyInput.trim());
       setAdminUnlocked(true);
@@ -239,7 +239,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-
+  // 1. LOGIN COM E-MAIL E SENHA
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailInput.trim()) {
@@ -266,7 +266,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
- 
+  // 2. CADASTRO DE NOVO PERFIL
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isRegisteringRef.current || loading) return;
@@ -280,7 +280,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-
+    // Pre-validação de colaborador existente por e-mail ou nome idêntico
     const duplicate = supervisores.find(s => 
       s.email.toLowerCase().trim() === cleanEmail || 
       s.name.toLowerCase().trim() === cleanName.toLowerCase()
@@ -300,7 +300,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-
+    // Se tentar atribuir cargo de nível superior sem ter autorização
     const isSuperior = SUPERIOR_ROLES.includes(finalCargo) || regRole === 'administrador';
     if (isSuperior && !hasAdminElevation) {
       triggerMasterAuth(() => {
@@ -348,7 +348,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-
+  // 3. RECUPERAÇÃO DE SENHA (COM CHAVE ADMINISTRATIVA)
   const handleRecoverySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!forgotEmail.trim()) {
@@ -388,9 +388,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-
+  // 4. EDIÇÃO DE COLABORADOR
   const handleStartEdit = (sup: Supervisor) => {
-
+    // Verificação de permissão: Funcionários comuns não podem editar colaboradores sem autorização
     if (!hasAdminElevation && currentHierarchy < 2) {
       triggerMasterAuth(() => {
         openEditModal(sup);
@@ -398,7 +398,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return;
     }
 
-
+    // Se o alvo for Felipe Petra e quem tenta editar não for o próprio Felipe nem tiver chave master
     const isTargetFelipe = sup.email.toLowerCase().trim() === MASTER_ADMIN_EMAIL;
     if (isTargetFelipe && !isFelipeLogged && !adminUnlocked) {
       triggerMasterAuth(() => {
@@ -454,7 +454,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         avatarColor: editColor,
       }, hasAdminElevation ? enteredAdminKey : undefined);
 
-
+      // Se foi informada nova senha pelo admin
       if (editNewPassword.trim() && editNewPassword.trim().length >= 4) {
         await resetPassword({
           email: editEmail.trim(), 
@@ -474,7 +474,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-
+  // 5. EXCLUSÃO DE COLABORADOR
   const handleStartDelete = (sup: Supervisor) => {
     if (sup.email.toLowerCase().trim() === MASTER_ADMIN_EMAIL) {
       setError('A conta de Felipe Petra é a principal do sistema e não pode ser excluída.');
@@ -509,7 +509,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-
+  // 6. PURGE / RESET PARA MANTER APENAS FELIPE
   const handlePurgeAccounts = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -538,7 +538,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
       <div className="bg-[#FAF6F0] dark:bg-[#1D101D] border border-[rgba(90,45,60,0.2)] dark:border-[rgba(230,215,195,0.2)] rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         
-        {/}
+        {/* Header Superior Reestruturado: Foco em Controle de Acesso e Hierarquia */}
         <div className="p-4 sm:p-5 border-b border-[rgba(90,45,60,0.15)] dark:border-[rgba(230,215,195,0.15)] bg-[#F3ECE2] dark:bg-[#231523] flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#6B1D2F] dark:bg-[#E08B2B] flex items-center justify-center text-white dark:text-[#140C14] shadow-md shrink-0">
@@ -588,7 +588,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         </div>
 
-        {}
+        {/* Barra de Abas de Navegação Sucinta (Apenas o essencial: Entrar com E-mail, Criar Perfil e Painel Admin) */}
         <div className="flex border-b border-[rgba(90,45,60,0.15)] dark:border-[rgba(230,215,195,0.2)] bg-[#EFE6DC] dark:bg-[#140C14] text-xs font-bold overflow-x-auto">
           <button
             type="button"
@@ -630,7 +630,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
-      
+        {/* Banners de Notificação e Erro */}
         {error && (
           <div className="mx-5 mt-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2 font-bold animate-in fade-in">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -645,10 +645,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         )}
 
-
+        {/* Corpo do Conteúdo */}
         <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-4">
 
-
+          {/* ABA 1: ENTRAR COM E-MAIL E SENHA */}
           {tab === 'login' && (
             <div className="max-w-md mx-auto space-y-4">
               <form onSubmit={handleLoginSubmit} className="bg-white dark:bg-[#1A0E1A] border border-[rgba(90,45,60,0.18)] dark:border-[rgba(230,215,195,0.18)] p-5 rounded-2xl space-y-4 shadow-sm">
@@ -802,12 +802,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
-
+          {/* ABA 2: CRIAR NOVO PERFIL */}
           {tab === 'register' && (
             <form onSubmit={handleRegisterSubmit} className="space-y-4 max-w-xl mx-auto">
               <div className="bg-white dark:bg-[#1A0E1A] border border-[rgba(90,45,60,0.15)] dark:border-[rgba(230,215,195,0.15)] p-5 rounded-2xl space-y-4 shadow-sm">
                 
-
+                {/* Nome e E-mail */}
                 <div className="grid sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-xs font-bold text-[#140C14] dark:text-[#F7EFE5] mb-1">
@@ -845,7 +845,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                 </div>
 
-
+                {/* Seleção de Cargo / Função: Funções Superiores OCULTAS para funcionários comuns */}
                 <div>
                   <label className="block text-xs font-bold text-[#140C14] dark:text-[#F7EFE5] mb-1 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
@@ -866,7 +866,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       ))}
                     </optgroup>
 
-
+                    {/* Exibe Funções de Nível Superior SOMENTE para usuários de hierarquia elevada */}
                     {canViewSuperiorRoles && (
                       <optgroup label="Funções de Nível Superior (Gestão CD)">
                         {SUPERIOR_ROLES.map(sr => (
@@ -890,7 +890,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   )}
                 </div>
 
-
+                {/* Turno & Nível */}
                 <div className="grid sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block text-xs font-bold text-[#140C14] dark:text-[#F7EFE5] mb-1">Turno:</label>
@@ -922,7 +922,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                 </div>
 
-
+                {/* SENHA E CONFIRMAÇÃO DE SENHA */}
                 <div className="grid sm:grid-cols-2 gap-3.5 pt-2 border-t border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.1)]">
                   <div>
                     <label className="block text-xs font-bold text-[#140C14] dark:text-[#F7EFE5] mb-1">
@@ -968,8 +968,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                 </div>
 
-
-
+                {/* Cor do Avatar */}
                 <div>
                   <label className="block text-xs font-bold text-[#140C14] dark:text-[#F7EFE5] mb-1.5">Cor do Avatar:</label>
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1002,7 +1001,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </form>
           )}
 
-
+          {/* ABA 3: PAINEL ADMIN & HIERARQUIA (GESTÃO DE COLABORADORES) */}
           {tab === 'manage' && (
             <div className="space-y-4">
               {!hasAdminElevation ? (
@@ -1049,7 +1048,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               )}
 
-
+              {/* Filtro de Busca */}
               <div className="relative">
                 <Search className="w-4 h-4 text-[#6B1D2F] dark:text-[#E08B2B] absolute left-3 top-3" />
                 <input
@@ -1061,7 +1060,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 />
               </div>
 
-
+              {/* Lista de Colaboradores e Hierarquia */}
               <div className="border border-[rgba(90,45,60,0.18)] dark:border-[rgba(230,215,195,0.15)] rounded-xl overflow-hidden bg-white dark:bg-[#1D101D] shadow-sm">
                 <div className="divide-y divide-[rgba(90,45,60,0.1)] dark:divide-[rgba(230,215,195,0.1)] max-h-72 overflow-y-auto">
                   {filteredSupervisores.length === 0 ? (
@@ -1151,7 +1150,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-
+              {/* Botão de Limpeza e Reset (Manter Apenas Felipe) */}
               {hasAdminElevation && (
                 <div className="pt-2 border-t border-[rgba(90,45,60,0.15)] dark:border-[rgba(230,215,195,0.15)] flex justify-end">
                   <button
@@ -1165,7 +1164,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               )}
 
-
+              {/* Caixa de Confirmação de Purge */}
               {showPurgeConfirm && (
                 <form onSubmit={handlePurgeAccounts} className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 space-y-2 text-xs">
                   <p className="font-bold text-rose-800 dark:text-rose-200">
@@ -1195,7 +1194,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         </div>
 
-
+        {/* MODAL: PROMPT DE AUTORIZAÇÃO ADMINISTRATIVA SOB DEMANDA (CHAVE MASTER) */}
         {showPromptModal && (
           <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in zoom-in-95">
             <div className="bg-[#FAF6F0] dark:bg-[#1D101D] border border-[rgba(90,45,60,0.25)] dark:border-[rgba(230,215,195,0.25)] rounded-2xl w-full max-w-sm shadow-2xl p-5 space-y-4">
@@ -1274,7 +1273,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         )}
 
-
+        {/* MODAL: EDITAR COLABORADOR */}
         {editingSup && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
             <div className="bg-[#FAF6F0] dark:bg-[#1D101D] border border-[rgba(90,45,60,0.25)] dark:border-[rgba(230,215,195,0.25)] rounded-2xl w-full max-w-lg shadow-2xl p-5 sm:p-6 space-y-4">
@@ -1382,7 +1381,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                 </div>
 
-
+                {/* Redefinir Senha do Funcionário (Opcional pelo Admin) */}
                 <div className="pt-2 border-t border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.1)]">
                   <label className="block text-xs font-bold text-[#140C14] dark:text-[#F7EFE5] mb-1">
                     Redefinir Senha deste Funcionário (Opcional):
@@ -1417,7 +1416,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         )}
 
-
+        {/* MODAL: EXCLUSÃO DE FUNCIONÁRIO */}
         {supToDelete && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
             <div className="bg-[#FAF6F0] dark:bg-[#231523] border border-rose-500/40 rounded-2xl w-full max-w-md shadow-2xl p-6 space-y-4">

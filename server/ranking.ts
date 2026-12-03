@@ -12,7 +12,7 @@ export function calculateRanking(
 ): RankingSummary {
   const { startDate, endDate, onlyActive = false, periodoName = 'Período Selecionado' } = options;
 
-  
+  // Filter lancamentos by date range if provided
   let filtered = lancamentos;
   if (startDate || endDate) {
     const start = startDate ? new Date(startDate).getTime() : 0;
@@ -25,13 +25,13 @@ export function calculateRanking(
     });
   }
 
-
+  // Filter separadores if onlyActive is true
   const relevantSeparadores = onlyActive 
     ? separadores.filter(s => s.ativo) 
     : separadores;
 
- 
-    const map = new Map<string, {
+  // Group launches by separador_id
+  const map = new Map<string, {
     separador: Separador;
     total_itens: number;
     pedidosSet: Set<string>;
@@ -39,7 +39,7 @@ export function calculateRanking(
     lancamentos_ids: string[];
   }>();
 
-
+  // Initialize for all relevant separadores
   for (const sep of relevantSeparadores) {
     map.set(sep.id, {
       separador: sep,
@@ -50,11 +50,11 @@ export function calculateRanking(
     });
   }
 
-
+  // Aggregate launches
   for (const l of filtered) {
     let entry = map.get(l.separador_id);
     if (!entry) {
-  
+      // Separador might not be in the initial relevant list (e.g. if inactive and onlyActive was false)
       const foundSep = separadores.find(s => s.id === l.separador_id) || {
         id: l.separador_id,
         nome: l.separador_nome,
@@ -78,7 +78,7 @@ export function calculateRanking(
     entry.lancamentos_ids.push(l.id);
   }
 
- 
+  // Compute base raw metrics for each separador
   const rawList = Array.from(map.values()).map(e => {
     const total_pedidos = e.pedidosSet.size;
     const itens_por_pedido = total_pedidos > 0 ? (e.total_itens / total_pedidos) : 0;
@@ -94,12 +94,12 @@ export function calculateRanking(
     };
   });
 
-
+  // Calculate maximums in the period
   const maxItens = Math.max(...rawList.map(r => r.total_itens), 0);
   const maxPedidos = Math.max(...rawList.map(r => r.total_pedidos), 0);
   const maxItensPorPedido = Math.max(...rawList.map(r => r.itens_por_pedido), 0);
 
-
+  // Normalize and calculate scores
   const rankedItems: RankingItem[] = rawList.map(r => {
     const itens_normalizados = maxItens > 0 ? (r.total_itens / maxItens) : 0;
     const pedidos_normalizados = maxPedidos > 0 ? (r.total_pedidos / maxPedidos) : 0;
@@ -129,19 +129,19 @@ export function calculateRanking(
       itens_por_pedido_normalizados: Number(itens_por_pedido_normalizados.toFixed(4)),
       score: Number(score.toFixed(4)),
       classificacao,
-      posicao: 1, 
+      posicao: 1, // will be assigned after sort
       lancamentos_ids: r.lancamentos_ids
     };
   });
 
-
+  // Sort descending by score, then total_itens, then total_pedidos
   rankedItems.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     if (b.total_itens !== a.total_itens) return b.total_itens - a.total_itens;
     return b.total_pedidos - a.total_pedidos;
   });
 
- 
+  // Assign positions
   rankedItems.forEach((item, index) => {
     item.posicao = index + 1;
   });

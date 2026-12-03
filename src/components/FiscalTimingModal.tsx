@@ -96,7 +96,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
 
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
 
-  
+  // Sync state to localStorage
   useEffect(() => {
     localStorage.setItem('cd_fiscal_interval', String(intervalMinutes));
     localStorage.setItem('cd_fiscal_seconds_left', String(secondsLeft));
@@ -109,7 +109,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
     localStorage.setItem('cd_fiscal_history', JSON.stringify(exportHistory.slice(0, 20)));
   }, [exportHistory]);
 
- 
+  // Execute export helper
   const performExport = (format: 'xlsx' | 'csv' = exportFormat, isAuto = false) => {
     if (lancamentos.length === 0) {
       setStatusFeedback('Nenhum lançamento no período para exportação fiscal.');
@@ -149,14 +149,14 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
     setTimeout(() => setStatusFeedback(null), 5000);
   };
 
-  
+  // Timer interval loop
   useEffect(() => {
     let timer: any = null;
     if (isRunning) {
       timer = setInterval(() => {
         setSecondsLeft(prev => {
           if (prev <= 1) {
-          
+            // Trigger auto export if enabled
             if (autoDownload) {
               performExport(exportFormat, true);
             }
@@ -182,7 +182,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
     setSecondsLeft(newMinutes * 60);
   };
 
-
+  // Format mm:ss
   const minutes = Math.floor(secondsLeft / 60);
   const seconds = secondsLeft % 60;
   const formattedTime = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
@@ -194,7 +194,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-[12px] w-full max-w-2xl shadow-2xl overflow-hidden text-[#F7EFE5] flex flex-col max-h-[92vh]">
-       
+        {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-[rgba(230,215,195,0.1)] bg-[#1A0E1A]">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-[6px] bg-[#E08B2B]/15 border border-[#E08B2B]/30 text-[#E08B2B] flex items-center justify-center font-bold shadow-inner">
@@ -232,14 +232,14 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
         )}
 
         <div className="p-6 overflow-y-auto flex-1 space-y-6">
-         
+          {/* TIMING CARD DISPLAY */}
           <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-5 shadow-lg relative overflow-hidden">
             <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-              
+              {/* Counter Display */}
               <div className="text-center sm:text-left">
                 <span className="text-xs uppercase font-bold tracking-wider text-[#D4C3B3] flex items-center gap-1.5 justify-center sm:justify-start">
                   <Clock className="w-3.5 h-3.5 text-[#E08B2B]" />
-                  
+                  Próximo Disparo do Lote Fiscal
                 </span>
                 <div className="text-4xl sm:text-5xl font-mono font-black text-[#E08B2B] tracking-tight mt-1">
                   {formattedTime}
@@ -252,7 +252,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
                 </div>
               </div>
 
-              
+              {/* Action Buttons for Timer */}
               <div className="flex items-center gap-2 flex-wrap justify-center">
                 <button
                   onClick={() => setIsRunning(!isRunning)}
@@ -286,7 +286,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
               </div>
             </div>
 
-            
+            {/* Visual Progress Bar */}
             <div className="mt-4 w-full bg-[#231523] rounded-full h-2 overflow-hidden border border-[rgba(230,215,195,0.1)]">
               <div
                 className="bg-gradient-to-r from-[#E08B2B] to-[#2D8A66] h-full transition-all duration-1000 ease-linear rounded-full"
@@ -295,7 +295,9 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
             </div>
           </div>
 
+          {/* FISCAL SETTINGS CONFIGURATION */}
           <div className="grid sm:grid-cols-2 gap-4">
+            {/* Interval & Auto-download */}
             <div className="bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] rounded-[8px] p-4 space-y-3">
               <h4 className="text-xs font-bold text-[#F7EFE5] flex items-center gap-1.5">
                 <Settings2 className="w-3.5 h-3.5 text-[#E08B2B]" />
@@ -357,7 +359,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
 
               <div>
                 <label className="block text-[11px] text-[#D4C3B3] mb-1">
-              
+                  Formato de Saída:
                 </label>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -390,7 +392,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
             </div>
           </div>
 
-         
+          {/* PREVIEW OF FISCAL FIELDS */}
           <div className="p-4 rounded-[8px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-xs text-[#D4C3B3] space-y-2">
             <div className="flex items-center gap-2 text-[#F7EFE5] font-bold">
               <ShieldCheck className="w-4 h-4 text-[#2D8A66]" />
@@ -410,7 +412,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
             </div>
           </div>
 
-        
+          {/* EXPORT HISTORY TABLE */}
           {exportHistory.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs font-bold text-[#F7EFE5]">
@@ -422,7 +424,7 @@ export const FiscalTimingModal: React.FC<FiscalTimingModalProps> = ({ isOpen, on
                   onClick={() => setExportHistory([])}
                   className="text-[11px] text-[#B8A898] hover:text-rose-400 transition-colors cursor-pointer"
                 >
-                 
+                  Limpar Histórico
                 </button>
               </div>
 

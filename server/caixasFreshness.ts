@@ -1,4 +1,4 @@
-
+/** Agrupa leitores do mesmo servidor e limita verificações durante tráfego ativo. */
 export class CaixasFreshness {
   private inFlight: Promise<void> | null = null;
   private nextProbe = 0;
@@ -22,7 +22,7 @@ export class CaixasFreshness {
   ensure(force = false): Promise<void> {
     if (this.inFlight) return this.inFlight;
     const now = this.operations.now?.() ?? Date.now();
-
+    // Inclui cliques repetidos em Recarregar: uma chamada a cada 5s no máximo.
     if (now < this.nextProbe) return this.lastError ? Promise.reject(this.lastError) : Promise.resolve();
     this.inFlight = Promise.resolve().then(async () => {
       try {

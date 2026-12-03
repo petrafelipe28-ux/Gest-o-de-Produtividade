@@ -1,4 +1,4 @@
-
+// Print before loading application modules, so the runtime and app boot can be distinguished.
 const { writeSync } = require('node:fs');
 const commit = process.env.RENDER_GIT_COMMIT;
 writeSync(1, JSON.stringify({event:'startup',stage:'module_load',result:'start',node:process.version,
@@ -12,7 +12,7 @@ function bootLog(event) {
 }
 bootLog({ stage: 'firebase_identity', step: 'auth_sdk_load', result: 'start' });
 try {
- 
+  // Use the same CommonJS entry as the bundled server; don't mix SDK instances.
   require('firebase/auth');
   bootLog({ stage: 'firebase_identity', step: 'auth_sdk_load', result: 'ok' });
 } catch (error) {

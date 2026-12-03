@@ -31,7 +31,7 @@ import {
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.RENDER === 'true' ? '0.0.0.0' : process.env.HOST || '0.0.0.0';
-
+// Express 4 does not forward rejected async route handlers automatically.
 for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
   const register = (app as any)[method].bind(app);
   (app as any)[method] = (route: any, ...handlers: any[]) => register(route, ...handlers.map(handler =>
@@ -69,7 +69,7 @@ app.post('/api/auth/logout', security.logout);
 app.post('/api/auth/activity', (_req,res)=>res.json({success:true}));
 app.get('/api/auth/session', (req,res)=>res.json(sanitizeSupervisor(req.authenticatedUser as Supervisor)));
 
-
+// Set up SSE Clients registry
 interface SSEClient {
   sessionToken: string;
   id: string;
@@ -103,7 +103,7 @@ function broadcastSSE(type: SSEMessage['type'], payload: any, sender: string = '
   }
 }
 
-
+// Validate open streams without treating background heartbeats as user activity.
 setInterval(() => {
   for (const [clientId, client] of sseClients.entries()) {
     void security.sessions.validate(client.sessionToken, id=>db.getSupervisorById(id)).then(user=>{
@@ -113,26 +113,25 @@ setInterval(() => {
   }
 }, 20000);
 
+// --- API ROUTES ---
 
-
-
+// Local readiness only: no cloud reads, credentials or operational counts exposed.
 app.get('/api/ready', (_req: Request, res: Response) => {
   const ready = operationalDataReady();
   res.setHeader('Cache-Control', 'no-store');
   res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering' });
 });
 
-
+// Liveness only; readiness is exposed separately without operational details.
 app.get('/api/health', (_req,res)=>res.json({status:'ok'}));
 
-
-
-
-
-
-
-
-
+// -------------------------------------------------------------
+// ROTA 1: Bipar um produto por vez (Entrada individual/instantânea)
+// Invalida o cache após salvar com sucesso
+// -------------------------------------------------------------
+// ROTA 1: Bipar um produto por vez (Entrada individual/instantânea)
+// Invalida o cache após salvar com sucesso
+// -------------------------------------------------------------
 app.post('/api/bipar', async (req: Request, res: Response) => {
   try {
     const { codigo, validade } = req.body;
@@ -164,14 +163,13 @@ app.post('/api/bipar', async (req: Request, res: Response) => {
   }
 });
 
-
-
-
-
+// -------------------------------------------------------------
+// ROTA 2: Subir todos os códigos acumulados de uma vez (Batch Write)
+// Atualiza o cache estrategicamente sem reset total
+// -------------------------------------------------------------
 app.post('/api/produtos/lote', async (req: Request, res: Response) => {
   try {
-    const { produtos } = req.body;
-    
+    const { produtos } = req.body; // Espera um array: [{ codigo, validade }, ...]
 
     if (!Array.isArray(produtos) || produtos.length === 0 || produtos.length > 500 ||
         produtos.some(p => typeof p?.codigo !== 'string' || !p.codigo.trim() || p.codigo.length > 100 ||
@@ -194,10 +192,9 @@ app.post('/api/produtos/lote', async (req: Request, res: Response) => {
   }
 });
 
-
-
-
-
+// -------------------------------------------------------------
+// ROTA 3: Visualização do estoque por ordem de vencimento (Paginado com Cache TTL e Refresh Bypass)
+// -------------------------------------------------------------
 app.get('/api/produtos', async (req: Request, res: Response) => {
   try {
     const isRefresh = req.query.refresh === 'true';
@@ -207,9 +204,7 @@ app.get('/api/produtos', async (req: Request, res: Response) => {
 
     const cacheKey = `produtos_page_${page}_limit_${limite}`;
 
-
-    
-
+    // 1. Verifica cache em memória RAM (se não for refresh forçado)
     if (!isRefresh) {
       const cached = myCache.get(cacheKey);
       if (cached) {
@@ -219,7 +214,7 @@ app.get('/api/produtos', async (req: Request, res: Response) => {
 
     const produtos = await listarProdutos(limite);
 
-
+    // 3. Salva no cache com TTL de 1200 segundos (20 minutos)
     myCache.set(cacheKey, produtos, 1200);
     return res.status(200).json(produtos);
   } catch (erro) {
@@ -252,9 +247,9 @@ app.delete('/api/produtos/:id', async (req: Request, res: Response) => {
   res.json({ success:true, id:req.params.id });
 });
 
-
-
-
+// -------------------------------------------------------------
+// ROTA 4: Leitura de Caixas com Cache Redis (TTL 60min / 3600s), Logs e Fallback Firestore
+// -------------------------------------------------------------
 app.get('/api/caixas', async (req: Request, res: Response) => {
   try {
     const isRefresh = req.query.refresh === 'true';
@@ -268,7 +263,6 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
     const redisKey = `caixas:lista_cursor:${version}:${ultimoId || 'start'}:p${page}:l${limite}`;
     const cacheKey = `${version}:caixas_cursor_${ultimoId || 'start'}_page_${page}_limit_${limite}`;
 
-
     if (!isRefresh) {
       const redisCached = await redisGet(redisKey);
       if (redisCached) {
@@ -276,17 +270,17 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
         return res.status(200).json(redisCached);
       }
 
-
+      // Fallback em memória RAM local caso o Redis não possua a chave
       const cached = myCache.get(cacheKey);
       if (cached) {
         return res.status(200).json(cached);
       }
     }
 
-
+    // 2. Cache Miss: Busca os dados na base autoritativa em memória (18.104 caixas) com zero custo de leituras
     let resultado: any = db.getCaixasPaginadasCursor(ultimoId, limite);
 
-
+    // Se a base local estiver vazia por algum motivo extraordinário, consulta o Firestore como fallback
     if (!resultado || !Array.isArray(resultado.caixas) || resultado.caixas.length === 0) {
       try {
         console.log('[CACHE MISS] Base em memória vazia, consultando Firestore...');
@@ -296,9 +290,9 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
       }
     }
 
-
+    // 3. Salva o resultado no Redis com TTL seguro de 60 minutos (3600 segundos)
     await redisSet(redisKey, resultado, DEFAULT_REDIS_TTL);
-
+    // Também mantém no cache de memória local
     myCache.set(cacheKey, resultado, 1200);
 
     return res.status(200).json(resultado);
@@ -308,7 +302,7 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
   }
 });
 
-
+// SSE Stream Endpoint
 app.get('/api/events', (req: Request, res: Response) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -331,7 +325,7 @@ app.get('/api/events', (req: Request, res: Response) => {
 
   sseClients.set(clientId, client);
 
-
+  // Send initial connect greeting
   const welcomeMsg: SSEMessage = {
     type: 'SUPERVISOR_PRESENCE',
     payload: {
@@ -347,7 +341,7 @@ app.get('/api/events', (req: Request, res: Response) => {
   };
   res.write(`data: ${JSON.stringify(welcomeMsg)}\n\n`);
 
-
+  // Broadcast presence to all other supervisors
   broadcastSSE('SUPERVISOR_PRESENCE', {
     action: 'joined',
     activeSupervisors: Array.from(sseClients.values()).map(c => ({
@@ -370,7 +364,7 @@ app.get('/api/events', (req: Request, res: Response) => {
   });
 });
 
-
+// --- AUTH & SUPERVISORES ---
 app.get('/api/auth/supervisores', (req: Request, res: Response) => {
   const list = db.getSupervisores();
   const activeEmails = new Set(Array.from(sseClients.values()).map(c => c.supervisorEmail.toLowerCase()));
@@ -405,14 +399,14 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Conta de funcionário não encontrada. Solicite o cadastro ou crie uma nova conta.' });
   }
 
-
+  // Validação estrita de senha: toda conta sem exceção precisa de senha
   if (!password || typeof password !== 'string' || !password.trim()) {
     return res.status(400).json({ error: 'A senha é obrigatória para acessar esta conta. Informe a senha cadastrada.' });
   }
 
   const inputPass = password.trim();
 
-
+  // Tratamento da conta master do Felipe
   const isFelipe = supervisor.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
   if (isFelipe) {
     if (!supervisor.passwordHash && FELIPE_DEFAULT_PASSWORD && inputPass === FELIPE_DEFAULT_PASSWORD) {
@@ -427,7 +421,7 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
       }
     }
   } else {
-
+    // Funcionário comum
     if (!supervisor.passwordHash) {
       return res.status(403).json({error:'Conta sem senha cadastrada. Solicite recuperação autorizada.'});
     } else {
@@ -466,8 +460,8 @@ app.post('/api/auth/unlock-session', async (req: Request, res: Response) => {
 
   const inputPass = password.trim();
 
-  
-  
+  // Regra 6: NÃO permitir a Master Key como substituta da senha da conta!
+  // Apenas a senha real cadastrada do colaborador é aceita.
   const isFelipe = supervisor.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
   let isValid = false;
 
@@ -524,12 +518,12 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
 
   const cleanEmail = email.toLowerCase().trim();
 
-
+  // Proteção contra múltiplos cliques simultâneos
   if (pendingSupervisorRegisters.has(cleanEmail)) {
     return res.status(409).json({ error: 'Operação de cadastro em andamento. Aguarde a conclusão.' });
   }
 
-
+  // Validação obrigatória da senha
   if (!password || typeof password !== 'string' || password.trim().length < 4) {
     return res.status(400).json({ error: 'A criação de senha é obrigatória (mínimo de 4 caracteres).' });
   }
@@ -546,8 +540,8 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
   pendingSupervisorRegisters.add(cleanEmail);
   try {
 
-
-    const requestedCargo = (cargo || 'Supervisor de Logística').trim();
+  // Validação de segurança no Backend para Funções de Nível Superior
+  const requestedCargo = (cargo || 'Supervisor de Logística').trim();
   const requestedRole = (role || 'supervisor') as Supervisor['role'];
   const wantsSuperior = isSuperiorRole(requestedCargo, requestedRole);
 
@@ -608,7 +602,7 @@ app.put('/api/auth/supervisores/:id', async (req: Request, res: Response) => {
 
   const isTargetFelipe = existing.id === 'sup_admin_felipe' || existing.email.toLowerCase() === MASTER_ADMIN_EMAIL;
 
-
+  // Verificação de permissões do solicitante
   const isMaster = isMasterAuthorized(requesterEmail, adminKey);
   const isSelf = requesterEmail && requesterEmail.toLowerCase().trim() === existing.email.toLowerCase();
   const requester = requesterEmail ? db.getSupervisorByEmail(requesterEmail.toLowerCase().trim()) : null;
@@ -621,7 +615,7 @@ app.put('/api/auth/supervisores/:id', async (req: Request, res: Response) => {
         });
       }
     } else {
-
+      // O próprio colaborador não pode alterar sua própria função, cargo ou permissões se não tiver nível de gestão
       if ((cargo !== undefined && cargo.trim() !== existing.cargo) || (role !== undefined && role !== existing.role)) {
         return res.status(403).json({ 
           error: 'Funcionários comuns não podem alterar a própria função, cargo ou permissões hierárquicas. Solicite a alteração ao Gestor Logístico.' 
@@ -1704,7 +1698,7 @@ app.get('/api/tempos-operacao/historico', (req: Request, res: Response) => {
   res.json(historico);
 });
 
-
+// Relatório Consolidado de Histórico de Bipes por Período e Detalhamento de Intervalos
 app.get(
   '/api/tempos-operacao/historico-bipes',
   async (req: Request, res: Response) => {
@@ -1750,7 +1744,7 @@ app.get(
   }
 );
 
-
+// Validação de permissões e auditoria para exportação de dados (CSV / Excel)
 app.post('/api/tempos-operacao/validar-exportacao', (req: Request, res: Response) => {
   const { user_email } = req.body;
   const email = (user_email as string) || (req.headers['x-user-email'] as string);
@@ -1866,7 +1860,7 @@ app.post(
   }
 );
 
-
+// Prévia de exclusão de métricas antigas (restrito aos cargos de maior nível)
 app.get('/api/tempos-operacao/previa-exclusao-antigas', (req: Request, res: Response) => {
   try {
     const email = (req.query.user_email as string) || (req.headers['x-user-email'] as string);
@@ -1881,7 +1875,7 @@ app.get('/api/tempos-operacao/previa-exclusao-antigas', (req: Request, res: Resp
     const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
     const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
-
+    // Acesso restrito somente aos cargos de maior nível (Nível 3 / Administrador / Master)
     if (!isMaster && reqLevel < 3 && requester?.role !== 'administrador') {
       return res.status(403).json({
         error: 'Acesso negado. Apenas usuários dos cargos de maior nível hierárquico podem consultar a prévia de exclusão.',
@@ -1897,7 +1891,7 @@ app.get('/api/tempos-operacao/previa-exclusao-antigas', (req: Request, res: Resp
   }
 });
 
-
+// Exclusão definitiva de métricas antigas (restrito aos cargos de maior nível com confirmação e senha)
 app.post('/api/tempos-operacao/excluir-metricas-antigas', async (req: Request, res: Response) => {
   try {
     const { dataCorte, password, confirmacao, email: bodyEmail, adminKey } = req.body;
@@ -1912,7 +1906,7 @@ app.post('/api/tempos-operacao/excluir-metricas-antigas', async (req: Request, r
     const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
     const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
-
+    // Validação estrita de nível hierárquico
     if (!isMaster && reqLevel < 3 && requester?.role !== 'administrador') {
       return res.status(403).json({
         error: 'Acesso negado. Apenas usuários dos cargos de maior nível hierárquico podem realizar a exclusão de métricas históricas.',
@@ -1928,7 +1922,7 @@ app.post('/api/tempos-operacao/excluir-metricas-antigas', async (req: Request, r
       return res.status(400).json({ error: 'Confirmação textual obrigatória. Digite EXCLUIR para confirmar.' });
     }
 
-
+    // Validação de senha administrativa
     if (!isMaster) {
       if (!password || typeof password !== 'string' || !password.trim()) {
         return res.status(400).json({ error: 'Senha de confirmação do administrador é obrigatória.' });
@@ -2005,7 +1999,7 @@ app.post('/api/tempos-operacao/config', async (req: Request, res: Response) => {
   const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
   const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
-
+  // Apenas usuários de nível hierárquico superior (Supervisor, Líder, Gestor, Admin) ou chave Master podem alterar o parâmetro
   if (!isMaster && reqLevel < 2) {
     return res.status(403).json({
       error: 'Permissão negada. Apenas usuários de nível hierárquico superior (Líderes, Supervisores e Gestores) podem alterar configurações e regras de cálculo de pausas prolongadas.'
@@ -2020,7 +2014,7 @@ app.post('/api/tempos-operacao/config', async (req: Request, res: Response) => {
   res.json(updatedConfig);
 });
 
-
+// Encerramento de atividade por separador
 app.post('/api/tempos-operacao/encerrar-atividade', async (req: Request, res: Response) => {
   try {
     const { operadorId, observacao, adminKey, user_email } = req.body;
@@ -2035,7 +2029,7 @@ app.post('/api/tempos-operacao/encerrar-atividade', async (req: Request, res: Re
     const isMaster = Boolean(key && key.trim() === ADMIN_MASTER_KEY);
     const reqLevel = requester ? getHierarchyLevel(requester.cargo, requester.role, requester.email) : 1;
 
-
+    // Apenas usuários de nível hierárquico superior (Líderes, Supervisores e Gestores) ou chave Master
     if (!isMaster && reqLevel < 2) {
       return res.status(403).json({
         error: 'Permissão negada. Apenas líderes, supervisores e gestores autorizados podem encerrar a atividade de colaboradores.',
@@ -2068,7 +2062,7 @@ app.get('/api/tempos-operacao/estados-atividade', (_req: Request, res: Response)
   res.json(db.getTodosEstadosAtividade());
 });
 
-
+// Zerar métricas de produtividade (Exclusivo para role === 'administrador')
 app.post('/api/tempos-operacao/zerar-metricas', async (req: Request, res: Response) => {
   try {
     const colaboradorId = req.body.colaboradorId || req.body.operadorId;
@@ -2088,7 +2082,7 @@ app.post('/api/tempos-operacao/zerar-metricas', async (req: Request, res: Respon
       return res.status(404).json({ error: 'Conta de usuário não encontrada.' });
     }
 
- 
+    // Regra estrita: "exclusiva para contas com role === 'administrador'"
     if (requester.role !== 'administrador') {
       return res.status(403).json({
         error: 'Permissão negada. A opção de zerar métricas de produtividade é exclusiva para contas com perfil de administrador.',
@@ -2100,7 +2094,7 @@ app.post('/api/tempos-operacao/zerar-metricas', async (req: Request, res: Respon
       return res.status(400).json({ error: 'Confirmação da senha do administrador é obrigatória.' });
     }
 
-
+    // Validação da senha do administrador
     const isFelipe = requester.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
     const inputPass = password.trim();
     let isValidPassword = false;
@@ -2151,7 +2145,7 @@ app.post('/api/tempos-operacao/zerar-metricas', async (req: Request, res: Respon
   }
 });
 
-
+// Lista o histórico de reinícios dos indicadores para auditoria
 app.get('/api/tempos-operacao/reinicios', (req: Request, res: Response) => {
   const email = (req.query.user_email as string) || (req.headers['x-user-email'] as string);
   const requester = email ? db.getSupervisorByEmail(email) : null;
@@ -2168,7 +2162,7 @@ app.get('/api/tempos-operacao/reinicios', (req: Request, res: Response) => {
   res.json(db.getReiniciosProdutividade());
 });
 
- 
+// --- RANKING ---
 app.get('/api/ranking', (req: Request, res: Response) => {
   const isRefresh = req.query.refresh === 'true';
   const { startDate, endDate, onlyActive, periodo } = req.query;
@@ -2195,7 +2189,7 @@ app.get('/api/ranking', (req: Request, res: Response) => {
   res.json(summary);
 });
 
-
+// --- CACHE MANAGEMENT & STATUS ---
 app.get('/api/cache/status', (_req: Request, res: Response) => {
   const stats = myCache.getStats();
   const keys = myCache.keys();
@@ -2214,7 +2208,7 @@ app.post('/api/cache/flush', (_req: Request, res: Response) => {
   res.json({ success: true, message: 'Cache em memória limpo com sucesso' });
 });
 
-
+// Reset seed data endpoint (for testing/demo)
 app.post('/api/admin/reset-seeds', (req: Request, res: Response) => {
   const fresh = db.resetToSeeds();
   broadcastSSE('FULL_SYNC', { action: 'seeds_reset' }, 'Admin');
@@ -2290,7 +2284,7 @@ app.get('/api/network-storage/generate-bat', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Caminho inválido para o arquivo de configuração.' });
   }
 
-
+  // Extrair o diretório pai do caminho
   const lastSlashIndex = Math.max(drivePath.lastIndexOf('\\'), drivePath.lastIndexOf('/'));
   const folderPath = lastSlashIndex > 0 ? drivePath.substring(0, lastSlashIndex) : drivePath;
   const isNetworkF = drivePath.toLowerCase().startsWith('f:\\') || drivePath.toLowerCase().startsWith('\\\\');
@@ -2346,7 +2340,7 @@ pause
   res.send(batScript);
 });
 
-
+// --- SHAREPOINT / POWER AUTOMATE CONFIG & TEST ---
 app.get('/api/sharepoint/config', (req: Request, res: Response) => {
   res.json(sharePointService.getConfig());
 });
@@ -2371,7 +2365,7 @@ app.post('/api/sharepoint/sync-history', (req: Request, res: Response) => {
   res.json(result);
 });
 
-
+// --- FIREBASE FIRESTORE DIRECT ENDPOINTS ---
 app.get('/api/firebase/status', (req: Request, res: Response) => {
   try {
     const status = db.getFirebaseStatus();
@@ -2408,7 +2402,7 @@ app.use('/api', (error: any, _req: Request, res: Response, next: NextFunction) =
   res.status(status >= 400 && status <= 599 ? status : 500).json({ error: status < 500 ? error.message : 'A operação não foi confirmada. Tente novamente; se persistir, contate o administrador.' });
 });
 
-
+// --- VITE INTEGRATION & STATIC SERVING ---
 async function startServer() {
   const log = (event: { result: string; [key: string]: unknown }) => {
     const line = JSON.stringify({ event: 'startup', ...event });

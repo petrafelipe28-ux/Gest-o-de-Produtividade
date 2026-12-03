@@ -32,7 +32,7 @@ function decode(raw: string): any[] {
   return rows;
 }
 
-
+// UTC month is a storage partition only; displayed dates and report filters remain unchanged.
 function monthOf(row: any): string {
   const month = typeof row.data === 'string' ? row.data.slice(0, 7) : '';
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : 'sem-data';
@@ -59,7 +59,7 @@ export async function loadLancamentosPartitions(client: any, recoverMonth: (mont
       rows.push(...items);
     } else {
       if (part.month === 'sem-data') throw new Error('Histórico legado sem data indisponível.');
-   
+      // Failure propagates: never publish a partially recovered history as complete.
       const items = await recoverMonth(part.month);
       if (!Array.isArray(items) || items.some(r => monthOf(r) !== part.month)) throw new Error('Recuperação mensal inválida.');
       rows.push(...items);

@@ -50,7 +50,7 @@ export const BaseGeralView: React.FC = () => {
   const [importError, setImportError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
-
+  // Preview Modal state
   const [previewData, setPreviewData] = useState<{
     rows: ImportPreviewRow[];
     headers: string[];
@@ -58,7 +58,7 @@ export const BaseGeralView: React.FC = () => {
     summary: { total: number; novas: number; atualizar: number; invalidas: number };
   } | null>(null);
 
-
+  // Manual Add/Edit Box Modal State
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingCaixa, setEditingCaixa] = useState<CaixaBase | null>(null);
   const [formCaixa, setFormCaixa] = useState('');
@@ -67,7 +67,7 @@ export const BaseGeralView: React.FC = () => {
   const [formCepEntrega, setFormCepEntrega] = useState('');
   const [formRota, setFormRota] = useState('');
 
-
+  // Batch Box Generator State (Sem limites)
   const [isBatchGenModalOpen, setIsBatchGenModalOpen] = useState(false);
   const [batchGenPrefix, setBatchGenPrefix] = useState('CX-');
   const [batchGenStartNum, setBatchGenStartNum] = useState<number>(1);
@@ -81,14 +81,14 @@ export const BaseGeralView: React.FC = () => {
   const [batchGenRota, setBatchGenRota] = useState('SP-CAPITAL');
   const [isGeneratingBatch, setIsGeneratingBatch] = useState(false);
 
-
+  // In-app Delete Box and Clear Confirmation Modals
   const [caixaToDelete, setCaixaToDelete] = useState<CaixaBase | null>(null);
   const [isClearModalOpen, setIsClearModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-
+  // Check which boxes have already been launched
   const launchedBoxesSet = new Set<string>(
     lancamentos.map(l => (l?.caixa ? l.caixa.trim().toUpperCase() : ''))
   );
@@ -115,7 +115,7 @@ export const BaseGeralView: React.FC = () => {
           return;
         }
       } catch {
-
+        // Fallback to initial parsed if check fails
       }
       setPreviewData(initialParsed);
     } catch (err: any) {
@@ -176,7 +176,7 @@ export const BaseGeralView: React.FC = () => {
   };
 
   const handleOpenBatchGen = () => {
-
+    // Determine smart starting number
     let maxNum = 0;
     caixasBase.forEach(c => {
       const match = c.caixa.match(/\d+/);
@@ -345,7 +345,7 @@ export const BaseGeralView: React.FC = () => {
     }
   };
 
-
+  // Pagination & Server-side state
   const [currentPage, setCurrentPage] = useState<number>(1);
   const pageSize = 50;
   const [serverTotal, setServerTotal] = useState<number>(totalCaixasBase || 0);
@@ -383,7 +383,7 @@ export const BaseGeralView: React.FC = () => {
   const latestPageRef = useRef({ currentPage, searchTerm, loadPage });
   latestPageRef.current = { currentPage, searchTerm, loadPage };
 
-
+  // Coalesce search/revision changes into one request; a new search always starts on page 1.
   const previousSearchRef = useRef<string | null>(null);
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -487,7 +487,7 @@ export const BaseGeralView: React.FC = () => {
             </p>
           </div>
 
-
+          {/* Template download buttons */}
           <div className="flex items-center gap-2">
             <span className="text-xs text-[#D4C3B3] font-medium">Baixar Modelo:</span>
             <button
@@ -507,7 +507,7 @@ export const BaseGeralView: React.FC = () => {
           </div>
         </div>
 
-
+        {/* Drag & Drop Box */}
         <div
           onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
           onDragLeave={() => setIsDragging(false)}
@@ -561,7 +561,7 @@ export const BaseGeralView: React.FC = () => {
         )}
       </div>
 
-
+      {/* SECTION 2: STATS & ACTION CONTROLS */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="p-4 rounded-xl bg-[#231523] border border-[rgba(230,215,195,0.15)] flex items-center justify-between shadow-sm">
           <div>
@@ -600,7 +600,7 @@ export const BaseGeralView: React.FC = () => {
         </div>
       </div>
 
-
+      {/* SECTION 3: BASE TABLE */}
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl shadow-xl overflow-hidden">
         {/* Header toolbar */}
         <div className="p-4 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-between gap-3">
@@ -619,7 +619,7 @@ export const BaseGeralView: React.FC = () => {
             )}
           </div>
 
-
+          {/* Action buttons */}
           <div className="flex items-center gap-2">
             <button
               onClick={handleManualRefresh}
@@ -685,7 +685,7 @@ export const BaseGeralView: React.FC = () => {
           </div>
         </div>
 
-
+        {/* Table - 6 main columns from CD spreadsheet: Caixa, Pedido, Itens, Data Captação, Cep entrega, Rota */}
         <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10 shadow-sm">
@@ -794,9 +794,9 @@ export const BaseGeralView: React.FC = () => {
           </table>
         </div>
 
-
+        {/* Footer com Paginação Clássica: Página Anterior e Próxima Página (0 leituras no Firebase) */}
         <div className="px-4 py-3 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-between gap-4 text-xs text-[#D4C3B3]">
-
+          {/* Informações da página e registros */}
           <div className="flex items-center gap-3">
             <span className="text-[#D4C3B3]">
               Página <strong className="text-[#E08B2B] font-bold font-mono">{currentPage}</strong> de{' '}
@@ -812,7 +812,7 @@ export const BaseGeralView: React.FC = () => {
             )}
           </div>
 
-
+          {/* Botões clássicos de navegação: Página Anterior e Próxima Página */}
           <div className="flex items-center gap-2">
             <button
               id="btnAnterior"
@@ -839,7 +839,7 @@ export const BaseGeralView: React.FC = () => {
         </div>
       </div>
 
-
+      {/* IMPORT PREVIEW MODAL */}
       {previewData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-5xl shadow-2xl p-6 text-[#F7EFE5] max-h-[90vh] flex flex-col">
@@ -861,7 +861,7 @@ export const BaseGeralView: React.FC = () => {
               </button>
             </div>
 
-
+            {/* Mapped summary badges */}
             <div className="grid grid-cols-3 gap-3 my-4">
               <div className="p-3 rounded-[6px] bg-[#2D8A66]/15 border border-[#2D8A66]/30 text-[#2D8A66] text-xs">
                 <span className="block text-[10px] uppercase font-bold text-[#2D8A66]">Novas Caixas</span>
@@ -879,7 +879,7 @@ export const BaseGeralView: React.FC = () => {
               </div>
             </div>
 
-
+            {/* Preview table (first 50 rows) */}
             <div className="flex-1 overflow-y-auto border border-[rgba(230,215,195,0.15)] rounded-[6px]">
               <table className="w-full text-left text-xs">
                 <thead className="sticky top-0 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] text-[#D4C3B3] font-semibold">
@@ -929,7 +929,7 @@ export const BaseGeralView: React.FC = () => {
               </p>
             )}
 
-
+            {/* Modal Actions */}
             <div className="flex items-center justify-end gap-3 pt-4 border-t border-[rgba(230,215,195,0.15)] mt-3">
               <button
                 onClick={() => setPreviewData(null)}
@@ -950,7 +950,7 @@ export const BaseGeralView: React.FC = () => {
         </div>
       )}
 
-
+      {/* ADD / EDIT BOX MODAL */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">
@@ -1056,7 +1056,7 @@ export const BaseGeralView: React.FC = () => {
         </div>
       )}
 
-
+      {/* MODAL: GERADOR DE CAIXAS EM LOTE (SEM LIMITES) */}
       {isBatchGenModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-lg shadow-2xl p-6 text-[#F7EFE5] max-h-[90vh] overflow-y-auto">
@@ -1288,7 +1288,7 @@ export const BaseGeralView: React.FC = () => {
         </div>
       )}
 
-
+      {/* MODAL: DELETE SINGLE BOX CONFIRMATION */}
       {caixaToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-[#231523] border border-[#9E3B4D]/40 rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">
@@ -1338,7 +1338,7 @@ export const BaseGeralView: React.FC = () => {
         </div>
       )}
 
-
+      {/* MODAL: CLEAR ENTIRE BASE CONFIRMATION */}
       {isClearModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-[#231523] border border-[#9E3B4D]/50 rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">

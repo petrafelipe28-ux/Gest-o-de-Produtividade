@@ -115,8 +115,8 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
     >
       <div className="relative w-full max-w-3xl bg-[#FAF6F0] dark:bg-[#1A0E1A] text-[#140C14] dark:text-[#F7EFE5] border-2 border-[#E08B2B]/70 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         
-
-       <div className="px-5 sm:px-7 py-4 bg-[#F2E7D5] dark:bg-[#140C14] border-b border-[rgba(90,45,60,0.2)] dark:border-[rgba(230,215,195,0.2)] flex items-center justify-between">
+        {/* Top Header com Alto Contraste */}
+        <div className="px-5 sm:px-7 py-4 bg-[#F2E7D5] dark:bg-[#140C14] border-b border-[rgba(90,45,60,0.2)] dark:border-[rgba(230,215,195,0.2)] flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-2xl bg-[#E08B2B]/20 text-[#6B1D2F] dark:text-[#E08B2B] border border-[#E08B2B]/40 shadow-sm shrink-0">
               <Cloud className="w-6 h-6" />
@@ -124,14 +124,16 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base sm:text-lg font-black tracking-tight text-[#140C14] dark:text-[#F7EFE5]">
-               </h2>
+                  Banco de Dados Oficial: Google Firebase Firestore
+                </h2>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border border-emerald-500/40 flex items-center gap-1.5 shadow-xs">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                   Conectado na Nuvem
                 </span>
               </div>
               <p className="text-xs font-medium text-[#23121E]/80 dark:text-[#D4C3B3] mt-0.5">
-             </p>
+                Operações de estoque, bipagens e colaboradores sincronizados em tempo real com alta disponibilidade
+              </p>
             </div>
           </div>
 
@@ -145,7 +147,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
           </button>
         </div>
 
-
+        {/* Seletor de Abas (Navegação Clara) */}
         <div className="flex border-b border-[rgba(90,45,60,0.15)] dark:border-[rgba(230,215,195,0.15)] bg-white/50 dark:bg-black/20 px-5 sm:px-7 pt-2 gap-2">
           <button
             type="button"
@@ -157,8 +159,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
             }`}
           >
             <Database className="w-4 h-4" />
-            <span>
-            </span>
+            <span>Documentos & Status do Banco</span>
           </button>
 
           <button
@@ -171,27 +172,24 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
             }`}
           >
             <Zap className="w-4 h-4 text-[#E08B2B]" />
-            <span>    
-            </span>
+            <span>Como Funcionam as Leituras & Upstash Redis</span>
           </button>
         </div>
 
-
+        {/* Content Body */}
         <div className="p-5 sm:p-7 space-y-6 overflow-y-auto flex-1">
           
           {activeTab === 'dados' && (
             <>
-
+              {/* Alerta de Localização do Banco no Console com Letras Muito Legíveis */}
               <div className="p-4 sm:p-5 rounded-2xl bg-amber-500/10 dark:bg-amber-950/30 border-2 border-amber-600/40 text-[#140C14] dark:text-[#F7EFE5] space-y-3 shadow-sm">
                 <div className="flex items-center gap-2 text-amber-900 dark:text-amber-300 font-black text-xs uppercase tracking-wider">
                   <Info className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                  <span>
-                  </span>
+                  <span>Como Encontrar Seus Dados no Console do Firebase:</span>
                 </div>
                 
                 <p className="text-xs font-medium text-[#23121E] dark:text-[#F7EFE5] leading-relaxed">
-                  <strong>
-                 </strong> 
+                  O seu projeto no Firebase Cloud utiliza um <strong>identificador de banco nomeado</strong> (diferente do default):
                 </p>
 
                 <div className="p-3 rounded-xl bg-white dark:bg-[#140C14] border-2 border-amber-600/50 text-[#140C14] dark:text-amber-300 font-mono text-xs sm:text-sm font-black flex items-center justify-between gap-3 shadow-inner">
@@ -212,33 +210,34 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                     ) : (
                       <>
                         <Copy className="w-3.5 h-3.5 text-black" />
-                        <span>
-                        </span>
+                        <span>Copiar ID</span>
                       </>
                     )}
                   </button>
                 </div>
 
                 <div className="p-3 rounded-xl bg-white/70 dark:bg-black/30 border border-amber-600/30 text-xs text-[#23121E] dark:text-[#E6D7C3] leading-relaxed">
-               
+                  💡 <strong>Dica Fundamental no Console:</strong> Ao abrir o Firebase Console em <em>Firestore Database</em>, se a lista aparecer vazia, olhe no canto superior esquerdo e clique no seletor de bancos para trocar de <strong>(default)</strong> para <strong>ai-studio-gestodeprodutivi-...</strong>. Todos os dados da CD Logística estão gravados nesse banco.
                 </div>
               </div>
 
-
+              {/* Grid dos Documentos Gravados com Letras Claras e de Alto Contraste */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-black uppercase tracking-wider text-[#6B1D2F] dark:text-[#E08B2B]">
-                </h3>
+                    Documentos Gravados no Firebase Firestore:
+                  </h3>
                   <span className="text-[11px] font-semibold text-[#23121E]/70 dark:text-[#D4C3B3]">
-                </span>
+                    Atualizado em tempo real
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
                   
-
+                  {/* Card 1: Lançamentos */}
                   <div className="p-4 rounded-2xl bg-white dark:bg-[#140C14] border border-[rgba(90,45,60,0.2)] dark:border-[rgba(230,215,195,0.2)] flex flex-col shadow-sm">
                     <span className="text-xs font-bold text-[#23121E] dark:text-[#D4C3B3]">
-
+                      Lançamentos / Bipagens
                     </span>
                     <span className="text-2xl sm:text-3xl font-black font-mono text-[#E08B2B] mt-1.5">
                       {status?.counts.lancamentos !== undefined ? status.counts.lancamentos.toLocaleString('pt-BR') : '0'}
@@ -248,7 +247,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                     </span>
                   </div>
 
-
+                  {/* Card 2: Separadores */}
                   <div className="p-4 rounded-2xl bg-white dark:bg-[#140C14] border border-[rgba(90,45,60,0.2)] dark:border-[rgba(230,215,195,0.2)] flex flex-col shadow-sm">
                     <span className="text-xs font-bold text-[#23121E] dark:text-[#D4C3B3]">
                       Separadores Ativos
@@ -261,10 +260,11 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                     </span>
                   </div>
 
-
+                  {/* Card 3: Caixas Base com Total Real de 18.104 */}
                   <div className="p-4 rounded-2xl bg-white dark:bg-[#140C14] border-2 border-sky-500/40 flex flex-col shadow-sm">
                     <div className="flex items-center justify-between">
-                     <span className="text-xs font-bold text-[#23121E] dark:text-[#D4C3B3]">
+                      <span className="text-xs font-bold text-[#23121E] dark:text-[#D4C3B3]">
+                        Caixas Base (Expedição)
                       </span>
                       <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-500/15 text-sky-800 dark:text-sky-300">
                         Oficial
@@ -278,7 +278,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                     </span>
                   </div>
 
-
+                  {/* Card 4: Supervisores */}
                   <div className="p-4 rounded-2xl bg-white dark:bg-[#140C14] border border-[rgba(90,45,60,0.2)] dark:border-[rgba(230,215,195,0.2)] flex flex-col shadow-sm">
                     <span className="text-xs font-bold text-[#23121E] dark:text-[#D4C3B3]">
                       Supervisores Cadastrados
@@ -291,17 +291,16 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                     </span>
                   </div>
 
-
+                  {/* Card 5: Tempos Ociosos */}
                   <div className="p-4 rounded-2xl bg-white dark:bg-[#140C14] border border-[rgba(90,45,60,0.2)] dark:border-[rgba(230,215,195,0.2)] flex flex-col shadow-sm col-span-2 sm:col-span-2">
                     <span className="text-xs font-bold text-[#23121E] dark:text-[#D4C3B3]">
-                    
+                      Tempos Ociosos / Pausas
                     </span>
                     <span className="text-2xl sm:text-3xl font-black font-mono text-rose-600 dark:text-rose-400 mt-1.5">
                       {status?.counts.tempos_ociosos !== undefined ? status.counts.tempos_ociosos.toLocaleString('pt-BR') : '0'}
                     </span>
                     <span className="text-[11px] font-mono text-[#23121E]/60 dark:text-[#D4C3B3]/60 mt-1">
-                      coleção: <strong className="text-[#140C14] dark:text-[#F7EFE5]">
-                      </strong>
+                      coleção: <strong className="text-[#140C14] dark:text-[#F7EFE5]">tempos_ociosos</strong>
                     </span>
                   </div>
                 </div>
@@ -312,7 +311,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
           {activeTab === 'arquitetura' && (
             <div className="space-y-5">
               
-
+              {/* Card 1: Como Funciona o Firebase com as Leituras */}
               <div className="p-5 rounded-2xl bg-white dark:bg-[#140C14] border-2 border-[#E08B2B]/40 shadow-sm space-y-3">
                 <div className="flex items-center gap-2.5 text-[#6B1D2F] dark:text-[#E08B2B]">
                   <div className="p-2 rounded-xl bg-[#E08B2B]/15">
@@ -320,23 +319,24 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                   </div>
                   <div>
                     <h3 className="text-sm font-black uppercase tracking-wide text-[#140C14] dark:text-[#F7EFE5]">
-
+                      1. Como o Firebase Gerencia as Leituras (Economia de 99.9%)
                     </h3>
                     <p className="text-xs text-[#23121E]/70 dark:text-[#D4C3B3]">
-                  </p>
+                      Entenda como carregamos 18.104 caixas sem esgotar as cotas diárias
+                    </p>
                   </div>
                 </div>
 
                 <div className="space-y-2.5 text-xs text-[#23121E] dark:text-[#E6D7C3] leading-relaxed pt-1">
                   <div className="p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 flex items-start gap-2.5">
                     <span className="w-6 h-6 rounded-full bg-[#E08B2B] text-[#140C14] font-black text-xs flex items-center justify-center shrink-0 mt-0.5">
-                      
+                      1
                     </span>
                     <div>
-                      <strong className="text-[#140C14] dark:text-white">
-                      </strong>
+                      <strong className="text-[#140C14] dark:text-white">O Risco Tradicional do Firestore:</strong>
                       <p className="mt-0.5">
-                  </p>
+                        O Firebase cobra por quantidade de documentos lidos. Se o sistema lesse cada uma das <strong>18.104 caixas</strong> como um documento individual, você gastaria 18.104 leituras logo ao ligar o sistema. Em 3 carregamentos, o limite diário gratuito (50.000 leituras) estouraria.
+                      </p>
                     </div>
                   </div>
 
@@ -345,13 +345,13 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                       2
                     </span>
                     <div>
-                      <strong className="text-emerald-900 dark:text-emerald-300">                      
-                      </strong>
+                      <strong className="text-emerald-900 dark:text-emerald-300">A Arquitetura Otimizada por Partições:</strong>
                       <p className="mt-0.5">
-
+                        Para proteger seu bolso e sua cota, as caixas são compactadas na nuvem em <strong>partições em lote de 1.500 caixas</strong>.
                       </p>
                       <p className="mt-1 font-bold text-emerald-800 dark:text-emerald-400">
-                    </p>
+                        ⚡ Resultado: As 18.104 caixas são carregadas em apenas ~13 a 15 leituras de documentos! Você economiza mais de 99,9% da sua cota diária.
+                      </p>
                     </div>
                   </div>
 
@@ -362,13 +362,14 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                     <div>
                       <strong className="text-[#140C14] dark:text-white">Gravação de Novas Bipagens:</strong>
                       <p className="mt-0.5">
-                     </p>
+                        Quando um separador bipa uma caixa ou você insere um lançamento, ele é gravado imediatamente e de forma individual no documento da coleção <code className="bg-black/10 dark:bg-white/10 px-1 py-0.5 rounded font-mono">lancamentos</code>, garantindo rastreabilidade e persistência definitiva.
+                      </p>
                     </div>
                   </div>
                 </div>
               </div>
 
-
+              {/* Card 2: Como Funciona o Upstash Redis */}
               <div className="p-5 rounded-2xl bg-white dark:bg-[#140C14] border-2 border-emerald-500/40 shadow-sm space-y-3">
                 <div className="flex items-center gap-2.5 text-emerald-700 dark:text-emerald-400">
                   <div className="p-2 rounded-xl bg-emerald-500/15">
@@ -376,9 +377,10 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                   </div>
                   <div>
                     <h3 className="text-sm font-black uppercase tracking-wide text-[#140C14] dark:text-[#F7EFE5]">
-                     
+                      2. Como Funciona o Upstash Redis (Aceleração em Memória)
                     </h3>
-                    <p className="text-xs text-[#23121E]/70 dark:text-[#D4C3B3]"> 
+                    <p className="text-xs text-[#23121E]/70 dark:text-[#D4C3B3]">
+                      Camada de velocidade extrema para respostas em milissegundos
                     </p>
                   </div>
                 </div>
@@ -392,12 +394,12 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                       </span>
                     </div>
                     <p className="mt-1 text-[11px] text-[#23121E]/80 dark:text-[#D4C3B3]">
-                      <strong>{status?.redis?.provider || 'Cache em Memória de Alta Performance'}</strong> • Latência: <strong>{status?.redis?.latency || '< 1ms'}</strong>
+                      Modo Atual: <strong>{status?.redis?.provider || 'Cache em Memória de Alta Performance'}</strong> • Latência: <strong>{status?.redis?.latency || '< 1ms'}</strong>
                     </p>
                   </div>
-                 <p>
-                     <strong>
-                      </strong>
+
+                  <p>
+                    <strong>Por que usamos o Upstash Redis?</strong> Consultar o banco de dados toda vez que alguém pesquisa uma caixa, troca de página na tabela de 18.000 registros ou atualiza o ranking geraria lentidão e consumo desnecessário de tráfego.
                   </p>
 
                   <p>
@@ -405,18 +407,13 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                   </p>
                   <ul className="list-disc pl-5 space-y-1">
                     <li>
-                      <strong>
-                        </strong> 
+                      <strong>1ª Leitura:</strong> Ao consultar a página de caixas, a resposta é guardada no Redis.
                     </li>
                     <li>
-                      <strong>
-                        </strong>
-                         <strong>
-                          </strong>
+                      <strong>Próximas Buscas:</strong> São respondidas instantaneamente da memória do Redis em menos de <strong>20 milissegundos</strong>, sem tocar no Firestore!
                     </li>
                     <li>
-                      <strong>
-                        </strong> 
+                      <strong>Ao Bipar / Atualizar:</strong> O sistema automaticamente invalida o cache antigo do Redis e atualiza o Firestore de forma sincronizada, para que ninguém trabalhe com dados desatualizados.
                     </li>
                   </ul>
                 </div>
@@ -425,7 +422,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
             </div>
           )}
 
-          
+          {/* Sync notification message */}
           {syncMessage && (
             <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-2 shadow-sm">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -433,7 +430,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
             </div>
           )}
 
-          
+          {/* Bottom Actions Bar */}
           <div className="pt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[rgba(90,45,60,0.15)] dark:border-[rgba(230,215,195,0.15)]">
             <a
               href="/api/network-storage/download-excel"
@@ -441,7 +438,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
               className="px-4 py-2.5 rounded-xl bg-white dark:bg-[#140C14] hover:bg-black/5 dark:hover:bg-white/5 text-emerald-700 dark:text-emerald-400 border border-emerald-500/40 text-xs font-bold flex items-center gap-2 transition-all cursor-pointer shadow-sm"
             >
               <FileSpreadsheet className="w-4 h-4" />
-              <span> (.xlsx)</span>
+              <span>Baixar Planilha Excel Oficial (.xlsx)</span>
             </a>
 
             <button

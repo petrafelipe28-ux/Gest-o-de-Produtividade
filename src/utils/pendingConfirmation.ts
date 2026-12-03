@@ -1,4 +1,5 @@
-
+// Keep an attempt ID until a successful response, including after a page reload.
+// Storage failures fall back to in-memory retry protection for the current tab.
 const pending = new Map<string, { signature: string; id: string }>();
 export function pendingConfirmationId(kind: string, payload: unknown): string {
   const key = `cd_pending_confirmation_${kind}`;

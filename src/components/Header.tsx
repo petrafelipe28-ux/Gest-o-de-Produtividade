@@ -74,7 +74,7 @@ export const Header: React.FC<HeaderProps> = ({
   const [showMenu, setShowMenu] = useState(false);
   const [resetting, setResetting] = useState(false);
 
-
+  // Update clock every second
   useEffect(() => {
     const update = () => {
       setCurrentTime(formatTimeSP(new Date()));
@@ -98,7 +98,7 @@ export const Header: React.FC<HeaderProps> = ({
     }
   };
 
-  
+  // Count launches made today
   const [launchesTodayCount, setLaunchesTodayCount] = useState<number | null>(null);
   useEffect(() => {
     if (!currentSupervisor) { setLaunchesTodayCount(null); return; }
@@ -124,7 +124,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="bg-[#140C14] border-b border-[rgba(230,215,195,0.15)] sticky top-0 z-40 shadow-lg shadow-black/30">
- 
+      {/* Top Banner / System Status */}
       <div className="px-4 lg:px-8 py-2.5 border-b border-[rgba(230,215,195,0.12)] flex items-center justify-between gap-3 text-xs bg-[#140C14]">
         <div className="flex items-center gap-2.5">
           {/* Logo Oficial do Grupo Petra e Identificação CD LOGÍSTICA */}
@@ -140,9 +140,9 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
         </div>
 
-      
+        {/* Right side status indicators: Nuvem, Tema e Supervisores Online */}
         <div className="flex items-center gap-2 sm:gap-2.5">
-       
+          {/* Theme Toggle Button (Light / Dark) */}
           <button
             type="button"
             onClick={toggleTheme}
@@ -162,7 +162,7 @@ export const Header: React.FC<HeaderProps> = ({
             )}
           </button>
 
-        
+          {/* Cloud Firestore Status Button */}
           <button
             type="button"
             onClick={onOpenFirebase}
@@ -174,7 +174,7 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="text-[11px] font-medium text-[#F7EFE5] hidden sm:inline">Nuvem</span>
           </button>
 
-         
+          {/* Live Multi-user Presence Indicator / Login Button */}
           <div className="relative">
             {currentSupervisor ? (
               <button
@@ -220,7 +220,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             {showMenu && currentSupervisor && (
               <div className="supervisor-menu-dropdown absolute right-0 mt-2 w-72 rounded-xl shadow-2xl py-2 text-xs z-50 animate-in fade-in zoom-in-95 backdrop-blur-md bg-[#FAF6F0] dark:bg-[#1D101D] border border-[rgba(90,45,60,0.18)] dark:border-[rgba(230,215,195,0.18)]">
-                
+                {/* Cabeçalho do Perfil Ativo */}
                 <div className="px-3.5 py-2.5 border-b border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.12)]">
                   <p className="font-extrabold text-sm text-[#140C14] dark:text-[#F7EFE5] truncate">{currentSupervisor?.name || 'Supervisor'}</p>
                   <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#6B1D2F] dark:text-[#E08B2B] font-bold">
@@ -244,7 +244,7 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
                 </div>
 
-             
+                {/* SESSÃO 1: ACESSO E CONTAS */}
                 <div className="py-1.5 border-b border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.12)]">
                   <div className="px-3.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#6B1D2F] dark:text-[#E08B2B]/80 flex items-center gap-1.5">
                     <User className="w-3 h-3" />
@@ -292,7 +292,7 @@ export const Header: React.FC<HeaderProps> = ({
                   </button>
                 </div>
 
-               
+                {/* SESSÃO 2: FERRAMENTAS DO SISTEMA */}
                 <div className="py-1.5 border-b border-[rgba(90,45,60,0.1)] dark:border-[rgba(230,215,195,0.12)]">
                   <div className="px-3.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#6B1D2F] dark:text-[#E08B2B]/80 flex items-center gap-1.5">
                     <Settings2 className="w-3 h-3" />
@@ -354,7 +354,7 @@ export const Header: React.FC<HeaderProps> = ({
                   )}
                 </div>
 
-   
+                {/* SESSÃO SAIR */}
                 <div className="pt-1.5">
                   <button
                     type="button"
@@ -375,9 +375,10 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-    
-      <div className="px-4 lg:px-8 flex items-center justify-between overflow-x-auto scrollbar-none bg-[#F3ECE2] dark:bg-[#1D101D]"> 
-      <nav className="flex space-x-1 sm:space-x-2 py-2">
+      {/* Navigation Tabs Bar */}
+      <div className="px-4 lg:px-8 flex items-center justify-between overflow-x-auto scrollbar-none bg-[#F3ECE2] dark:bg-[#1D101D]">
+        <nav className="flex space-x-1 sm:space-x-2 py-2">
+          {/* Tab 1: Lançamentos */}
           <button
             onClick={() => setActiveTab('lancamentos')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
@@ -399,7 +400,7 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </button>
 
-          
+          {/* Tab 2: Ranking */}
           <button
             onMouseEnter={() => { void getRanking('hoje', undefined, undefined, true).catch(() => {}); }}
             onFocus={() => { void getRanking('hoje', undefined, undefined, true).catch(() => {}); }}
@@ -418,13 +419,12 @@ export const Header: React.FC<HeaderProps> = ({
                   ? 'font-bold'
                   : 'bg-[#2D8A66]/15 dark:bg-[#231523] text-[#2D8A66] border border-[#2D8A66]/30 dark:border-[rgba(230,215,195,0.15)] font-bold'
               }`}
-              
             >
               Fórmula Excel
             </span>
           </button>
 
-          
+          {/* Tab 3: Base Geral */}
           <button
             onClick={() => setActiveTab('base')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
@@ -447,7 +447,7 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </button>
 
-         
+          {/* Tab 4: Separadores */}
           <button
             onClick={() => setActiveTab('separadores')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${
@@ -469,7 +469,7 @@ export const Header: React.FC<HeaderProps> = ({
             </span>
           </button>
 
-        
+          {/* Tab 5: Tempo Ocioso */}
           <button
             onClick={() => setActiveTab('tempo_ocioso')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm transition-all whitespace-nowrap cursor-pointer ${

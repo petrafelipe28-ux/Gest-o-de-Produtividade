@@ -78,11 +78,12 @@ const ToastItem: React.FC<ToastItemProps> = ({ notification, onDismiss }) => {
       onMouseLeave={() => setIsPaused(false)}
       className={`pointer-events-auto relative overflow-hidden flex items-start gap-3 p-3.5 rounded-xl bg-[#231523] border border-[rgba(230,215,195,0.2)] text-[#F7EFE5] shadow-2xl ${config.glow} backdrop-blur-lg transition-all duration-200 hover:scale-[1.01] animate-in slide-in-from-bottom-3 duration-300`}
     >
-      
+      {/* Icon Badge */}
       <div className={`p-2 rounded-lg ${config.badgeBg} border ${config.badgeBorder} shrink-0 mt-0.5`}>
         {config.icon}
       </div>
 
+      {/* Content */}
       <div className="flex-1 min-w-0 pr-1">
         <div className="flex items-center justify-between gap-2 mb-1">
           <div className="flex items-center gap-1.5">
@@ -103,8 +104,7 @@ const ToastItem: React.FC<ToastItemProps> = ({ notification, onDismiss }) => {
         </p>
       </div>
 
-   
-   
+      {/* Close button */}
       <button
         onClick={() => onDismiss(notification.id)}
         className="text-[#D4C3B3] hover:text-[#F7EFE5] p-1 -mr-1 -mt-1 rounded-[4px] hover:bg-black/20 transition-colors cursor-pointer"
@@ -113,7 +113,7 @@ const ToastItem: React.FC<ToastItemProps> = ({ notification, onDismiss }) => {
         <X className="w-4 h-4" />
       </button>
 
-
+      {/* Animated countdown progress bar */}
       <div className="absolute bottom-0 left-0 right-0 h-1 bg-black/20">
         <div
           className={`h-full ${config.progressBg} transition-all ease-linear`}

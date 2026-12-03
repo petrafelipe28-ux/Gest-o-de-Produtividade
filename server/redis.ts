@@ -581,16 +581,16 @@ export async function updateRedisCaixa(caixaItem: any): Promise<void> {
 
   try {
     await writeCaixaIndexes(client, [caixaItem]);
-   
-    .
+    // Derived page only; rebuilding it avoids a read/modify/write race and extra traffic.
     await client.del('caixas:lista');
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Falha ao atualizar caixa:', err.message);
   }
 }
 
-
-
+/**
+ * Consulta uma caixa diretamente no cache do Upstash Redis por código ou ID
+ */
 export async function lookupRedisCaixa(codeOrId: string): Promise<any | null> {
   if (!codeOrId) return null;
   const client = getRedisClient();
@@ -611,7 +611,9 @@ export async function lookupRedisCaixa(codeOrId: string): Promise<any | null> {
   }
 }
 
-
+/**
+ * Atualização em lote dos índices temporários de caixas (48 horas)
+ */
 export async function updateRedisCaixasLote(caixasItems: any[]): Promise<void> {
   if (!Array.isArray(caixasItems) || caixasItems.length === 0) return;
   const client = getRedisClient();
@@ -625,7 +627,9 @@ export async function updateRedisCaixasLote(caixasItems: any[]): Promise<void> {
   }
 }
 
-
+/**
+ * Remoção de caixa no Upstash Redis
+ */
 export async function removeRedisCaixa(id: string, code: string): Promise<void> {
   if (!id || !code) return;
   const client = getRedisClient();
@@ -639,7 +643,8 @@ export async function removeRedisCaixa(id: string, code: string): Promise<void> 
   }
 }
 
-o cache de caixas no Upstash Redis
+/**
+ * Invalida o cache de caixas no Upstash Redis
  */
 export async function invalidateRedisCaixas(motivo?: string): Promise<void> {
   const client = getRedisClient();
@@ -651,9 +656,7 @@ export async function invalidateRedisCaixas(motivo?: string): Promise<void> {
     do {
       const [next, keys] = await client.scan(cursor, 'MATCH', 'caixas:lista_base_*', 'COUNT', 100);
       cursor = next;
-     [
-
-     ]
+      // SCAN COUNT is a hint, so also bound the deletion batches.
       for (let i = 0; i < keys.length; i += 100) {
         await client.del(...keys.slice(i, i + 100));
       }
@@ -664,8 +667,9 @@ export async function invalidateRedisCaixas(motivo?: string): Promise<void> {
   }
 }
 
-
-
+/**
+ * Invalida todas as chaves no Upstash Redis
+ */
 export async function invalidateAllRedis(motivo?: string): Promise<void> {
   const client = getRedisClient();
   if (!client) return;
@@ -677,8 +681,9 @@ export async function invalidateAllRedis(motivo?: string): Promise<void> {
   }
 }
 
-
-
+/**
+ * Limpa o cache do último bipe registrado para um operador no Upstash Redis
+ */
 export async function clearOperadorUltimoBip(operadorId: string): Promise<void> {
   const client = getRedisClient();
   if (!client || !operadorId) return;
@@ -689,8 +694,9 @@ export async function clearOperadorUltimoBip(operadorId: string): Promise<void> 
   }
 }
 
-
-
+/**
+ * Salva a lista de reinícios de indicadores no Upstash Redis para cache rápido
+ */
 export async function saveReiniciosToUpstash(reinicios: any[]): Promise<void> {
   const client = getRedisClient();
   if (!client || !Array.isArray(reinicios)) return;
@@ -701,8 +707,9 @@ export async function saveReiniciosToUpstash(reinicios: any[]): Promise<void> {
   }
 }
 
-
-
+/**
+ * Carrega a lista de reinícios de indicadores do Upstash Redis
+ */
 export async function loadReiniciosFromUpstash(): Promise<any[] | null> {
   const client = getRedisClient();
   if (!client) return null;
@@ -782,8 +789,7 @@ export async function salvarExclusoesIntervalos(
   );
 }
 
-
-
+// Base permanente no Upstash, isolada dos caches de 40 minutos.
 export async function loadDurableCaixasFromUpstash() {
   const client = getRedisClient();
   if (!client) return null;
@@ -812,7 +818,7 @@ export async function patchDurableCaixasInUpstash(before: string, after: string,
 }
 
 
-
+/** Consulta leve: só a versão, sem transferir novamente milhares de caixas. */
 export async function getDurableCaixasRevision(): Promise<string | null> {
   const client = getRedisClient();
   if (!client) return null;

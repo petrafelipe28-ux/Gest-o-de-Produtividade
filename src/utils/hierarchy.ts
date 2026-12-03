@@ -1,7 +1,11 @@
 export const MASTER_ADMIN_EMAIL = 'petrafelipe28@gmail.com';
 
-
-
+/**
+ * Níveis de Hierarquia Operacional do Sistema:
+ * - Nível 1: Operacional (Jovem Aprendiz, Colaborador, Analista, Encarregado, etc.) -> Apenas operação padrão
+ * - Nível 2: Liderança / Supervisão (Supervisor, Líder Operacional, Líder de Turno, Coordenador, Gerente) -> Gestão operacional
+ * - Nível 3: Gestão Superior / Master (Líder Logístico, Gestor Logístico, Administrador Geral, Felipe Petra)
+ */
 export function getHierarchyLevel(cargo?: string, role?: string, email?: string): number {
   if (email && email.toLowerCase().trim() === MASTER_ADMIN_EMAIL) return 3;
   if (role === 'administrador') return 3;

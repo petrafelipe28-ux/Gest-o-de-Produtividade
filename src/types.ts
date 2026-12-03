@@ -215,11 +215,12 @@ export interface DetalheIntervaloBipe {
   pausasDescontadasMinutos: number;
   pausasDescontadasFormatado: string;
 
+  // 3. Intervalo descontando pausas: tempo entre bipes menos os descontos
   intervaloDescontadoMs: number;
   intervaloDescontadoMinutos: number;
   intervaloDescontadoFormatado: string;
 
-
+  // Campos de compatibilidade (idênticos aos descontados)
   intervaloMs: number;
   intervaloMinutos: number;
   intervaloFormatado: string;
@@ -345,8 +346,8 @@ export interface MetricasProdutividadeOperador {
 }
 
 export interface ConfigTemposOperacao {
-  limiarPausaProlongadaMinutos: number; 
-  
+  limiarPausaProlongadaMinutos: number; // Limite em minutos para pausar prolonged (padrão 60)
+  updatedAt?: string;
   updatedBy?: string;
 }
 

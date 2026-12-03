@@ -35,8 +35,7 @@ const MainApp: React.FC = () => {
     setIsAuthOpen(true);
   };
 
-  
-  
+  // Se o usuário não estiver autenticado (e não for caso de sessão expirada aguardando senha), exibe login
   useEffect(() => {
     if (!isLoading && !currentSupervisor && !isSessionExpired) {
       setAuthTab('login');
@@ -44,9 +43,9 @@ const MainApp: React.FC = () => {
     }
   }, [isLoading, currentSupervisor, isSessionExpired]);
 
-  
- 
-  
+  // Interceptador de 20 minutos de inatividade:
+  // Mantém a tela e os dados 100% visíveis, mas no próximo clique ou interação,
+  // bloqueia a ação e solicita a senha da conta ativa.
   useEffect(() => {
     if (!isSessionExpired) {
       setIsUnlockModalOpen(false);
@@ -54,23 +53,20 @@ const MainApp: React.FC = () => {
     }
 
     const handleInterceptInteraction = (e: Event) => {
-      
-      
+      // Se a interação foi dentro do modal de desbloqueio, permite normalmente
       const target = e.target as HTMLElement | null;
       if (target && target.closest('[aria-modal="true"]')) {
         return;
       }
 
-      
-      
+      // Bloqueia qualquer ação ou clique na aplicação
       e.preventDefault();
       e.stopPropagation();
       if ('stopImmediatePropagation' in e) {
         (e as any).stopImmediatePropagation();
       }
 
-      
-      
+      // Abre imediatamente o modal de senha da conta atual
       setIsUnlockModalOpen(true);
     };
 
@@ -122,8 +118,7 @@ const MainApp: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#140C14] text-[#F7EFE5] flex flex-col antialiased selection:bg-[#E08B2B]/30 selection:text-[#F7EFE5]">
-      
-      
+      {/* Top Header */}
       <Header
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -135,9 +130,9 @@ const MainApp: React.FC = () => {
         onOpenFirebase={handleOpenFirebase}
       />
 
-
+      {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
-
+        {/* View Routing with Error Boundary */}
         <ErrorBoundary>
           {activeTab === 'lancamentos' && (
             <LancamentosView
@@ -153,14 +148,14 @@ const MainApp: React.FC = () => {
       </main>
 
 
-
+      {/* Supervisor Auth / Admin Modal */}
       <AuthModal
         isOpen={isAuthOpen}
         onClose={() => setIsAuthOpen(false)}
         initialTab={authTab}
       />
 
-
+      {/* Modal de Desbloqueio por Inatividade de 20 Minutos */}
       <SessionExpiredModal
         isOpen={isUnlockModalOpen}
         supervisor={currentSupervisor}
@@ -175,7 +170,7 @@ const MainApp: React.FC = () => {
         }}
       />
 
-
+      {/* Switch Account Modal (Simple, dedicated account switcher) */}
       <SwitchAccountModal
         isOpen={isSwitchAccountOpen}
         onClose={() => setIsSwitchAccountOpen(false)}

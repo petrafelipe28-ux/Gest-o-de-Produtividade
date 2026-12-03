@@ -1,5 +1,4 @@
-
-
+/** Shares only simultaneous work. Completed results are never cached. */
 export class SingleFlight<T> {
   private pending = new Map<string, Promise<T>>();
   run(key: string, loader: () => Promise<T>): Promise<T> {

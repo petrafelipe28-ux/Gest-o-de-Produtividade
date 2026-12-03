@@ -194,7 +194,10 @@ class SharePointService {
     return this.getConfig();
   }
 
- 
+  /**
+   * Envia evento em segundo plano (Blindado contra travamento).
+   * Se der timeout ou erro de rede, cai na fila persistente para retry automático.
+   */
   public enqueue(payload: SharePointPayload) {
     if (!this.config.enabled || !this.config.webhookUrl) {
       return;
@@ -207,15 +210,17 @@ class SharePointService {
       return;
     }
 
-   
+    // Adiciona na fila e dispara em background
     this.queue.push(payload);
     this.saveQueue();
 
-  
+    // Dispara sem esperar retorno (Non-blocking / Fire-and-forget)
     setImmediate(() => this.processQueue());
   }
 
- 
+  /**
+   * Dispara teste imediato para validar webhook
+   */
   public async testConnection(url?: string): Promise<{ success: boolean; message: string }> {
     const targetUrl = (typeof url === 'string' && url.trim()) || this.config.webhookUrl;
     if (!allowedWebhook(targetUrl)) {
@@ -278,10 +283,10 @@ class SharePointService {
       while (this.queue.length > 0) {
         const item = this.queue[0];
         try {
-
+          // Enrich payload with all casing and naming variations to guarantee match in Power Automate
           const enrichedBody = {
             ...item,
-
+            // Materiais / Itens aliases
             itens: item.itens ?? 0,
             Itens: item.itens ?? 0,
             ITENS: item.itens ?? 0,
@@ -292,22 +297,22 @@ class SharePointService {
             Quantidade: item.itens ?? 0,
             pecas: item.itens ?? 0,
             Pecas: item.itens ?? 0,
-
+            // Colaborador / Separador aliases
             colaborador: item.colaborador,
             Colaborador: item.colaborador,
             separador: item.colaborador,
             Separador: item.colaborador,
             nome: item.colaborador,
             Nome: item.colaborador,
-
+            // Pedido aliases
             pedido: item.pedido || '',
             Pedido: item.pedido || '',
             numero_pedido: item.pedido || '',
             NumeroPedido: item.pedido || '',
-
+            // Caixa aliases
             caixa: item.caixa || '',
             Caixa: item.caixa || '',
-
+            // Data / Hora aliases
             data: item.data,
             Data: item.data,
             hora: item.hora,
@@ -328,7 +333,7 @@ class SharePointService {
           });
 
           if (response.ok || response.status === 200 || response.status === 202) {
-
+            // Sucesso -> remove da fila
             this.queue.shift();
             this.config.totalSyncedCount = (this.config.totalSyncedCount || 0) + 1;
             this.config.lastSync = new Date().toISOString();
@@ -342,7 +347,7 @@ class SharePointService {
             break;
           }
         } catch (itemErr: any) {
-
+          // Erro de rede ou timeout
           console.warn('[SharePoint] Falha de conexão ao enviar para webhook.');
           this.config.lastStatus = 'error';
           this.config.lastMessage = 'Conexão instável. Item mantido na fila de reenvio.';

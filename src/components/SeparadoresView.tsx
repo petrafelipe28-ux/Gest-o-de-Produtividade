@@ -38,12 +38,12 @@ export const SeparadoresView: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const isSubmittingRef = useRef(false);
 
-
+  // In-app Delete Confirmation Modal State
   const [sepToDelete, setSepToDelete] = useState<Separador | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
-
+  // Import Modal State
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [isParsing, setIsParsing] = useState(false);
@@ -99,7 +99,7 @@ export const SeparadoresView: React.FC = () => {
     const cleanName = nameInput.trim();
     if (!cleanName) return;
 
-
+    // Verificação de duplicidade no frontend antes do envio
     const duplicate = separadores.find(s => s.nome.toLowerCase().trim() === cleanName.toLowerCase());
     if (duplicate && (!editingSep || duplicate.id !== editingSep.id)) {
       setFeedback({
@@ -187,7 +187,7 @@ export const SeparadoresView: React.FC = () => {
     }
   };
 
-
+  // Import Handlers
   const handleOpenImport = () => {
     setImportFile(null);
     setParsedRows([]);
@@ -209,7 +209,7 @@ export const SeparadoresView: React.FC = () => {
       setParsedRows(result.rows);
       setImportSummary(result.summary);
 
-
+      // Default filter to changes if there are changes or new rows, otherwise show all
       if (result.summary.atualizados > 0 || result.summary.novos > 0) {
         setPreviewFilter('alteracoes');
       } else {
@@ -240,7 +240,7 @@ export const SeparadoresView: React.FC = () => {
   const handleExecuteImport = async () => {
     if (!parsedRows || parsedRows.length === 0) return;
     
-
+    // Filter out invalid rows
     const validRows = parsedRows.filter(r => r.status !== 'invalido');
     if (validRows.length === 0) {
       setImportError('Nenhuma linha válida para importar.');
@@ -318,7 +318,7 @@ export const SeparadoresView: React.FC = () => {
         </div>
       )}
 
-
+      {/* SECTION 1: HEADER & STATS */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="p-4 rounded-xl bg-[#231523] border border-[rgba(230,215,195,0.15)] flex items-center justify-between shadow-sm">
           <div>
@@ -357,7 +357,7 @@ export const SeparadoresView: React.FC = () => {
         </div>
       </div>
 
-
+      {/* SECTION 2: MANAGEMENT TABLE */}
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl shadow-xl overflow-hidden">
         {/* Controls Toolbar */}
         <div className="p-4 border-b border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex flex-wrap items-center justify-between gap-3">
@@ -402,7 +402,7 @@ export const SeparadoresView: React.FC = () => {
             </div>
           </div>
 
-
+          {/* Right Action buttons */}
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handleOpenAdd}
@@ -412,7 +412,7 @@ export const SeparadoresView: React.FC = () => {
               <span>Novo Colaborador</span>
             </button>
 
-
+            {/* Import Button */}
             <button
               onClick={handleOpenImport}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#E08B2B] border border-[#E08B2B]/40 text-xs font-semibold transition-colors cursor-pointer"
@@ -422,7 +422,7 @@ export const SeparadoresView: React.FC = () => {
               <span>Importar Planilha</span>
             </button>
 
-
+            {/* Export Buttons */}
             <button
               onClick={() => exportSeparadores(filtered, 'xlsx')}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#2D8A66] border border-[#2D8A66]/40 text-xs font-semibold transition-colors cursor-pointer"
@@ -443,7 +443,7 @@ export const SeparadoresView: React.FC = () => {
           </div>
         </div>
 
-
+        {/* Informative helper banner for modified re-import flow */}
         <div className="px-4 py-2.5 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] flex items-center justify-between text-[11px] text-[#D4C3B3]">
           <div className="flex items-center gap-2">
             <Info className="w-3.5 h-3.5 text-[#E08B2B] shrink-0" />
@@ -460,7 +460,7 @@ export const SeparadoresView: React.FC = () => {
           </button>
         </div>
 
-
+        {/* Table */}
         <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10 shadow-sm">
@@ -533,7 +533,7 @@ export const SeparadoresView: React.FC = () => {
           </table>
         </div>
 
-
+        {/* Footer */}
         <div className="px-4 py-3 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between text-xs text-[#D4C3B3]">
           <span>
             Exibindo <strong className="text-[#F7EFE5]">{filtered.length}</strong> de{' '}
@@ -545,7 +545,7 @@ export const SeparadoresView: React.FC = () => {
         </div>
       </div>
 
-
+      {/* MODAL 1: ADD / EDIT SINGLE */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5]">
@@ -621,7 +621,7 @@ export const SeparadoresView: React.FC = () => {
         </div>
       )}
 
-
+      {/* MODAL 2: BATCH IMPORT & RE-IMPORT COLLABORATORS */}
       {isImportModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
           <div className="bg-[#231523] border border-[rgba(230,215,195,0.2)] rounded-xl w-full max-w-4xl shadow-2xl overflow-hidden text-[#F7EFE5] flex flex-col max-h-[90vh]">
@@ -644,7 +644,7 @@ export const SeparadoresView: React.FC = () => {
               </button>
             </div>
 
-
+            {/* Modal Content */}
             <div className="p-6 overflow-y-auto space-y-5 flex-1">
               {/* Alert / Instructions */}
               <div className="p-4 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-xs text-[#D4C3B3] space-y-2">
@@ -665,7 +665,7 @@ export const SeparadoresView: React.FC = () => {
                 </ul>
               </div>
 
-
+              {/* Upload Drop Zone */}
               <div
                 onDragOver={handleDragOver}
                 onDrop={handleDrop}
@@ -712,7 +712,7 @@ export const SeparadoresView: React.FC = () => {
                 </div>
               </div>
 
-
+              {/* Error Box */}
               {importError && (
                 <div className="p-3.5 rounded-[6px] bg-[#9E3B4D]/20 border border-[#9E3B4D]/40 text-[#9E3B4D] text-xs flex items-center gap-2.5">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -720,7 +720,7 @@ export const SeparadoresView: React.FC = () => {
                 </div>
               )}
 
-
+              {/* Success Box */}
               {importSuccessMsg && (
                 <div className="p-3.5 rounded-[6px] bg-[#2D8A66]/20 border border-[#2D8A66]/40 text-[#2D8A66] text-xs flex items-center gap-2.5">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -728,7 +728,7 @@ export const SeparadoresView: React.FC = () => {
                 </div>
               )}
 
-
+              {/* Summary Stats after parsing */}
               {importSummary && (
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -753,7 +753,7 @@ export const SeparadoresView: React.FC = () => {
                     </div>
                   </div>
 
-
+                  {/* Filter Preview Tabs */}
                   <div className="flex items-center justify-between gap-2 border-b border-[rgba(230,215,195,0.15)] pb-2">
                     <div className="flex items-center gap-1 text-xs">
                       <span className="text-[#D4C3B3] mr-2 font-medium">Pré-visualização:</span>
@@ -765,7 +765,7 @@ export const SeparadoresView: React.FC = () => {
                             : 'bg-[#2C1A2C] text-[#D4C3B3] hover:text-[#F7EFE5]'
                         }`}
                       >
-                       ({importSummary.atualizados + importSummary.novos})
+                        Apenas Alterações & Novos ({importSummary.atualizados + importSummary.novos})
                       </button>
                       <button
                         onClick={() => setPreviewFilter('todos')}
@@ -775,7 +775,7 @@ export const SeparadoresView: React.FC = () => {
                             : 'bg-[#2C1A2C] text-[#D4C3B3] hover:text-[#F7EFE5]'
                         }`}
                       >
-                   ({parsedRows.length})
+                        Todas as Linhas ({parsedRows.length})
                       </button>
                       {importSummary.novos > 0 && (
                         <button
@@ -786,7 +786,7 @@ export const SeparadoresView: React.FC = () => {
                               : 'bg-[#2C1A2C] text-[#D4C3B3] hover:text-[#F7EFE5]'
                           }`}
                         >
-                          ({importSummary.novos})
+                          Novos ({importSummary.novos})
                         </button>
                       )}
                       {importSummary.atualizados > 0 && (
@@ -798,7 +798,7 @@ export const SeparadoresView: React.FC = () => {
                               : 'bg-[#2C1A2C] text-[#D4C3B3] hover:text-[#F7EFE5]'
                           }`}
                         >
-                         ({importSummary.atualizados})
+                          Atualizações ({importSummary.atualizados})
                         </button>
                       )}
                     </div>
@@ -807,8 +807,7 @@ export const SeparadoresView: React.FC = () => {
                     </span>
                   </div>
 
-                 
-                 
+                  {/* Preview Table */}
                   <div className="border border-[rgba(230,215,195,0.15)] rounded-[6px] overflow-hidden max-h-60 overflow-y-auto">
                     <table className="w-full text-left text-xs border-collapse">
                       <thead className="sticky top-0 bg-[#1D101D] border-b border-[rgba(230,215,195,0.15)] text-[#D4C3B3] font-semibold text-[11px]">
@@ -824,7 +823,7 @@ export const SeparadoresView: React.FC = () => {
                         {filteredPreviewRows.length === 0 ? (
                           <tr>
                             <td colSpan={5} className="py-8 text-center text-[#D4C3B3]">
-                             
+                              Nenhuma linha corresponde ao filtro selecionado.
                             </td>
                           </tr>
                         ) : (
@@ -833,19 +832,19 @@ export const SeparadoresView: React.FC = () => {
                               <td className="py-2.5 px-3">
                                 {row.status === 'novo' ? (
                                   <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#2D8A66]/20 text-[#2D8A66] border border-[#2D8A66]/40">
-                                    
+                                    Novo
                                   </span>
                                 ) : row.status === 'atualizar' ? (
                                   <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#E08B2B]/20 text-[#E08B2B] border border-[#E08B2B]/40">
-                                    
+                                    Atualizar
                                   </span>
                                 ) : row.status === 'sem_mudanca' ? (
                                   <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-medium bg-[#2C1A2C] text-[#D4C3B3] border border-[rgba(230,215,195,0.15)]">
-                                    
+                                    Sem alteração
                                   </span>
                                 ) : (
                                   <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#9E3B4D]/20 text-[#9E3B4D] border border-[#9E3B4D]/40">
-                                   
+                                    Inválido
                                   </span>
                                 )}
                               </td>
@@ -894,7 +893,7 @@ export const SeparadoresView: React.FC = () => {
               )}
             </div>
 
-         
+            {/* Modal Footer */}
             <div className="px-6 py-4 border-t border-[rgba(230,215,195,0.15)] bg-[#1D101D] flex items-center justify-between">
               <button
                 type="button"
@@ -902,7 +901,7 @@ export const SeparadoresView: React.FC = () => {
                 className="text-xs text-[#E08B2B] hover:underline flex items-center gap-1.5 transition-colors cursor-pointer font-semibold"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span> (.xlsx)</span>
+                <span>Baixar Modelo Exemplo (.xlsx)</span>
               </button>
 
               <div className="flex items-center gap-2">
@@ -922,14 +921,13 @@ export const SeparadoresView: React.FC = () => {
                   {isImporting ? (
                     <>
                       <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                      <span>
-                      </span>
+                      <span>Processando Importação...</span>
                     </>
                   ) : (
                     <>
                       <Upload className="w-3.5 h-3.5" />
                       <span>
-                       ({parsedRows.filter(r => r.status !== 'invalido').length})
+                        Importar e Aplicar Alterações ({parsedRows.filter(r => r.status !== 'invalido').length})
                       </span>
                     </>
                   )}
@@ -940,8 +938,7 @@ export const SeparadoresView: React.FC = () => {
         </div>
       )}
 
-   
-   
+      {/* MODAL 3: IN-APP DELETE CONFIRMATION MODAL */}
       {sepToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-[#231523] border border-[#9E3B4D]/40 rounded-xl w-full max-w-md shadow-2xl p-6 text-[#F7EFE5] animate-in zoom-in-95 duration-150">
@@ -954,15 +951,14 @@ export const SeparadoresView: React.FC = () => {
                   Excluir Colaborador?
                 </h3>
                 <p className="text-xs text-[#D4C3B3] mt-0.5">
-               <strong className="text-[#F7EFE5]">{sepToDelete.nome}</strong>.
+                  Esta ação irá remover o cadastro de <strong className="text-[#F7EFE5]">{sepToDelete.nome}</strong>.
                 </p>
               </div>
             </div>
 
             <div className="p-3.5 rounded-[6px] bg-[#1A0E1A] border border-[rgba(230,215,195,0.15)] text-xs text-[#D4C3B3] space-y-2 mb-5">
               <div className="flex items-center justify-between">
-                <span>
-                  :</span>
+                <span>Identificador:</span>
                 <span className="font-mono text-[#F7EFE5] font-bold">{sepToDelete.id}</span>
               </div>
               <div className="flex items-center justify-between">
@@ -973,10 +969,7 @@ export const SeparadoresView: React.FC = () => {
               </div>
               <div className="text-[11px] text-[#E08B2B] pt-1 border-t border-[rgba(230,215,195,0.15)] flex items-center gap-1.5">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                   <strong>
-                    </strong>
-                    </span>
+                <span>Dica: Para manter o histórico de produtividade sem listá-lo nos novos lançamentos, você pode apenas <strong>Inativar</strong>.</span>
               </div>
             </div>
 
@@ -987,8 +980,7 @@ export const SeparadoresView: React.FC = () => {
                 disabled={deleting}
                 className="px-3.5 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold border border-[rgba(230,215,195,0.15)] transition-colors order-3 sm:order-1 cursor-pointer"
               >
-             
-             
+                Cancelar
               </button>
               {sepToDelete.ativo && (
                 <button
@@ -997,8 +989,7 @@ export const SeparadoresView: React.FC = () => {
                   disabled={deleting}
                   className="px-3.5 py-2 rounded-[6px] bg-[#2C1A2C] hover:bg-[#382238] text-[#E08B2B] border border-[#E08B2B]/40 text-xs font-bold transition-colors order-2 cursor-pointer"
                 >
-
-
+                  Apenas Inativar
                 </button>
               )}
               <button
@@ -1010,14 +1001,12 @@ export const SeparadoresView: React.FC = () => {
                 {deleting ? (
                   <>
                     <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                    <span>
-                    </span>
+                    <span>Excluindo...</span>
                   </>
                 ) : (
                   <>
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>
-                    </span>
+                    <span>Excluir Definitivamente</span>
                   </>
                 )}
               </button>
