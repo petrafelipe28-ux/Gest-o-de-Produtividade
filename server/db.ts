@@ -1552,9 +1552,11 @@ class Database {
       const aliases = /^(ITALO|ITALLO)( ALVE[ZS])?$/.test(requested)
         ? ['ITALO','ITALLO','ITALO ALVEZ','ITALO ALVES','ITALLO ALVEZ','ITALLO ALVES']
         : requested === 'LUCAS CONDE' || requested === 'CONDE' ? ['CONDE','LUCAS CONDE'] : [requested];
-      const exact = active.filter(sep => norm(sep.nome) === requested);
+      // Explicit administrative authorization for this historical batch only; never reactivate the collaborator.
+      const authorizedInactive = input.id === 'admin_20261203_itallo_20_v1' && requested === 'ITALLO' && group.allowInactiveExact === true;
+      const exact = (authorizedInactive ? this.data.separadores : active).filter(sep => norm(sep.nome) === requested);
       const alternative = active.filter(sep => aliases.includes(norm(sep.nome)));
-      const matches = exact.length ? exact : alternative.length ? alternative :
+      const matches = authorizedInactive ? exact : exact.length ? exact : alternative.length ? alternative :
         active.filter(sep => aliases.some(alias => !alias.includes(' ') && norm(sep.nome).split(' ').includes(alias)));
       if (matches.length !== 1) {
         pendencias.push({nome:requested,caixas:group.pairs.length,motivo:matches.length ? 'Nome ambíguo' : 'Separador ativo não localizado'});
