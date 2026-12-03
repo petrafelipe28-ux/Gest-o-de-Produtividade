@@ -419,7 +419,6 @@ class Database {
   private async consultarConfirmacao(identity: Identity): Promise<any> {
     const pending = await readContingencia(identity);
     if (pending) {
-      this.aplicarContingencia(pending);
       return { ...pending, response: { ...pending.response, pendenteFirebase: true } };
     }
     if (this.contingenciaAtiva()) return null;
@@ -1541,13 +1540,13 @@ class Database {
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
     if (!/^[a-zA-Z0-9_-]{16,100}$/.test(input.id || '') || !Array.isArray(input.groups) || !input.groups.length) throw new Error('Lote administrativo inválido.');
-    const norm = (v: string) => v.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().toUpperCase();
+    const norm = (v: string) => v.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toUpperCase();
     const entries: Parameters<Database['performBulkAddLancamentos']>[0] = [];
     const active = this.data.separadores.filter(sep => sep.ativo);
     for (const group of input.groups) {
       const requested = norm(group.name);
       const exact = active.filter(sep => norm(sep.nome) === requested);
-      const matches = exact.length ? exact : active.filter(sep => norm(sep.nome).split(/\\s+/).includes(requested));
+      const matches = exact.length ? exact : active.filter(sep => norm(sep.nome).split(/\s+/).includes(requested));
       if (matches.length !== 1) throw new Error('Separador não localizado de forma inequívoca: ' + requested);
       if (!Array.isArray(group.pairs)) throw new Error('Lista de caixas inválida.');
       for (const pair of group.pairs) {
