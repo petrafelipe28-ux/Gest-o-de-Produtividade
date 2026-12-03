@@ -1,6 +1,6 @@
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
 import { CaixaLookupIndex } from './caixaLookupIndex';
-import { modoContingencia, readContingencia, loadContingencia, commitContingencia, corrigirSeparadorContingencia, type Receipt, type Identity } from './lancamentosContingencia';
+import { modoContingencia, readContingencia, loadContingencia, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
 import { CAIXAS_IMPORTACAO_PENDENTE_KEY, parseCaixasPendentes, combinarCaixasPendentes } from './caixasImportacaoPendente';
 import { buildWorkbook } from './workbook';
@@ -401,6 +401,8 @@ class Database {
   private async recuperarContingencia() {
     const receipts = await loadContingencia();
     this.pendingLancamentosCount = receipts.reduce((n, r) => n + r.rows.length, 0);
+    const removedIds = new Set(receipts.flatMap(r => (r.removedRows || []).map(row => row.id)));
+    if (removedIds.size) this.data.lancamentos = this.data.lancamentos.filter(row => !removedIds.has(row.id));
     for (const r of receipts) this.aplicarContingencia(r);
     if (receipts.length) console.info('[Contingência] diário recuperado:', this.pendingLancamentosCount);
   }
@@ -1542,6 +1544,7 @@ class Database {
     if (!modoContingencia()) throw new Error('Contingência não habilitada.');
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
+    if (input?.id === 'admin_20261203_itallo_retirada_29_v1' && input?.remove === true) return this.retirarItalloAdministrativo(input.pairs);
     if (input?.id === 'admin_20261203_transfer_31_v1' && input?.transfer === true) return this.transferirLoteAdministrativo(input.pairs);
     if (!/^[a-zA-Z0-9_-]{16,100}$/.test(input.id || '') || !Array.isArray(input.groups) || !input.groups.length || input.groups.some((g: any) => typeof g?.name !== 'string' || !Array.isArray(g.pairs))) throw new Error('Lote administrativo inválido.');
     const total = input.groups.reduce((n: number, g: any) => n + g.pairs.length, 0);
@@ -1583,6 +1586,22 @@ class Database {
     const result = await this.bulkAddLancamentos(entries, batchId);
     console.info('[Contingência] lote administrativo:', JSON.stringify({ solicitadas: total, validas: entries.length, inseridas: result.totalInserted, duplicadas: result.duplicatesCount, pendentes: total-entries.length, replayed: result.replayed, porSeparador: Object.fromEntries([...new Set(result.lancamentos.map((l: Lancamento) => l.separador_nome))].map(nome => [nome, result.lancamentos.filter((l: Lancamento) => l.separador_nome === nome).length])) }));
     return result;
+  }
+
+  private async retirarItalloAdministrativo(pairs: unknown) {
+    if(!Array.isArray(pairs)||pairs.length!==29||new Set(pairs).size!==29||pairs.some(p=>typeof p!=='string'||!/^\d{10}:\d{9}$/.test(p))) throw new Error('Lista de retirada inválida.');
+    return this.runLancamentosWrite(async()=>{
+      const operators=this.data.separadores.filter(s=>s.nome.trim().toUpperCase()==='ITALLO');
+      if(operators.length!==1) throw new Error('Cadastro de ITALLO não confirmado.');
+      const saved=await retirarItalloContingencia(pairs,operators[0].id,this.data.lancamentos);
+      const removedIds=new Set(saved.rows.map(row=>row.id));
+      this.data.lancamentos=this.data.lancamentos.filter(row=>!removedIds.has(row.id));
+      this.pendingLancamentosCount=Math.max(0,this.pendingLancamentosCount-saved.changed);
+      this.persist();
+      await saveLancamentosToUpstash(this.data.lancamentos);
+      console.info('[Contingência] retirada administrativa:',JSON.stringify({solicitadas:29,retiradas:saved.changed,confirmadas:saved.rows.length,replayed:saved.replayed,separador:operators[0].nome,itens:saved.rows.reduce((sum,row)=>sum+row.itens,0)}));
+      return saved;
+    });
   }
 
   private async transferirLoteAdministrativo(pairs: unknown) {

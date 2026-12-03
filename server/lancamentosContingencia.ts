@@ -4,7 +4,7 @@ import { caixaAliases } from './caixaLookupIndex';
 
 export const JOURNAL = 'upstash:lancamentos:contingencia:v1';
 export type Identity = { id: string; fingerprint: string };
-export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[] };
+export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[]; removedRows?: Lancamento[] };
 const fail = (msg: string) => Object.assign(new Error(msg), { statusCode: 503 });
 function client() { const c = getRedisClient(); if (!c) throw fail('Upstash indisponível; lançamento não confirmado.'); return c; }
 export function modoContingencia() { return process.env.LANCAMENTOS_CONTINGENCIA === 'true'; }
@@ -95,4 +95,70 @@ export async function corrigirSeparadorContingencia(id: string, selected: Lancam
   const result = await c.eval(CORRECT,1,JOURNAL,...args,auditKey,audit);
   if (Number(result)!==1) throw fail('Correção não confirmada.');
   return {rows:[...found.values()],changed,replayed:false};
+}
+
+
+// One explicitly authorized historical batch correction. Keep original rows for audit,
+// remove them from replay, and release their alias indexes in the same atomic operation.
+const REMOVE_ADMIN = `
+local changes=cjson.decode(ARGV[1])
+local aliases=cjson.decode(ARGV[2])
+if redis.call('HEXISTS',KEYS[1],ARGV[3])==1 then return redis.error_reply('RETIRADA_JA_REGISTRADA') end
+for _,v in ipairs(changes) do
+  if redis.call('HGET',KEYS[1],v.field)~=v.old then return redis.error_reply('CONTINGENCIA_MODIFICADA') end
+end
+for _,v in ipairs(aliases) do
+  if redis.call('HGET',KEYS[1],v.key)~=v.owner then return redis.error_reply('INDICE_MODIFICADO') end
+end
+for _,v in ipairs(changes) do redis.call('HSET',KEYS[1],v.field,v.next) end
+for _,v in ipairs(aliases) do redis.call('HDEL',KEYS[1],v.key) end
+redis.call('HSET',KEYS[1],ARGV[3],ARGV[4])
+redis.call('PERSIST',KEYS[1])
+return 1`;
+export async function retirarItalloContingencia(pairs: string[], operatorId: string, current: Lancamento[]) {
+  const c=client();
+  const fields=await c.hgetall(JOURNAL);
+  const auditKey='c:admin_20261203_itallo_retirada_29_v1';
+  const requested=[...new Set(pairs)].sort();
+  if(requested.length!==29 || pairs.length!==29) throw fail('Lista de retirada inválida.');
+  const pair=(row:Lancamento)=>row.caixa+':'+row.pedido;
+  if(fields[auditKey]) {
+    const audit=JSON.parse(fields[auditKey]);
+    if(audit.operatorId!==operatorId || JSON.stringify(audit.pairs)!==JSON.stringify(requested) || !Array.isArray(audit.rows) || audit.rows.length!==29) throw fail('Retirada anterior divergente.');
+    return {rows:audit.rows as Lancamento[],changed:0,replayed:true};
+  }
+  const wanted=new Set(requested);
+  const found=new Map<string,Lancamento>();
+  const changes:Array<{field:string;old:string;next:string}>=[];
+  const aliases=new Map<string,string>();
+  const keys=(row:Lancamento)=>[...new Set([...caixaAliases(row.caixa),...caixaAliases(row.pedido||'')].map(k=>'a:'+k))];
+  for(const [field,raw] of Object.entries(fields)) {
+    if(!field.startsWith('r:')) continue;
+    const receipt=parse(raw);
+    const removed=receipt.rows.filter(row=>wanted.has(pair(row)));
+    if(!removed.length) continue;
+    if(!Array.isArray(receipt.response.lancamentos)) throw fail('Retirada exige comprovante de lote administrativo.');
+    for(const row of removed) {
+      const matches=current.filter(l=>l.caixa===row.caixa && l.pedido===row.pedido);
+      if(found.has(pair(row)) || row.separador_id!==operatorId || row.autor!=='Importação administrativa (contingência)' || matches.length!==1 || matches[0].id!==row.id || matches[0].separador_id!==operatorId || !receipt.response.lancamentos.some((l:Lancamento)=>l.id===row.id)) throw fail('Registro divergente: '+row.caixa);
+      found.set(pair(row),row);
+      for(const key of keys(row)) {
+        if(fields[key]!==field || (aliases.has(key)&&aliases.get(key)!==field)) throw fail('Índice de duplicidade divergente: '+row.caixa);
+        aliases.set(key,field);
+      }
+    }
+    const ids=new Set(removed.map(row=>row.id));
+    receipt.rows=receipt.rows.filter(row=>!ids.has(row.id));
+    receipt.removedRows=[...(receipt.removedRows||[]),...removed];
+    receipt.response={...receipt.response,lancamentos:receipt.response.lancamentos.filter((row:Lancamento)=>!ids.has(row.id)),totalInserted:receipt.rows.length};
+    changes.push({field,old:raw,next:JSON.stringify(receipt)});
+  }
+  if(found.size!==29) throw fail('Nem todos os 29 pedidos estão no diário. Nenhum foi retirado.');
+  const removedIds=new Set([...found.values()].map(row=>row.id));
+  for(const row of current) if(!removedIds.has(row.id) && keys(row).some(key=>aliases.has(key))) throw fail('Índice compartilhado com outro lançamento.');
+  const rows=[...found.values()];
+  const audit=JSON.stringify({operatorId,pairs:requested,rows,at:new Date().toISOString()});
+  const result=await c.eval(REMOVE_ADMIN,1,JOURNAL,JSON.stringify(changes),JSON.stringify([...aliases].map(([key,owner])=>({key,owner}))),auditKey,audit);
+  if(Number(result)!==1) throw fail('Retirada não confirmada.');
+  return {rows,changed:rows.length,replayed:false};
 }
