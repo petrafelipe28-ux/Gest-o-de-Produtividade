@@ -89,3 +89,22 @@ MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
  .petra-race:fullscreen .petra-race__header{padding:10px}
  .petra-race:fullscreen .petra-race__summary{padding:10px}
 }
+
+/* Clean driver labels: same car hue, softened with white for consistently black text. */
+.petra-race__name{
+  background:#f4f4f4;
+  background:color-mix(in srgb,var(--race-car-color) 21%,white);
+  border:1px solid color-mix(in srgb,var(--race-car-color) 43%,white);
+  border-left:3px solid var(--race-car-color);
+  padding:6px 8px;
+  color:#000;
+  min-height:38px;
+}
+.petra-race__name .petra-race__name-text strong{color:#000}
+.petra-race__name .petra-race__name-text small{color:#353535}
+.petra-race__name .petra-race__position{
+  color:#000;background:#ffffffb8;border:1px solid color-mix(in srgb,var(--race-car-color) 45%,white);
+}
+.petra-race__name .petra-race__position--leader{background:#fff;border-color:var(--race-car-color)}
+.petra-race__name:focus-visible{outline:2px solid var(--race-car-color);outline-offset:2px}
+.petra-race:fullscreen .petra-race__name{padding:3px 7px;min-height:34px}

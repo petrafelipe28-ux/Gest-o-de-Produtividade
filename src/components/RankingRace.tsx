@@ -114,14 +114,15 @@ export function RankingRace({ summary, loading, error, onSelect }: Props) {
         <ol className="petra-race__rows" style={{ '--race-count': rows.length } as React.CSSProperties}>
           {rows.map((row, index) => {
             const progress = rows.length === 1 ? 1 : 1 - index / (rows.length - 1);
+            const color = carColor(row);
             return <li className="petra-race__row" key={row.separador_id} style={{'--race-index':index} as React.CSSProperties}>
-              <button type="button" className="petra-race__name" onClick={()=>void selectRow(row)} aria-label={`Ver lançamentos de ${row.separador_nome}`}>
+              <button type="button" className="petra-race__name" style={{ "--race-car-color": color } as React.CSSProperties} onClick={()=>void selectRow(row)} aria-label={`Ver lançamentos de ${row.separador_nome}`}>
                 <span className={`petra-race__position ${index === 0 ? 'petra-race__position--leader' : ''}`}>{row.posicao}º</span>
                 <span className="petra-race__name-text"><strong>{row.separador_nome}</strong><small>{(row.score*100).toFixed(1)}% desempenho</small></span>
               </button>
               <div className="petra-race__lane" aria-hidden="true">
                 <div className="petra-race__car" style={{left:`${progress*100}%`,transform:`translateX(-${progress*100}%)`}}>
-                  <RaceCar color={carColor(row)}/>
+                  <RaceCar color={color}/>
                 </div>
               </div>
               <div className="petra-race__metrics">
