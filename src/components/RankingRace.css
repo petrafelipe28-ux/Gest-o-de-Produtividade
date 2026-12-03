@@ -50,3 +50,42 @@ MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
  .petra-race__summary strong{font-size:23px}
 }
 @media(prefers-reduced-motion:reduce){.petra-race__row,.petra-race__car{transition:none}.petra-race__lane::before,.petra-race__lane::after,.petra-race__car-art{animation:none}}
+
+/* TV presentation: only the race panel enters the browser's fullscreen layer. */
+.petra-race__header-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px}
+.petra-race__fullscreen-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:7px 11px;border:1px solid var(--border-medium);border-radius:6px;background:var(--bg-card-highlight);color:var(--petra-sand-light);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+.petra-race__fullscreen-btn:hover{color:var(--petra-gold);border-color:var(--petra-gold)}
+.petra-race__fullscreen-btn:focus-visible{outline:2px solid var(--petra-gold);outline-offset:2px}
+.petra-race__fullscreen-error{padding:8px 16px;color:var(--petra-sand-light);font-size:12px}
+.petra-race:fullscreen{display:flex;flex-direction:column;box-sizing:border-box;width:100%;height:100%;border:0;border-radius:0;background:var(--bg-card);overflow:hidden}
+.petra-race:fullscreen::backdrop{background:var(--bg-card)}
+.petra-race:fullscreen .petra-race__header{flex-shrink:0;padding:12px 24px}
+.petra-race:fullscreen .petra-race__header h3{font-size:clamp(18px,1.5vw,28px)}
+.petra-race:fullscreen .petra-race__header p,.petra-race:fullscreen .petra-race__count{font-size:clamp(11px,.9vw,16px)}
+.petra-race:fullscreen .petra-race__summary{flex-shrink:0;padding:10px 24px 6px}
+.petra-race:fullscreen .petra-race__summary>div{padding:8px 16px}
+.petra-race:fullscreen .petra-race__summary strong{font-size:clamp(26px,2.5vw,48px)}
+.petra-race:fullscreen .petra-race__summary span{font-size:clamp(11px,1vw,16px)}
+.petra-race:fullscreen .petra-race__columns,.petra-race:fullscreen .petra-race__row{grid-template-columns:minmax(180px,1.15fr) minmax(0,3.4fr) minmax(230px,1.25fr);gap:16px}
+.petra-race:fullscreen .petra-race__columns{flex-shrink:0;padding:6px 24px;font-size:12px}
+.petra-race:fullscreen .petra-race__viewport{flex:1;min-height:0;overflow:auto;container-type:size}
+.petra-race:fullscreen .petra-race__rows{--race-row:clamp(48px,calc(100cqh / var(--race-count)),120px);margin:0 24px}
+.petra-race:fullscreen .petra-race__lane{height:calc(var(--race-row) - 8px)}
+.petra-race:fullscreen .petra-race__car{width:clamp(90px,30%,250px)}
+.petra-race:fullscreen .petra-race__car-art{max-height:calc(var(--race-row) - 12px)}
+.petra-race:fullscreen .petra-race__name-text strong{font-size:clamp(13px,1.25vw,24px);line-height:1.15}
+.petra-race:fullscreen .petra-race__name-text small{font-size:clamp(10px,.85vw,15px)}
+.petra-race:fullscreen .petra-race__metrics>div{padding:4px 10px}
+.petra-race:fullscreen .petra-race__metrics span{font-size:clamp(10px,.8vw,14px)}
+.petra-race:fullscreen .petra-race__metrics strong{font-size:clamp(16px,min(1.8vw,calc(var(--race-row)*.38)),32px);margin-top:1px}
+.petra-race:fullscreen .petra-race__foot{flex-shrink:0;padding:6px 24px;font-size:11px}
+@media(max-width:700px){
+ .petra-race__header-actions{gap:5px}
+ .petra-race__fullscreen-btn{font-size:11px;padding:6px 8px}
+ .petra-race:fullscreen .petra-race__row{grid-template-columns:minmax(0,1fr) minmax(160px,1fr);grid-template-rows:60px 68px;gap:3px 8px}
+ .petra-race:fullscreen .petra-race__rows{--race-row:140px;margin:0 10px}
+ .petra-race:fullscreen .petra-race__lane{height:62px}
+ .petra-race:fullscreen .petra-race__metrics strong{font-size:18px}
+ .petra-race:fullscreen .petra-race__header{padding:10px}
+ .petra-race:fullscreen .petra-race__summary{padding:10px}
+}

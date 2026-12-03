@@ -2,8 +2,8 @@
 From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/popular-owl-27
 MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 */
-import React, { useId, useMemo } from 'react';
-import { CarFront, Package, ShoppingCart } from 'lucide-react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { CarFront, Maximize, Minimize, Package, ShoppingCart } from 'lucide-react';
 import type { RankingItem, RankingSummary } from '../types';
 import './RankingRace.css';
 
@@ -57,12 +57,52 @@ function RaceCar({ color }: { color: string }) {
 type Props = { summary: RankingSummary | null; loading: boolean; error: string | null; onSelect: (row: RankingItem) => void };
 export function RankingRace({ summary, loading, error, onSelect }: Props) {
   const rows = useMemo(() => (summary?.items || []).filter(row => row.total_pedidos > 0).sort((a,b)=>a.posicao-b.posicao), [summary]);
+  const panelRef = useRef<HTMLElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [fullscreenError, setFullscreenError] = useState('');
+  useEffect(() => {
+    const sync = () => setFullscreen(document.fullscreenElement === panelRef.current);
+    document.addEventListener('fullscreenchange', sync);
+    sync();
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+  const toggleFullscreen = async () => {
+    setFullscreenError('');
+    try {
+      if (document.fullscreenElement === panelRef.current) {
+        await document.exitFullscreen();
+      } else {
+        if (!panelRef.current?.requestFullscreen || !document.fullscreenEnabled) {
+          throw new Error('Tela cheia indisponível');
+        }
+        await panelRef.current.requestFullscreen();
+      }
+    } catch {
+      setFullscreenError('Não foi possível alternar a tela cheia. Verifique as permissões do navegador ou use F11.');
+    }
+  };
+  const selectRow = async (row: RankingItem) => {
+    // The existing details modal is outside this panel; exit native fullscreen first.
+    if (document.fullscreenElement === panelRef.current) {
+      try { await document.exitFullscreen(); }
+      catch { setFullscreenError('Saia da tela cheia com Esc para visualizar os detalhes.'); return; }
+    }
+    onSelect(row);
+  };
   return (
-    <section aria-label="Corrida dos Separadores" className="petra-race">
+    <section ref={panelRef} aria-label="Corrida dos Separadores" className="petra-race">
       <header className="petra-race__header">
         <div><h3><CarFront size={17}/> Corrida dos Separadores</h3><p>Classificação pela fórmula do ranking · {summary?.periodo || 'Período selecionado'}</p></div>
-        <span className="petra-race__count">{rows.length} com pedidos</span>
+        <div className="petra-race__header-actions">
+          <span className="petra-race__count">{rows.length} com pedidos</span>
+          <button type="button" className="petra-race__fullscreen-btn" aria-pressed={fullscreen}
+            onClick={() => void toggleFullscreen()} title={fullscreen ? 'Sair da tela cheia (Esc)' : 'Exibir a corrida em tela cheia na TV'}>
+            {fullscreen ? <Minimize size={16}/> : <Maximize size={16}/>}
+            <span>{fullscreen ? 'Sair da tela cheia' : 'Tela cheia'}</span>
+          </button>
+        </div>
       </header>
+      {fullscreenError && <p className="petra-race__fullscreen-error" role="alert">{fullscreenError}</p>}
       {!summary ? <div className="petra-race__empty" role="status">{error ? 'Não foi possível carregar a corrida. Tente novamente.' : loading ? 'Carregando ranking…' : 'Nenhum dado disponível.'}</div> :
       rows.length === 0 ? <div className="petra-race__empty">Nenhum colaborador com pedidos neste período.</div> : <>
         <div className="petra-race__summary">
@@ -70,11 +110,12 @@ export function RankingRace({ summary, loading, error, onSelect }: Props) {
           <div><span><Package size={14}/> Itens do período</span><strong>{format.format(summary.totalItens)}</strong></div>
         </div>
         <div className="petra-race__columns" aria-hidden="true"><span>Posição / separador</span><span>Pista</span><span>Pedidos / Itens</span></div>
+        <div className="petra-race__viewport">
         <ol className="petra-race__rows" style={{ '--race-count': rows.length } as React.CSSProperties}>
           {rows.map((row, index) => {
             const progress = rows.length === 1 ? 1 : 1 - index / (rows.length - 1);
             return <li className="petra-race__row" key={row.separador_id} style={{'--race-index':index} as React.CSSProperties}>
-              <button type="button" className="petra-race__name" onClick={()=>onSelect(row)} aria-label={`Ver lançamentos de ${row.separador_nome}`}>
+              <button type="button" className="petra-race__name" onClick={()=>void selectRow(row)} aria-label={`Ver lançamentos de ${row.separador_nome}`}>
                 <span className={`petra-race__position ${index === 0 ? 'petra-race__position--leader' : ''}`}>{row.posicao}º</span>
                 <span className="petra-race__name-text"><strong>{row.separador_nome}</strong><small>{(row.score*100).toFixed(1)}% desempenho</small></span>
               </button>
@@ -90,6 +131,7 @@ export function RankingRace({ summary, loading, error, onSelect }: Props) {
             </li>;
           })}
         </ol>
+        </div>
         <p className="petra-race__foot">A posição dos carros acompanha a classificação do ranking, não uma distância física. Clique no separador para ver os lançamentos.</p>
       </>}
     </section>
