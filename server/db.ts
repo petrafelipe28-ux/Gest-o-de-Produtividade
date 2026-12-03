@@ -7,7 +7,7 @@ import { buildWorkbook } from './workbook';
 import { writeWorkbookIsolated, generateWorkbookIsolated } from './workbookWorker';
 import { confirmationIdentity, getLancamentoConfirmation, commitLancamentoConfirmation } from './lancamentoConfirmation';
 import { confirmarAlteracoesCaixasUpstash, marcarMutacaoLancamentos, publicarMutacaoLancamentos } from './redis';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { resumirLotesConfirmados } from './lotePicklists';
 import { CaixasFreshness } from './caixasFreshness';
 import fs from 'fs';
@@ -1539,26 +1539,43 @@ class Database {
     if (!modoContingencia()) throw new Error('Contingência não habilitada.');
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
-    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(input.id || '') || !Array.isArray(input.groups) || !input.groups.length) throw new Error('Lote administrativo inválido.');
-    const norm = (v: string) => v.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toUpperCase();
+    if (!/^[a-zA-Z0-9_-]{16,100}$/.test(input.id || '') || !Array.isArray(input.groups) || !input.groups.length || input.groups.some((g: any) => typeof g?.name !== 'string' || !Array.isArray(g.pairs))) throw new Error('Lote administrativo inválido.');
+    const total = input.groups.reduce((n: number, g: any) => n + g.pairs.length, 0);
+    if (!total || total > 498) throw new Error('Quantidade de caixas inválida.');
+    const norm = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f\u200B-\u200D\uFEFF]/g, '').trim().replace(/\s+/g,' ').toUpperCase();
     const entries: Parameters<Database['performBulkAddLancamentos']>[0] = [];
     const active = this.data.separadores.filter(sep => sep.ativo);
+    const pendencias: Array<{nome: string; caixas: number; motivo: string}> = [];
+    const base = new Map(this.getCaixasBase().map(box => [box.caixa, box]));
     for (const group of input.groups) {
       const requested = norm(group.name);
+      const aliases = /^(ITALO|ITALLO)( ALVE[ZS])?$/.test(requested)
+        ? ['ITALO','ITALLO','ITALO ALVEZ','ITALO ALVES','ITALLO ALVEZ','ITALLO ALVES']
+        : requested === 'LUCAS CONDE' || requested === 'CONDE' ? ['CONDE','LUCAS CONDE'] : [requested];
       const exact = active.filter(sep => norm(sep.nome) === requested);
-      const matches = exact.length ? exact : active.filter(sep => norm(sep.nome).split(/\s+/).includes(requested));
-      if (matches.length !== 1) throw new Error('Separador não localizado de forma inequívoca: ' + requested);
-      if (!Array.isArray(group.pairs)) throw new Error('Lista de caixas inválida.');
+      const alternative = active.filter(sep => aliases.includes(norm(sep.nome)));
+      const matches = exact.length ? exact : alternative.length ? alternative :
+        active.filter(sep => aliases.some(alias => !alias.includes(' ') && norm(sep.nome).split(' ').includes(alias)));
+      if (matches.length !== 1) {
+        pendencias.push({nome:requested,caixas:group.pairs.length,motivo:matches.length ? 'Nome ambíguo' : 'Separador ativo não localizado'});
+        continue;
+      }
       for (const pair of group.pairs) {
         const [caixa, pedido] = String(pair).split(':');
-        const box = this.getCaixasBase().find(b => b.caixa === caixa);
-        if (!box || box.pedido !== pedido || !Number.isSafeInteger(box.itens) || box.itens < 1) throw new Error('Caixa/pedido não confere com a Base Geral: ' + caixa);
+        const box = base.get(caixa);
+        if (!box || box.pedido !== pedido || !Number.isSafeInteger(box.itens) || box.itens < 1) {
+          pendencias.push({nome:requested,caixas:1,motivo:'Caixa/pedido não confere: '+caixa});
+          continue;
+        }
         entries.push({ separador_id: matches[0].id, caixa, pedido, itens: box.itens, autor: 'Importação administrativa (contingência)', autor_email: '', observacoes: 'Registro administrativo de lista informada pelo responsável.' });
       }
     }
-    if (!entries.length || entries.length > 498) throw new Error('Quantidade de caixas inválida.');
-    const result = await this.bulkAddLancamentos(entries, input.id);
-    console.info('[Contingência] lote administrativo:', JSON.stringify({ solicitadas: entries.length, inseridas: result.totalInserted, duplicadas: result.duplicatesCount, replayed: result.replayed, porSeparador: Object.fromEntries([...new Set(result.lancamentos.map((l: Lancamento) => l.separador_nome))].map(nome => [nome, result.lancamentos.filter((l: Lancamento) => l.separador_nome === nome).length])) }));
+    if (pendencias.length) console.warn('[Contingência] pendências administrativas:', JSON.stringify({pendencias, cadastro: this.data.separadores.map(s => ({nome:s.nome,ativo:s.ativo}))}));
+    if (!entries.length) return {lancamentos:[],totalInserted:0,duplicatesCount:0,pendencias};
+    // A receipt is tied to the exact validated entries; newly resolved names can be retried safely.
+    const batchId = 'admin_' + createHash('sha256').update(JSON.stringify([input.id,entries])).digest('hex').slice(0,48);
+    const result = await this.bulkAddLancamentos(entries, batchId);
+    console.info('[Contingência] lote administrativo:', JSON.stringify({ solicitadas: total, validas: entries.length, inseridas: result.totalInserted, duplicadas: result.duplicatesCount, pendentes: total-entries.length, replayed: result.replayed, porSeparador: Object.fromEntries([...new Set(result.lancamentos.map((l: Lancamento) => l.separador_nome))].map(nome => [nome, result.lancamentos.filter((l: Lancamento) => l.separador_nome === nome).length])) }));
     return result;
   }
 
