@@ -107,8 +107,23 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
     const previous=await transaction.get(ref);
     if(previous.exists()){
       const data=previous.data();
-      if(data.fingerprint!==receipt.fingerprint || data.contingenciaMirrorDigest!==digest) throw new Error('Comprovante Firebase divergente: '+id);
-      return {gravados:0,confirmados:rows.length,replayed:true};
+      if(data.fingerprint!==receipt.fingerprint) throw new Error('Comprovante Firebase divergente: '+id);
+      if(data.contingenciaMirrorDigest===digest) return {gravados:0,confirmados:rows.length,replayed:true};
+      const correction=receipt.firebaseCorrection;
+      if(!correction || data.contingenciaMirrorDigest!==correction.previousDigest || correction.originals.length<1 || correction.originals.length>3) throw new Error('Comprovante Firebase divergente: '+id);
+      const patches=correction.originals.map(original=>{
+        const next=rows.find(row=>row.id===original.id);
+        if(!next||next.caixa!==original.caixa||next.pedido!==original.pedido||next.itens!==original.itens) throw new Error('Correção Firebase inválida.');
+        return {original,next,ref:doc(db,'lancamentos',original.id)};
+      });
+      const snapshots=await Promise.all(patches.map(p=>transaction.get(p.ref)));
+      for(let i=0;i<patches.length;i++){
+        const old=snapshots[i], p=patches[i], v=old.data();
+        if(!old.exists()||!v||v.caixa!==p.original.caixa||v.pedido!==p.original.pedido||v.separador_id!==p.original.separador_id||v.data!==p.original.data||v.itens!==p.original.itens) throw new Error('Registro original Firebase divergente: '+p.original.caixa);
+      }
+      for(const p of patches) transaction.set(p.ref,JSON.parse(JSON.stringify(p.next)));
+      transaction.set(ref,JSON.parse(JSON.stringify({fingerprint:receipt.fingerprint,response:receipt.response,tempos,contingenciaMirrorDigest:digest})));
+      return {gravados:0,confirmados:rows.length,replayed:false,corrigidos:patches.length};
     }
     const rowRefs=rows.map(row=>doc(db,'lancamentos',row.id));
     const tempoRefs=tempos.map(t=>doc(db,'tempos_operacao',t.id));

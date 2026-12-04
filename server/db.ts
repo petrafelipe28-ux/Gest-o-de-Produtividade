@@ -1544,6 +1544,7 @@ class Database {
     if (!modoContingencia()) throw new Error('Contingência não habilitada.');
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
+    if (input?.id === 'admin_20261204_itallo_gustavo_3_v1' && input?.transfer === true) return this.corrigirTresGustavo(input.pairs);
     if (input?.id === 'admin_20261203_itallo_retirada_29_v1' && input?.remove === true) return this.retirarItalloAdministrativo(input.pairs);
     if (input?.id === 'admin_20261203_transfer_31_v1' && input?.transfer === true) return this.transferirLoteAdministrativo(input.pairs);
     if (!/^[a-zA-Z0-9_-]{16,100}$/.test(input.id || '') || !Array.isArray(input.groups) || !input.groups.length || input.groups.some((g: any) => typeof g?.name !== 'string' || !Array.isArray(g.pairs))) throw new Error('Lote administrativo inválido.');
@@ -1612,6 +1613,34 @@ class Database {
       const total=receipts.reduce((n,r)=>n+r.receipt.rows.length,0);
       console.info('[Contingência] Firebase espelhamento:',JSON.stringify({total,confirmados,gravados,pendentes:total-confirmados,falhas}));
       return {total,confirmados,gravados,pendentes:total-confirmados};
+    });
+  }
+
+  private async corrigirTresGustavo(pairs: unknown) {
+    const expected=['1665929111:545094872','1665929120:545095490','1665929294:545134410'];
+    if(!Array.isArray(pairs)||JSON.stringify([...pairs].sort())!==JSON.stringify(expected)) throw new Error('Lista de correção divergente.');
+    return this.runLancamentosWrite(async()=>{
+      const from=this.data.separadores.filter(s=>s.nome.trim().toUpperCase()==='ITALLO');
+      const to=this.data.separadores.filter(s=>s.nome.trim().toUpperCase()==='GUSTAVO');
+      if(from.length!==1||to.length!==1||!to[0].ativo) throw new Error('Cadastro de separadores não confirmado.');
+      const receipts=await loadContingenciaIdentificada();
+      const today=receipts.find(r=>r.id==='admin_e90687d0759ccbfd0894af071848fd51c3181d0da6a952c4');
+      const reference=today?.receipt.rows.find(row=>row.separador_id===to[0].id);
+      if(!reference||getSaoPauloDateStr(new Date(reference.data))!=='2026-12-04') throw new Error('Data do lote de Gustavo não confirmada.');
+      const selected:Lancamento[]=[];
+      for(const pair of expected){
+        const [caixa,pedido]=pair.split(':');
+        const found=this.data.lancamentos.filter(row=>row.caixa===caixa&&row.pedido===pedido);
+        if(found.length!==1||![from[0].id,to[0].id].includes(found[0].separador_id)) throw new Error('Lançamento divergente: '+caixa);
+        selected.push(found[0]);
+      }
+      const saved=await corrigirSeparadorContingencia('admin_20261204_itallo_gustavo_3_v1',selected,from[0],to[0],reference.data);
+      const replacements=new Map(saved.rows.map(row=>[row.id,row]));
+      this.data.lancamentos=this.data.lancamentos.map(row=>replacements.get(row.id)||row);
+      this.persist();
+      await saveLancamentosToUpstash(this.data.lancamentos);
+      console.info('[Contingência] correção Gustavo:',JSON.stringify({solicitadas:3,corrigidas:saved.changed,confirmadas:saved.rows.length,replayed:saved.replayed,itens:saved.rows.reduce((sum,row)=>sum+row.itens,0),data:reference.data}));
+      return saved;
     });
   }
 

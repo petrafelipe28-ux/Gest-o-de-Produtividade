@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import type { Lancamento, TempoOperacao } from '../src/types';
 import { getRedisClient } from './redis';
 import { caixaAliases } from './caixaLookupIndex';
 
 export const JOURNAL = 'upstash:lancamentos:contingencia:v1';
 export type Identity = { id: string; fingerprint: string };
-export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[]; removedRows?: Lancamento[] };
+export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[]; removedRows?: Lancamento[]; firebaseCorrection?: { previousDigest:string; originals:Lancamento[] } };
 const fail = (msg: string) => Object.assign(new Error(msg), { statusCode: 503 });
 function client() { const c = getRedisClient(); if (!c) throw fail('Upstash indisponível; lançamento não confirmado.'); return c; }
 export function modoContingencia() { return process.env.LANCAMENTOS_CONTINGENCIA === 'true'; }
@@ -54,12 +55,13 @@ export async function commitContingencia(identity: Identity, rows: Lancamento[],
 // Administrative correction of existing journal rows. Preserve original receipts, fingerprints,
 // alias indexes and historical timing records; atomically update only the affected receipts.
 const CORRECT = "for i=1,#ARGV-2,3 do if redis.call('HGET',KEYS[1],ARGV[i]) ~= ARGV[i+1] then return redis.error_reply('CONTINGENCIA_MODIFICADA') end end if redis.call('HEXISTS',KEYS[1],ARGV[#ARGV-1]) == 1 then return redis.error_reply('CORRECAO_JA_REGISTRADA') end for i=1,#ARGV-2,3 do redis.call('HSET',KEYS[1],ARGV[i],ARGV[i+2]) end redis.call('HSET',KEYS[1],ARGV[#ARGV-1],ARGV[#ARGV]) redis.call('PERSIST',KEYS[1]) return 1";
-export async function corrigirSeparadorContingencia(id: string, selected: Lancamento[], from: {id:string; nome:string}, to: {id:string; nome:string}) {
+export async function corrigirSeparadorContingencia(id: string, selected: Lancamento[], from: {id:string; nome:string}, to: {id:string; nome:string}, targetDate?:string) {
   const c = client();
   const fields = await c.hgetall(JOURNAL);
   const auditKey = 'c:' + id;
   const wanted = new Map(selected.map(row => [row.id,row]));
-  if (wanted.size !== 31 || from.id === to.id) throw fail('Correção administrativa inválida.');
+  const shift = id === 'admin_20261204_itallo_gustavo_3_v1';
+  if (wanted.size !== (shift ? 3 : 31) || from.id === to.id || (shift && (from.nome !== 'ITALLO' || to.nome !== 'GUSTAVO' || !targetDate || !Number.isFinite(Date.parse(targetDate))))) throw fail('Correção administrativa inválida.');
   const prior = fields[auditKey] ? JSON.parse(fields[auditKey]) : null;
   if (prior && (prior.from !== from.id || prior.to !== to.id || JSON.stringify(prior.ids) !== JSON.stringify([...wanted.keys()].sort()))) throw fail('Correção anterior divergente.');
   const found = new Map<string,Lancamento>();
@@ -70,20 +72,23 @@ export async function corrigirSeparadorContingencia(id: string, selected: Lancam
     if (!field.startsWith('r:')) continue;
     const receipt = parse(raw);
     const replacements = new Map<string,Lancamento>();
+    const originals: Lancamento[] = [];
+    const previousDigest = createHash('sha256').update(JSON.stringify([receipt.fingerprint,receipt.rows,receipt.tempos,receipt.response])).digest('hex');
     for (const row of receipt.rows) {
       const expected = wanted.get(row.id);
       if (!expected) continue;
       if (found.has(row.id) || row.caixa !== expected.caixa || row.pedido !== expected.pedido || ![from.id,to.id].includes(row.separador_id)) throw fail('Conflito no diário para caixa '+expected.caixa);
       if (row.separador_id === to.id && !prior) throw fail('Atribuição já alterada sem comprovante de correção.');
-      const next = row.separador_id === from.id ? {...row,separador_id:to.id,separador_nome:to.nome,updatedAt:now} : row;
+      const next = row.separador_id === from.id ? {...row,separador_id:to.id,separador_nome:to.nome,...(shift?{data:targetDate!}:{}),updatedAt:now} : row;
       found.set(row.id,next);
-      if (next !== row) { replacements.set(row.id,next); changed++; }
+      if (next !== row) { replacements.set(row.id,next); originals.push(row); changed++; }
     }
     if (!replacements.size) continue;
     if (!Array.isArray(receipt.response.lancamentos) || [...replacements.keys()].some(key=>!receipt.response.lancamentos.some((l:Lancamento)=>l.id===key))) throw fail('Comprovante de lote inconsistente.');
     receipt.rows = receipt.rows.map(row=>replacements.get(row.id)||row);
     receipt.response = {...receipt.response,lancamentos:receipt.response.lancamentos.map((row:Lancamento)=>replacements.get(row.id)||row)};
     receipt.correctedIds = [...new Set([...(receipt.correctedIds||[]),...replacements.keys()])];
+    if(shift) { if(receipt.firebaseCorrection) throw fail('Correção Firebase anterior não conciliada.'); receipt.firebaseCorrection={previousDigest,originals}; }
     args.push(field,raw,JSON.stringify(receipt));
   }
   if (found.size !== wanted.size) throw fail('Nem todas as caixas foram localizadas no diário; nenhuma alteração aplicada.');
