@@ -3,7 +3,7 @@ From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/popular-owl-
 MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 */
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CarFront, Maximize, Minimize, Package, ShoppingCart } from 'lucide-react';
+import { CarFront, Flag, Maximize, Minimize, Package, ShoppingCart } from 'lucide-react';
 import type { RankingItem, RankingSummary } from '../types';
 import './RankingRace.css';
 
@@ -52,6 +52,27 @@ function RaceCar({ color }: { color: string }) {
       <path d="M227 43v8 M14 43v8" stroke="#172632" strokeWidth="3" strokeLinecap="round"/>
     </svg>
   );
+}
+
+const podium = {
+  1: { light:'#ffe481', metal:'#efb522', edge:'#b77c13', ink:'#654008', ribbon:'#bf233d', label:'Ouro' },
+  2: { light:'#f8fafc', metal:'#c4cbd3', edge:'#858e9b', ink:'#374151', ribbon:'#3063c9', label:'Prata' },
+  3: { light:'#ffc99d', metal:'#d58a4e', edge:'#a45a2b', ink:'#612b11', ribbon:'#b24734', label:'Bronze' }
+} as const;
+
+function PodiumMedal({position}:{position:number}) {
+  const id=useId();
+  const p=podium[position as keyof typeof podium];
+  if(!p)return null;
+  return <svg className="petra-race__medal" viewBox="0 0 44 50" role="img" aria-label={p.label+' — '+position+'º lugar'} focusable="false">
+    <defs><linearGradient id={id+'metal'} x1="0" y1="0" x2="1" y2="1"><stop stopColor={p.light}/><stop offset=".5" stopColor={p.metal}/><stop offset="1" stopColor={p.edge}/></linearGradient></defs>
+    <path d="M10 29 4 46 12 43 17 49 23 33M34 29 40 46 32 43 27 49 21 33" fill={p.ribbon} stroke={p.ink} strokeWidth=".55" strokeLinejoin="round"/>
+    <circle cx="22" cy="20" r="18" fill={'url(#'+id+'metal)'} stroke={p.edge} strokeWidth="1.3"/>
+    <circle cx="22" cy="20" r="13.8" fill={p.light} stroke={p.edge} strokeWidth="1.2"/>
+    <circle cx="22" cy="20" r="11.6" fill={p.metal} fillOpacity=".28"/>
+    <path d="M10 15 Q15 5 26 7" fill="none" stroke="#fff" strokeOpacity=".75" strokeWidth="1.6" strokeLinecap="round"/>
+    <text x="22" y="26" textAnchor="middle" fontSize="19" fontWeight="800" fill={p.ink} fontFamily="system-ui,sans-serif">{position}</text>
+  </svg>;
 }
 
 type Props = { summary: RankingSummary | null; loading: boolean; error: string | null; onSelect: (row: RankingItem) => void };
@@ -111,16 +132,17 @@ export function RankingRace({ summary, loading, error, onSelect }: Props) {
         <div className="petra-race__summary">
           <div><span><ShoppingCart size={14}/> Pedidos do período</span><strong>{format.format(summary.totalPedidos)}</strong></div>
           <div><span><Package size={14}/> Itens do período</span><strong>{format.format(summary.totalItens)}</strong></div>
+          <div className="petra-race__goal-card" aria-label={`Meta individual: ${goal} pedidos`}><span><Flag size={16}/> Meta</span><strong>{goal} <small>pedidos</small></strong></div>
         </div>
-        <div className="petra-race__columns" aria-hidden="true"><span>Posição / separador</span><span className="petra-race__track-label">Pista <span>🏁 Meta: 130 pedidos</span></span><span>Pedidos / Itens</span></div>
+        <div className="petra-race__columns" aria-hidden="true"><span>Posição / separador</span><span className="petra-race__track-label">Pista</span><span>Pedidos / Itens</span></div>
         <div className="petra-race__viewport">
         <ol className="petra-race__rows" style={{ '--race-count': rows.length } as React.CSSProperties}>
           {rows.map((row, index) => {
             const progress = Math.min(1, row.total_pedidos / scale);
             const color = carColor(row);
             return <li className="petra-race__row" key={row.separador_id} style={{'--race-index':index} as React.CSSProperties}>
-              <button type="button" className="petra-race__name" style={{ "--race-car-color": color } as React.CSSProperties} onClick={()=>void selectRow(row)} aria-label={`Ver lançamentos de ${row.separador_nome}`}>
-                <span className={`petra-race__position ${index === 0 ? 'petra-race__position--leader' : ''}`}>{row.posicao}º</span>
+              <button type="button" className="petra-race__name" style={{ "--race-car-color": color } as React.CSSProperties} onClick={()=>void selectRow(row)} aria-label={`${row.posicao}º lugar — Ver lançamentos de ${row.separador_nome}`}>
+                {row.posicao >= 1 && row.posicao <= 3 ? <PodiumMedal position={row.posicao}/> : <span className="petra-race__position">{row.posicao}º</span>}
                 <span className="petra-race__name-text"><strong>{row.separador_nome}</strong><small>{(row.score*100).toFixed(1)}% desempenho</small></span>
               </button>
               <div className="petra-race__lane" aria-label={`${row.total_pedidos} de ${goal} pedidos`}>
