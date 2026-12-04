@@ -2359,10 +2359,9 @@ app.post('/api/sharepoint/test', async (req: Request, res: Response) => {
   res.json(result);
 });
 
-app.post('/api/sharepoint/sync-history', (req: Request, res: Response) => {
-  const lancamentos = db.getLancamentos();
-  const result = sharePointService.syncHistory(lancamentos);
-  res.json(result);
+app.post('/api/sharepoint/sync-history', async (req: Request, res: Response) => {
+  try { res.json(await sharePointService.syncHistory(db.getLancamentos())); }
+  catch { res.status(503).json({error:'Não foi possível preparar a fila permanente.'}); }
 });
 
 // --- FIREBASE FIRESTORE DIRECT ENDPOINTS ---
@@ -2449,7 +2448,7 @@ async function startServer() {
   }
 
   app.listen(PORT, HOST, () => {
-    sharePointService.startQueue();
+    sharePointService.startQueue(()=>db.getLancamentos());
     log({ stage: 'http_listen', result: 'ok', host: HOST, port: PORT, rssMiB: Math.round(process.memoryUsage.rss() / 1048576) });
   }).once('error', (error: NodeJS.ErrnoException) => {
     const reason = ['EADDRINUSE', 'EACCES', 'EADDRNOTAVAIL'].includes(error.code || '') ? error.code : 'bind_error';

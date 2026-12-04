@@ -1,5 +1,7 @@
 import fs from 'fs';
 import path from 'path';
+import {sharePointOutbox} from './sharepointOutbox';
+import type {Lancamento} from '../src/types';
 
 export interface SharePointConfig {
   webhookUrl: string;
@@ -73,8 +75,22 @@ class SharePointService {
     this.loadQueue();
   }
 
-  public startQueue() {
-    setInterval(() => this.processQueue(), 30000).unref();
+  public startQueue(getHistory:()=>Lancamento[]) {
+    let reconciling=false;
+    const reconcile=async()=>{
+      if(reconciling)return;
+      reconciling=true;
+      try{
+        await sharePointOutbox.stage(getHistory());
+        await sharePointOutbox.refresh();
+        this.queue=this.queue.filter(item=>item.tipo_evento!=='LANCAMENTO_EXPEDICAO');
+        this.saveQueue();
+      }catch{console.warn('[SharePoint] Reconciliação da fila pendente; será repetida.');}
+      finally{reconciling=false;}
+    };
+    void reconcile();
+    setInterval(()=>void reconcile(),120000).unref();
+    setInterval(()=>void this.processQueue(),30000).unref();
   }
 
   private ensureDir() {
@@ -125,55 +141,16 @@ class SharePointService {
     }
   }
 
-  public syncHistory(lancamentos: Array<{
-    data: string;
-    separador_nome: string;
-    caixa: string;
-    pedido: string;
-    itens: number;
-    observacoes?: string;
-    autor: string;
-  }>): { queued: number; message: string } {
-    if (!this.config.webhookUrl) {
-      return { queued: 0, message: 'URL do Webhook não configurada.' };
-    }
-
-    // Force enable if syncing history
-    this.config.enabled = true;
-    this.saveConfig();
-
-    let count = 0;
-    const nowLocal = new Date();
-    lancamentos.forEach(l => {
-      this.queue.push({
-        tipo_evento: 'LANCAMENTO_EXPEDICAO',
-        data: l.data.split('T')[0],
-        hora: nowLocal.toLocaleTimeString('pt-BR'),
-        colaborador: l.separador_nome,
-        caixa: l.caixa,
-        pedido: l.pedido,
-        itens: l.itens,
-        observacao: l.observacoes,
-        supervisor: l.autor || 'Supervisor',
-        timestamp: l.data
-      });
-      count++;
-    });
-
-    this.saveQueue();
-    setImmediate(() => this.processQueue());
-
-    return {
-      queued: count,
-      message: `${count} lançamento(s) enfileirados para sincronização com o SharePoint.`
-    };
+  public async syncHistory(lancamentos:Lancamento[]):Promise<{queued:number;message:string}>{
+    const queued=await sharePointOutbox.stage(lancamentos,'UPSERT',true);
+    return {queued,message:queued+' pedido(s) preparados na fila permanente. Envio depende do fluxo UPSERT confirmado.'};
   }
 
   public getConfig(): PublicSharePointConfig {
     const { enabled, syncLancamentos, syncTemposOciosos, lastSync, lastStatus, totalSyncedCount } = this.config;
-    return { enabled, syncLancamentos, syncTemposOciosos, lastSync, lastStatus, totalSyncedCount,
-      webhookUrl: '', webhookConfigured: !!this.config.webhookUrl, queueSize: this.queue.length,
-      lastMessage: lastStatus === 'success' ? 'Última comunicação concluída.' : lastStatus === 'error'
+    return { enabled, syncLancamentos, syncTemposOciosos, lastSync:sharePointOutbox.lastSync||lastSync, lastStatus:sharePointOutbox.lastStatus==='idle'?lastStatus:sharePointOutbox.lastStatus, totalSyncedCount:sharePointOutbox.acknowledged+totalSyncedCount,
+      webhookUrl: '', webhookConfigured: !!this.config.webhookUrl, queueSize: sharePointOutbox.pending + this.queue.filter(item=>item.tipo_evento!=='LANCAMENTO_EXPEDICAO').length,
+      lastMessage: process.env.SHAREPOINT_UPSERT_READY!=='true' ? 'Fila permanente preparada; envio de pedidos bloqueado até validação do fluxo Power Automate.' : lastStatus === 'success' ? 'Última comunicação concluída.' : lastStatus === 'error'
         ? 'Última comunicação falhou. Verifique o fluxo do Power Automate.' : 'Aguardando sincronização.' };
   }
 
@@ -199,13 +176,11 @@ class SharePointService {
    * Se der timeout ou erro de rede, cai na fila persistente para retry automático.
    */
   public enqueue(payload: SharePointPayload) {
+    if(payload.tipo_evento==='LANCAMENTO_EXPEDICAO')return;
     if (!this.config.enabled || !this.config.webhookUrl) {
       return;
     }
 
-    if (payload.tipo_evento === 'LANCAMENTO_EXPEDICAO' && !this.config.syncLancamentos) {
-      return;
-    }
     if ((payload.tipo_evento.includes('PAUSA') || payload.tipo_evento === 'TEMPO_OCIOSO') && !this.config.syncTemposOciosos) {
       return;
     }
@@ -273,6 +248,7 @@ class SharePointService {
   }
 
   public async processQueue() {
+    if(this.config.enabled&&this.config.syncLancamentos&&allowedWebhook(this.config.webhookUrl))void sharePointOutbox.dispatch(this.config.webhookUrl);
     if (this.isProcessing || this.queue.length === 0 || !this.config.enabled || !allowedWebhook(this.config.webhookUrl)) {
       return;
     }
@@ -282,6 +258,7 @@ class SharePointService {
     try {
       while (this.queue.length > 0) {
         const item = this.queue[0];
+        if(item.tipo_evento==='LANCAMENTO_EXPEDICAO')break;
         try {
           // Enrich payload with all casing and naming variations to guarantee match in Power Automate
           const enrichedBody = {

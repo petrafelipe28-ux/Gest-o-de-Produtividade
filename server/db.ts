@@ -1,5 +1,6 @@
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
 import { CaixaLookupIndex } from './caixaLookupIndex';
+import {sharePointOutbox} from './sharepointOutbox';
 import { modoContingencia, readContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
 import { CAIXAS_IMPORTACAO_PENDENTE_KEY, parseCaixasPendentes, combinarCaixasPendentes } from './caixasImportacaoPendente';
@@ -1654,6 +1655,7 @@ class Database {
       this.data.lancamentos=this.data.lancamentos.filter(row=>!removedIds.has(row.id));
       this.pendingLancamentosCount=Math.max(0,this.pendingLancamentosCount-saved.changed);
       this.persist();
+      await sharePointOutbox.stage(saved.rows.filter(row=>!this.data.lancamentos.some(l=>l.pedido===row.pedido)),'DELETE').catch(()=>console.error('[SharePoint] Retirada administrativa pendente de auditoria.'));
       await saveLancamentosToUpstash(this.data.lancamentos);
       console.info('[Contingência] retirada administrativa:',JSON.stringify({solicitadas:29,retiradas:saved.changed,confirmadas:saved.rows.length,replayed:saved.replayed,separador:operators[0].nome,itens:saved.rows.reduce((sum,row)=>sum+row.itens,0)}));
       return saved;
@@ -1703,6 +1705,7 @@ class Database {
     // Firebase is already committed. Cache failure must not turn a saved lot into
     // a failed confirmation or invite the operator to submit it as a new lot.
     await Promise.allSettled([
+      sharePointOutbox.stage(lancamentos).catch(()=>console.warn('[SharePoint] Bipes serão recuperados pela reconciliação.')),
       saveLancamentosToUpstash(this.data.lancamentos),
       saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000)),
       ...novosTempos.map(async tempo => {
@@ -1995,8 +1998,11 @@ class Database {
       throw error;
     }
     const replacements = new Map(items.map(item => [item.id, item]));
+    const previousOrders=this.data.lancamentos.filter(row=>replacements.has(row.id)&&replacements.get(row.id)?.pedido!==row.pedido);
     this.data.lancamentos = this.data.lancamentos.map(item => replacements.get(item.id) || item);
     this.persist();
+    await sharePointOutbox.stage(previousOrders.filter(row=>!this.data.lancamentos.some(l=>l.pedido===row.pedido)),'DELETE').catch(()=>console.error('[SharePoint] Retirada de pedido anterior pendente de auditoria.'));
+    await sharePointOutbox.stage(items).catch(()=>console.warn('[SharePoint] Atualização será recuperada pela reconciliação.'));
     try {
       await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
       this.lancamentosDirtyToken = undefined;
@@ -2030,6 +2036,7 @@ class Database {
         throw error;
       }
       this.data.lancamentos = remaining;
+      await sharePointOutbox.stage(removed.filter(row=>!remaining.some(l=>l.pedido===row.pedido)),'DELETE').catch(()=>console.error('[SharePoint] Exclusão pendente de auditoria.'));
       const marked = new Map((marks || []).map(t => [t.id,t]));
       this.data.tempos_operacao = this.data.tempos_operacao.map(t => marked.get(t.id) || t);
       for (const t of marks || []) if (!this.data.tempos_operacao.some(x => x.id === t.id)) this.data.tempos_operacao.push(t);

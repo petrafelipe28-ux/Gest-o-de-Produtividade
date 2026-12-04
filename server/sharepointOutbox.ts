@@ -1,0 +1,84 @@
+import {createHash,randomUUID} from 'node:crypto';
+import {getRedisClient} from './redis';
+import type {Lancamento} from '../src/types';
+
+const PENDING='sharepoint:pedidos:outbox:v1';
+const ACK='sharepoint:pedidos:ack:v1';
+const LOCK='sharepoint:pedidos:worker:v1';
+const STAGE="local n=0 for i=1,#ARGV,3 do local p=redis.call('HGET',KEYS[1],ARGV[i]) if p~=ARGV[i+1] and (p or redis.call('HGET',KEYS[2],ARGV[i])~=ARGV[i+2]) then redis.call('HSET',KEYS[1],ARGV[i],ARGV[i+1]) n=n+1 end end return n";
+const CONFIRM="redis.call('HSET',KEYS[2],ARGV[1],ARGV[3]) if redis.call('HGET',KEYS[1],ARGV[1])==ARGV[2] then redis.call('HDEL',KEYS[1],ARGV[1]) end return 1";
+const UNLOCK="if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0";
+type Event={tipo_evento:'LANCAMENTO_EXPEDICAO'|'LANCAMENTO_EXCLUIDO';operacao:'UPSERT'|'DELETE';pedido:string;caixa:string;colaborador:string;itens:number;data:string;hora:string;timestamp:string;supervisor:string;observacao:string;chave_evento:string};
+type Order=Pick<Lancamento,'pedido'|'caixa'|'separador_nome'|'itens'|'data'|'autor'|'observacoes'>;
+function client(){const c=getRedisClient();if(!c)throw new Error('Redis indisponível para fila SharePoint.');return c;}
+function makeEvent(row:Order,operation:'UPSERT'|'DELETE'):Event {
+  const pedido=String(row.pedido||'').trim();
+  if(!pedido || !row.caixa || !Number.isFinite(Date.parse(row.data))) throw new Error('Lançamento sem identificação válida.');
+  const date=new Date(row.data);
+  const body={tipo_evento:operation==='UPSERT'?'LANCAMENTO_EXPEDICAO' as const:'LANCAMENTO_EXCLUIDO' as const,operacao:operation,pedido,caixa:row.caixa,colaborador:row.separador_nome,itens:row.itens,data:new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(date),hora:date.toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour12:false}),timestamp:row.data,supervisor:row.autor||'Supervisor',observacao:row.observacoes||''};
+  return {...body,chave_evento:createHash('sha256').update(JSON.stringify(body)).digest('hex')};
+}
+export class SharePointOutbox {
+  pending=0;
+  acknowledged=0;
+  lastSync:string|undefined;
+  lastStatus:'success'|'error'|'idle'='idle';
+  private tail:Promise<unknown>=Promise.resolve();
+  private running=false;
+  private known=new Map<string,string>();
+  private serialize<T>(f:()=>Promise<T>):Promise<T>{
+    const next=this.tail.then(f,f);this.tail=next.catch(()=>{});return next;
+  }
+  async stage(rows:Order[],operation:'UPSERT'|'DELETE'='UPSERT',force=false){
+    return this.serialize(async()=>{
+      const events=new Map<string,Event>(), ambiguous=new Set<string>();
+      let invalid=0;
+      for(const row of rows){
+        let event:Event;try{event=makeEvent(row,operation);}catch{invalid++;continue;}
+        const previous=events.get(event.pedido);
+        if(previous&&previous.chave_evento!==event.chave_evento)ambiguous.add(event.pedido);
+        events.set(event.pedido,event);
+      }
+      for(const pedido of ambiguous)events.delete(pedido);
+      if(ambiguous.size||invalid)console.warn('[SharePoint] Registros não enfileirados por identificação:',JSON.stringify({ambiguos:ambiguous.size,invalidos:invalid}));
+      const list=[...events.values()].filter(e=>force||this.known.get(e.pedido)!==e.chave_evento);
+      if(!list.length)return 0;
+      const c=client();let queued=0;
+      for(let i=0;i<list.length;i+=100){
+        const chunk=list.slice(i,i+100);
+        const args=chunk.flatMap(e=>[e.pedido,JSON.stringify(e),e.chave_evento]);
+        queued+=Number(await c.eval(STAGE,2,PENDING,ACK,...args));
+        for(const e of chunk)this.known.set(e.pedido,e.chave_evento);
+      }
+      await this.refresh();
+      if(queued)console.info('[SharePoint] Fila durável:',JSON.stringify({enfileirados:queued,pendentes:this.pending,confirmados:this.acknowledged,liberado:process.env.SHAREPOINT_UPSERT_READY==='true'}));
+      return queued;
+    });
+  }
+  async refresh(){
+    const c=client();
+    [this.pending,this.acknowledged]=await Promise.all([c.hlen(PENDING),c.hlen(ACK)]);
+  }
+  async dispatch(url:string){
+    if(this.running||process.env.SHAREPOINT_UPSERT_READY!=='true')return;
+    this.running=true;
+    let c:ReturnType<typeof client>|undefined;const token=randomUUID();let locked=false;
+    try{
+      c=client();locked=await c.set(LOCK,token,'EX',120,'NX')==='OK';if(!locked)return;
+      const [,fields]=await c.hscan(PENDING,'0','COUNT',20);
+      for(let i=0;i<Math.min(fields.length,8);i+=2){
+        const key=fields[i],raw=fields[i+1],item=JSON.parse(raw) as Event;
+        const body={...item,Pedido:item.pedido,numero_pedido:item.pedido,NumeroPedido:item.pedido,Caixa:item.caixa,Colaborador:item.colaborador,separador:item.colaborador,Separador:item.colaborador,Materiais:item.itens,materiais:item.itens,Itens:item.itens,ITENS:item.itens,Data:item.data,Hora:item.hora,Supervisor:item.supervisor};
+        const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','User-Agent':'CD-Logistica-SharePoint-Sync/4.0'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000),redirect:'error'});
+        const ack=await response.json().catch(()=>null);
+        if(!response.ok||response.status===202||ack?.ok!==true||String(ack?.pedido)!==item.pedido||ack?.operacao!==item.operacao||ack?.chave_evento!==item.chave_evento){
+          this.lastStatus='error';console.warn('[SharePoint] Sem confirmação de gravação; item mantido:',response.status);break;
+        }
+        await c.eval(CONFIRM,2,PENDING,ACK,key,raw,item.chave_evento);
+        this.lastStatus='success';this.lastSync=new Date().toISOString();
+      }
+    }catch{this.lastStatus='error';console.warn('[SharePoint] Comunicação ou fila indisponível; pendências preservadas.');}
+    finally{if(c&&locked)await c.eval(UNLOCK,1,LOCK,token).catch(()=>{});await this.refresh().catch(()=>{});this.running=false;}
+  }
+}
+export const sharePointOutbox=new SharePointOutbox();
