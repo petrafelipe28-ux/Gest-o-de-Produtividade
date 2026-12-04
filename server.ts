@@ -4,6 +4,7 @@ import { readSessionCookie } from './server/sessionSecurity';
 import { createSecurity } from './server/securityMiddleware';
 import { getRedisClient } from './server/redis';
 import { summarizeLaunches } from './server/launchSummary';
+import { reportedMaterials } from './src/utils/reportedMaterials';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { writeSync } from 'node:fs';
@@ -1381,7 +1382,7 @@ app.get('/api/separadores', (req: Request, res: Response) => {
   // Attach quick all-time stats
   let withStats = separadores.map(s => {
     const userLaunches = lancamentos.filter(l => l.separador_id === s.id);
-    const totalItens = userLaunches.reduce((acc, l) => acc + (l.pedidoPendente ? 0 : (Number(l.itens) || 1)), 0);
+    const totalItens = userLaunches.reduce((acc, l) => acc + (l.pedidoPendente ? 0 : (Number(l.itens) || 1)), 0)+reportedMaterials(userLaunches).adjustment;
     const totalPedidos = new Set(userLaunches.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size;
     const ultimoLancamento = userLaunches.length > 0 ? userLaunches[0].data : null;
 
@@ -2425,6 +2426,8 @@ async function startServer() {
   }
 
 
+  const materialAudit=reportedMaterials(db.getLancamentos());
+  console.info('[Materiais informados 04/12] conferência:',JSON.stringify({ajuste:materialAudit.adjustment,detalhes:materialAudit.details,hoje:summarizeLaunches(db.getLancamentos())}));
   if (process.env.NODE_ENV !== 'production') {
     const { createServer } = await import('vite');
     const vite = await createServer({

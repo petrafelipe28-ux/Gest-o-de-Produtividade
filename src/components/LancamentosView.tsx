@@ -1,4 +1,5 @@
 import { safeFetchJson } from '../utils/apiUtils';
+import { reportedMaterials } from '../utils/reportedMaterials';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -1228,7 +1229,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   };
 
   const totalCaixas = filteredLancamentos.length;
-  const totalItens = filteredLancamentos.reduce((acc, l) => acc + (l.pedidoPendente ? 0 : (Number(l.itens) || 1)), 0);
+  const totalItens = filteredLancamentos.reduce((acc, l) => acc + (l.pedidoPendente ? 0 : (Number(l.itens) || 1)), 0)+reportedMaterials(filteredLancamentos).adjustment;
   const totalPedidos = new Set(filteredLancamentos.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size;
   const mediaItensPorCaixa = totalCaixas > 0 ? (totalItens / totalCaixas).toFixed(1) : '0';
 

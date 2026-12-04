@@ -1,19 +1,23 @@
+import { reportedMaterials } from '../src/utils/reportedMaterials';
 /** Counts canonical records in memory, never the browser's current page. */
-export function summarizeLaunches(records: Array<{ data: string; itens?: number; pedido?: string; caixa?: string; pedidoPendente?: boolean }>, now = new Date()) {
+export function summarizeLaunches(records: Array<{ data: string; itens?: number; pedido?: string; caixa?: string; pedidoPendente?: boolean; separador_nome?: string }>, now = new Date()) {
   const format = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
   const today = format.format(now);
   let totalHoje = 0;
   let totalItensHoje = 0;
   const pedidos = new Set<string>();
+  const rowsToday:typeof records=[];
   for (const record of records) {
     const date = new Date(record.data);
     if (!Number.isFinite(date.getTime()) || format.format(date) !== today) continue;
     totalHoje++;
+    rowsToday.push(record);
     const itens = Number(record.itens);
     if (Number.isFinite(itens) && itens >= 0) totalItensHoje += itens;
     const pedido = String(record.pedido || '').trim().toUpperCase();
     if (record.pedidoPendente && record.caixa) pedidos.add('PROVISORIO_CAIXA:'+record.caixa);
     else if (pedido) pedidos.add(pedido);
   }
+  totalItensHoje+=reportedMaterials(rowsToday).adjustment;
   return { data: today, total: records.length, totalHoje, totalItensHoje, totalPedidosHoje: pedidos.size, atualizadoEm: now.toISOString() };
 }

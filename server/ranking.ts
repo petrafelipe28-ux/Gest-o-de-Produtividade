@@ -1,3 +1,4 @@
+import { reportedMaterials } from '../src/utils/reportedMaterials';
 import { Lancamento, Separador, RankingItem, RankingSummary, ClassificacaoRanking } from '../src/types';
 
 export function calculateRanking(
@@ -78,6 +79,13 @@ export function calculateRanking(
     entry.lancamentos_ids.push(l.id);
   }
 
+  // Reported totals affect only metrics for the exact original cohort.
+  const reportedByOperator=reportedMaterials(filtered);
+  for(const detail of reportedByOperator.details){
+    if(!detail.applied)continue;
+    const entries=[...map.values()].filter(e=>{const name=e.separador.nome.trim().toUpperCase();return (name==='CONDE'?'LUCAS CONDE':name)===detail.name;});
+    if(entries.length===1)entries[0].total_itens+=detail.adjustment;
+  }
   // Compute base raw metrics for each separador
   const rawList = Array.from(map.values()).map(e => {
     const total_pedidos = e.pedidosSet.size;
@@ -146,7 +154,7 @@ export function calculateRanking(
     item.posicao = index + 1;
   });
 
-  const totalItens = filtered.reduce((acc, l) => acc + (l.pedidoPendente ? 0 : (Number(l.itens) || 1)), 0);
+  const totalItens = rankedItems.reduce((acc, item) => acc + item.total_itens, 0);
   const totalPedidos = new Set(filtered.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size;
   const totalCaixas = filtered.length;
 
