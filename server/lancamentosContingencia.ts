@@ -5,7 +5,7 @@ import { caixaAliases } from './caixaLookupIndex';
 
 export const JOURNAL = 'upstash:lancamentos:contingencia:v1';
 export type Identity = { id: string; fingerprint: string };
-export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[]; removedRows?: Lancamento[]; firebaseCorrection?: { previousDigest:string; originals:Lancamento[] }; provisionalRemoval?: {previousDigest:string} };
+export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[]; removedRows?: Lancamento[]; firebaseCorrection?: { previousDigest:string; originals:Lancamento[] }; provisionalRemoval?: {previousDigest:string}; provisionalCompletion?: {previousDigest:string; originals:Lancamento[]} };
 const fail = (msg: string) => Object.assign(new Error(msg), { statusCode: 503 });
 function client() { const c = getRedisClient(); if (!c) throw fail('Upstash indisponível; lançamento não confirmado.'); return c; }
 export function modoContingencia() { return process.env.LANCAMENTOS_CONTINGENCIA === 'true'; }
@@ -209,4 +209,71 @@ export async function retirarLucasProvisorios11(operatorId:string,current:Lancam
   const result=await c.eval(REMOVE_ADMIN,1,JOURNAL,JSON.stringify([{field,old:raw,next:JSON.stringify(receipt)}]),JSON.stringify([...aliases].map(([key,owner])=>({key,owner}))),auditKey,audit);
   if(Number(result)!==1)throw fail('Retirada não confirmada.');
   return {rows:removed,changed:removed.length,replayed:false};
+}
+
+// Confirm the explicitly authorized list in one compare-and-swap operation.
+// Existing receipts, original timestamps and audit rows survive every retry.
+const RECONCILE_673 = `
+if redis.call('HEXISTS',KEYS[1],ARGV[3])==1 then return redis.error_reply('LISTA_JA_REGISTRADA') end
+if (redis.call('HGET',KEYS[1],'__revision') or '0')~=ARGV[5] then return redis.error_reply('DIARIO_MODIFICADO') end
+local changes=cjson.decode(ARGV[1])
+local aliases=cjson.decode(ARGV[2])
+for _,v in ipairs(changes) do
+  if (redis.call('HGET',KEYS[1],v.field) or '')~=v.old then return redis.error_reply('CONTINGENCIA_MODIFICADA') end
+end
+for _,v in ipairs(aliases) do
+  if (redis.call('HGET',KEYS[1],v.key) or '')~=v.old then return redis.error_reply('INDICE_MODIFICADO') end
+end
+for _,v in ipairs(changes) do redis.call('HSET',KEYS[1],v.field,v.next) end
+for _,v in ipairs(aliases) do redis.call('HSET',KEYS[1],v.key,v.owner) end
+redis.call('HSET',KEYS[1],ARGV[3],ARGV[4])
+redis.call('HINCRBY',KEYS[1],'__revision',1)
+redis.call('PERSIST',KEYS[1])
+return 1`;
+export async function reconciliarDiario673(identity:Identity, additions:Lancamento[], replacements:Array<{original:Lancamento;next:Lancamento}>){
+  const c=client(),fields=await c.hgetall(JOURNAL),auditKey='c:'+identity.id,newField='r:'+identity.id;
+  if(fields[auditKey]){
+    const audit=JSON.parse(fields[auditKey]);
+    if(audit.fingerprint!==identity.fingerprint)throw fail('Lista anterior divergente.');
+    return {replayed:true,inserted:0,updated:0};
+  }
+  if(additions.length!==91||fields[newField])throw fail('Quantidade nova divergente da lista esperada.');
+  const wanted=new Map(replacements.map(p=>[p.original.id,p]));
+  if(wanted.size!==replacements.length)throw fail('Correções repetidas.');
+  const changes:Array<{field:string;old:string;next:string}>=[];
+  const aliases=new Map<string,{key:string;old:string;owner:string}>();
+  const reserve=(row:Lancamento,field:string,existing:boolean)=>{
+    for(const key of [...new Set([...caixaAliases(row.caixa),...caixaAliases(row.pedido)].map(k=>'a:'+k))]){
+      const old=fields[key]||'';
+      if((old&&old!==field)||(!existing&&old)|| (aliases.has(key)&&aliases.get(key)!.owner!==field))throw fail('Conflito de identificação: '+row.caixa);
+      if(!old)aliases.set(key,{key,old,owner:field});
+    }
+  };
+  for(const [field,raw] of Object.entries(fields)){
+    if(!field.startsWith('r:'))continue;
+    const receipt=parse(raw),patches=receipt.rows.filter(row=>wanted.has(row.id));
+    if(!patches.length)continue;
+    if(receipt.provisionalCompletion||receipt.firebaseCorrection||receipt.tempos.length||!Array.isArray(receipt.response.lancamentos))throw fail('Comprovante exige conciliação específica: '+field);
+    const previousDigest=createHash('sha256').update(JSON.stringify([receipt.fingerprint,receipt.rows,receipt.tempos,receipt.response])).digest('hex');
+    const mapped=new Map<string,Lancamento>();
+    for(const old of patches){
+      const p=wanted.get(old.id)!;
+      if(!old.pedidoPendente||old.itens!==0||old.caixa!==p.original.caixa||old.pedido!==p.original.pedido||old.separador_id!==p.original.separador_id||
+         p.next.id!==old.id||p.next.caixa!==old.caixa||p.next.data!==old.data||p.next.separador_id!==old.separador_id||
+         (old.pedido&&old.pedido!==p.next.pedido)||!/^\d{9}$/.test(p.next.pedido)||!receipt.response.lancamentos.some((r:Lancamento)=>r.id===old.id))throw fail('Provisório original divergente: '+old.caixa);
+      for(const key of caixaAliases(old.caixa).map(k=>'a:'+k))if(fields[key]!==field)throw fail('Índice de caixa divergente.');
+      reserve(p.next,field,true);mapped.set(old.id,p.next);wanted.delete(old.id);
+    }
+    receipt.rows=receipt.rows.map(r=>mapped.get(r.id)||r);
+    receipt.response={...receipt.response,lancamentos:receipt.response.lancamentos.map((r:Lancamento)=>mapped.get(r.id)||r)};
+    receipt.provisionalCompletion={previousDigest,originals:patches};
+    changes.push({field,old:raw,next:JSON.stringify(receipt)});
+  }
+  if(wanted.size)throw fail('Provisórios não localizados no diário.');
+  for(const row of additions)reserve(row,newField,false);
+  const newReceipt:Receipt={fingerprint:identity.fingerprint,rows:additions,tempos:[],response:{lancamentos:additions,totalInserted:additions.length}};
+  changes.push({field:newField,old:'',next:JSON.stringify(newReceipt)});
+  const audit=JSON.stringify({fingerprint:identity.fingerprint,at:new Date().toISOString(),inserted:additions.length,updated:replacements.length,originals:replacements.map(p=>p.original)});
+  if(Number(await c.eval(RECONCILE_673,1,JOURNAL,JSON.stringify(changes),JSON.stringify([...aliases.values()]),auditKey,audit,fields.__revision||'0'))!==1)throw fail('Conciliação não confirmada.');
+  return {replayed:false,inserted:additions.length,updated:replacements.length};
 }

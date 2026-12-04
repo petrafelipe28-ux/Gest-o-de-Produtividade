@@ -116,6 +116,30 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
       const data=previous.data();
       if(data.fingerprint!==receipt.fingerprint) throw new Error('Comprovante Firebase divergente: '+id);
       if(data.contingenciaMirrorDigest===digest) return {gravados:0,confirmados:receipt.rows.length,replayed:true,provisorios:provisional.length,documentWrites:0};
+      // Complete existing provisional receipts without rewriting confirmed rows.
+      const completion=receipt.provisionalCompletion;
+      if(completion && (data.contingenciaMirrorDigest===completion.previousDigest ||
+         (id==='admin_20261204_lucas_provisorios_21_v1'&&receipt.provisionalRemoval&&data.contingenciaMirrorDigest===receipt.provisionalRemoval.previousDigest)) &&
+         !tempos.length && completion.originals.length){
+        const previousRows:Lancamento[]=data.response?.lancamentos;
+        if(!Array.isArray(previousRows))throw new Error('Comprovante anterior inválido.');
+        const patches=completion.originals.map(old=>{
+          const prior=previousRows.find(r=>r.id===old.id),next=receipt.rows.find(r=>r.id===old.id);
+          if(!prior||!next||!old.pedidoPendente||old.itens!==0||prior.caixa!==old.caixa||prior.pedido!==old.pedido||prior.separador_id!==old.separador_id||prior.itens!==0||
+             next.caixa!==old.caixa||next.separador_id!==old.separador_id||next.data!==old.data||(old.pedido&&next.pedido!==old.pedido)||!/^\d{9}$/.test(next.pedido))throw new Error('Complemento Firebase divergente.');
+          return {next,ref:doc(db,'lancamentos',next.id)};
+        });
+        const promoted=patches.filter(p=>!p.next.pedidoPendente);
+        const snapshots=await Promise.all(promoted.map(p=>transaction.get(p.ref)));
+        let gravados=0;
+        for(let i=0;i<promoted.length;i++){
+          const p=promoted[i],old=snapshots[i],v=old.data();
+          if(old.exists()&&(!v||v.caixa!==p.next.caixa||v.pedido!==p.next.pedido||v.itens!==p.next.itens||v.separador_id!==p.next.separador_id||v.data!==p.next.data))throw new Error('Documento já existente divergente.');
+        }
+        promoted.forEach((p,i)=>{if(!snapshots[i].exists()){transaction.set(p.ref,JSON.parse(JSON.stringify(p.next)));gravados++;}});
+        transaction.set(ref,JSON.parse(JSON.stringify({fingerprint:receipt.fingerprint,response:receipt.response,tempos,contingenciaMirrorDigest:digest})));
+        return {gravados,confirmados:receipt.rows.length,replayed:false,provisorios:provisional.length,documentWrites:gravados+1};
+      }
       // A provisional-only receipt has no canonical launch documents.
       // Amend only its confirmation after matching the original digest.
       if(id==='admin_20261204_lucas_provisorios_21_v1' && receipt.provisionalRemoval &&
