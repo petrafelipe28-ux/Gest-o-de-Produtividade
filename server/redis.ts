@@ -396,7 +396,7 @@ async function loadReiniciosSnapshot(client: any): Promise<string> {
   return newer;
 }
 
-export async function loadDatabaseStateFromUpstash(): Promise<{
+export async function loadDatabaseStateFromUpstash(cacheOnly = false): Promise<{
   caixas_base?: any[];
   caixasRecoveryRequired?: boolean;
   supervisores?: any[];
@@ -426,6 +426,7 @@ export async function loadDatabaseStateFromUpstash(): Promise<{
       client.get('upstash:supervisores'),
       client.get('upstash:separadores'),
       loadLancamentosPartitions(client, async month => {
+        if (cacheOnly) throw new Error('Partição ausente; recuperação Firebase necessária.');
         const { recuperarLancamentosFirestore } = await import('./firebase');
         return recuperarLancamentosFirestore(month);
       }, Boolean(lancamentosDirtyToken)).catch((error: any) => { lancamentosRecoveryError = error?.message || 'Falha na recuperação mensal'; return undefined; }),

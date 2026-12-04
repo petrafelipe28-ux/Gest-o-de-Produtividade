@@ -1,4 +1,4 @@
-import { initializeFirestoreIdentity, isFirestoreIdentityReady } from './server/firebase';
+import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency } from './server/firebase';
 import { readSessionCookie } from './server/sessionSecurity';
 import { createSecurity } from './server/securityMiddleware';
 import { getRedisClient } from './server/redis';
@@ -61,6 +61,11 @@ app.use('/api', (req, res, next) => {
       req.path.toLowerCase().replace(/\/+$/, '') !== '/auth/logout' &&
       !operationalDataReady()) {
     return res.status(503).json({ error: 'Aguarde a recuperação dos dados e da conexão antes de continuar.' });
+  }
+  if (isFirestoreQuotaContingency() && !['GET','HEAD','OPTIONS'].includes(req.method)) {
+    const route=req.path.toLowerCase().replace(/\/+$/, '');
+    const allowed=new Set(['/auth/login','/auth/logout','/auth/activity','/auth/unlock-session','/auth/verify-admin-key','/lancamentos','/lancamentos/batch','/caixas_base_check','/tempos-operacao/validar-exportacao']);
+    if (req.method !== 'POST' || !allowed.has(route)) return res.status(503).json({error:'Operação indisponível enquanto o Firebase estiver sem cota. Lançamentos em contingência permanecem disponíveis.'});
   }
   next();
 });
@@ -2409,13 +2414,13 @@ async function startServer() {
     else console.info(line);
   };
   await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
-  console.info('Identidade técnica Firebase validada; acesso de leitura confirmado.');
+  console.info(isFirestoreQuotaContingency() ? 'Identidade técnica Firebase autenticada; leitura indisponível por cota.' : 'Identidade técnica Firebase validada; acesso de leitura confirmado.');
   await runStartupStage('redis_ping', 20000, async () => {
     const client = getRedisClient();
     if (!client || await client.ping() !== 'PONG') throw new Error('redis_unavailable');
   }, log);
   await runStartupStage('database_recovery', 120000, async () => {
-    if (!await db.initialize() || !operationalDataReady()) throw new Error('recovery_incomplete');
+    if (!await db.initialize(isFirestoreQuotaContingency()) || !operationalDataReady()) throw new Error('recovery_incomplete');
   }, log);
   if (process.env.LANCAMENTOS_CONTINGENCIA_LOTE) {
     try {
@@ -2425,7 +2430,7 @@ async function startServer() {
     }
   }
 
-  if (process.env.LANCAMENTOS_ESPELHAR_FIREBASE === 'true') {
+  if (process.env.LANCAMENTOS_ESPELHAR_FIREBASE === 'true' && !isFirestoreQuotaContingency()) {
     try { await db.espelharDiarioNoFirebase(); }
     catch(error) { console.error('[Contingência] Firebase espelhamento não confirmado:',error instanceof Error?error.message:'erro desconhecido'); }
   }

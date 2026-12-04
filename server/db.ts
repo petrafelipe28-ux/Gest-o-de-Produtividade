@@ -305,7 +305,7 @@ class Database {
     this.data = generateInitialData();
   }
 
-  public async initialize(): Promise<boolean> {
+  public async initialize(quotaCacheBoot = false): Promise<boolean> {
     this.lancamentosRecoveryBlocked = true;
     this.reiniciosRecoveryBlocked = true;
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
@@ -313,7 +313,17 @@ class Database {
     let caixasRecoveryRequired = false;
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
-      const upstashState = await loadDatabaseStateFromUpstash();
+      const upstashState = await loadDatabaseStateFromUpstash(quotaCacheBoot);
+      if (quotaCacheBoot && (!upstashState || upstashState.caixasRecoveryRequired ||
+          upstashState.lancamentosDirtyToken || upstashState.lancamentosRecoveryError || upstashState.reiniciosRecoveryError ||
+          !Array.isArray(upstashState.caixas_base) || upstashState.caixas_base.length < 10000 ||
+          !Array.isArray(upstashState.lancamentos) || !upstashState.lancamentos.length ||
+          !Array.isArray(upstashState.reinicios_produtividade) ||
+          !Array.isArray(upstashState.supervisores) || !upstashState.supervisores.length ||
+          !Array.isArray(upstashState.separadores) || !upstashState.separadores.length ||
+          !upstashState.last_sync || !Number.isFinite(Date.parse(upstashState.last_sync)))) {
+        throw new Error('Cache operacional incompleto; inicialização bloqueada.');
+      }
       if (upstashState) {
         caixasRecoveryRequired = Boolean(upstashState.caixasRecoveryRequired);
         if (caixasRecoveryRequired) {
@@ -367,6 +377,7 @@ class Database {
       }
     } catch (upErr) {
       console.warn('Notice loading from Upstash Redis:', upErr);
+      if (quotaCacheBoot) return false;
     }
 
     // Valida a versão do Upstash com um documento no Firebase.
@@ -380,6 +391,17 @@ class Database {
         warning: 'Base liberada a partir do cache, sem validação de completude ou atualização.',
         snapshotCount: this.data.caixas_base.length
       };
+    }
+    if (quotaCacheBoot) {
+      if (caixasRecoveryRequired || !this.caixasBaseStatus.ready || this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) return false;
+      await this.refreshCaixasPendentes();
+      await this.recuperarContingencia();
+      const estados = await Promise.all(this.data.separadores.filter(s=>s.ativo).map(s=>getOperadorEstadoAtividade(s.id)));
+      this.data.estados_atividade = estados.filter((estado): estado is NonNullable<typeof estado>=>!!estado);
+      this.activityStatesLoaded = true;
+      this.isCloudReady = false;
+      console.warn('[Contingência] recuperação operacional pelo Upstash concluída; Firebase não validado.');
+      return true;
     }
     const synced = await this.initFirestoreSync(caixasRecoveryRequired || this.caixasBaseStatus.mode !== 'unverified-cache');
     if (this.caixasBaseStatus.ready) await this.refreshCaixasPendentes();

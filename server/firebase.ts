@@ -66,6 +66,8 @@ export function getFirestoreDb() {
 // rules. Application accounts keep their existing password and Redis session.
 let identity: ReturnType<typeof createFirestoreIdentityLease> | undefined;
 export function isFirestoreIdentityReady() { return identity?.ready() ?? false; }
+let quotaContingency = false;
+export function isFirestoreQuotaContingency() { return quotaContingency; }
 
 export async function initializeFirestoreIdentity(log?: IdentityLog) {
   const email = process.env.FIRESTORE_BACKEND_EMAIL;
@@ -101,7 +103,20 @@ export async function initializeFirestoreIdentity(log?: IdentityLog) {
     uid,
     currentUser: () => auth.currentUser,
     signIn: async () => (await signInWithEmailAndPassword(auth, email, password)).user,
-    probe: () => getDocFromServer(doc(db, 'config', 'caixas_base_revision')),
+    probe: async () => {
+      try { return await getDocFromServer(doc(db, 'config', 'caixas_base_revision')); }
+      catch (error) {
+        // Only explicit quota exhaustion, after successful project, UID and token checks.
+        if (process.env.LANCAMENTOS_CONTINGENCIA === 'true' &&
+            process.env.FIRESTORE_QUOTA_CACHE_BOOT === 'true' &&
+            !emulator && (error as {code?:string})?.code === 'resource-exhausted') {
+          quotaContingency = true;
+          console.warn('[Contingência] Firestore sem cota: identidade autenticada; revisão não verificada.');
+          return;
+        }
+        throw error;
+      }
+    },
     logStartup: log,
     onFailure: error => {
       const detail = error instanceof FirebaseIdentityStepError ? { step: error.step, reason: error.reason } : {};
