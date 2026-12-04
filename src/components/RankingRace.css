@@ -108,3 +108,15 @@ MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 .petra-race__name .petra-race__position--leader{background:#fff;border-color:var(--race-car-color)}
 .petra-race__name:focus-visible{outline:2px solid var(--race-car-color);outline-offset:2px}
 .petra-race:fullscreen .petra-race__name{padding:3px 7px;min-height:34px}
+
+/* Shared numeric track scale: align the front of each car with its order count. */
+.petra-race__track-label{display:flex;justify-content:space-between;gap:8px}
+.petra-race__track-label>span{font-weight:700;color:var(--petra-sand-light)}
+.petra-race__lane{--race-car-width:clamp(96px,36%,170px)}
+.petra-race:fullscreen .petra-race__lane{--race-car-width:clamp(90px,30%,250px)}
+.petra-race .petra-race__car,.petra-race:fullscreen .petra-race__car{
+ width:var(--race-car-width);left:calc(var(--race-progress)*(100% - var(--race-car-width)));transform:none;z-index:2
+}
+.petra-race__finish{position:absolute;z-index:1;top:5px;bottom:5px;width:12px;left:calc(var(--race-car-width) + var(--race-goal)*(100% - var(--race-car-width)) - 6px);background:repeating-conic-gradient(#f8fafc 0% 25%,#20252c 0% 50%) 0 0/12px 12px;opacity:.95;box-shadow:0 0 0 1px #fff5}
+.petra-race__metrics>div.petra-race__goal-reached{border-color:#36a269}
+.petra-race__metrics>div.petra-race__goal-reached strong{color:#36a269}

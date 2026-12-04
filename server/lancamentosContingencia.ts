@@ -22,10 +22,11 @@ export async function readContingencia(identity: Identity): Promise<Receipt | nu
   if (r.fingerprint !== identity.fingerprint) throw Object.assign(new Error('Identificador já usado para outro lote.'), { statusCode: 409 });
   return r;
 }
-export async function loadContingencia(): Promise<Receipt[]> {
+export async function loadContingenciaIdentificada(): Promise<Array<{id:string;receipt:Receipt}>> {
   const fields = await client().hgetall(JOURNAL);
-  return Object.entries(fields).filter(([k]) => k.startsWith('r:')).map(([,v]) => parse(v));
+  return Object.entries(fields).filter(([k]) => k.startsWith('r:')).map(([k,v]) => ({id:k.slice(2),receipt:parse(v)}));
 }
+export async function loadContingencia(): Promise<Receipt[]> { return (await loadContingenciaIdentificada()).map(r=>r.receipt); }
 const COMMIT = `
 local old = redis.call('HGET', KEYS[1], ARGV[1])
 if old then return old end

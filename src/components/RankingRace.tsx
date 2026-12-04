@@ -57,6 +57,9 @@ function RaceCar({ color }: { color: string }) {
 type Props = { summary: RankingSummary | null; loading: boolean; error: string | null; onSelect: (row: RankingItem) => void };
 export function RankingRace({ summary, loading, error, onSelect }: Props) {
   const rows = useMemo(() => (summary?.items || []).filter(row => row.total_pedidos > 0).sort((a,b)=>a.posicao-b.posicao), [summary]);
+  const goal = 130;
+  const scale = Math.max(150, ...rows.map(row => row.total_pedidos + 10));
+  const goalProgress = goal / scale;
   const panelRef = useRef<HTMLElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [fullscreenError, setFullscreenError] = useState('');
@@ -109,31 +112,32 @@ export function RankingRace({ summary, loading, error, onSelect }: Props) {
           <div><span><ShoppingCart size={14}/> Pedidos do período</span><strong>{format.format(summary.totalPedidos)}</strong></div>
           <div><span><Package size={14}/> Itens do período</span><strong>{format.format(summary.totalItens)}</strong></div>
         </div>
-        <div className="petra-race__columns" aria-hidden="true"><span>Posição / separador</span><span>Pista</span><span>Pedidos / Itens</span></div>
+        <div className="petra-race__columns" aria-hidden="true"><span>Posição / separador</span><span className="petra-race__track-label">Pista <span>🏁 Meta: 130 pedidos</span></span><span>Pedidos / Itens</span></div>
         <div className="petra-race__viewport">
         <ol className="petra-race__rows" style={{ '--race-count': rows.length } as React.CSSProperties}>
           {rows.map((row, index) => {
-            const progress = rows.length === 1 ? 1 : 1 - index / (rows.length - 1);
+            const progress = Math.min(1, row.total_pedidos / scale);
             const color = carColor(row);
             return <li className="petra-race__row" key={row.separador_id} style={{'--race-index':index} as React.CSSProperties}>
               <button type="button" className="petra-race__name" style={{ "--race-car-color": color } as React.CSSProperties} onClick={()=>void selectRow(row)} aria-label={`Ver lançamentos de ${row.separador_nome}`}>
                 <span className={`petra-race__position ${index === 0 ? 'petra-race__position--leader' : ''}`}>{row.posicao}º</span>
                 <span className="petra-race__name-text"><strong>{row.separador_nome}</strong><small>{(row.score*100).toFixed(1)}% desempenho</small></span>
               </button>
-              <div className="petra-race__lane" aria-hidden="true">
-                <div className="petra-race__car" style={{left:`${progress*100}%`,transform:`translateX(-${progress*100}%)`}}>
+              <div className="petra-race__lane" aria-label={`${row.total_pedidos} de ${goal} pedidos`}>
+                <div className="petra-race__finish" style={{'--race-goal':goalProgress} as React.CSSProperties} aria-hidden="true"/>
+                <div className="petra-race__car" style={{'--race-progress':progress} as React.CSSProperties}>
                   <RaceCar color={color}/>
                 </div>
               </div>
               <div className="petra-race__metrics">
-                <div><span><ShoppingCart size={12}/> Pedidos</span><strong>{format.format(row.total_pedidos)}</strong></div>
+                <div className={row.total_pedidos >= goal ? 'petra-race__goal-reached' : ''}><span><ShoppingCart size={12}/> Pedidos{row.total_pedidos >= goal ? ' ✓' : ''}</span><strong>{format.format(row.total_pedidos)}</strong></div>
                 <div><span><Package size={12}/> Itens</span><strong>{format.format(row.total_itens)}</strong></div>
               </div>
             </li>;
           })}
         </ol>
         </div>
-        <p className="petra-race__foot">A posição dos carros acompanha a classificação do ranking, não uma distância física. Clique no separador para ver os lançamentos.</p>
+        <p className="petra-race__foot">A pista representa os pedidos do período: a linha quadriculada marca 130 pedidos. A classificação continua pela fórmula do ranking. Clique no separador para ver os lançamentos.</p>
       </>}
     </section>
   );

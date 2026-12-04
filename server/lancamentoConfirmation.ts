@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { doc, getDocFromServer, runTransaction } from 'firebase/firestore';
 import { getFirestoreDb } from './firebase';
 import type { Lancamento, TempoOperacao } from '../src/types';
+import type { Receipt } from './lancamentosContingencia';
 
 export function confirmationIdentity(kind: string, input: unknown, suppliedId?: string) {
   const id = suppliedId ?? randomUUID();
@@ -87,5 +88,58 @@ export async function commitLancamentoConfirmation<T>(
     }
     transaction.set(receiptRef, receipt);
     return { response, tempos, replayed: false };
+  });
+}
+
+
+// Mirror the durable journal with original document IDs and timestamps. A canonical
+// receipt commits atomically with the rows; replays never rewrite confirmed records.
+export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
+  if(!/^[a-zA-Z0-9_-]{16,100}$/.test(id)) throw new Error('Identificador de diário inválido.');
+  const db=requireDb();
+  const rows=receipt.rows;
+  const tempos=receipt.tempos;
+  const digest=createHash('sha256').update(JSON.stringify([receipt.fingerprint,rows,tempos,receipt.response])).digest('hex');
+  const ref=doc(db,'config','confirmacao_lancamento_'+id);
+  const ops=[...new Set(tempos.map(t=>t.operadorId))];
+  if(rows.length+tempos.length+ops.length+1>500) throw new Error('Lote excede limite de gravação do Firebase.');
+  return runTransaction(db,async transaction=>{
+    const previous=await transaction.get(ref);
+    if(previous.exists()){
+      const data=previous.data();
+      if(data.fingerprint!==receipt.fingerprint || data.contingenciaMirrorDigest!==digest) throw new Error('Comprovante Firebase divergente: '+id);
+      return {gravados:0,confirmados:rows.length,replayed:true};
+    }
+    const rowRefs=rows.map(row=>doc(db,'lancamentos',row.id));
+    const tempoRefs=tempos.map(t=>doc(db,'tempos_operacao',t.id));
+    const cursors=ops.map(op=>doc(db,'config','ultimo_lote_'+createHash('sha256').update(op).digest('hex')));
+    const [existingRows,existingTempos,previousCursors]=await Promise.all([
+      Promise.all(rowRefs.map(r=>transaction.get(r))),
+      Promise.all(tempoRefs.map(r=>transaction.get(r))),
+      Promise.all(cursors.map(r=>transaction.get(r)))
+    ]);
+    for(let i=0;i<rows.length;i++){
+      const old=existingRows[i];
+      if(old.exists()){
+        const v=old.data(), row=rows[i];
+        if(v.caixa!==row.caixa||v.pedido!==row.pedido||v.separador_id!==row.separador_id||v.itens!==row.itens||v.data!==row.data) throw new Error('Lançamento Firebase divergente: '+row.caixa);
+      }
+    }
+    for(let i=0;i<tempos.length;i++){
+      const old=existingTempos[i];
+      if(old.exists()&&(old.data().operadorId!==tempos[i].operadorId||old.data().timestampConfirmacao!==tempos[i].timestampConfirmacao)) throw new Error('Tempo Firebase divergente.');
+    }
+    const canonical=JSON.parse(JSON.stringify({fingerprint:receipt.fingerprint,response:receipt.response,tempos,contingenciaMirrorDigest:digest}));
+    if(Buffer.byteLength(JSON.stringify(canonical))>750000) throw new Error('Comprovante muito grande.');
+    let gravados=0;
+    rows.forEach((row,i)=>{if(!existingRows[i].exists()){transaction.set(rowRefs[i],JSON.parse(JSON.stringify(row)));gravados++;}});
+    tempos.forEach((tempo,i)=>{if(!existingTempos[i].exists())transaction.set(tempoRefs[i],JSON.parse(JSON.stringify(tempo)));});
+    ops.forEach((op,i)=>{
+      const latest=tempos.filter(t=>t.operadorId===op).sort((a,b)=>Date.parse(b.timestampConfirmacao)-Date.parse(a.timestampConfirmacao))[0];
+      const old=previousCursors[i].exists()?previousCursors[i].data()?.tempo:null;
+      if(latest&&(!old||Date.parse(latest.timestampConfirmacao)>Date.parse(old.timestampConfirmacao)))transaction.set(cursors[i],JSON.parse(JSON.stringify({tempo:latest})));
+    });
+    transaction.set(ref,canonical);
+    return {gravados,confirmados:rows.length,replayed:false};
   });
 }

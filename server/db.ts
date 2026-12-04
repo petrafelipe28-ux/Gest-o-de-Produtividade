@@ -1,11 +1,11 @@
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
 import { CaixaLookupIndex } from './caixaLookupIndex';
-import { modoContingencia, readContingencia, loadContingencia, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, type Receipt, type Identity } from './lancamentosContingencia';
+import { modoContingencia, readContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
 import { CAIXAS_IMPORTACAO_PENDENTE_KEY, parseCaixasPendentes, combinarCaixasPendentes } from './caixasImportacaoPendente';
 import { buildWorkbook } from './workbook';
 import { writeWorkbookIsolated, generateWorkbookIsolated } from './workbookWorker';
-import { confirmationIdentity, getLancamentoConfirmation, commitLancamentoConfirmation } from './lancamentoConfirmation';
+import { confirmationIdentity, getLancamentoConfirmation, commitLancamentoConfirmation, espelharContingenciaFirebase } from './lancamentoConfirmation';
 import { confirmarAlteracoesCaixasUpstash, marcarMutacaoLancamentos, publicarMutacaoLancamentos } from './redis';
 import { randomUUID, createHash } from 'node:crypto';
 import { resumirLotesConfirmados } from './lotePicklists';
@@ -1560,7 +1560,7 @@ class Database {
         ? ['ITALO','ITALLO','ITALO ALVEZ','ITALO ALVES','ITALLO ALVEZ','ITALLO ALVES']
         : requested === 'LUCAS CONDE' || requested === 'CONDE' ? ['CONDE','LUCAS CONDE'] : [requested];
       // Explicit administrative authorization for this historical batch only; never reactivate the collaborator.
-      const authorizedInactive = ['admin_20261203_itallo_20_v1', 'admin_20261203_adicional_108_v1'].includes(input.id) && requested === 'ITALLO' && group.allowInactiveExact === true;
+      const authorizedInactive = (['admin_20261203_itallo_20_v1', 'admin_20261203_adicional_108_v1'].includes(input.id) && requested === 'ITALLO' || input.id === 'admin_20261204_lote_262_v1' && requested === 'DAIANE TEREZA') && group.allowInactiveExact === true;
       const exact = (authorizedInactive ? this.data.separadores : active).filter(sep => norm(sep.nome) === requested);
       const alternative = active.filter(sep => aliases.includes(norm(sep.nome)));
       const matches = authorizedInactive ? exact : exact.length ? exact : alternative.length ? alternative :
@@ -1581,11 +1581,38 @@ class Database {
     }
     if (pendencias.length) console.warn('[Contingência] pendências administrativas:', JSON.stringify({pendencias, cadastro: this.data.separadores.map(s => ({nome:s.nome,ativo:s.ativo}))}));
     if (!entries.length) return {lancamentos:[],totalInserted:0,duplicatesCount:0,pendencias};
+    if (input.id === 'admin_20261204_lote_262_v1') {
+      const conflicts = entries.filter(e=>{const old=this.findDuplicateLancamento(e.caixa,e.pedido);return old && old.separador_id!==e.separador_id;});
+      if(conflicts.length) console.warn('[Contingência] atribuições divergentes preservadas:',JSON.stringify(conflicts.map(e=>({caixa:e.caixa,pedido:e.pedido,original:this.findDuplicateLancamento(e.caixa,e.pedido)?.separador_nome,destino:this.getSeparadorById(e.separador_id)?.nome}))));
+    }
     // A receipt is tied to the exact validated entries; newly resolved names can be retried safely.
     const batchId = 'admin_' + createHash('sha256').update(JSON.stringify([input.id,entries])).digest('hex').slice(0,48);
     const result = await this.bulkAddLancamentos(entries, batchId);
     console.info('[Contingência] lote administrativo:', JSON.stringify({ solicitadas: total, validas: entries.length, inseridas: result.totalInserted, duplicadas: result.duplicatesCount, pendentes: total-entries.length, replayed: result.replayed, porSeparador: Object.fromEntries([...new Set(result.lancamentos.map((l: Lancamento) => l.separador_nome))].map(nome => [nome, result.lancamentos.filter((l: Lancamento) => l.separador_nome === nome).length])) }));
     return result;
+  }
+
+  public async espelharDiarioNoFirebase() {
+    this.requireLancamentosReady();
+    return this.runLancamentosWrite(async()=>{
+      const receipts=await loadContingenciaIdentificada();
+      let confirmados=0,gravados=0,falhas=0;
+      for(const {id,receipt} of receipts){
+        try {
+          const result=await espelharContingenciaFirebase(id,receipt);
+          confirmados+=result.confirmados; gravados+=result.gravados;
+          console.info('[Contingência] Firebase lote confirmado:',JSON.stringify({id,...result}));
+        } catch(error) {
+          falhas+=receipt.rows.length;
+          console.error('[Contingência] Firebase lote pendente:',JSON.stringify({id,caixas:receipt.rows.length,erro:error instanceof Error?error.message:'erro desconhecido'}));
+          // Stop on failure to avoid exhausting a newly restored quota.
+          break;
+        }
+      }
+      const total=receipts.reduce((n,r)=>n+r.receipt.rows.length,0);
+      console.info('[Contingência] Firebase espelhamento:',JSON.stringify({total,confirmados,gravados,pendentes:total-confirmados,falhas}));
+      return {total,confirmados,gravados,pendentes:total-confirmados};
+    });
   }
 
   private async retirarItalloAdministrativo(pairs: unknown) {

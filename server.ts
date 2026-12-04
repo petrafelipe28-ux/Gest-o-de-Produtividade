@@ -2426,6 +2426,11 @@ async function startServer() {
     }
   }
 
+  if (process.env.LANCAMENTOS_ESPELHAR_FIREBASE === 'true') {
+    try { await db.espelharDiarioNoFirebase(); }
+    catch(error) { console.error('[Contingência] Firebase espelhamento não confirmado:',error instanceof Error?error.message:'erro desconhecido'); }
+  }
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer } = await import('vite');
     const vite = await createServer({
