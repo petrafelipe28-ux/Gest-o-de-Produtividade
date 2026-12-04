@@ -1626,7 +1626,7 @@ class Database {
       const receipts=await loadContingenciaIdentificada();
       const today=receipts.find(r=>r.id==='admin_e90687d0759ccbfd0894af071848fd51c3181d0da6a952c4');
       const reference=today?.receipt.rows.find(row=>row.separador_id===to[0].id);
-      if(!reference||getSaoPauloDateStr(new Date(reference.data))!=='2026-12-04') throw new Error('Data do lote de Gustavo não confirmada.');
+      if(!reference||getSaoPauloDateStr(Date.parse(reference.data))!=='2026-12-04') throw new Error('Data do lote de Gustavo não confirmada.');
       const selected:Lancamento[]=[];
       for(const pair of expected){
         const [caixa,pedido]=pair.split(':');
