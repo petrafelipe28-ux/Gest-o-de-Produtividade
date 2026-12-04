@@ -71,6 +71,13 @@ let quotaContingency = false;
 let startupCaixasRevision: string | undefined;
 export function getStartupCaixasRevision() { return startupCaixasRevision; }
 export function isFirestoreQuotaContingency() { return quotaContingency; }
+export function activateFirestoreQuotaContingency(error:unknown) {
+  if(process.env.LANCAMENTOS_CONTINGENCIA!=='true' || process.env.FIRESTORE_QUOTA_CACHE_BOOT!=='true' ||
+     process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST ||
+     !isFirestoreIdentityReady() || (error as {code?:string})?.code!=='resource-exhausted')return false;
+  quotaContingency=true;
+  return true;
+}
 
 export async function initializeFirestoreIdentity(log?: IdentityLog) {
   const email = process.env.FIRESTORE_BACKEND_EMAIL;
@@ -773,7 +780,8 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
     console.log(`⚡ [Firestore Sincronização Concluída] Supervisores: ${result['supervisores'].length}, Separadores: ${result['separadores'].length}, Caixas: ${(result['caixas_base'] || []).length}, Lançamentos: ${result['lancamentos']?.length ?? 'indisponíveis'}.`);
     return result;
   } catch (error) {
-    console.error('Error syncing from Firebase Firestore:', error);
+    if(activateFirestoreQuotaContingency(error))console.warn('[Contingência] Cota esgotada durante sincronização inicial; recuperação restrita pelo Upstash necessária.');
+    else console.error('Error syncing from Firebase Firestore:', error);
     return null;
   }
 }

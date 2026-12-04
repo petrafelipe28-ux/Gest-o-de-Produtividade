@@ -55,6 +55,7 @@ import { hashPassword, FELIPE_DEFAULT_PASSWORD, ADMIN_MASTER_KEY } from './authS
 import { 
   syncFromFirestore,
   getStartupCaixasRevision,
+  isFirestoreQuotaContingency,
   salvarEstadoAtividadeFirestore,
   excluirLancamentosConfirmados, 
   saveDocumentToFirestore, 
@@ -408,11 +409,18 @@ class Database {
       this.data.estados_atividade = estados.filter((estado): estado is NonNullable<typeof estado>=>!!estado);
       this.activityStatesLoaded = true;
       this.isCloudReady = false;
+      this.caixasBaseStatus={...this.caixasBaseStatus,validated:false,mode:'unverified-cache',warning:'Cota Firebase esgotada; cópia operacional recuperada pelo Upstash.'};
       this.firebaseLookupBlockedUntil=Date.now()+30*60_000;
       console.warn('[Contingência] recuperação operacional pelo Upstash concluída; Firebase não validado.');
       return true;
     }
     const synced = await this.initFirestoreSync(caixasRecoveryRequired || (!verifiedCaixasRevision && this.caixasBaseStatus.mode !== 'unverified-cache'));
+    // A single successful revision read does not guarantee remaining daily quota.
+    // Reuse the existing strict cache-only recovery, never publish partial cloud data.
+    if(!synced && isFirestoreQuotaContingency()) {
+      console.warn('[Contingência] Repetindo inicialização uma única vez com validação integral do cache.');
+      return this.initialize(true);
+    }
     if (this.caixasBaseStatus.ready) await this.refreshCaixasPendentes();
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
