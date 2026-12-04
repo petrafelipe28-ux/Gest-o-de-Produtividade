@@ -52,6 +52,7 @@ import {
 import { hashPassword, FELIPE_DEFAULT_PASSWORD, ADMIN_MASTER_KEY } from './authSecurity';
 import { 
   syncFromFirestore,
+  getStartupCaixasRevision,
   salvarEstadoAtividadeFirestore,
   excluirLancamentosConfirmados, 
   saveDocumentToFirestore, 
@@ -284,7 +285,7 @@ class Database {
   private data: DatabaseSchema;
   private isWriting = false;
   private writeQueue: (() => void)[] = [];
-  private lastFirebaseSync: string = new Date().toISOString();
+  private lastFirebaseSync: string = '';
   private isCloudReady: boolean = false;
   private intervalosExcluidos = new Set<string>();
 
@@ -311,9 +312,10 @@ class Database {
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
     
     let caixasRecoveryRequired = false;
+    let verifiedCaixasRevision: string | undefined;
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
-      const upstashState = await loadDatabaseStateFromUpstash(quotaCacheBoot);
+      const upstashState = await loadDatabaseStateFromUpstash(quotaCacheBoot, getStartupCaixasRevision());
       if (quotaCacheBoot && (!upstashState || upstashState.caixasRecoveryRequired ||
           upstashState.lancamentosDirtyToken || upstashState.lancamentosRecoveryError || upstashState.reiniciosRecoveryError ||
           !Array.isArray(upstashState.caixas_base) || upstashState.caixas_base.length < 10000 ||
@@ -326,6 +328,7 @@ class Database {
       }
       if (upstashState) {
         caixasRecoveryRequired = Boolean(upstashState.caixasRecoveryRequired);
+        verifiedCaixasRevision = upstashState.caixasVerifiedRevision;
         if (caixasRecoveryRequired) {
           this.data.caixas_base = [];
           this.cloudCaixasTotal = 0;
@@ -383,7 +386,10 @@ class Database {
     // Valida a versão do Upstash com um documento no Firebase.
     // Recupera a cópia compacta ou as alterações ausentes quando necessário.
     // Liberação operacional solicitada: não certifica a cópia nem consulta a coleção.
-    if (!caixasRecoveryRequired && process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE !== 'false' && this.data.caixas_base.length > 0) {
+    if (verifiedCaixasRevision && !caixasRecoveryRequired) {
+      this.caixasBaseStatus = {ready:true,validated:true,snapshotCount:this.data.caixas_base.length};
+      this.caixasCloudRevision = verifiedCaixasRevision;
+    } else if (!caixasRecoveryRequired && process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE !== 'false' && this.data.caixas_base.length > 0) {
       this.caixasBaseStatus = {
         ready: true,
         validated: false,
@@ -403,7 +409,7 @@ class Database {
       console.warn('[Contingência] recuperação operacional pelo Upstash concluída; Firebase não validado.');
       return true;
     }
-    const synced = await this.initFirestoreSync(caixasRecoveryRequired || this.caixasBaseStatus.mode !== 'unverified-cache');
+    const synced = await this.initFirestoreSync(caixasRecoveryRequired || (!verifiedCaixasRevision && this.caixasBaseStatus.mode !== 'unverified-cache'));
     if (this.caixasBaseStatus.ready) await this.refreshCaixasPendentes();
 
     // 3. Salva o estado oficial consolidado no Upstash Redis
@@ -420,6 +426,8 @@ class Database {
   }
 
   private pendingLancamentosCount = 0;
+  private firebaseMirrorConfirmedCount = 0;
+  private firebaseMirrorQuotaBlocked = false;
   private contingenciaAtiva() { return modoContingencia() || this.pendingLancamentosCount > 0; }
   private async recuperarContingencia() {
     const receipts = await loadContingencia();
@@ -744,12 +752,12 @@ class Database {
   public getFirebaseStatus() {
     const config = getFirebaseConfigDetails();
     return {
-      connected: this.isCloudReady,
+      connected: this.isCloudReady && !this.firebaseMirrorQuotaBlocked,
       projectId: config?.projectId || 'giga-wharf-3xfhk',
       firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
       lastSync: this.lastFirebaseSync,
       caixasBase: { ...this.caixasBaseStatus, importacaoPendente: { totalLote: this.pendingCaixas.length, novasOperacionais: Math.max(0, this.getCaixasBase().length - this.data.caixas_base.length) } },
-      lancamentosCache: { ready: !this.lancamentosRecoveryBlocked, contingencia: this.contingenciaAtiva(), pendentesFirebase: this.pendingLancamentosCount },
+      lancamentosCache: { ready: !this.lancamentosRecoveryBlocked, contingencia: this.contingenciaAtiva(), pendentesFirebase: Math.max(0,this.pendingLancamentosCount-this.firebaseMirrorConfirmedCount) },
       reiniciosCache: { ready: !this.reiniciosRecoveryBlocked },
       counts: {
         lancamentos: this.data.lancamentos.length,
@@ -796,7 +804,6 @@ class Database {
   private persist() {
     if (this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) return;
     this.scheduleExcelWorkbookUpdate();
-    this.lastFirebaseSync = new Date().toISOString();
   }
 
   private manualExcelPromise: Promise<Buffer> | null = null;
@@ -1744,27 +1751,63 @@ class Database {
     });
   }
 
+  // Durable acknowledgements are written only after the Firebase transaction
+  // succeeds. A corrected receipt gets a new digest and is checked again.
   public async espelharDiarioNoFirebase() {
     this.requireLancamentosReady();
-    return this.runLancamentosWrite(async()=>{
+    const redis=getRedisClient();
+    if(!redis)throw new Error('Upstash indisponível para controlar espelhamento.');
+    const key='upstash:lancamentos:firebase_mirror_ack:v1';
+    const cooldown='upstash:lancamentos:firebase_mirror_quota:v1';
+    const lock='upstash:lancamentos:firebase_mirror_lock:v1';
+    const token=randomUUID();
+    if(await redis.set(lock,token,'EX',300,'NX')!=='OK')return;
+    try {
       const receipts=await loadContingenciaIdentificada();
+      const acknowledged=await redis.hgetall(key);
+      const digest=(receipt:Receipt)=>createHash('sha256').update(JSON.stringify(receipt)).digest('hex');
       let confirmados=0,gravados=0,falhas=0;
-      for(const {id,receipt} of receipts){
-        try {
-          const result=await espelharContingenciaFirebase(id,receipt);
-          confirmados+=result.confirmados; gravados+=result.gravados;
-          console.info('[Contingência] Firebase lote confirmado:',JSON.stringify({id,...result}));
-        } catch(error) {
-          falhas+=receipt.rows.length;
-          console.error('[Contingência] Firebase lote pendente:',JSON.stringify({id,caixas:receipt.rows.length,erro:error instanceof Error?error.message:'erro desconhecido'}));
-          // Stop on failure to avoid exhausting a newly restored quota.
-          break;
-        }
-      }
+      const pending=receipts.filter(({id,receipt})=>{
+        if(acknowledged[id]===digest(receipt)){confirmados+=receipt.rows.length;return false;}
+        return true;
+      });
       const total=receipts.reduce((n,r)=>n+r.receipt.rows.length,0);
-      console.info('[Contingência] Firebase espelhamento:',JSON.stringify({total,confirmados,gravados,pendentes:total-confirmados,falhas}));
-      return {total,confirmados,gravados,pendentes:total-confirmados};
-    });
+      this.firebaseMirrorConfirmedCount=confirmados;
+      const blocked=await redis.get(cooldown);
+      this.firebaseMirrorQuotaBlocked=!!blocked;
+      if(blocked)return {total,confirmados,gravados,pendentes:total-confirmados,falhas};
+      // At most one receipt per pass; no full journal replay or startup wait.
+      for(const {id,receipt} of pending){
+        const retryKey='upstash:lancamentos:firebase_mirror_retry:'+id+':'+digest(receipt);
+        if(await redis.get(retryKey))continue;
+        try{
+          const result=await espelharContingenciaFirebase(id,receipt);
+          await redis.hset(key,id,digest(receipt));
+          await redis.persist(key);
+          confirmados+=receipt.rows.length;gravados+=result.gravados;
+          this.lastFirebaseSync=new Date().toISOString();
+          this.firebaseMirrorConfirmedCount=confirmados;
+          this.firebaseMirrorQuotaBlocked=false;
+          console.info('[Contingência] Firebase lote confirmado:',JSON.stringify({id,...result}));
+        }catch(error){
+          falhas+=receipt.rows.length;
+          const code=String((error as {code?:unknown})?.code||'');
+          const message=error instanceof Error?error.message:'erro desconhecido';
+          if(/resource[-_ ]exhausted|quota limit exceeded/i.test(code+' '+message)){
+            await redis.set(cooldown,'1','EX',1800);
+            this.firebaseMirrorQuotaBlocked=true;
+          }else{
+            await redis.set(retryKey,'1','EX',3600);
+          }
+          console.error('[Contingência] Firebase lote pendente:',JSON.stringify({id,caixas:receipt.rows.length,erro:message}));
+        }
+        break;
+      }
+      if(pending.length)console.info('[Contingência] Firebase espelhamento incremental:',JSON.stringify({total,confirmados,gravados,pendentes:total-confirmados,falhas}));
+      return {total,confirmados,gravados,pendentes:total-confirmados,falhas};
+    }finally{
+      await redis.eval("if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0",1,lock,token).catch(()=>{});
+    }
   }
 
   private async corrigirTresGustavo(pairs: unknown) {

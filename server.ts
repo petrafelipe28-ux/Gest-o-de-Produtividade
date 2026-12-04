@@ -9,7 +9,7 @@ import { writeSync } from 'node:fs';
 import * as xlsx from 'xlsx';
 import { runStartupStage } from './server/startup';
 import { db } from './server/db';
-import { biparProduto, salvarProdutosLote, listarProdutos, listarCaixasCursor, alterarProdutoFirestore } from './server/firebase';
+import { biparProduto, salvarProdutosLote, listarProdutos, alterarProdutoFirestore } from './server/firebase';
 import { calculateRanking } from './server/ranking';
 import { sharePointService } from './server/sharepoint';
 import { myCache, invalidateCache } from './server/cache';
@@ -282,18 +282,10 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
       }
     }
 
-    // 2. Cache Miss: Busca os dados na base autoritativa em memória (18.104 caixas) com zero custo de leituras
-    let resultado: any = db.getCaixasPaginadasCursor(ultimoId, limite);
-
-    // Se a base local estiver vazia por algum motivo extraordinário, consulta o Firestore como fallback
-    if (!resultado || !Array.isArray(resultado.caixas) || resultado.caixas.length === 0) {
-      try {
-        console.log('[CACHE MISS] Base em memória vazia, consultando Firestore...');
-        resultado = await listarCaixasCursor(ultimoId, limite);
-      } catch (cloudErr) {
-        console.warn('⚠️ [Firestore] Indisponível ao consultar caixas no fallback:', cloudErr);
-      }
-    }
+    // A legitimately empty page is not a cache miss. Never bypass the
+    // recovered operational snapshot to fetch a different Firestore page.
+    if(!db.getFirebaseStatus().caixasBase.ready) return res.status(503).json({erro:'Base Geral em recuperação.'});
+    const resultado = db.getCaixasPaginadasCursor(ultimoId, limite);
 
     // 3. Salva o resultado no Redis com TTL seguro de 60 minutos (3600 segundos)
     await redisSet(redisKey, resultado, DEFAULT_REDIS_TTL);
@@ -2430,10 +2422,6 @@ async function startServer() {
     }
   }
 
-  if (process.env.LANCAMENTOS_ESPELHAR_FIREBASE === 'true' && !isFirestoreQuotaContingency()) {
-    try { await db.espelharDiarioNoFirebase(); }
-    catch(error) { console.error('[Contingência] Firebase espelhamento não confirmado:',error instanceof Error?error.message:'erro desconhecido'); }
-  }
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer } = await import('vite');
@@ -2454,6 +2442,18 @@ async function startServer() {
 
   app.listen(PORT, HOST, () => {
     sharePointService.startQueue(()=>db.getLancamentos());
+    if(process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
+      let running=false;
+      const mirror=async()=>{
+        if(running||!operationalDataReady())return;
+        running=true;
+        try{await db.espelharDiarioNoFirebase();}
+        catch(error){console.error('[Contingência] Firebase espelhamento não confirmado:',error instanceof Error?error.message:'erro desconhecido');}
+        finally{running=false;}
+      };
+      setTimeout(()=>void mirror(),15_000).unref();
+      setInterval(()=>void mirror(),120_000).unref();
+    }
     log({ stage: 'http_listen', result: 'ok', host: HOST, port: PORT, rssMiB: Math.round(process.memoryUsage.rss() / 1048576) });
   }).once('error', (error: NodeJS.ErrnoException) => {
     const reason = ['EADDRINUSE', 'EACCES', 'EADDRNOTAVAIL'].includes(error.code || '') ? error.code : 'bind_error';

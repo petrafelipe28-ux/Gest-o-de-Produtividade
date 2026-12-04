@@ -382,9 +382,10 @@ export async function saveConfigTemposOperacaoToUpstash(config: any): Promise<vo
 /**
  * Carrega o estado da base de dados salvo no Upstash Redis
  */
-async function loadReiniciosSnapshot(client: any): Promise<string> {
+async function loadReiniciosSnapshot(client: any, cacheOnly = false): Promise<string> {
   const cached = await client.get('upstash:reinicios_produtividade');
   if (cached !== null) return cached;
+  if (cacheOnly) throw new Error('Cache de zeragens ausente.');
   const { recuperarReiniciosFirestore } = await import('./firebase');
   const rows = await recuperarReiniciosFirestore();
   const payload = JSON.stringify(rows);
@@ -396,9 +397,10 @@ async function loadReiniciosSnapshot(client: any): Promise<string> {
   return newer;
 }
 
-export async function loadDatabaseStateFromUpstash(cacheOnly = false): Promise<{
+export async function loadDatabaseStateFromUpstash(cacheOnly = false, verifiedRevision?: string): Promise<{
   caixas_base?: any[];
   caixasRecoveryRequired?: boolean;
+  caixasVerifiedRevision?: string;
   supervisores?: any[];
   separadores?: any[];
   lancamentos?: any[];
@@ -433,7 +435,7 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false): Promise<{
       client.get('upstash:tempos_ociosos'),
       client.get('upstash:tempos_operacao'),
       client.get('upstash:config_tempos_operacao'),
-      loadReiniciosSnapshot(client).catch((error: any) => { reiniciosRecoveryError = error?.message || 'Falha ao recuperar zeragens'; return null; }),
+      loadReiniciosSnapshot(client, cacheOnly).catch((error: any) => { reiniciosRecoveryError = error?.message || 'Falha ao recuperar zeragens'; return null; }),
       client.get('upstash:last_sync'),
       client.get('upstash:metricas_controle')
     ]);
@@ -441,6 +443,7 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false): Promise<{
     const controle = rawControle ? JSON.parse(rawControle) : {};
     let caixas: any[] | undefined;
     let caixasRecoveryRequired = false;
+    let caixasVerifiedRevision: string | undefined;
     try {
       const [rawCaixas, rawChanges] = await Promise.all([
         client.get('upstash:caixas_base'), client.hgetall(CAIXAS_CHANGES_KEY),
@@ -448,8 +451,20 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false): Promise<{
       caixas = mergeConfirmedCaixas(rawCaixas ? JSON.parse(rawCaixas) : [], rawChanges);
     } catch (error) {
       caixasRecoveryRequired = true;
-      console.warn('[Upstash Redis] Cópia legada de caixas rejeitada; a recuperação por revisão será obrigatória.',
+      console.warn('[Upstash Redis] Cópia legada rejeitada; verificando snapshot durável sem alterar o diário.',
         error instanceof InvalidConfirmedCaixas ? error.counts : { caixasCacheUnreadable: true });
+      const snapshot = await loadDurableCaixasFromUpstash();
+      // A complete versioned snapshot supersedes a corrupt legacy overlay only
+      // when its revision was just verified against the authenticated Firestore.
+      // During explicit quota contingency the same complete snapshot is usable
+      // as an unverified copy; never interpret missing legacy items as deletions.
+      if (snapshot && snapshot.complete !== false && snapshot.items.length >= 10000 &&
+          (cacheOnly || (verifiedRevision && snapshot.revision === verifiedRevision))) {
+        caixas = snapshot.items;
+        caixasRecoveryRequired = false;
+        caixasVerifiedRevision = !cacheOnly ? snapshot.revision : undefined;
+        console.info('[Upstash Redis] Snapshot durável recuperado:',JSON.stringify({caixas:caixas.length,validado:!!caixasVerifiedRevision}));
+      }
     }
     const supervisores = rawSups ? JSON.parse(rawSups) : [];
     const separadores = rawSeps ? JSON.parse(rawSeps) : [];
@@ -463,6 +478,7 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false): Promise<{
     return {
       caixas_base: caixas,
       caixasRecoveryRequired,
+      caixasVerifiedRevision,
       supervisores,
       separadores,
       lancamentos,

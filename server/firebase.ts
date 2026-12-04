@@ -67,6 +67,8 @@ export function getFirestoreDb() {
 let identity: ReturnType<typeof createFirestoreIdentityLease> | undefined;
 export function isFirestoreIdentityReady() { return identity?.ready() ?? false; }
 let quotaContingency = false;
+let startupCaixasRevision: string | undefined;
+export function getStartupCaixasRevision() { return startupCaixasRevision; }
 export function isFirestoreQuotaContingency() { return quotaContingency; }
 
 export async function initializeFirestoreIdentity(log?: IdentityLog) {
@@ -104,7 +106,12 @@ export async function initializeFirestoreIdentity(log?: IdentityLog) {
     currentUser: () => auth.currentUser,
     signIn: async () => (await signInWithEmailAndPassword(auth, email, password)).user,
     probe: async () => {
-      try { return await getDocFromServer(doc(db, 'config', 'caixas_base_revision')); }
+      try {
+        const revision = await getDocFromServer(doc(db, 'config', 'caixas_base_revision'));
+        startupCaixasRevision = revision.exists() ? revision.data().revision : 'initial-v2';
+        if (typeof startupCaixasRevision !== 'string' || !startupCaixasRevision) throw new Error('Revisão da Base Geral inválida.');
+        return revision;
+      }
       catch (error) {
         // Only explicit quota exhaustion, after successful project, UID and token checks.
         if (process.env.LANCAMENTOS_CONTINGENCIA === 'true' &&
@@ -153,7 +160,7 @@ export async function getFirestoreCollectionCount(collectionName: string): Promi
 }
 
 /** Count only: a failed aggregation is unavailable, not an empty collection. */
-export async function getFirestoreAggregateStats() {
+async function fetchFirestoreAggregateStats() {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firestore indisponível para contagem.');
   const collections = {
@@ -165,6 +172,29 @@ export async function getFirestoreAggregateStats() {
     return [key, snapshot.data().count] as const;
   }));
   return Object.fromEntries(entries);
+}
+
+// Aggregate counts are diagnostics, not the operational data source. Share one
+// request across supervisors and stop retrying on quota exhaustion.
+let aggregateStatsCache: Awaited<ReturnType<typeof fetchFirestoreAggregateStats>> | undefined;
+let aggregateStatsFlight: Promise<Awaited<ReturnType<typeof fetchFirestoreAggregateStats>>> | undefined;
+let aggregateStatsUntil = 0;
+export async function getFirestoreAggregateStats() {
+  if (aggregateStatsFlight) return aggregateStatsFlight;
+  if (Date.now() < aggregateStatsUntil) {
+    if (aggregateStatsCache) return aggregateStatsCache;
+    throw new Error('Contagens temporariamente indisponíveis.');
+  }
+  aggregateStatsFlight = fetchFirestoreAggregateStats().then(value => {
+    aggregateStatsCache = value;
+    aggregateStatsUntil = Date.now() + 15 * 60_000;
+    return value;
+  }).catch(error => {
+    aggregateStatsCache = undefined;
+    aggregateStatsUntil = Date.now() + ((error as {code?:string})?.code === 'resource-exhausted' ? 60 * 60_000 : 60_000);
+    throw error;
+  }).finally(() => { aggregateStatsFlight = undefined; });
+  return aggregateStatsFlight;
 }
 
 /**
