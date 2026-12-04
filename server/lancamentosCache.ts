@@ -1,3 +1,4 @@
+import {recordDbUsage} from './dbUsage';
 import { createHash } from 'node:crypto';
 
 export const LANCAMENTOS_CACHE_TTL = 48 * 60 * 60;
@@ -81,17 +82,28 @@ export async function saveLancamentosPartitions(client: any, rows: any[]): Promi
     group.push(row); groups.set(month, group);
   }
   const parts: Entry[] = [];
+  const previousKeys=new Set<string>(expected?JSON.parse(expected).parts.map((p:Entry)=>p.key):[]);
+  let writes=0,skipped=0,bytes=0;
   for (const [month, items] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
     const payload = JSON.stringify([...items].sort((a, b) => a.id.localeCompare(b.id)));
     const digest = createHash('sha256').update(payload).digest('hex');
     const key = `upstash:lancamentos:month:${month}:${digest}`;
     // NX preserves an unchanged month's deadline instead of extending it on every save.
-    if (month === 'sem-data') await client.set(key, payload, 'NX');
-    else await client.set(key, payload, 'EX', LANCAMENTOS_CACHE_TTL, 'NX');
+    if(previousKeys.has(key)&&await client.exists(key)){skipped++;}
+    else {
+      const stored=month==='sem-data'?await client.set(key,payload,'NX'):await client.set(key,payload,'EX',LANCAMENTOS_CACHE_TTL,'NX');
+      if(stored==='OK')writes++;
+      bytes+=Buffer.byteLength(payload);
+    }
     parts.push({ month, key, count: items.length });
   }
   const next = JSON.stringify({ version: 1, parts });
+  if(next===expected){
+    if((await client.get(LANCAMENTOS_MANIFEST)??'')!==expected)throw new Error('Cache atualizado por outra instância; publicação cancelada.');
+    recordDbUsage('Upstash / partições de lançamentos',{writes,skipped:skipped+1,bytes});return;
+  }
   const published = await client.eval(PUBLISH, 2, LANCAMENTOS_MANIFEST, LEGACY, expected, next, LANCAMENTOS_CACHE_TTL);
   if (published !== 1) throw new Error('Publicação de cache recusada: outra instância atualizou o histórico.');
   baselines.set(client, next);
+  recordDbUsage('Upstash / partições de lançamentos',{writes:writes+1,skipped,bytes:bytes+Buffer.byteLength(next)});
 }

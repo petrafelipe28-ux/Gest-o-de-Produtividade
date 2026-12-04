@@ -8,7 +8,7 @@ const result = await build({ entryPoints:['server/lancamentosCache.ts'],bundle:t
 const {loadLancamentosPartitions:load,saveLancamentosPartitions:save,LANCAMENTOS_MANIFEST:manifest,LANCAMENTOS_CACHE_TTL:ttl}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 function fake(initial={}) {
   const data=new Map(Object.entries(initial)), deadlines=new Map(), calls=[];
-  const client={get:async k=>data.get(k)??null,set:async(k,v,...args)=>{
+  const client={get:async k=>data.get(k)??null,exists:async k=>data.has(k)?1:0,set:async(k,v,...args)=>{
     calls.push([k,...args]); if(args.includes('NX')&&data.has(k))return null;
     data.set(k,v); if(args.includes('EX'))deadlines.set(k,args[args.indexOf('EX')+1]); return 'OK';
   },eval:async(script,n,key,legacy,expected,next,seconds)=>{
@@ -99,4 +99,10 @@ test('pending mutation ignores all cache records without trying monthly recovery
  let called=false;
  assert.equal(await load(f.client,async()=>{called=true;return rows},true),undefined);
  assert.equal(called,false);
+});
+
+test('unchanged month is not sent again and missing part is repaired',async()=>{
+ const f=fake();await load(f.client,()=>[]);await save(f.client,rows);const p=JSON.parse(f.data.get(manifest)).parts;f.calls.length=0;
+ await save(f.client,rows);assert.equal(f.calls.length,0);
+ f.data.delete(p[0].key);await save(f.client,rows);assert.deepEqual(f.calls.map(x=>x[0]),[p[0].key]);
 });

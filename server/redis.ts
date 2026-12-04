@@ -1,3 +1,4 @@
+import {recordDbUsage} from './dbUsage';
 import { randomUUID as mutationUUID } from 'node:crypto';
 import { loadLancamentosPartitions, saveLancamentosPartitions, REINICIOS_CACHE_TTL } from './lancamentosCache';
 import { CAIXAS_CHANGES_KEY, InvalidConfirmedCaixas, mergeConfirmedCaixas, persistConfirmedCaixas } from './caixasConfirmedChanges';
@@ -360,7 +361,9 @@ export async function saveTemposOperacaoToUpstash(tempos: any[]): Promise<void> 
   const client = getRedisClient();
   if (!client) return;
   try {
-    await client.set('upstash:tempos_operacao', JSON.stringify(tempos), 'EX', DEFAULT_REDIS_TTL);
+    const payload=JSON.stringify(tempos);
+    const changed=await client.eval("local old=redis.call('GET',KEYS[1]); if old==ARGV[1] then if redis.call('TTL',KEYS[1])>=0 then redis.call('PERSIST',KEYS[1]); return 1 end return 0 end redis.call('SET',KEYS[1],ARGV[1]); return 1",1,'upstash:tempos_operacao',payload);
+    recordDbUsage('Upstash / tempos de operação',{writes:Number(changed),skipped:1-Number(changed),bytes:Buffer.byteLength(payload)});
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Erro ao salvar tempos de operação:', err.message);
   }
@@ -444,7 +447,12 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false, verifiedRe
     let caixas: any[] | undefined;
     let caixasRecoveryRequired = false;
     let caixasVerifiedRevision: string | undefined;
-    try {
+    const durable=verifiedRevision?await loadDurableCaixasFromUpstash():null;
+    if(durable&&durable.complete!==false&&durable.items.length>=10000&&durable.revision===verifiedRevision){
+      caixas=durable.items;caixasVerifiedRevision=durable.revision;
+      recordDbUsage('Upstash / recuperação da base durável',{skipped:1,bytes:Buffer.byteLength(JSON.stringify(caixas))});
+      console.info('[Upstash Redis] Snapshot durável recuperado:',JSON.stringify({caixas:caixas.length,validado:true}));
+    }else try {
       const [rawCaixas, rawChanges] = await Promise.all([
         client.get('upstash:caixas_base'), client.hgetall(CAIXAS_CHANGES_KEY),
       ]);
@@ -453,7 +461,7 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false, verifiedRe
       caixasRecoveryRequired = true;
       console.warn('[Upstash Redis] Cópia legada rejeitada; verificando snapshot durável sem alterar o diário.',
         error instanceof InvalidConfirmedCaixas ? error.counts : { caixasCacheUnreadable: true });
-      const snapshot = await loadDurableCaixasFromUpstash();
+      const snapshot = durable || await loadDurableCaixasFromUpstash();
       // A complete versioned snapshot supersedes a corrupt legacy overlay only
       // when its revision was just verified against the authenticated Firestore.
       // During explicit quota contingency the same complete snapshot is usable

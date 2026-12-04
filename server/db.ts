@@ -1,3 +1,5 @@
+import {recordDbUsage} from './dbUsage';
+import {planCaixasImport} from './caixasImportPlan';
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import {sharePointOutbox} from './sharepointOutbox';
@@ -1445,55 +1447,9 @@ class Database {
 
   private async performBulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number }> {
     await this.ensureCaixasAtualizadas();
-    let inserted = 0;
-    let updated = 0;
-    const now = new Date().toISOString();
-    const toSave: CaixaBase[] = [];
-
-    // O(1) Map para processamento instantâneo mesmo com 50.000+ caixas
-    const existingMap = new Map<string, CaixaBase>();
-    for (const c of this.data.caixas_base) {
-      existingMap.set(c.caixa.toUpperCase(), c);
-    }
-
-    for (const row of rows) {
-      if (!row.caixa || !row.pedido) continue;
-      const cleanCode = String(row.caixa).trim().toUpperCase();
-      const existing = existingMap.get(cleanCode);
-      const itemsCount = Math.max(1, parseInt(String(row.itens), 10) || 1);
-      const capDate = row.data_captacao ? new Date(row.data_captacao).toISOString() : now;
-      const cepStr = row.cep_entrega ? String(row.cep_entrega).trim() : '';
-      const rotaStr = row.rota ? String(row.rota).trim() : '';
-      const permanentId = existing ? existing.id : `cx_${cleanCode.replace(/[^A-Za-z0-9_-]/g, '_')}`;
-
-      if (existing) {
-        const staged = { ...existing };
-        staged.pedido = String(row.pedido).trim();
-        staged.itens = itemsCount;
-        staged.data_captacao = capDate;
-        if (cepStr) staged.cep_entrega = cepStr;
-        if (rotaStr) staged.rota = rotaStr;
-        staged.updatedAt = now;
-        toSave.push(staged);
-        existingMap.set(cleanCode, staged);
-        updated++;
-      } else {
-        const newBox: CaixaBase = {
-          id: permanentId,
-          caixa: cleanCode,
-          pedido: String(row.pedido).trim(),
-          itens: itemsCount,
-          data_captacao: capDate,
-          cep_entrega: cepStr || undefined,
-          rota: rotaStr || undefined,
-          updatedAt: now
-        };
-        existingMap.set(cleanCode, newBox);
-        toSave.push(newBox);
-        inserted++;
-      }
-    }
-
+    const {toSave,inserted,updated,skipped}=planCaixasImport(this.data.caixas_base,rows,new Date().toISOString());
+    recordDbUsage('Firebase / importação da Base Geral',{skipped});
+    console.info('[Consumo] importação Base Geral:',JSON.stringify({recebidas:rows.length,inseridas:inserted,alteradas:updated,ignoradas:skipped}));
     // Não apresenta importação como concluída antes de confirmar a persistência.
     if (toSave.length > 0) {
       const saved = await batchSaveToFirestore('caixas_base', toSave);
@@ -2052,7 +2008,7 @@ class Database {
     await Promise.allSettled([
       sharePointOutbox.stage(lancamentos).catch(()=>console.warn('[SharePoint] Bipes serão recuperados pela reconciliação.')),
       saveLancamentosToUpstash(this.data.lancamentos),
-      saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000)),
+      ...(novosTempos.length ? [saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000))] : []),
       ...novosTempos.map(async tempo => {
         const timestamp = Date.parse(tempo.timestampConfirmacao);
         if (this.data.tempos_operacao.some(t => t.operadorId === tempo.operadorId && Date.parse(t.timestampConfirmacao) > timestamp)) return;
