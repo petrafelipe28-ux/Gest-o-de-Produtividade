@@ -1,3 +1,4 @@
+import {recordDbUsage} from './dbUsage';
 import { createFirestoreIdentityLease } from './firestoreIdentityLease';
 import { FirebaseIdentityStepError, runFirebaseIdentityStep, type IdentityLog } from './firestoreIdentityDiagnostics';
 import { initializeApp } from 'firebase/app';
@@ -545,6 +546,7 @@ async function mutateCaixas(items: any[], deletedIds: string[] = []): Promise<vo
     transaction.set(doc(db, 'caixas_base_changes', after), { sequence, revision: after, items, deletedIds });
     return { before, after };
   });
+  recordDbUsage('Firebase / alteração da Base Geral',{writes:items.length+2});
   await patchDurableCaixasInUpstash(before, after, items, deletedIds);
 }
 
@@ -835,7 +837,7 @@ export async function saveDocumentToFirestore(collectionName: string, docId: str
     const dataWithId = { ...data, id: docId };
     const cleaned = cleanForFirestore(dataWithId);
     if (collectionName === 'caixas_base') await mutateCaixas([cleaned]);
-    else await setDoc(docRef, cleaned, { merge: true });
+    else {await setDoc(docRef, cleaned, { merge: true });recordDbUsage('Firebase / documento '+collectionName,{writes:1});}
     console.log(`🔥 [Firestore] Documento ${docId} persistido com sucesso em [${collectionName}]`);
     return true;
   } catch (error: any) {
@@ -926,6 +928,7 @@ export async function batchSaveToFirestore(collectionName: string, items: { id: 
         batch.set(docRef, cleaned, { merge: true });
       }
       await batch.commit();
+      recordDbUsage('Firebase / lote '+collectionName,{writes:chunk.length});
       saved += chunk.length;
     }
     console.log(`🔥 [Firestore Persistência] Gravados ${saved} itens na coleção [${collectionName}].`);

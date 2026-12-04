@@ -1,3 +1,4 @@
+import {recordDbUsage} from './dbUsage';
 import { createHash, randomUUID } from 'node:crypto';
 import { doc, getDocFromServer, runTransaction } from 'firebase/firestore';
 import { getFirestoreDb } from './firebase';
@@ -64,7 +65,7 @@ export async function commitLancamentoConfirmation<T>(
     throw Object.assign(new Error('Lote muito grande para confirmação única. Divida em lotes menores.'), { statusCode: 400 });
   }
   const receiptRef = doc(db, 'config', `confirmacao_lancamento_${identity.id}`);
-  return runTransaction(db, async transaction => {
+  const result=await runTransaction(db, async transaction => {
     const existing = readReceipt(await transaction.get(receiptRef), identity.fingerprint);
     if (existing) return { response: existing.response, tempos: existing.tempos, replayed: true };
     const previous = new Map<string, TempoOperacao>();
@@ -89,6 +90,8 @@ export async function commitLancamentoConfirmation<T>(
     transaction.set(receiptRef, receipt);
     return { response, tempos, replayed: false };
   });
+  recordDbUsage('Firebase / confirmação de pedidos',{writes:result.replayed?0:lancamentos.length+result.tempos.length*2+1,skipped:result.replayed?1:0});
+  return result;
 }
 
 
@@ -107,12 +110,12 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
   const ref=doc(db,'config','confirmacao_lancamento_'+id);
   const ops=[...new Set(tempos.map(t=>t.operadorId))];
   if(rows.length+tempos.length+ops.length+1>500) throw new Error('Lote excede limite de gravação do Firebase.');
-  return runTransaction(db,async transaction=>{
+  const result=await runTransaction(db,async transaction=>{
     const previous=await transaction.get(ref);
     if(previous.exists()){
       const data=previous.data();
       if(data.fingerprint!==receipt.fingerprint) throw new Error('Comprovante Firebase divergente: '+id);
-      if(data.contingenciaMirrorDigest===digest) return {gravados:0,confirmados:receipt.rows.length,replayed:true,provisorios:provisional.length};
+      if(data.contingenciaMirrorDigest===digest) return {gravados:0,confirmados:receipt.rows.length,replayed:true,provisorios:provisional.length,documentWrites:0};
       // A provisional-only receipt has no canonical launch documents.
       // Amend only its confirmation after matching the original digest.
       if(id==='admin_20261204_lucas_provisorios_21_v1' && receipt.provisionalRemoval &&
@@ -121,7 +124,7 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
          receipt.removedRows?.length===11 &&
          receipt.removedRows.every(row=>row.pedidoPendente===true && row.pedido==='' && row.itens===0)){
         transaction.set(ref,JSON.parse(JSON.stringify({fingerprint:receipt.fingerprint,response:receipt.response,tempos,contingenciaMirrorDigest:digest})));
-        return {gravados:0,confirmados:receipt.rows.length,replayed:false,provisorios:provisional.length};
+        return {gravados:0,confirmados:receipt.rows.length,replayed:false,provisorios:provisional.length,documentWrites:1};
       }
       const correction=receipt.firebaseCorrection;
       if(!correction || data.contingenciaMirrorDigest!==correction.previousDigest || correction.originals.length<1 || correction.originals.length>3) throw new Error('Comprovante Firebase divergente: '+id);
@@ -137,7 +140,7 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
       }
       for(const p of patches) transaction.set(p.ref,JSON.parse(JSON.stringify(p.next)));
       transaction.set(ref,JSON.parse(JSON.stringify({fingerprint:receipt.fingerprint,response:receipt.response,tempos,contingenciaMirrorDigest:digest})));
-      return {gravados:0,confirmados:rows.length,replayed:false,corrigidos:patches.length};
+      return {gravados:0,confirmados:rows.length,replayed:false,corrigidos:patches.length,documentWrites:patches.length+1};
     }
     const rowRefs=rows.map(row=>doc(db,'lancamentos',row.id));
     const tempoRefs=tempos.map(t=>doc(db,'tempos_operacao',t.id));
@@ -160,15 +163,17 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
     }
     const canonical=JSON.parse(JSON.stringify({fingerprint:receipt.fingerprint,response:receipt.response,tempos,contingenciaMirrorDigest:digest}));
     if(Buffer.byteLength(JSON.stringify(canonical))>750000) throw new Error('Comprovante muito grande.');
-    let gravados=0;
-    rows.forEach((row,i)=>{if(!existingRows[i].exists()){transaction.set(rowRefs[i],JSON.parse(JSON.stringify(row)));gravados++;}});
-    tempos.forEach((tempo,i)=>{if(!existingTempos[i].exists())transaction.set(tempoRefs[i],JSON.parse(JSON.stringify(tempo)));});
+    let gravados=0,documentWrites=1;
+    rows.forEach((row,i)=>{if(!existingRows[i].exists()){transaction.set(rowRefs[i],JSON.parse(JSON.stringify(row)));gravados++;documentWrites++;}});
+    tempos.forEach((tempo,i)=>{if(!existingTempos[i].exists()){transaction.set(tempoRefs[i],JSON.parse(JSON.stringify(tempo)));documentWrites++;}});
     ops.forEach((op,i)=>{
       const latest=tempos.filter(t=>t.operadorId===op).sort((a,b)=>Date.parse(b.timestampConfirmacao)-Date.parse(a.timestampConfirmacao))[0];
       const old=previousCursors[i].exists()?previousCursors[i].data()?.tempo:null;
-      if(latest&&(!old||Date.parse(latest.timestampConfirmacao)>Date.parse(old.timestampConfirmacao)))transaction.set(cursors[i],JSON.parse(JSON.stringify({tempo:latest})));
+      if(latest&&(!old||Date.parse(latest.timestampConfirmacao)>Date.parse(old.timestampConfirmacao))){transaction.set(cursors[i],JSON.parse(JSON.stringify({tempo:latest})));documentWrites++;}
     });
     transaction.set(ref,canonical);
-    return {gravados,confirmados:receipt.rows.length,replayed:false,provisorios:provisional.length};
+    return {gravados,confirmados:receipt.rows.length,replayed:false,provisorios:provisional.length,documentWrites};
   });
+  recordDbUsage('Firebase / espelhamento de pedidos',{writes:result.documentWrites,skipped:result.replayed?1:0});
+  return result;
 }

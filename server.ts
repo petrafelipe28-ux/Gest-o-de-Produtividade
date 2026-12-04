@@ -1,3 +1,4 @@
+import {getDbUsage} from './server/dbUsage';
 import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency } from './server/firebase';
 import { readSessionCookie } from './server/sessionSecurity';
 import { createSecurity } from './server/securityMiddleware';
@@ -2368,6 +2369,7 @@ app.get('/api/firebase/status', (req: Request, res: Response) => {
     const isCloud = isUpstashCloudActive();
     res.json({
       ...status,
+      consumo:getDbUsage(),
       redis: {
         configured: true,
         connected: isRedisAvailable(),
@@ -2442,6 +2444,7 @@ async function startServer() {
 
   app.listen(PORT, HOST, () => {
     sharePointService.startQueue(()=>db.getLancamentos());
+    setInterval(()=>console.info('[Consumo] rotinas:',JSON.stringify(getDbUsage())),15*60_000).unref();
     if(process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
       let running=false;
       const mirror=async()=>{

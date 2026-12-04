@@ -23,6 +23,7 @@ interface FirebaseStatusData {
   projectId: string;
   firestoreDatabaseId: string;
   lastSync: string;
+  consumo?:{startedAt:string;scope:string;rows:Array<{routine:string;calls:number;writes:number;skipped:number;bytes:number}>};
   counts: {
     lancamentos: number;
     separadores: number;
@@ -422,6 +423,19 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
             </div>
           )}
 
+          {status?.consumo && (
+            <section className="p-4 rounded-2xl bg-white dark:bg-[#140C14] border border-amber-600/30 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-black uppercase text-[#6B1D2F] dark:text-[#E08B2B]">Consumo por rotina</h3>
+                <button type="button" onClick={fetchStatus} disabled={loading} className="text-xs font-bold underline">Atualizar</button>
+              </div>
+              <p className="text-[11px]">Desde {new Date(status.consumo.startedAt).toLocaleString('pt-BR')}. Contadores parciais do servidor; reiniciam no deploy e não equivalem à cobrança dos bancos.</p>
+              <div className="overflow-x-auto"><table className="w-full text-[11px] text-left"><thead><tr><th>Rotina</th><th>Execuções</th><th>Gravações*</th><th>Ignoradas*</th><th>Dados (KB)*</th></tr></thead><tbody>
+              {status.consumo.rows.map(row=><tr key={row.routine} className="border-t border-black/10 dark:border-white/10"><td className="py-2 pr-2">{row.routine}</td><td>{row.calls.toLocaleString('pt-BR')}</td><td>{row.writes.toLocaleString('pt-BR')}</td><td>{row.skipped.toLocaleString('pt-BR')}</td><td>{(row.bytes/1024).toLocaleString('pt-BR',{maximumFractionDigits:1})}</td></tr>)}
+              </tbody></table></div>
+              <p className="text-[10px] opacity-80">* Somente operações instrumentadas. Os dados representam payloads observados, não tráfego faturado.</p>
+            </section>
+          )}
           {/* Sync notification message */}
           {syncMessage && (
             <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-2 shadow-sm">
