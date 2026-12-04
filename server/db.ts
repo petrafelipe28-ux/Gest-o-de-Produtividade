@@ -1545,6 +1545,7 @@ class Database {
     if (!modoContingencia()) throw new Error('Contingência não habilitada.');
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
+    if (input?.id === 'admin_20261204_adicional_57_v1' && input?.additional === true) return this.registrarAdicional57(input.rows);
     if (input?.id === 'admin_20261204_lucas_provisorios_21_v1' && input?.provisional === true) return this.registrarLucasProvisorios(input.caixas);
     if (input?.id === 'admin_20261204_itallo_gustavo_3_v1' && input?.transfer === true) return this.corrigirTresGustavo(input.pairs);
     if (input?.id === 'admin_20261203_itallo_retirada_29_v1' && input?.remove === true) return this.retirarItalloAdministrativo(input.pairs);
@@ -1596,6 +1597,50 @@ class Database {
     const result = await this.bulkAddLancamentos(entries, batchId);
     console.info('[Contingência] lote administrativo:', JSON.stringify({ solicitadas: total, validas: entries.length, inseridas: result.totalInserted, duplicadas: result.duplicatesCount, pendentes: total-entries.length, replayed: result.replayed, porSeparador: Object.fromEntries([...new Set(result.lancamentos.map((l: Lancamento) => l.separador_nome))].map(nome => [nome, result.lancamentos.filter((l: Lancamento) => l.separador_nome === nome).length])) }));
     return result;
+  }
+
+  private async registrarAdicional57(inputRows: unknown) {
+    const expected=[{"caixa":"1666351873","pedido":"545052515","name":"BRUNO HENRIQUE"},{"caixa":"1666351881","pedido":"545052517","name":"LUCAS CONDE"},{"caixa":"1666351903","pedido":"545054066","name":"LUCAS CONDE"},{"caixa":"1666351954","pedido":"545058402","name":"LUCAS CONDE"},{"caixa":"1666351970","pedido":"545082168","name":"BRUNO HENRIQUE"},{"caixa":"1666352047","pedido":"545111958","name":"BRUNO HENRIQUE"},{"caixa":"1666352098","pedido":"545159802","name":"BRUNO HENRIQUE"},{"caixa":"1666352233","pedido":"545195066","name":"LUCAS CONDE"},{"caixa":"1666352314","pedido":"545238785","name":"LUCAS CONDE"},{"caixa":"1666352462","pedido":"545274264","name":"BRUNO HENRIQUE"},{"caixa":"1666352470","pedido":"545274824","name":"LUCAS CONDE"},{"caixa":"1667005910","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667005928","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667005936","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667005944","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667005952","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667005960","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667005979","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667005987","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667005995","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006002","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006010","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006029","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006037","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006045","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006053","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006061","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006070","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006088","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006096","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006100","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006118","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006126","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006134","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006142","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006150","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006169","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006177","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006185","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006193","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006215","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006231","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006240","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006258","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006274","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006290","pedido":"","name":"DAIANE TEREZA"},{"caixa":"1667006312","pedido":"545477939","name":"DAIANE TEREZA"},{"caixa":"1667006339","pedido":"545477941","name":"DAIANE TEREZA"},{"caixa":"1667006355","pedido":"545482790","name":"DAIANE TEREZA"},{"caixa":"1667006371","pedido":"545483046","name":"DAIANE TEREZA"},{"caixa":"1667006398","pedido":"545483130","name":"DAIANE TEREZA"},{"caixa":"1667064746","pedido":"545207771","name":"BRUNO HENRIQUE"},{"caixa":"1667064754","pedido":"545210711","name":"BRUNO HENRIQUE"},{"caixa":"1667064762","pedido":"545220008","name":"BRUNO HENRIQUE"},{"caixa":"1667064770","pedido":"545263844","name":"BRUNO HENRIQUE"},{"caixa":"1667064789","pedido":"545269168","name":"BRUNO HENRIQUE"},{"caixa":"1667064797","pedido":"545287961","name":"BRUNO HENRIQUE"}];
+    if(!Array.isArray(inputRows)||JSON.stringify(inputRows)!==JSON.stringify(expected)) throw new Error('Lista administrativa divergente.');
+    return this.runLancamentosWrite(async()=>{
+      const names=['BRUNO HENRIQUE','DAIANE TEREZA','LUCAS CONDE'];
+      const operators=new Map<string,Separador>();
+      for(const name of names){
+        const matches=this.data.separadores.filter(s=>(name==='DAIANE TEREZA'||s.ativo)&&(name==='LUCAS CONDE'?['CONDE','LUCAS CONDE'].includes(s.nome.trim().toUpperCase()):s.nome.trim().toUpperCase()===name));
+        if(matches.length!==1) throw new Error('Cadastro não confirmado: '+name);
+        operators.set(name,matches[0]);
+      }
+      const identity=confirmationIdentity('administrative-57', {rows:expected,operators:names.map(n=>operators.get(n)!.id)}, 'admin_20261204_adicional_57_v1');
+      const prior=await readContingencia(identity);
+      if(prior){
+        this.aplicarContingencia(prior);
+        await this.publishConfirmedLancamentos(prior.rows,prior.tempos,true);
+        console.info('[Contingência] adicional 57:',JSON.stringify({solicitadas:57,inseridas:0,confirmadas:prior.rows.length,provisorias:prior.rows.filter(r=>r.pedidoPendente).length,replayed:true}));
+        return prior.response;
+      }
+      const now=new Date().toISOString();
+      const rows:Lancamento[]=[];
+      const rejectedDuplicates:Array<{caixa:string;pedido:string;motivo:string}>=[];
+      const conflicts:string[]=[];
+      for(const entry of expected){
+        const sep=operators.get(entry.name)!;
+        const box=await this.findCaixaByCode(entry.caixa);
+        if(box && (box.caixa!==entry.caixa || (entry.pedido && box.pedido!==entry.pedido))){conflicts.push(entry.caixa);continue;}
+        const valid=Boolean(box&&/^\d{9}$/.test(box.pedido)&&Number.isSafeInteger(box.itens)&&box.itens>0);
+        const pedido=valid?box!.pedido:entry.pedido;
+        const existing=this.findDuplicateLancamento(entry.caixa,pedido);
+        if(existing || rows.some(r=>areCodesMatching(r.caixa,entry.caixa)||areCodesMatching(r.pedido,pedido)||areCodesMatching(r.caixa,pedido)||areCodesMatching(r.pedido,entry.caixa))){
+          rejectedDuplicates.push({caixa:entry.caixa,pedido,motivo:'Registro original mantido.'});continue;
+        }
+        rows.push({id:'lanc_'+randomUUID(),data:now,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,pedido,itens:valid?box!.itens:0,...(!valid?{pedidoPendente:true}:{}),autor:'Importação administrativa (contingência)',autor_email:'',observacoes:valid?'Registro administrativo de lista informada pelo responsável.':pedido?'Provisório: número do pedido informado; aguardando confirmação da base e materiais.':'Provisório: aguardando número do pedido e materiais.',createdAt:now});
+      }
+      const response={lancamentos:rows,totalInserted:rows.length,duplicatesCount:rejectedDuplicates.length,rejectedDuplicates,conflicts};
+      const saved=await commitContingencia(identity,rows,response,[]);
+      this.pendingLancamentosCount+=saved.rows.length;
+      await this.publishConfirmedLancamentos(saved.rows,[],true);
+      console.info('[Contingência] adicional 57:',JSON.stringify({solicitadas:57,inseridas:saved.rows.length,confirmadas:saved.rows.length,duplicadas:rejectedDuplicates.length,conflitos:conflicts,provisorias:saved.rows.filter(r=>r.pedidoPendente).length,itens:saved.rows.reduce((n,r)=>n+r.itens,0),porSeparador:Object.fromEntries(names.map(name=>[name,saved.rows.filter(r=>r.separador_id===operators.get(name)!.id).length])),replayed:false}));
+      return saved.response;
+    });
   }
 
   private async registrarLucasProvisorios(caixas: unknown) {

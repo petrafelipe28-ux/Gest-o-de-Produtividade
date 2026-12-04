@@ -100,7 +100,7 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
   // Provisional scans are backed up in the canonical config receipt only.
   // Existing Firestore launch validation requires a positive material quantity.
   const provisional=receipt.rows.filter(row=>row.pedidoPendente===true);
-  if(provisional.length&&(provisional.length!==receipt.rows.length||provisional.some(row=>row.pedido!==''||row.itens!==0)||receipt.tempos.length)) throw new Error('Lote provisório inconsistente.');
+  if(provisional.length&&(provisional.some(row=>(row.pedido!==''&&!/^\d{9}$/.test(row.pedido))||row.itens!==0)||receipt.tempos.length)) throw new Error('Lote provisório inconsistente.');
   const rows=receipt.rows.filter(row=>!row.pedidoPendente);
   const tempos=receipt.tempos;
   const digest=createHash('sha256').update(JSON.stringify([receipt.fingerprint,receipt.rows,tempos,receipt.response])).digest('hex');
