@@ -21,3 +21,9 @@ test('meia-noite muda os totais sem apagar histórico',()=>{
  assert.equal(next.totalItensHoje,3);assert.equal(next.total,2);assert.equal(next.data,'2026-11-12');
  assert.equal(summarizeLaunches(rows,new Date('2026-11-13T03:00:00Z')).totalItensHoje,0);
 });
+
+test('caixas provisórias contam pedidos distintos sem materiais fictícios',()=>{
+ const rows=[{data:'2026-12-04T15:00:00Z',itens:0,pedido:'',caixa:'1667001639',pedidoPendente:true},{data:'2026-12-04T15:00:00Z',itens:0,pedido:'',caixa:'1667001485',pedidoPendente:true},{data:'2026-12-04T15:00:00Z',itens:5,pedido:'545123456'}];
+ const result=summarizeLaunches(rows,new Date('2026-12-04T16:00:00Z'));
+ assert.equal(result.totalPedidosHoje,3);assert.equal(result.totalItensHoje,5);
+});

@@ -1,5 +1,5 @@
 /** Counts canonical records in memory, never the browser's current page. */
-export function summarizeLaunches(records: Array<{ data: string; itens?: number; pedido?: string }>, now = new Date()) {
+export function summarizeLaunches(records: Array<{ data: string; itens?: number; pedido?: string; caixa?: string; pedidoPendente?: boolean }>, now = new Date()) {
   const format = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
   const today = format.format(now);
   let totalHoje = 0;
@@ -12,7 +12,8 @@ export function summarizeLaunches(records: Array<{ data: string; itens?: number;
     const itens = Number(record.itens);
     if (Number.isFinite(itens) && itens >= 0) totalItensHoje += itens;
     const pedido = String(record.pedido || '').trim().toUpperCase();
-    if (pedido) pedidos.add(pedido);
+    if (record.pedidoPendente && record.caixa) pedidos.add('PROVISORIO_CAIXA:'+record.caixa);
+    else if (pedido) pedidos.add(pedido);
   }
   return { data: today, total: records.length, totalHoje, totalItensHoje, totalPedidosHoje: pedidos.size, atualizadoEm: now.toISOString() };
 }

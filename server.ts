@@ -1383,8 +1383,8 @@ app.get('/api/separadores', (req: Request, res: Response) => {
   // Attach quick all-time stats
   let withStats = separadores.map(s => {
     const userLaunches = lancamentos.filter(l => l.separador_id === s.id);
-    const totalItens = userLaunches.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
-    const totalPedidos = new Set(userLaunches.map(l => l.pedido)).size;
+    const totalItens = userLaunches.reduce((acc, l) => acc + (l.pedidoPendente ? 0 : (Number(l.itens) || 1)), 0);
+    const totalPedidos = new Set(userLaunches.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size;
     const ultimoLancamento = userLaunches.length > 0 ? userLaunches[0].data : null;
 
     return {

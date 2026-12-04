@@ -9,7 +9,7 @@ const STAGE="local n=0 for i=1,#ARGV,3 do local p=redis.call('HGET',KEYS[1],ARGV
 const CONFIRM="redis.call('HSET',KEYS[2],ARGV[1],ARGV[3]) if redis.call('HGET',KEYS[1],ARGV[1])==ARGV[2] then redis.call('HDEL',KEYS[1],ARGV[1]) end return 1";
 const UNLOCK="if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0";
 type Event={tipo_evento:'LANCAMENTO_EXPEDICAO'|'LANCAMENTO_EXCLUIDO';operacao:'UPSERT'|'DELETE';pedido:string;caixa:string;colaborador:string;itens:number;data:string;hora:string;timestamp:string;supervisor:string;observacao:string;chave_evento:string};
-type Order=Pick<Lancamento,'pedido'|'caixa'|'separador_nome'|'itens'|'data'|'autor'|'observacoes'>;
+type Order=Pick<Lancamento,'pedido'|'caixa'|'separador_nome'|'itens'|'data'|'autor'|'observacoes'|'pedidoPendente'>;
 function client(){const c=getRedisClient();if(!c)throw new Error('Redis indisponível para fila SharePoint.');return c;}
 function makeEvent(row:Order,operation:'UPSERT'|'DELETE'):Event {
   const pedido=String(row.pedido||'').trim();
@@ -34,6 +34,7 @@ export class SharePointOutbox {
       const events=new Map<string,Event>(), ambiguous=new Set<string>();
       let invalid=0;
       for(const row of rows){
+        if(row.pedidoPendente)continue; // Never send incomplete orders to SharePoint.
         let event:Event;try{event=makeEvent(row,operation);}catch{invalid++;continue;}
         const previous=events.get(event.pedido);
         if(previous&&previous.chave_evento!==event.chave_evento)ambiguous.add(event.pedido);

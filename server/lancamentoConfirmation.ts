@@ -97,9 +97,13 @@ export async function commitLancamentoConfirmation<T>(
 export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
   if(!/^[a-zA-Z0-9_-]{16,100}$/.test(id)) throw new Error('Identificador de diário inválido.');
   const db=requireDb();
-  const rows=receipt.rows;
+  // Provisional scans are backed up in the canonical config receipt only.
+  // Existing Firestore launch validation requires a positive material quantity.
+  const provisional=receipt.rows.filter(row=>row.pedidoPendente===true);
+  if(provisional.length&&(provisional.length!==receipt.rows.length||provisional.some(row=>row.pedido!==''||row.itens!==0)||receipt.tempos.length)) throw new Error('Lote provisório inconsistente.');
+  const rows=receipt.rows.filter(row=>!row.pedidoPendente);
   const tempos=receipt.tempos;
-  const digest=createHash('sha256').update(JSON.stringify([receipt.fingerprint,rows,tempos,receipt.response])).digest('hex');
+  const digest=createHash('sha256').update(JSON.stringify([receipt.fingerprint,receipt.rows,tempos,receipt.response])).digest('hex');
   const ref=doc(db,'config','confirmacao_lancamento_'+id);
   const ops=[...new Set(tempos.map(t=>t.operadorId))];
   if(rows.length+tempos.length+ops.length+1>500) throw new Error('Lote excede limite de gravação do Firebase.');
@@ -108,7 +112,7 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
     if(previous.exists()){
       const data=previous.data();
       if(data.fingerprint!==receipt.fingerprint) throw new Error('Comprovante Firebase divergente: '+id);
-      if(data.contingenciaMirrorDigest===digest) return {gravados:0,confirmados:rows.length,replayed:true};
+      if(data.contingenciaMirrorDigest===digest) return {gravados:0,confirmados:receipt.rows.length,replayed:true,provisorios:provisional.length};
       const correction=receipt.firebaseCorrection;
       if(!correction || data.contingenciaMirrorDigest!==correction.previousDigest || correction.originals.length<1 || correction.originals.length>3) throw new Error('Comprovante Firebase divergente: '+id);
       const patches=correction.originals.map(original=>{
@@ -155,6 +159,6 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
       if(latest&&(!old||Date.parse(latest.timestampConfirmacao)>Date.parse(old.timestampConfirmacao)))transaction.set(cursors[i],JSON.parse(JSON.stringify({tempo:latest})));
     });
     transaction.set(ref,canonical);
-    return {gravados,confirmados:rows.length,replayed:false};
+    return {gravados,confirmados:receipt.rows.length,replayed:false,provisorios:provisional.length};
   });
 }

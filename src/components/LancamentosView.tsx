@@ -1228,8 +1228,8 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
   };
 
   const totalCaixas = filteredLancamentos.length;
-  const totalItens = filteredLancamentos.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
-  const totalPedidos = new Set(filteredLancamentos.map(l => l.pedido)).size;
+  const totalItens = filteredLancamentos.reduce((acc, l) => acc + (l.pedidoPendente ? 0 : (Number(l.itens) || 1)), 0);
+  const totalPedidos = new Set(filteredLancamentos.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size;
   const mediaItensPorCaixa = totalCaixas > 0 ? (totalItens / totalCaixas).toFixed(1) : '0';
 
   const uniqueSupervisors = Array.from(new Set(lancamentos.map(l => l.autor)));
@@ -1740,7 +1740,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                                 {item.caixa}
                               </td>
                               <td className={`py-1.5 px-3 font-mono ${isDuplicado ? 'text-[#9E3B4D] font-bold' : 'text-[#F7EFE5]'}`}>
-                                {item.pedido}
+                                {item.pedidoPendente ? 'Pendente' : item.pedido}
                               </td>
                               <td className={`py-1.5 px-3 text-center font-mono font-semibold ${isDuplicado ? 'text-[#9E3B4D] font-bold' : 'text-[#2D8A66]'}`}>
                                 {item.itens}
@@ -2431,7 +2431,7 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
                       <td className="py-3 px-4 font-mono">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className={isDuplicateOrder ? 'font-bold text-[#F7EFE5]' : 'text-[#F7EFE5]'}>
-                            {item.pedido}
+                            {item.pedidoPendente ? 'Pendente' : item.pedido}
                           </span>
                           {isDuplicateOrder && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black bg-[#9E3B4D] text-white border border-[#9E3B4D]/60 shadow-sm animate-pulse">

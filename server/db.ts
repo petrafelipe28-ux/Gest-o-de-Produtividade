@@ -1545,6 +1545,7 @@ class Database {
     if (!modoContingencia()) throw new Error('Contingência não habilitada.');
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
+    if (input?.id === 'admin_20261204_lucas_provisorios_21_v1' && input?.provisional === true) return this.registrarLucasProvisorios(input.caixas);
     if (input?.id === 'admin_20261204_itallo_gustavo_3_v1' && input?.transfer === true) return this.corrigirTresGustavo(input.pairs);
     if (input?.id === 'admin_20261203_itallo_retirada_29_v1' && input?.remove === true) return this.retirarItalloAdministrativo(input.pairs);
     if (input?.id === 'admin_20261203_transfer_31_v1' && input?.transfer === true) return this.transferirLoteAdministrativo(input.pairs);
@@ -1595,6 +1596,38 @@ class Database {
     const result = await this.bulkAddLancamentos(entries, batchId);
     console.info('[Contingência] lote administrativo:', JSON.stringify({ solicitadas: total, validas: entries.length, inseridas: result.totalInserted, duplicadas: result.duplicatesCount, pendentes: total-entries.length, replayed: result.replayed, porSeparador: Object.fromEntries([...new Set(result.lancamentos.map((l: Lancamento) => l.separador_nome))].map(nome => [nome, result.lancamentos.filter((l: Lancamento) => l.separador_nome === nome).length])) }));
     return result;
+  }
+
+  private async registrarLucasProvisorios(caixas: unknown) {
+    const expected=["1667001485","1667001493","1667001515","1667001523","1667001531","1667001566","1667001574","1667001582","1667001590","1667001604","1667001612","1667001620","1667001639","1667001647","1667001655","1667001671","1667001701","1667001710","1667001728","1667001744","1667001752"];
+    if(!Array.isArray(caixas)||JSON.stringify([...caixas].sort())!==JSON.stringify(expected)) throw new Error('Lista provisória divergente.');
+    return this.runLancamentosWrite(async()=>{
+      const operators=this.data.separadores.filter(s=>s.ativo&&s.nome.trim().toUpperCase()==='LUCAS OLIVEIRA');
+      if(operators.length!==1) throw new Error('Cadastro de Lucas Oliveira não confirmado.');
+      const sep=operators[0];
+      const identity=confirmationIdentity('provisional-boxes',{caixas:expected,operador:sep.id},'admin_20261204_lucas_provisorios_21_v1');
+      const receipt=await readContingencia(identity);
+      if(receipt) {
+        this.aplicarContingencia(receipt);
+        await this.publishConfirmedLancamentos(receipt.rows,[],true);
+        console.info('[Contingência] Lucas provisórios:',JSON.stringify({solicitadas:21,inseridas:0,confirmadas:receipt.rows.length,replayed:true}));
+        return receipt.response;
+      }
+      const now=new Date().toISOString();
+      const rows:Lancamento[]=[];
+      const duplicates:string[]=[];
+      for(const caixa of expected) {
+        const existing=this.findDuplicateLancamento(caixa);
+        if(existing) { duplicates.push(caixa); continue; }
+        rows.push({id:'lanc_'+randomUUID(),data:now,separador_id:sep.id,separador_nome:sep.nome,caixa,pedido:'',itens:0,pedidoPendente:true,autor:'Importação administrativa (contingência)',autor_email:'',observacoes:'Provisório: aguardando número do pedido e quantidade de materiais.',createdAt:now});
+      }
+      const response={lancamentos:rows,totalInserted:rows.length,duplicatesCount:duplicates.length,rejectedDuplicates:duplicates.map(caixa=>({caixa,pedido:'',motivo:'Caixa já lançada; registro original mantido.'}))};
+      const saved=await commitContingencia(identity,rows,response,[]);
+      this.pendingLancamentosCount+=saved.rows.length;
+      await this.publishConfirmedLancamentos(saved.rows,[],true);
+      console.info('[Contingência] Lucas provisórios:',JSON.stringify({solicitadas:21,inseridas:saved.rows.length,confirmadas:saved.rows.length,duplicadas:duplicates.length,itens:0,replayed:false}));
+      return saved.response;
+    });
   }
 
   public async espelharDiarioNoFirebase() {
@@ -3272,7 +3305,7 @@ opLancamentosPeriodo = opLancamentosPeriodo.filter(
 );
 }
       const totalCaixas = opLancamentosPeriodo.length;
-      const totalItens = opLancamentosPeriodo.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
+      const totalItens = opLancamentosPeriodo.reduce((acc, l) => acc + (l.pedidoPendente ? 0 : (Number(l.itens) || 1)), 0);
 
       let temDados = true;
       let motivoSemDados: string | undefined;

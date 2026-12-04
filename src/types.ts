@@ -51,6 +51,8 @@ export interface CaixasBasePageResponse {
 }
 
 export interface Lancamento {
+  /** Provisional scanned box: order number and material count are not yet supplied. */
+  pedidoPendente?: boolean;
   loteConfirmacaoId?: string;
   loteConfirmadoEm?: string;
   id: string;

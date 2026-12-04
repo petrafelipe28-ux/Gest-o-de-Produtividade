@@ -72,8 +72,8 @@ export function calculateRanking(
       map.set(l.separador_id, entry);
     }
 
-    entry.total_itens += Number(l.itens) || 1;
-    entry.pedidosSet.add(l.pedido);
+    entry.total_itens += l.pedidoPendente ? 0 : (Number(l.itens) || 1);
+    entry.pedidosSet.add(l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido);
     entry.total_caixas += 1;
     entry.lancamentos_ids.push(l.id);
   }
@@ -146,8 +146,8 @@ export function calculateRanking(
     item.posicao = index + 1;
   });
 
-  const totalItens = filtered.reduce((acc, l) => acc + (Number(l.itens) || 1), 0);
-  const totalPedidos = new Set(filtered.map(l => l.pedido)).size;
+  const totalItens = filtered.reduce((acc, l) => acc + (l.pedidoPendente ? 0 : (Number(l.itens) || 1)), 0);
+  const totalPedidos = new Set(filtered.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size;
   const totalCaixas = filtered.length;
 
   return {
