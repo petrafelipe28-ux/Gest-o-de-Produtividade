@@ -1572,9 +1572,12 @@ class Database {
         continue;
       }
       for (const pair of group.pairs) {
-        const [caixa, pedido] = String(pair).split(':');
+        const [caixa, informedPedido, extra] = String(pair).split(':');
         const box = base.get(caixa);
-        if (!box || box.pedido !== pedido || !Number.isSafeInteger(box.itens) || box.itens < 1) {
+        // For this explicitly submitted list, resolve missing order numbers only from the authoritative box record.
+        const lookupMissing = input.id === 'admin_20261204_adicional_74_v1' && requested === 'LUCAS OLIVEIRA' && group.resolveMissingPedido === true && /^166700\d{4}$/.test(caixa) && informedPedido === '';
+        const pedido = lookupMissing ? box?.pedido : informedPedido;
+        if (extra !== undefined || !box || typeof pedido !== 'string' || !/^\d{9}$/.test(pedido) || box.pedido !== pedido || !Number.isSafeInteger(box.itens) || box.itens < 1) {
           pendencias.push({nome:requested,caixas:1,motivo:'Caixa/pedido não confere: '+caixa});
           continue;
         }
