@@ -406,6 +406,7 @@ class Database {
       this.data.estados_atividade = estados.filter((estado): estado is NonNullable<typeof estado>=>!!estado);
       this.activityStatesLoaded = true;
       this.isCloudReady = false;
+      this.firebaseLookupBlockedUntil=Date.now()+30*60_000;
       console.warn('[Contingência] recuperação operacional pelo Upstash concluída; Firebase não validado.');
       return true;
     }
@@ -702,8 +703,19 @@ class Database {
   }
 
   public async ensureCaixasAtualizadas(force = false): Promise<void> {
-    // Não consome leituras de validação enquanto a liberação excepcional estiver ativa.
-    if (this.caixasBaseStatus.mode !== 'unverified-cache') await this.caixasFreshness.ensure(force);
+    // Keep the already recovered snapshot operational when a verification fails
+    // solely because the quota ran out. Never certify an incomplete snapshot.
+    if (this.caixasBaseStatus.mode !== 'unverified-cache') {
+      try { await this.caixasFreshness.ensure(force); }
+      catch (error) {
+        if (!modoContingencia() || !this.caixasBaseStatus.ready || !this.data.caixas_base.length ||
+            (error as {code?:string})?.code !== 'resource-exhausted') throw error;
+        this.caixasBaseStatus={ready:true,validated:false,mode:'unverified-cache',warning:'Cota de leitura esgotada; última cópia recuperada mantida.',snapshotCount:this.data.caixas_base.length};
+        this.firebaseLookupBlockedUntil=Date.now()+30*60_000;
+        this.isCloudReady=false;
+        console.warn('[Contingência] Base operacional preservada após esgotamento de cota.');
+      }
+    }
     if (this.caixasBaseStatus.ready) await this.refreshCaixasPendentes();
   }
 
@@ -721,7 +733,10 @@ class Database {
       const validated = !snapshot || snapshot.complete === false;
       if (validated) snapshot = await carregarSnapshotCaixas();
       if (!snapshot || snapshot.complete === false) throw new Error('Cópia de caixas indisponível.');
-      if (snapshot.revision === this.caixasCloudRevision) return { revision: snapshot.revision, validated };
+      if (snapshot.revision === this.caixasCloudRevision) {
+        if(validated)this.caixasBaseStatus={ready:true,validated:true,snapshotCount:this.data.caixas_base.length};
+        return { revision: snapshot.revision, validated };
+      }
       // Preserva gravações e exclusões locais que terminaram durante a leitura.
       const currentIds = new Set(this.data.caixas_base.map(c => c.id));
       const deletedIds = new Set([...originalIds].filter(id => !currentIds.has(id)));
@@ -736,7 +751,7 @@ class Database {
       }
       this.data.caixas_base = Array.from(merged.values());
       this.cloudCaixasTotal = this.data.caixas_base.length;
-      this.caixasBaseStatus = { ready: true, validated: true };
+      this.caixasBaseStatus = validated ? {ready:true,validated:true} : {ready:true,validated:false,warning:'Cópia atualizada no Upstash; revisão Firebase ainda não verificada.'};
       this.caixasCloudRevision = snapshot.revision;
       this.caixasCacheRevision++;
       return { revision: snapshot.revision, validated };
@@ -1219,6 +1234,8 @@ class Database {
     };
   }
 
+  private firebaseLookupBlockedUntil=0;
+  private caixaMissCache=new Map<string,{version:string;until:number}>();
   public async findCaixaByCode(caixaCode: string): Promise<CaixaBase | undefined> {
     if (!caixaCode) return undefined;
     await this.ensureCaixasAtualizadas();
@@ -1251,6 +1268,12 @@ class Database {
       console.warn('Notice querying Redis for caixa:', rErr);
     }
 
+    // Only cache a real negative result after a successful authoritative lookup.
+    // A quota error is not evidence that a box does not exist.
+    const version=this.getCaixasBaseCacheVersion();
+    const negative=this.caixaMissCache.get(clean);
+    if(negative?.version===version && Date.now()<negative.until)return undefined;
+    if(Date.now()<this.firebaseLookupBlockedUntil)throw new Error('Consulta ao Firebase temporariamente indisponível; a caixa não foi classificada como avulsa.');
     // 3. Se não estiver em memória nem no Redis, consulta pontual e autoritativa no Firestore
     try {
       const dbFs = getFirestoreDb();
@@ -1350,10 +1373,13 @@ class Database {
         }
       }
     } catch (err) {
+      if((err as {code?:string})?.code==='resource-exhausted')this.firebaseLookupBlockedUntil=Date.now()+30*60_000;
       console.error('Falha na consulta de caixa no Firestore:', err);
       throw new Error('Não foi possível consultar a Base Geral. Tente novamente; a caixa não foi classificada como avulsa.');
     }
 
+    if(this.caixaMissCache.size>=2000)this.caixaMissCache.clear();
+    this.caixaMissCache.set(clean,{version,until:Date.now()+60_000});
     return undefined;
   }
 

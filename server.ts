@@ -1112,7 +1112,7 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
     // Resultados vazios também usam o cache por versão; não repetem consultas a cada atualização da tela.
     // Uma busca exata ausente em memória consulta a nuvem antes de retornar vazio.
     const searchTerm = typeof search === 'string' ? search.trim() : '';
-    if (searchTerm && db.getCaixasBasePaginated({ search: searchTerm, limit: 1 }).total === 0) {
+    if (/^\d{9,10}$/.test(searchTerm) && db.getCaixasBasePaginated({ search: searchTerm, limit: 1 }).total === 0) {
       await db.findCaixaByCode(searchTerm);
     }
     // Se explicitamente solicitado todos os registros (ex: exportação bruta)
