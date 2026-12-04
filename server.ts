@@ -1291,12 +1291,12 @@ const handleImportCaixas = async (req: Request, res: Response) => {
   }
 
   try {
-    const stats = await db.bulkUpsertCaixas(rows);
-    // Atualização cirúrgica no Redis para as linhas importadas
-    const importedCodes = new Set(rows.map((row: any) => String(row.caixa || '').trim().toUpperCase()));
-    await updateRedisCaixasLote(db.getCaixasBase().filter(c => importedCodes.has(c.caixa.trim().toUpperCase())));
-    invalidateCache(`Importação de planilhas concluída: ${rows.length} registros`);
-    broadcastSSE('BASE_IMPORTED', { stats, count: rows.length }, autor || 'Supervisor');
+    const {changedCaixas,...stats} = await db.bulkUpsertCaixas(rows);
+    if(changedCaixas.length){
+      await updateRedisCaixasLote(changedCaixas);
+      invalidateCache(`Importação de planilhas concluída: ${changedCaixas.length} registros alterados`);
+      broadcastSSE('BASE_IMPORTED', { stats, count: changedCaixas.length }, autor || 'Supervisor');
+    }
     res.json({ success: true, ...stats });
   } catch (err: any) {
     console.error('Erro na importação e persistência de caixas:', err);

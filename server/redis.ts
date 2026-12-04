@@ -169,7 +169,7 @@ export async function saveDatabaseStateToUpstash(state: {
   reinicios_produtividade?: any[];
   corte_metricas_data?: string;
   exclusoes_metricas_antigas?: any[];
-}): Promise<boolean> {
+}, verifiedDurableBase=false): Promise<boolean> {
   const client = getRedisClient();
   if (!client) return false;
 
@@ -177,7 +177,8 @@ export async function saveDatabaseStateToUpstash(state: {
     console.log(`⚡ [Upstash Redis] Salvando estado permanente na nuvem (${state.caixas_base.length} caixas, ${state.separadores.length} separadores)...`);
     
     // Proteção: apenas sobrescreve upstash:caixas_base se houver registros válidos
-    if (Array.isArray(state.caixas_base) && state.caixas_base.length > 0) {
+    if(verifiedDurableBase){recordDbUsage('Upstash / cópia legada da base',{skipped:1});}
+    else if (Array.isArray(state.caixas_base) && state.caixas_base.length > 0) {
       // Compare and rotate on the server: no multi-megabyte GET/backup round trip.
       // One fixed backup, unchanged snapshots do not replace the previous version.
       await client.eval(SAVE_BASE_IF_CHANGED, 2,

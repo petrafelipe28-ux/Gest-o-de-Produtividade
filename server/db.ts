@@ -419,7 +419,7 @@ class Database {
     const ready = synced && (!caixasRecoveryRequired || this.caixasBaseStatus.validated === true) && !this.lancamentosRecoveryBlocked && !this.reiniciosRecoveryBlocked;
     if (ready) {
       await this.recuperarContingencia();
-      await saveDatabaseStateToUpstash(this.data);
+      await saveDatabaseStateToUpstash(this.data, Boolean(verifiedCaixasRevision));
       if (this.lancamentosDirtyToken) {
         await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
         this.lancamentosDirtyToken = undefined;
@@ -431,6 +431,8 @@ class Database {
   private pendingLancamentosCount = 0;
   private firebaseMirrorConfirmedCount = 0;
   private firebaseMirrorQuotaBlocked = false;
+  private mirrorBlockedUntil=0;
+  private mirrorSnapshot?:{revision:string;loadedAt:number;receipts:Array<{id:string;receipt:Receipt;digest:string}>;ack:Record<string,string>};
   private contingenciaAtiva() { return modoContingencia() || this.pendingLancamentosCount > 0; }
   private async recuperarContingencia() {
     const receipts = await loadContingencia();
@@ -1404,7 +1406,7 @@ class Database {
     return this.runCaixasWrite(() => this.performUpsertCaixa(data));
   }
 
-  public bulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number }> {
+  public bulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number; skipped:number; changedCaixas:CaixaBase[] }> {
     return this.runCaixasWrite(() => this.performBulkUpsertCaixas(rows));
   }
 
@@ -1445,7 +1447,7 @@ class Database {
     return { caixa: savedCaixa, isNew: !existing };
   }
 
-  private async performBulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number }> {
+  private async performBulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number; skipped:number; changedCaixas:CaixaBase[] }> {
     await this.ensureCaixasAtualizadas();
     const {toSave,inserted,updated,skipped}=planCaixasImport(this.data.caixas_base,rows,new Date().toISOString());
     recordDbUsage('Firebase / importação da Base Geral',{skipped});
@@ -1464,7 +1466,7 @@ class Database {
       this.caixasCacheRevision++;
       this.persist();
     }
-    return { inserted, updated, total: this.data.caixas_base.length };
+    return { inserted, updated, total: this.data.caixas_base.length, skipped,changedCaixas:toSave };
   }
 
   private async performDeleteCaixa(id: string): Promise<boolean> {
@@ -1868,30 +1870,35 @@ class Database {
     const key='upstash:lancamentos:firebase_mirror_ack:v1';
     const cooldown='upstash:lancamentos:firebase_mirror_quota:v1';
     const lock='upstash:lancamentos:firebase_mirror_lock:v1';
+    if(Date.now()<this.mirrorBlockedUntil){recordDbUsage('Upstash / espelhamento em pausa',{skipped:1});return;}
+    const ttl=await redis.pttl(cooldown);
+    const revision=await redis.hget('upstash:lancamentos:contingencia:v1','__revision')||'0';
+    if(!this.mirrorSnapshot||this.mirrorSnapshot.revision!==revision||Date.now()-this.mirrorSnapshot.loadedAt>=30*60_000){
+      const receipts=await loadContingenciaIdentificada();
+      this.mirrorSnapshot={revision,loadedAt:Date.now(),receipts:receipts.map(x=>({...x,digest:createHash('sha256').update(JSON.stringify(x.receipt)).digest('hex')})),ack:await redis.hgetall(key)};
+      recordDbUsage('Upstash / recuperação do diário',{bytes:Buffer.byteLength(JSON.stringify(receipts))});
+    }
+    const snapshot=this.mirrorSnapshot;
+    const pending=snapshot.receipts.filter(x=>snapshot.ack[x.id]!==x.digest);
+    const total=snapshot.receipts.reduce((n,x)=>n+x.receipt.rows.length,0);
+    let confirmados=total-pending.reduce((n,x)=>n+x.receipt.rows.length,0),gravados=0,falhas=0;
+    this.firebaseMirrorConfirmedCount=confirmados;this.firebaseMirrorQuotaBlocked=ttl>0;
+    if(ttl>0){this.mirrorBlockedUntil=Date.now()+ttl;return {total,confirmados,gravados,pendentes:total-confirmados,falhas};}
+    if(!pending.length){recordDbUsage('Upstash / espelhamento sem pendências',{skipped:1});return {total,confirmados,gravados,pendentes:0,falhas};}
     const token=randomUUID();
     if(await redis.set(lock,token,'EX',300,'NX')!=='OK')return;
     try {
-      const receipts=await loadContingenciaIdentificada();
-      const acknowledged=await redis.hgetall(key);
-      const digest=(receipt:Receipt)=>createHash('sha256').update(JSON.stringify(receipt)).digest('hex');
-      let confirmados=0,gravados=0,falhas=0;
-      const pending=receipts.filter(({id,receipt})=>{
-        if(acknowledged[id]===digest(receipt)){confirmados+=receipt.rows.length;return false;}
-        return true;
-      });
-      const total=receipts.reduce((n,r)=>n+r.receipt.rows.length,0);
-      this.firebaseMirrorConfirmedCount=confirmados;
-      const blocked=await redis.get(cooldown);
-      this.firebaseMirrorQuotaBlocked=!!blocked;
-      if(blocked)return {total,confirmados,gravados,pendentes:total-confirmados,falhas};
       // At most one receipt per pass; no full journal replay or startup wait.
-      for(const {id,receipt} of pending){
-        const retryKey='upstash:lancamentos:firebase_mirror_retry:'+id+':'+digest(receipt);
+      for(const {id,receipt,digest} of pending){
+        if(await redis.hget(key,id)===digest){snapshot.ack[id]=digest;confirmados+=receipt.rows.length;this.firebaseMirrorConfirmedCount=confirmados;continue;}
+        const retryKey='upstash:lancamentos:firebase_mirror_retry:'+id+':'+digest;
         if(await redis.get(retryKey))continue;
         try{
           const result=await espelharContingenciaFirebase(id,receipt);
-          await redis.hset(key,id,digest(receipt));
+          await redis.hset(key,id,digest);
           await redis.persist(key);
+          snapshot.ack[id]=digest;
+          recordDbUsage('Upstash / confirmação de espelho',{writes:1});
           confirmados+=receipt.rows.length;gravados+=result.gravados;
           this.lastFirebaseSync=new Date().toISOString();
           this.firebaseMirrorConfirmedCount=confirmados;
@@ -1904,6 +1911,7 @@ class Database {
           if(/resource[-_ ]exhausted|quota limit exceeded/i.test(code+' '+message)){
             await redis.set(cooldown,'1','EX',1800);
             this.firebaseMirrorQuotaBlocked=true;
+            this.mirrorBlockedUntil=Date.now()+30*60_000;
           }else{
             await redis.set(retryKey,'1','EX',3600);
           }

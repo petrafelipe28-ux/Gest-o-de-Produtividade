@@ -38,6 +38,7 @@ end
 local fields = {ARGV[1], ARGV[2]}
 for _, alias in ipairs(aliases) do table.insert(fields, alias); table.insert(fields, ARGV[1]) end
 redis.call('HSET', KEYS[1], unpack(fields))
+redis.call('HINCRBY', KEYS[1], '__revision', 1)
 redis.call('PERSIST', KEYS[1])
 return ARGV[2]`;
 export async function commitContingencia(identity: Identity, rows: Lancamento[], response: any, tempos: TempoOperacao[]) {
@@ -54,7 +55,7 @@ export async function commitContingencia(identity: Identity, rows: Lancamento[],
 
 // Administrative correction of existing journal rows. Preserve original receipts, fingerprints,
 // alias indexes and historical timing records; atomically update only the affected receipts.
-const CORRECT = "for i=1,#ARGV-2,3 do if redis.call('HGET',KEYS[1],ARGV[i]) ~= ARGV[i+1] then return redis.error_reply('CONTINGENCIA_MODIFICADA') end end if redis.call('HEXISTS',KEYS[1],ARGV[#ARGV-1]) == 1 then return redis.error_reply('CORRECAO_JA_REGISTRADA') end for i=1,#ARGV-2,3 do redis.call('HSET',KEYS[1],ARGV[i],ARGV[i+2]) end redis.call('HSET',KEYS[1],ARGV[#ARGV-1],ARGV[#ARGV]) redis.call('PERSIST',KEYS[1]) return 1";
+const CORRECT = "for i=1,#ARGV-2,3 do if redis.call('HGET',KEYS[1],ARGV[i]) ~= ARGV[i+1] then return redis.error_reply('CONTINGENCIA_MODIFICADA') end end if redis.call('HEXISTS',KEYS[1],ARGV[#ARGV-1]) == 1 then return redis.error_reply('CORRECAO_JA_REGISTRADA') end for i=1,#ARGV-2,3 do redis.call('HSET',KEYS[1],ARGV[i],ARGV[i+2]) end redis.call('HSET',KEYS[1],ARGV[#ARGV-1],ARGV[#ARGV]) redis.call('HINCRBY',KEYS[1],'__revision',1) redis.call('PERSIST',KEYS[1]) return 1";
 export async function corrigirSeparadorContingencia(id: string, selected: Lancamento[], from: {id:string; nome:string}, to: {id:string; nome:string}, targetDate?:string) {
   const c = client();
   const fields = await c.hgetall(JOURNAL);
@@ -119,6 +120,7 @@ end
 for _,v in ipairs(changes) do redis.call('HSET',KEYS[1],v.field,v.next) end
 for _,v in ipairs(aliases) do redis.call('HDEL',KEYS[1],v.key) end
 redis.call('HSET',KEYS[1],ARGV[3],ARGV[4])
+redis.call('HINCRBY',KEYS[1],'__revision',1)
 redis.call('PERSIST',KEYS[1])
 return 1`;
 export async function retirarItalloContingencia(pairs: string[], operatorId: string, current: Lancamento[]) {
