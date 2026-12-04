@@ -1601,6 +1601,7 @@ class Database {
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
     if(input?.id==='admin_20261204_reconciliar_474_v1')return this.reconciliar474(input.groups);
+    if(input?.id==='admin_20261204_adicional_53_v1'&&input?.additional===true)return this.registrarAdicional53(input.rows);
     if (input?.id === 'admin_20261204_adicional_63_v1' && input?.additional === true) return this.registrarAdicional63(input.rows);
     if (input?.id === 'admin_20261204_adicional_57_v1' && input?.additional === true) return this.registrarAdicional57(input.rows);
     if (input?.id === 'admin_20261204_lucas_provisorios_21_v1' && input?.provisional === true) return this.registrarLucasProvisorios(input.caixas);
@@ -1773,6 +1774,52 @@ class Database {
       this.pendingLancamentosCount+=saved.rows.length;
       await this.publishConfirmedLancamentos(saved.rows,[],true);
       console.info('[Contingência] adicional 63:',JSON.stringify({solicitadas:63,inseridas:saved.rows.length,confirmadas:saved.rows.length,duplicadas:rejectedDuplicates.length,conflitos:conflicts,provisorias:saved.rows.filter(r=>r.pedidoPendente).length,itens:saved.rows.reduce((n,r)=>n+r.itens,0),porSeparador:Object.fromEntries(names.map(name=>[name,saved.rows.filter(r=>r.separador_id===operators.get(name)!.id).length])),replayed:false}));
+      return saved.response;
+    });
+  }
+
+  private async registrarAdicional53(inputRows: unknown) {
+    const expected=[{"caixa":"1666351890","pedido":"545052867","name":"EDUARDO"},{"caixa":"1666351938","pedido":"545057908","name":"GUSTAVO"},{"caixa":"1666352012","pedido":"545105087","name":"EDUARDO"},{"caixa":"1666352136","pedido":"545162524","name":"GUSTAVO"},{"caixa":"1666352144","pedido":"545169306","name":"GUSTAVO"},{"caixa":"1666352195","pedido":"545194726","name":"EDUARDO"},{"caixa":"1666352241","pedido":"545195950","name":"EDUARDO"},{"caixa":"1666352250","pedido":"545209997","name":"EDUARDO"},{"caixa":"1666352268","pedido":"545211388","name":"GUSTAVO"},{"caixa":"1666352365","pedido":"545252351","name":"GUSTAVO"},{"caixa":"1666352403","pedido":"545258001","name":"GUSTAVO"},{"caixa":"1666352420","pedido":"545259616","name":"EDUARDO"},{"caixa":"1666352446","pedido":"545268513","name":"EDUARDO"},{"caixa":"1667014935","pedido":"","name":"HENRIQUE"},{"caixa":"1667014960","pedido":"","name":"HENRIQUE"},{"caixa":"1667014986","pedido":"","name":"HENRIQUE"},{"caixa":"1667015010","pedido":"","name":"HENRIQUE"},{"caixa":"1667015036","pedido":"","name":"HENRIQUE"},{"caixa":"1667015052","pedido":"","name":"HENRIQUE"},{"caixa":"1667015060","pedido":"","name":"HENRIQUE"},{"caixa":"1667015087","pedido":"","name":"HENRIQUE"},{"caixa":"1667015095","pedido":"","name":"HENRIQUE"},{"caixa":"1667015109","pedido":"","name":"HENRIQUE"},{"caixa":"1667015125","pedido":"","name":"HENRIQUE"},{"caixa":"1667015133","pedido":"","name":"HENRIQUE"},{"caixa":"1667015141","pedido":"","name":"HENRIQUE"},{"caixa":"1667015168","pedido":"","name":"HENRIQUE"},{"caixa":"1667015184","pedido":"","name":"HENRIQUE"},{"caixa":"1667015206","pedido":"","name":"HENRIQUE"},{"caixa":"1667015214","pedido":"","name":"HENRIQUE"},{"caixa":"1667015230","pedido":"","name":"HENRIQUE"},{"caixa":"1667015249","pedido":"","name":"HENRIQUE"},{"caixa":"1667015257","pedido":"","name":"HENRIQUE"},{"caixa":"1667015265","pedido":"","name":"HENRIQUE"},{"caixa":"1667015273","pedido":"","name":"HENRIQUE"},{"caixa":"1667015281","pedido":"","name":"HENRIQUE"},{"caixa":"1667015290","pedido":"","name":"HENRIQUE"},{"caixa":"1667015303","pedido":"","name":"HENRIQUE"},{"caixa":"1667015320","pedido":"","name":"HENRIQUE"},{"caixa":"1667015338","pedido":"","name":"HENRIQUE"},{"caixa":"1667015354","pedido":"","name":"HENRIQUE"},{"caixa":"1667015362","pedido":"","name":"HENRIQUE"},{"caixa":"1667015397","pedido":"","name":"HENRIQUE"},{"caixa":"1667015400","pedido":"","name":"HENRIQUE"},{"caixa":"1667015427","pedido":"","name":"HENRIQUE"},{"caixa":"1667015435","pedido":"","name":"HENRIQUE"},{"caixa":"1667015451","pedido":"","name":"HENRIQUE"},{"caixa":"1667015486","pedido":"","name":"HENRIQUE"},{"caixa":"1667015508","pedido":"","name":"HENRIQUE"},{"caixa":"1667015524","pedido":"","name":"HENRIQUE"},{"caixa":"1667015540","pedido":"","name":"HENRIQUE"},{"caixa":"1667015567","pedido":"545479082","name":"HENRIQUE"},{"caixa":"1667015591","pedido":"545483179","name":"HENRIQUE"}];
+    if(!Array.isArray(inputRows)||JSON.stringify(inputRows)!==JSON.stringify(expected)) throw new Error('Lista administrativa divergente.');
+    return this.runLancamentosWrite(async()=>{
+      const names=['EDUARDO','GUSTAVO','HENRIQUE'];
+      const operators=new Map<string,Separador>();
+      for(const name of names){
+        const matches=this.data.separadores.filter(s=>s.ativo&&s.nome.trim().toUpperCase()===name);
+        if(matches.length!==1) throw new Error('Cadastro não confirmado: '+name);
+        operators.set(name,matches[0]);
+      }
+      const identity=confirmationIdentity('administrative-53', {rows:expected,operators:names.map(n=>operators.get(n)!.id)}, 'admin_20261204_adicional_53_v1');
+      const prior=await readContingencia(identity);
+      if(prior){
+        this.aplicarContingencia(prior);
+        await this.publishConfirmedLancamentos(prior.rows,prior.tempos,true);
+        console.info('[Contingência] adicional 53:',JSON.stringify({solicitadas:53,inseridas:0,confirmadas:prior.rows.length,provisorias:prior.rows.filter(r=>r.pedidoPendente).length,replayed:true}));
+        return prior.response;
+      }
+      const now=new Date().toISOString();
+      const rows:Lancamento[]=[];
+      const rejectedDuplicates:Array<{caixa:string;pedido:string;motivo:string}>=[];
+      const conflicts:string[]=[];
+      // Use the recovered base exclusively: remote reads exhausted the daily quota.
+      const base=new Map(this.getCaixasBase().map(box=>[box.caixa,box]));
+      for(const entry of expected){
+        const sep=operators.get(entry.name)!;
+        const box=base.get(entry.caixa);
+        if(box && (box.caixa!==entry.caixa || (entry.pedido && box.pedido!==entry.pedido))){conflicts.push(entry.caixa);continue;}
+        const valid=Boolean(box&&/^\d{9}$/.test(box.pedido)&&Number.isSafeInteger(box.itens)&&box.itens>0);
+        const pedido=valid?box!.pedido:entry.pedido;
+        const existing=this.findDuplicateLancamento(entry.caixa,pedido);
+        if(existing || rows.some(r=>areCodesMatching(r.caixa,entry.caixa)||areCodesMatching(r.pedido,pedido)||areCodesMatching(r.caixa,pedido)||areCodesMatching(r.pedido,entry.caixa))){
+          rejectedDuplicates.push({caixa:entry.caixa,pedido,motivo:'Registro original mantido.'});continue;
+        }
+        rows.push({id:'lanc_'+randomUUID(),data:now,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,pedido,itens:valid?box!.itens:0,...(!valid?{pedidoPendente:true}:{}),autor:'Importação administrativa (contingência)',autor_email:'',observacoes:valid?'Registro administrativo de lista informada pelo responsável.':pedido?'Provisório: número do pedido informado; aguardando confirmação da base e materiais.':'Provisório: aguardando número do pedido e materiais.',createdAt:now});
+      }
+      const response={lancamentos:rows,totalInserted:rows.length,duplicatesCount:rejectedDuplicates.length,rejectedDuplicates,conflicts};
+      const saved=await commitContingencia(identity,rows,response,[]);
+      this.pendingLancamentosCount+=saved.rows.length;
+      await this.publishConfirmedLancamentos(saved.rows,[],true);
+      console.info('[Contingência] adicional 53:',JSON.stringify({solicitadas:53,inseridas:saved.rows.length,confirmadas:saved.rows.length,duplicadas:rejectedDuplicates.length,conflitos:conflicts,provisorias:saved.rows.filter(r=>r.pedidoPendente).length,itens:saved.rows.reduce((n,r)=>n+r.itens,0),porSeparador:Object.fromEntries(names.map(name=>[name,saved.rows.filter(r=>r.separador_id===operators.get(name)!.id).length])),replayed:false}));
       return saved.response;
     });
   }
