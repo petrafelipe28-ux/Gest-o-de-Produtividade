@@ -5,7 +5,7 @@ import { caixaAliases } from './caixaLookupIndex';
 
 export const JOURNAL = 'upstash:lancamentos:contingencia:v1';
 export type Identity = { id: string; fingerprint: string };
-export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[]; removedRows?: Lancamento[]; firebaseCorrection?: { previousDigest:string; originals:Lancamento[] } };
+export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[]; removedRows?: Lancamento[]; firebaseCorrection?: { previousDigest:string; originals:Lancamento[] }; provisionalRemoval?: {previousDigest:string} };
 const fail = (msg: string) => Object.assign(new Error(msg), { statusCode: 503 });
 function client() { const c = getRedisClient(); if (!c) throw fail('Upstash indisponível; lançamento não confirmado.'); return c; }
 export function modoContingencia() { return process.env.LANCAMENTOS_CONTINGENCIA === 'true'; }
@@ -167,4 +167,44 @@ export async function retirarItalloContingencia(pairs: string[], operatorId: str
   const result=await c.eval(REMOVE_ADMIN,1,JOURNAL,JSON.stringify(changes),JSON.stringify([...aliases].map(([key,owner])=>({key,owner}))),auditKey,audit);
   if(Number(result)!==1) throw fail('Retirada não confirmada.');
   return {rows,changed:rows.length,replayed:false};
+}
+
+/** Withdraw only the eleven explicitly superseded provisional Lucas boxes, with an audit and atomic alias release. */
+export async function retirarLucasProvisorios11(operatorId:string,current:Lancamento[]){
+  const c=client();
+  const expected=["1667001493","1667001515","1667001523","1667001574","1667001582","1667001612","1667001655","1667001671","1667001701","1667001710","1667001728"];
+  const field='r:admin_20261204_lucas_provisorios_21_v1';
+  const auditKey='c:admin_20261204_reconciliar_474_v1';
+  const fields=await c.hgetall(JOURNAL);
+  if(fields[auditKey]){
+    const audit=JSON.parse(fields[auditKey]);
+    if(audit.operatorId!==operatorId||JSON.stringify(audit.caixas)!==JSON.stringify(expected)||audit.rows?.length!==11)throw fail('Auditoria anterior divergente.');
+    return {rows:audit.rows as Lancamento[],changed:0,replayed:true};
+  }
+  const raw=fields[field];
+  if(!raw)throw fail('Lote provisório original não localizado.');
+  const receipt=parse(raw);
+  if(receipt.tempos.length||receipt.rows.length!==21||receipt.provisionalRemoval||!Array.isArray(receipt.response.lancamentos)||receipt.rows.some(row=>row.separador_id!==operatorId||row.pedido!==''||row.itens!==0||row.pedidoPendente!==true))throw fail('Lote original não corresponde aos provisórios de Lucas.');
+  const removed=receipt.rows.filter(row=>expected.includes(row.caixa));
+  if(removed.length!==11||new Set(removed.map(row=>row.caixa)).size!==11)throw fail('Lista de retirada incompleta.');
+  const ids=new Set(removed.map(row=>row.id));
+  const aliases=new Map<string,string>();
+  for(const row of removed){
+    const matches=current.filter(l=>l.caixa===row.caixa);
+    if(matches.length!==1||matches[0].id!==row.id||matches[0].pedidoPendente!==true||matches[0].pedido!==''||matches[0].itens!==0)throw fail('Registro provisório alterado: '+row.caixa);
+    for(const key of caixaAliases(row.caixa).map(k=>'a:'+k)){
+      if(fields[key]!==field)throw fail('Índice de duplicidade divergente.');
+      aliases.set(key,field);
+    }
+  }
+  if(current.some(row=>!ids.has(row.id)&&[...caixaAliases(row.caixa),...caixaAliases(row.pedido||'')].some(k=>aliases.has('a:'+k))))throw fail('Índice compartilhado com outro lançamento.');
+  const previousDigest=createHash('sha256').update(JSON.stringify([receipt.fingerprint,receipt.rows,receipt.tempos,receipt.response])).digest('hex');
+  receipt.rows=receipt.rows.filter(row=>!ids.has(row.id));
+  receipt.removedRows=[...(receipt.removedRows||[]),...removed];
+  receipt.response={...receipt.response,lancamentos:receipt.response.lancamentos.filter((row:Lancamento)=>!ids.has(row.id)),totalInserted:receipt.rows.length};
+  receipt.provisionalRemoval={previousDigest};
+  const audit=JSON.stringify({operatorId,caixas:expected,rows:removed,at:new Date().toISOString()});
+  const result=await c.eval(REMOVE_ADMIN,1,JOURNAL,JSON.stringify([{field,old:raw,next:JSON.stringify(receipt)}]),JSON.stringify([...aliases].map(([key,owner])=>({key,owner}))),auditKey,audit);
+  if(Number(result)!==1)throw fail('Retirada não confirmada.');
+  return {rows:removed,changed:removed.length,replayed:false};
 }

@@ -113,6 +113,16 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
       const data=previous.data();
       if(data.fingerprint!==receipt.fingerprint) throw new Error('Comprovante Firebase divergente: '+id);
       if(data.contingenciaMirrorDigest===digest) return {gravados:0,confirmados:receipt.rows.length,replayed:true,provisorios:provisional.length};
+      // A provisional-only receipt has no canonical launch documents.
+      // Amend only its confirmation after matching the original digest.
+      if(id==='admin_20261204_lucas_provisorios_21_v1' && receipt.provisionalRemoval &&
+         data.contingenciaMirrorDigest===receipt.provisionalRemoval.previousDigest &&
+         rows.length===0 && tempos.length===0 && provisional.length===10 &&
+         receipt.removedRows?.length===11 &&
+         receipt.removedRows.every(row=>row.pedidoPendente===true && row.pedido==='' && row.itens===0)){
+        transaction.set(ref,JSON.parse(JSON.stringify({fingerprint:receipt.fingerprint,response:receipt.response,tempos,contingenciaMirrorDigest:digest})));
+        return {gravados:0,confirmados:receipt.rows.length,replayed:false,provisorios:provisional.length};
+      }
       const correction=receipt.firebaseCorrection;
       if(!correction || data.contingenciaMirrorDigest!==correction.previousDigest || correction.originals.length<1 || correction.originals.length>3) throw new Error('Comprovante Firebase divergente: '+id);
       const patches=correction.originals.map(original=>{
