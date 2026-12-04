@@ -1601,6 +1601,7 @@ class Database {
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
     if(input?.id==='admin_20261204_reconciliar_474_v1')return this.reconciliar474(input.groups);
+    if(input?.id==='admin_20261204_adicional_55_v1'&&input?.additional===true)return this.registrarAdicional55(input.rows);
     if(input?.id==='admin_20261204_adicional_53_v1'&&input?.additional===true)return this.registrarAdicional53(input.rows);
     if (input?.id === 'admin_20261204_adicional_63_v1' && input?.additional === true) return this.registrarAdicional63(input.rows);
     if (input?.id === 'admin_20261204_adicional_57_v1' && input?.additional === true) return this.registrarAdicional57(input.rows);
@@ -1820,6 +1821,52 @@ class Database {
       this.pendingLancamentosCount+=saved.rows.length;
       await this.publishConfirmedLancamentos(saved.rows,[],true);
       console.info('[Contingência] adicional 53:',JSON.stringify({solicitadas:53,inseridas:saved.rows.length,confirmadas:saved.rows.length,duplicadas:rejectedDuplicates.length,conflitos:conflicts,provisorias:saved.rows.filter(r=>r.pedidoPendente).length,itens:saved.rows.reduce((n,r)=>n+r.itens,0),porSeparador:Object.fromEntries(names.map(name=>[name,saved.rows.filter(r=>r.separador_id===operators.get(name)!.id).length])),replayed:false}));
+      return saved.response;
+    });
+  }
+
+  private async registrarAdicional55(inputRows: unknown) {
+    const expected=[{"caixa":"1667011227","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011260","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011278","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011286","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011294","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011308","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011316","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011324","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011332","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011340","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011359","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011421","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011456","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011561","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667011588","pedido":"","name":"GABRIEL BORGES"},{"caixa":"1667027468","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027476","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027484","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027492","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027506","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027514","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027522","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027530","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027549","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027557","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027565","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027573","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027581","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027590","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027603","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027611","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027620","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027638","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027646","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027654","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027662","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027670","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027689","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027697","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027700","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027719","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027727","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027735","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027743","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027751","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027760","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027778","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027786","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027794","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027808","pedido":"","name":"LEONARDO ROCHA"},{"caixa":"1667027816","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027824","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027832","pedido":"","name":"GABRIEL SOUZA"},{"caixa":"1667027840","pedido":"545478368","name":"GABRIEL SOUZA"},{"caixa":"1667027859","pedido":"545478830","name":"LEONARDO ROCHA"}];
+    if(!Array.isArray(inputRows)||JSON.stringify(inputRows)!==JSON.stringify(expected)) throw new Error('Lista administrativa divergente.');
+    return this.runLancamentosWrite(async()=>{
+      const names=['GABRIEL BORGES','GABRIEL SOUZA','LEONARDO ROCHA'];
+      const operators=new Map<string,Separador>();
+      for(const name of names){
+        const matches=this.data.separadores.filter(s=>s.ativo&&s.nome.trim().toUpperCase()===name);
+        if(matches.length!==1) throw new Error('Cadastro não confirmado: '+name);
+        operators.set(name,matches[0]);
+      }
+      const identity=confirmationIdentity('administrative-55', {rows:expected,operators:names.map(n=>operators.get(n)!.id)}, 'admin_20261204_adicional_55_v1');
+      const prior=await readContingencia(identity);
+      if(prior){
+        this.aplicarContingencia(prior);
+        await this.publishConfirmedLancamentos(prior.rows,prior.tempos,true);
+        console.info('[Contingência] adicional 55:',JSON.stringify({solicitadas:55,inseridas:0,confirmadas:prior.rows.length,provisorias:prior.rows.filter(r=>r.pedidoPendente).length,replayed:true}));
+        return prior.response;
+      }
+      const now=new Date().toISOString();
+      const rows:Lancamento[]=[];
+      const rejectedDuplicates:Array<{caixa:string;pedido:string;motivo:string}>=[];
+      const conflicts:string[]=[];
+      // Use the recovered base exclusively: remote reads exhausted the daily quota.
+      const base=new Map(this.getCaixasBase().map(box=>[box.caixa,box]));
+      for(const entry of expected){
+        const sep=operators.get(entry.name)!;
+        const box=base.get(entry.caixa);
+        if(box && (box.caixa!==entry.caixa || (entry.pedido && box.pedido!==entry.pedido))){conflicts.push(entry.caixa);continue;}
+        const valid=Boolean(box&&/^\d{9}$/.test(box.pedido)&&Number.isSafeInteger(box.itens)&&box.itens>0);
+        const pedido=valid?box!.pedido:entry.pedido;
+        const existing=this.findDuplicateLancamento(entry.caixa,pedido);
+        if(existing || rows.some(r=>areCodesMatching(r.caixa,entry.caixa)||areCodesMatching(r.pedido,pedido)||areCodesMatching(r.caixa,pedido)||areCodesMatching(r.pedido,entry.caixa))){
+          rejectedDuplicates.push({caixa:entry.caixa,pedido,motivo:'Registro original mantido.'});continue;
+        }
+        rows.push({id:'lanc_'+randomUUID(),data:now,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,pedido,itens:valid?box!.itens:0,...(!valid?{pedidoPendente:true}:{}),autor:'Importação administrativa (contingência)',autor_email:'',observacoes:valid?'Registro administrativo de lista informada pelo responsável.':pedido?'Provisório: número do pedido informado; aguardando confirmação da base e materiais.':'Provisório: aguardando número do pedido e materiais.',createdAt:now});
+      }
+      const response={lancamentos:rows,totalInserted:rows.length,duplicatesCount:rejectedDuplicates.length,rejectedDuplicates,conflicts};
+      const saved=await commitContingencia(identity,rows,response,[]);
+      this.pendingLancamentosCount+=saved.rows.length;
+      await this.publishConfirmedLancamentos(saved.rows,[],true);
+      console.info('[Contingência] adicional 55:',JSON.stringify({solicitadas:55,inseridas:saved.rows.length,confirmadas:saved.rows.length,duplicadas:rejectedDuplicates.length,conflitos:conflicts,provisorias:saved.rows.filter(r=>r.pedidoPendente).length,itens:saved.rows.reduce((n,r)=>n+r.itens,0),porSeparador:Object.fromEntries(names.map(name=>[name,saved.rows.filter(r=>r.separador_id===operators.get(name)!.id).length])),replayed:false}));
       return saved.response;
     });
   }
