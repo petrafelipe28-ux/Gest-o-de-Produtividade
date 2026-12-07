@@ -760,11 +760,14 @@ class Database {
       // scan is still mandatory on changes, uncertain state or hourly integrity audit.
       if(validate && proof && proof.rows===this.data.caixas_base && proof.revision===this.caixasCloudRevision &&
         Date.now()-proof.auditedAt<60*60_000 && this.caixasBaseStatus.ready){
-        const [revision,metadata]=await Promise.all([getCaixasRevision(),getDurableCaixasMetadata()]);
-        if(proof.rows===this.data.caixas_base&&revision===proof.revision&&metadata?.revision===revision&&metadata.count===proof.rows.length){
-          this.caixasBaseStatus={ready:true,validated:true,snapshotCount:proof.rows.length};
-          recordDbUsage('Upstash / validação por revisão',{skipped:1});
-          return {revision,validated:true};
+        const metadata=await getDurableCaixasMetadata();
+        if(metadata?.revision===proof.revision&&metadata.count===proof.rows.length){
+          const revision=await getCaixasRevision();
+          if(proof.rows===this.data.caixas_base&&revision===proof.revision){
+            this.caixasBaseStatus={ready:true,validated:true,snapshotCount:proof.rows.length};
+            recordDbUsage('Upstash / validação por revisão',{skipped:1});
+            return {revision,validated:true};
+          }
         }
       }
       const originalRows=this.data.caixas_base;
@@ -3663,8 +3666,9 @@ class Database {
     dataFim: string;
     operadorId?: string;
     limiarMinutos?: number;
-  }, context = this.buildOperationReportContext()): RelatorioHistoricoBipesResponse {
+  }, context?: ReturnType<Database['buildOperationReportContext']>): RelatorioHistoricoBipesResponse {
     this.requireLancamentosReady();
+    context=context||this.buildOperationReportContext();
     const limiar = params.limiarMinutos && params.limiarMinutos >= 5
       ? params.limiarMinutos
       : (this.getConfigTemposOperacao().limiarPausaProlongadaMinutos || 60);
@@ -3728,7 +3732,7 @@ class Database {
         for (const lanc of opLaunches) {
           if (!lanc.data) continue;
           const confirmationTime = lanc.loteConfirmadoEm || lanc.data;
-          const dt = context.local(Date.parse(confirmationTime));
+          const dt = context.local(new Date(confirmationTime).getTime());
           if (dt.date >= startDate && dt.date <= endDate) {
             const ts = new Date(confirmationTime).getTime();
             if (!isNaN(ts) && ts > 0) {
@@ -3749,7 +3753,7 @@ class Database {
       if (Array.isArray(this.data.tempos_operacao)) {
         for (const top of opOperations) {
           if (context.deleted.has(top) || !top.timestampConfirmacao) continue;
-          const dt = context.local(Date.parse(top.timestampConfirmacao));
+          const dt = context.local(new Date(top.timestampConfirmacao).getTime());
           if (dt.date >= startDate && dt.date <= endDate) {
             const ts = new Date(top.timestampConfirmacao).getTime();
             if (!isNaN(ts) && ts > 0) {
