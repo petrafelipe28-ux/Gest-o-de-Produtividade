@@ -468,7 +468,7 @@ async function recuperarMudancasCaixas(items: any[], cachedRevision: string, tar
   const end = revisionSequence(targetRevision);
   if (end <= start || end - start > 500) throw new Error('Recuperação limitada a 500 lotes de alterações. Restaure uma exportação atualizada no Upstash.');
   const changes = await getDocs(query(collection(getFirestoreDb(), 'caixas_base_changes'),
-    where('sequence', '>', start), orderBy('sequence'), limit(501)));
+    where('sequence', '>', start), where('sequence', '<=', end), orderBy('sequence'), limit(501)));
   recordDbUsage('Firebase / diário de alterações da Base Geral',{reads:Math.max(1,changes.size)});
   const relevant = changes.docs.map(item => item.data()).filter(item => item.sequence <= end);
   if (relevant.length !== end - start || relevant.some((item, index) => item.sequence !== start + index + 1)
