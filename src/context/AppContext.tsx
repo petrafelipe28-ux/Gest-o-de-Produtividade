@@ -1808,7 +1808,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Cache is scoped to the current account and current operational records.
   const rankingRevision = useMemo(() => JSON.stringify([lancamentos, separadores]), [lancamentos, separadores]);
-  const rankingCache = useMemo(() => new QueryCache<RankingSummary>(), [rankingRevision, currentSupervisor?.email]);
+  const rankingCache = useMemo(() => new QueryCache<RankingSummary>(60_000), [rankingRevision, currentSupervisor?.email]);
   const rankingUrl = (periodo: PeriodoFiltro, customStart?: string, customEnd?: string, onlyActive = false) => {
     const { startDate, endDate, label } = getPeriodDates(periodo, customStart, customEnd);
     const params = new URLSearchParams();
@@ -1840,7 +1840,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, [rankingCache]);
 
-  // Economy mode: ranking is requested only by the mounted ranking view.
+  // Keep today's ranking warm on other screens without one request per beep.
+  // The mounted ranking view and this worker share the same revision-scoped cache.
+  const rankingWarmRef = useRef(getRanking);
+  rankingWarmRef.current = getRanking;
+  useEffect(() => {
+    if (!currentSupervisor?.email || isSessionExpired) return;
+    let stopped = false;
+    let running = false;
+    let lastLoader: typeof getRanking | undefined;
+    let lastDay = '';
+    const warm = async () => {
+      if (stopped || running || document.visibilityState !== 'visible') return;
+      const loader = rankingWarmRef.current;
+      const day = String(getPeriodDates('hoje').startDate || '');
+      if (lastLoader === loader && lastDay === day) return;
+      running = true;
+      try {
+        await loader('hoje', undefined, undefined, true);
+        if (!stopped) { lastLoader = loader; lastDay = day; }
+      } catch {
+        // Leave dirty for the next interval; never interfere with launch writes.
+      } finally { running = false; }
+    };
+    const initial = window.setTimeout(() => void warm(), 5000);
+    const interval = window.setInterval(() => void warm(), 30000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(initial);
+      window.clearInterval(interval);
+    };
+  }, [currentSupervisor?.email, isSessionExpired]);
 
   const resetDemoSeeds = async () => {
     await safeFetchJson(
