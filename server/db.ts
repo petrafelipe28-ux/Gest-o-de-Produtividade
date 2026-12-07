@@ -2,7 +2,7 @@ import { picking0712Rows, picking0712PreviousRows, picking0712AdditionalRows, pi
 import {recordDbUsage} from './dbUsage';
 import {planCaixasImport} from './caixasImportPlan';
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
-import { CaixaLookupIndex } from './caixaLookupIndex';
+import { CaixaLookupIndex, caixaAliases } from './caixaLookupIndex';
 import {sharePointOutbox} from './sharepointOutbox';
 import { modoContingencia, readContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, retirarLucasProvisorios11, reconciliarDiario673, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
@@ -1594,6 +1594,12 @@ class Database {
         if(!stillPresent)throw bad('Lote anterior alterado; confira o histórico antes de repetir.',409);
         return {...prior.response,replayed:true};
       }
+      // Build candidates for the requested aliases in one pass over history.
+      // Keep the original matching predicate as the final integrity check.
+      const wanted=new Map<string,Set<Lancamento>>();
+      const aliases=(caixa:string,pedido:string)=>new Set([...caixaAliases(caixa||''),...caixaAliases(pedido||'')]);
+      for(const entry of rows)for(const key of aliases(entry.caixa,entry.pedido))wanted.set(key,new Set());
+      for(const old of this.data.lancamentos)for(const key of aliases(old.caixa,old.pedido))wanted.get(key)?.add(old);
       const additions:Lancamento[]=[];
       let existing=0;
       const now=new Date().toISOString();
@@ -1601,7 +1607,9 @@ class Database {
         const matches=this.data.separadores.filter(sep=>normalizePickingName(sep.nome)===entry.name);
         if(matches.length!==1)throw bad('Cadastro de colaborador não confirmado: '+entry.name,409);
         const sep=matches[0];
-        const hits=this.data.lancamentos.filter(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa));
+        const candidates=new Set<Lancamento>();
+        for(const key of aliases(entry.caixa,entry.pedido))for(const old of wanted.get(key)||[])candidates.add(old);
+        const hits=[...candidates].filter(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa));
         if(hits.length){
           if(hits.length===1&&hits[0].caixa===entry.caixa&&hits[0].pedido===entry.pedido&&hits[0].separador_id===sep.id&&getSaoPauloDateStr(Date.parse(hits[0].data))===today){existing++;continue;}
           throw bad('Lançamento existente divergente: '+entry.caixa,409);
