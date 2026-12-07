@@ -1,7 +1,5 @@
 import { DailyProductionTotals } from './DailyProductionTotals';
 import { RankingRace } from './RankingRace';
-import { getHierarchyLevel } from '../utils/hierarchy';
-import { PickingImport } from './PickingImport';
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import {
@@ -18,7 +16,7 @@ import { formatDateTimeSP } from '../utils/dateUtils';
 import { exportRanking } from '../utils/exportUtils';
 
 export const RankingView: React.FC = () => {
-  const { getRanking, getCachedRanking, lancamentos, currentSupervisor, refreshAll } = useApp();
+  const { getRanking, getCachedRanking, lancamentos } = useApp();
 
   const [periodo, setPeriodo] = useState<PeriodoFiltro>('hoje');
   const [customStart, setCustomStart] = useState('');
@@ -147,7 +145,6 @@ export const RankingView: React.FC = () => {
 
         {/* Export Buttons - Clean & Subtle */}
         <div className="flex flex-wrap items-center gap-2">
-          {currentSupervisor && getHierarchyLevel(currentSupervisor.cargo,currentSupervisor.role,currentSupervisor.email)>=3 && <PickingImport onDone={()=>{setRetry(n=>n+1);void refreshAll();}}/>}
           <button
             type="button"
             aria-pressed={viewMode === 'race'}
