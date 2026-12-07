@@ -493,7 +493,7 @@ export const BaseGeralView: React.FC = () => {
 
           {/* Administrative picking import and separate Base Geral templates */}
           <div className="flex flex-wrap items-center gap-2">
-            {currentSupervisor && getHierarchyLevel(currentSupervisor.cargo,currentSupervisor.role,currentSupervisor.email)>=3 && <PickingImport onDone={()=>{void refreshAll();void loadPage(currentPage,searchTerm);}}/>}
+            {currentSupervisor && getHierarchyLevel(currentSupervisor.cargo,currentSupervisor.role,currentSupervisor.email)>=3 && <PickingImport onDone={changed=>{if(changed)void refreshAll();}}/>}
             <span className="text-xs text-[#D4C3B3] font-medium">Baixar Modelo:</span>
             <button
               onClick={() => downloadSampleBaseTemplate('xlsx')}
