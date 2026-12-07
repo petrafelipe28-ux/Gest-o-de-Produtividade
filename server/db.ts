@@ -1519,8 +1519,9 @@ class Database {
   // --- Lancamentos ---
   public getLancamentos(): Lancamento[] {
     this.requireLancamentosReady();
-    // Sort latest first
-    return [...this.data.lancamentos].sort((a, b) => new Date(b.data).getTime() - new Date(a.data).getTime());
+    // Parse timestamps once per row, not twice per sort comparison.
+    return this.data.lancamentos.map(row => ({row, time: Date.parse(row.data)}))
+      .sort((a,b) => b.time-a.time).map(entry=>entry.row);
   }
 
   public getLancamentosByCaixa(caixaCode: string): Lancamento[] {
