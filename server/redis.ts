@@ -451,7 +451,7 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false, verifiedRe
     const durable=verifiedRevision?await loadDurableCaixasFromUpstash():null;
     if(durable&&durable.complete!==false&&durable.items.length>=10000&&durable.revision===verifiedRevision){
       caixas=durable.items;caixasVerifiedRevision=durable.revision;
-      recordDbUsage('Upstash / recuperação da base durável',{skipped:1,bytes:Buffer.byteLength(JSON.stringify(caixas))});
+      recordDbUsage('Upstash / recuperação da base durável',{skipped:1});
       console.info('[Upstash Redis] Snapshot durável recuperado:',JSON.stringify({caixas:caixas.length,validado:true}));
     }else try {
       const [rawCaixas, rawChanges] = await Promise.all([
