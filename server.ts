@@ -954,7 +954,7 @@ app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
     }));
 
     const result = await db.bulkAddLancamentos(formattedEntries, confirmacaoId);
-    if (result.replayed) return res.status(201).json(result);
+    if (result.replayed || result.totalInserted === 0) return res.status(201).json(result);
 
     invalidateCache(`Lote de ${result.totalInserted} lançamentos inserido`);
 
@@ -995,8 +995,11 @@ app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
   if(!user||getHierarchyLevel(user.cargo,user.role,user.email)<3)return res.status(403).json({error:'Importação restrita à gestão superior.'});
   try{
     const result=await db.importarPickingAdministrativo(req.body,{name:user.name,email:user.email});
-    invalidateCache('Importação administrativa de picking');
-    if(result.lancamentos.length)broadcastSSE('LANCAMENTOS_BATCH_CREATED',{lancamentos:result.lancamentos,count:result.totalInserted,duplicatesRejected:result.duplicatesCount},user.name);
+    // A reconciliation or replay did not change any operational records.
+    if(!result.replayed&&result.totalInserted>0){
+      invalidateCache('Importação administrativa de picking');
+      broadcastSSE('LANCAMENTOS_BATCH_CREATED',{lancamentos:result.lancamentos,count:result.totalInserted,duplicatesRejected:result.duplicatesCount,administrativePicking:true},user.name);
+    }
     return res.status(201).json(result);
   }catch(error:any){return res.status(error.statusCode||503).json({error:error.statusCode?error.message:'Importação não confirmada; repita a mesma lista para conferir.'});}
 });
