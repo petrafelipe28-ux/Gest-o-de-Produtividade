@@ -2292,7 +2292,7 @@ class Database {
     // a failed confirmation or invite the operator to submit it as a new lot.
     await Promise.allSettled([
       sharePointOutbox.stage(lancamentos).catch(()=>console.warn('[SharePoint] Bipes serão recuperados pela reconciliação.')),
-      saveLancamentosToUpstash(this.data.lancamentos),
+      saveLancamentosToUpstash(this.data.lancamentos,true),
       ...(novosTempos.length ? [saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000))] : []),
       ...novosTempos.map(async tempo => {
         const timestamp = Date.parse(tempo.timestampConfirmacao);
