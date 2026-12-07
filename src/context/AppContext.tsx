@@ -771,6 +771,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     let eventSource: EventSource | null = null;
     let reconnectTimeout: any = null;
+    let metricsTimer: ReturnType<typeof setTimeout> | undefined;
+    let metricsDirty = false;
+    const scheduleMetrics = () => {
+      metricsDirty = true;
+      if (document.visibilityState !== 'visible' || metricsTimer) return;
+      metricsTimer = setTimeout(() => {
+        metricsTimer = undefined;
+        if (document.visibilityState !== 'visible') return;
+        metricsDirty = false;
+        void fetchMetricasProdutividade();
+      }, 5000);
+    };
+    const resumeMetrics = () => { if(metricsDirty) scheduleMetrics(); };
+    document.addEventListener('visibilitychange', resumeMetrics);
 
     const connectSSE = () => {
       try {
@@ -785,6 +799,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (!event.data || event.data.startsWith(':')) return; // ignore comments/heartbeats
             const sse: SSEMessage = JSON.parse(event.data);
 
+            if (sse.payload?.baseStats) setCaixasBaseStats(sse.payload.baseStats);
             switch (sse.type) {
               case 'LANCAMENTO_CREATED': {
                 const { lancamento, warning } = sse.payload;
@@ -793,7 +808,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   if (exists) return prev;
                   return [lancamento, ...prev];
                 });
-                fetchMetricasProdutividade();
+                scheduleMetrics();
 
                 if (sse.sender !== currentSupervisor.name) {
                   addNotification(
@@ -815,7 +830,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   });
                 }
                 // Administrative picking has no synthetic beep intervals.
-                if(!sse.payload.administrativePicking)fetchMetricasProdutividade();
+                if(!sse.payload.administrativePicking)scheduleMetrics();
                 if (sse.sender !== currentSupervisor.name) {
                   addNotification(
                     `Lançou lote com ${count || newItems?.length || 'vários'} picklists`,
@@ -833,14 +848,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
 
               case 'LANCAMENTO_DELETED': {
-                fetchMetricasProdutividade();
+                scheduleMetrics();
                 const { id } = sse.payload;
                 setLancamentos(prev => prev.filter(l => l.id !== id));
                 break;
               }
 
               case 'LANCAMENTOS_BULK_DELETED': {
-                fetchMetricasProdutividade();
+                scheduleMetrics();
                 const { ids } = sse.payload;
                 if (Array.isArray(ids)) {
                   const idSet = new Set(ids);
@@ -1065,7 +1080,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               case 'ATIVIDADE_OPERADOR_REABERTA':
               case 'PRODUTIVIDADE_ZERADA':
               case 'METRICAS_ANTIGAS_EXCLUIDAS': {
-                fetchMetricasProdutividade();
+                scheduleMetrics();
                 break;
               }
 
@@ -1105,8 +1120,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       if (eventSource) eventSource.close();
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
+      if (metricsTimer) clearTimeout(metricsTimer);
+      document.removeEventListener('visibilitychange', resumeMetrics);
     };
-  }, [currentSupervisor, fetchData]);
+  }, [currentSupervisor?.id, currentSupervisor?.name, currentSupervisor?.email, fetchData, fetchMetricasProdutividade]);
 
   // Auth methods
   const login = async (email: string, password: string): Promise<Supervisor> => {
@@ -1823,13 +1840,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, [rankingCache]);
 
-  // Warm one complete default ranking while the operator uses other screens.
-  // Debounce successive state updates and reuse the same in-flight request on navigation.
-  useEffect(() => {
-    if (!currentSupervisor?.email || document.visibilityState === 'hidden') return;
-    const timer = window.setTimeout(() => { void getRanking('hoje', undefined, undefined, true).catch(() => {}); }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [getRanking, currentSupervisor?.email]);
+  // Economy mode: ranking is requested only by the mounted ranking view.
 
   const resetDemoSeeds = async () => {
     await safeFetchJson(
