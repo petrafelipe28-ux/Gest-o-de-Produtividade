@@ -405,7 +405,7 @@ export const BaseGeralView: React.FC = () => {
       const latest = latestPageRef.current;
       void latest.loadPage(latest.currentPage, latest.searchTerm);
     };
-    const interval = window.setInterval(updateVisiblePage, 30_000);
+    const interval = window.setInterval(updateVisiblePage, 90_000);
     document.addEventListener('visibilitychange', updateVisiblePage);
     window.addEventListener('focus', updateVisiblePage);
     return () => {
