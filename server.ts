@@ -65,7 +65,7 @@ app.use('/api', (req, res, next) => {
   }
   if (isFirestoreQuotaContingency() && !['GET','HEAD','OPTIONS'].includes(req.method)) {
     const route=req.path.toLowerCase().replace(/\/+$/, '');
-    const allowed=new Set(['/auth/login','/auth/logout','/auth/activity','/auth/unlock-session','/auth/verify-admin-key','/lancamentos','/lancamentos/batch','/caixas_base_check','/tempos-operacao/validar-exportacao']);
+    const allowed=new Set(['/auth/login','/auth/logout','/auth/activity','/auth/unlock-session','/auth/verify-admin-key','/lancamentos','/lancamentos/batch','/admin/picking/import','/caixas_base_check','/tempos-operacao/validar-exportacao']);
     if (req.method !== 'POST' || !allowed.has(route)) return res.status(503).json({error:'Operação indisponível enquanto o Firebase estiver sem cota. Lançamentos em contingência permanecem disponíveis.'});
   }
   next();
@@ -986,6 +986,18 @@ app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
   } catch (err: any) {
     res.status(err.statusCode || 500).json({ error: err.message || 'Erro ao registrar lote de lançamentos' });
   }
+});
+
+// Existing security middleware requires hierarchy level 3 for /admin.
+app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
+  const user=req.authenticatedUser;
+  if(!user||getHierarchyLevel(user.cargo,user.role,user.email)<3)return res.status(403).json({error:'Importação restrita à gestão superior.'});
+  try{
+    const result=await db.importarPickingAdministrativo(req.body,{name:user.name,email:user.email});
+    invalidateCache('Importação administrativa de picking');
+    if(result.lancamentos.length)broadcastSSE('LANCAMENTOS_BATCH_CREATED',{lancamentos:result.lancamentos,count:result.totalInserted,duplicatesRejected:result.duplicatesCount},user.name);
+    return res.status(201).json(result);
+  }catch(error:any){return res.status(error.statusCode||503).json({error:error.statusCode?error.message:'Importação não confirmada; repita a mesma lista para conferir.'});}
 });
 
 app.put('/api/lancamentos/:id', async (req: Request, res: Response) => {
