@@ -6,19 +6,28 @@ export const CAIXAS_DURABLE_KEY = 'base:caixas:v2';
 export interface CaixasSnapshot { revision: string; items: any[]; complete?: boolean }
 
 export async function readCaixasSnapshot(client: Redis): Promise<CaixasSnapshot | null> {
-  const values = await client.hgetall(CAIXAS_DURABLE_KEY);
-  if (!values.__revision) return null;
-  const entries = Object.entries(values).filter(([key]) => key.startsWith('box:'));
-  const invalid = { revision: values.__revision, items: [], complete: false };
-  if (Number(values.__count) !== entries.length) return invalid;
-  try {
-    const items = entries.map(([key, value]) => {
-      const item = JSON.parse(value);
-      if (!item.id || !item.caixa || key !== `box:${item.id}`) throw Error('Cache incompleto');
-      return item;
-    });
-    return { revision: values.__revision, items };
-  } catch { return invalid; }
+  const [revision,count]=await client.hmget(CAIXAS_DURABLE_KEY,'__revision','__count');
+  if(!revision)return null;
+  const invalid={revision,items:[],complete:false};
+  if(count===null||!/^\d+$/.test(count))return invalid;
+  const items:any[]=[],seen=new Set<string>();
+  let cursor='0';
+  do{
+    const [next,fields]=await client.hscan(CAIXAS_DURABLE_KEY,cursor,'MATCH','box:*','COUNT',512);
+    cursor=next;
+    for(let n=0;n<fields.length;n+=2){
+      const key=fields[n];
+      if(seen.has(key))continue;
+      try{
+        const item=JSON.parse(fields[n+1]);
+        if(!item.id||!item.caixa||key!==`box:${item.id}`)return invalid;
+        seen.add(key);items.push(item);
+      }catch{return invalid;}
+    }
+  }while(cursor!=='0');
+  const [endRevision,endCount]=await client.hmget(CAIXAS_DURABLE_KEY,'__revision','__count');
+  if(revision!==endRevision||count!==endCount||items.length!==Number(count))return invalid;
+  return {revision,items};
 }
 
 export async function publishCaixasSnapshot(client: Redis, snapshot: CaixasSnapshot, expectedRevision: string | null): Promise<boolean> {
