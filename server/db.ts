@@ -1833,14 +1833,30 @@ class Database {
       const daily=this.data.lancamentos.filter(r=>getSaoPauloDateStr(Date.parse(r.data))===picking0712Day);
       console.info('[Contingência] conferência 479:',JSON.stringify({anteriores:daily.length,existentes:existing.length,novas:additions.length,conflitos:conflicts,foraDaLista:daily.filter(r=>!all.has(r.caixa)).length}));
       if(conflicts.length||existing.length+additions.length!==479)throw new Error('Conciliação 479 divergente; nenhuma alteração aplicada.');
-      const response={lancamentos:additions,totalInserted:additions.length,duplicatesCount:existing.length};
-      if(additions.length){
-        const saved=await commitContingencia(identity,additions,response,[]);
-        this.pendingLancamentosCount+=saved.rows.length;
-        await this.publishConfirmedLancamentos(saved.rows,[],true);
+      
+      // Keep the existing journal size and alias safeguards. Preflight the entire
+      // list before saving, then commit independent, deterministic sub-lots.
+      // A restart recovers committed receipts and skips already registered rows.
+      const committed:Lancamento[]=[];
+      try {
+        const missingByCaixa=new Map(additions.map(row=>[row.caixa,row]));
+        for(let offset=0;offset<expected.length;offset+=50){
+          const batch=expected.slice(offset,offset+50).map(entry=>missingByCaixa.get(entry.caixa)).filter((row):row is Lancamento=>Boolean(row));
+          if(!batch.length)continue;
+          const batchIdentity=confirmationIdentity('administrative-479-part',{rows:batch.map(row=>({caixa:row.caixa,pedido:row.pedido,separador_id:row.separador_id})),day:picking0712Day},'admin_20261207_lista_479_v1_part_'+offset+'_'+createHash('sha256').update(batch.map(row=>row.caixa).join(',')).digest('hex').slice(0,16));
+          const priorBatch=await readContingencia(batchIdentity);
+          const saved=priorBatch??await commitContingencia(batchIdentity,batch,{lancamentos:batch,totalInserted:batch.length,duplicatesCount:0},[]);
+          this.aplicarContingencia(saved);
+          this.pendingLancamentosCount+=saved.rows.length;
+          committed.push(...saved.rows);
+          console.info('[Contingência] lista 479 parcial:',JSON.stringify({offset,confirmadas:saved.rows.length,acumuladas:committed.length,jaExistentes:existing.length}));
+        }
+      } finally {
+        if(committed.length)await this.publishConfirmedLancamentos(committed,[],true);
       }
+      if(committed.length+existing.length!==479)throw new Error('Conciliação 479 incompleta; recibos confirmados preservados para retomada.');
       console.info('[Contingência] lista 479 confirmada:',JSON.stringify({solicitadas:479,novas:additions.length,jaExistentes:existing.length,provisorias:additions.filter(r=>r.pedidoPendente).length,materiaisIndividuais:additions.reduce((n,r)=>n+r.itens,0),totalDia:this.data.lancamentos.filter(r=>getSaoPauloDateStr(Date.parse(r.data))===picking0712Day).length}));
-      return response;
+      return {lancamentos:committed,totalInserted:committed.length,duplicatesCount:existing.length};
     });
   }
 
