@@ -24,8 +24,20 @@ export async function readContingencia(identity: Identity): Promise<Receipt | nu
   return r;
 }
 export async function loadContingenciaIdentificada(): Promise<Array<{id:string;receipt:Receipt}>> {
-  const fields = await client().hgetall(JOURNAL);
-  return Object.entries(fields).filter(([k]) => k.startsWith('r:')).map(([k,v]) => ({id:k.slice(2),receipt:parse(v)}));
+  const c=client();
+  // Avoid transferring the much larger set of duplicate alias fields.
+  for(let attempt=0;attempt<3;attempt++){
+    const revision=await c.hget(JOURNAL,'__revision');
+    const receipts=new Map<string,Receipt>();
+    let cursor='0';
+    do{
+      const [next,fields]=await c.hscan(JOURNAL,cursor,'MATCH','r:*','COUNT',256);
+      cursor=next;
+      for(let n=0;n<fields.length;n+=2)receipts.set(fields[n].slice(2),parse(fields[n+1]));
+    }while(cursor!=='0');
+    if(revision===await c.hget(JOURNAL,'__revision'))return [...receipts].map(([id,receipt])=>({id,receipt}));
+  }
+  throw fail('Diário atualizado durante a recuperação; tente novamente.');
 }
 export async function loadContingencia(): Promise<Receipt[]> { return (await loadContingenciaIdentificada()).map(r=>r.receipt); }
 const COMMIT = `
