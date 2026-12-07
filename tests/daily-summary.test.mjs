@@ -34,11 +34,11 @@ test('produção declarada de 07/12 não cria pedidos nem duplica materiais do d
  const report=summarizeLaunches([],now);
  assert.equal(report.totalPedidosHoje,0);
  assert.equal(report.totalItensHoje,0);
- assert.equal(report.producaoInformada.totalPedidos,479);
- assert.equal(report.producaoInformada.totalItens,3389);
- assert.equal(report.producaoInformada.colaboradores.length,8);
+ assert.equal(report.producaoInformada.totalPedidos,543);
+ assert.equal(report.producaoInformada.totalItens,4408);
+ assert.equal(report.producaoInformada.colaboradores.length,9);
  const actual=summarizeLaunches([{data:now.toISOString(),pedido:'545123456',itens:10}],now);
  assert.equal(actual.totalPedidosHoje,1);assert.equal(actual.totalItensHoje,10);
- assert.equal(actual.producaoInformada.totalPedidos,479);
+ assert.equal(actual.producaoInformada.totalPedidos,543);
  assert.equal(summarizeLaunches([],new Date('2026-12-08T03:00:00Z')).producaoInformada,undefined);
 });
