@@ -1569,6 +1569,61 @@ class Database {
     return result;
   }
 
+  /** Confirm actual picking rows with the existing permanent journal, without
+   * inventing item quantities or beep times. This is a level-3 admin operation. */
+  public async importarPickingAdministrativo(input: unknown, actor: {name:string;email:string}) {
+    const bad=(message:string,statusCode=400)=>Object.assign(new Error(message),{statusCode});
+    if(!this.contingenciaAtiva())throw bad('Importação administrativa exige o diário durável de contingência.',503);
+    const body=input as {rows?:unknown;allowProvisional?:unknown;day?:unknown};
+    if(!body||!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>32)throw bad('Informe de 1 a 32 pedidos por lote.');
+    const today=getSaoPauloDateStr(Date.now());
+    if(body.day!==today)throw bad('A importação deve corresponder ao dia atual de São Paulo.');
+    const rows=body.rows.map((raw:any)=>{
+      if(!raw||typeof raw.caixa!=='string'||typeof raw.pedido!=='string'||typeof raw.name!=='string'||!/^\d{10}$/.test(raw.caixa)||!/^\d{9}$/.test(raw.pedido)||!raw.name.trim()||raw.name.length>120)throw bad('Caixa, pedido ou colaborador inválido.');
+      return {caixa:raw.caixa,pedido:raw.pedido,name:normalizePickingName(raw.name)};
+    }).sort((a,b)=>a.caixa.localeCompare(b.caixa));
+    if(new Set(rows.map(r=>r.caixa)).size!==rows.length||new Set(rows.map(r=>r.pedido)).size!==rows.length)throw bad('Caixas ou pedidos repetidos no lote.');
+    const payload={day:today,rows,allowProvisional:body.allowProvisional===true};
+    const identity=confirmationIdentity('picking-admin-v1',payload,'picking_'+createHash('sha256').update(JSON.stringify(payload)).digest('hex'));
+    return this.runLancamentosWrite(async()=>{
+      if(getSaoPauloDateStr(Date.now())!==today)throw bad('Data alterada durante a importação; confira o dia.');
+      if(!this.caixasBaseStatus.ready)throw bad('Base Geral indisponível; nenhuma gravação foi realizada.',503);
+      const prior=await readContingencia(identity);
+      if(prior){
+        const stillPresent=prior.rows.every(row=>this.data.lancamentos.some(old=>old.id===row.id&&old.caixa===row.caixa&&old.pedido===row.pedido&&old.separador_id===row.separador_id));
+        if(!stillPresent)throw bad('Lote anterior alterado; confira o histórico antes de repetir.',409);
+        return {...prior.response,replayed:true};
+      }
+      const additions:Lancamento[]=[];
+      let existing=0;
+      const now=new Date().toISOString();
+      for(const entry of rows){
+        const matches=this.data.separadores.filter(sep=>normalizePickingName(sep.nome)===entry.name);
+        if(matches.length!==1)throw bad('Cadastro de colaborador não confirmado: '+entry.name,409);
+        const sep=matches[0];
+        const hits=this.data.lancamentos.filter(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa));
+        if(hits.length){
+          if(hits.length===1&&hits[0].caixa===entry.caixa&&hits[0].pedido===entry.pedido&&hits[0].separador_id===sep.id&&getSaoPauloDateStr(Date.parse(hits[0].data))===today){existing++;continue;}
+          throw bad('Lançamento existente divergente: '+entry.caixa,409);
+        }
+        if(!sep.ativo)throw bad('Colaborador inativo: '+entry.name,409);
+        const box=this.findCaixaByCodeSync(entry.caixa)||this.findCaixaByCodeSync(entry.pedido);
+        if(box&&(box.caixa!==entry.caixa||box.pedido!==entry.pedido))throw bad('Caixa/pedido divergente na Base Geral: '+entry.caixa,409);
+        if(this.findDuplicateLancamento(entry.caixa,entry.pedido))throw bad('Identificação já utilizada: '+entry.caixa,409);
+        if(additions.some(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa)))throw bad('Identificação repetida dentro do lote: '+entry.caixa,409);
+        const valid=!!box&&Number.isSafeInteger(box.itens)&&box.itens>0;
+        if(!valid&&body.allowProvisional!==true)throw bad('Materiais não confirmados na Base Geral: '+entry.caixa+'. Autorize provisórios ou confira a base.',409);
+        additions.push({id:'lanc_'+randomUUID(),data:now,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,pedido:entry.pedido,itens:valid?box!.itens:0,...(!valid?{pedidoPendente:true}:{}),autor:actor.name,autor_email:actor.email,observacoes:valid?'Importação administrativa de picking.':'Provisório: pedido informado, materiais aguardando confirmação.',createdAt:now});
+      }
+      const response={lancamentos:additions,totalInserted:additions.length,duplicatesCount:existing,provisorios:additions.filter(row=>row.pedidoPendente).length,itens:additions.reduce((n,row)=>n+row.itens,0)};
+      if(!additions.length)return response;
+      const saved=await commitContingencia(identity,additions,response,[]);
+      this.pendingLancamentosCount+=saved.rows.length;
+      await this.publishConfirmedLancamentos(saved.rows,[],true);
+      return saved.response;
+    });
+  }
+
   public async importarLoteContingencia(raw: string) {
     if (!modoContingencia()) throw new Error('Contingência não habilitada.');
     this.requireLancamentosReady();
