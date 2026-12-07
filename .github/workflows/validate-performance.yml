@@ -1,0 +1,20 @@
+name: Validate internal performance changes
+on:
+  push:
+    branches: [otimizacao-interna-0712]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: node --test tests/launch-index.test.mjs tests/lancamentos-cache.test.mjs tests/caixa-lookup-index.test.mjs
+      - run: npm run build
