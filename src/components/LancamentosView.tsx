@@ -1140,12 +1140,12 @@ export const LancamentosView: React.FC<LancamentosViewProps> = ({
         window.clearTimeout(timeout);
         if (!disposed) setHistoryLoading(false);
       }
-    }, 150);
+    }, 600);
     return () => { disposed = true; controller.abort(); window.clearTimeout(timeout); window.clearTimeout(debounce); };
   }, [historyKey, lancamentos, historyRetry]);
   useEffect(() => {
     const refresh = () => { if (document.visibilityState === 'visible') setHistoryRetry(n => n + 1); };
-    const timer = window.setInterval(refresh, 30000);
+    const timer = window.setInterval(refresh, 90000);
     window.addEventListener('focus', refresh);
     return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, []);
