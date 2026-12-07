@@ -18,17 +18,17 @@ export const myCache = new NodeCache({
  * PRESERVA a lista de caixas e produtos em memória para NUNCA engatilhar
  * recarga completa no Firestore após uma gravação.
  */
-export function invalidateCache(motivo?: string): void {
+export function invalidateCache(motivo?: string, scope: 'all'|'launches' = 'all'): void {
   // Invalida chaves de paginação, filtros, rankings, listagens e estatísticas
   // Preserva a integridade e memória local autoritativa sem fazer recargas pesadas no Firestore
   const allKeys = myCache.keys();
   const keysToInvalidate = allKeys.filter(k => 
     k.startsWith('separadores_') ||
-    k.startsWith('supervisores_') ||
+    (scope==='all' && k.startsWith('supervisores_')) ||
     k.startsWith('tempo_ocioso_') ||
     k.startsWith('ranking_') || 
     k.startsWith('stats_') ||
-    k.startsWith('caixas_') ||
+    (scope==='all' && (k.startsWith('caixas_') || k.includes(':caixas_base_'))) ||
     k.startsWith('lancamentos_')
   );
   
@@ -37,7 +37,8 @@ export function invalidateCache(motivo?: string): void {
     console.log(`🧹 [Cache Local] ${keysToInvalidate.length} chaves voláteis renovadas (${motivo || 'Gravação'}).`);
   }
 
-  // Renova TTL do Redis sem apagar caixas:lista
+  // Base page totals are refreshed on read; launch writes don't change box rows.
+  if(scope==='launches')return;
   invalidateRedisCaixas(motivo).catch(err => {
     console.warn('⚠️ [Redis] Falha ao renovar TTL no Redis:', err?.message);
   });
