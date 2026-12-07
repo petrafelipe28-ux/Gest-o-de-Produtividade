@@ -811,6 +811,9 @@ class Database {
   private excelDirty = false;
 
   public scheduleExcelWorkbookUpdate() {
+    // The cloud database is durable. Avoid cloning the complete database on every write in Render.
+    // Manual exports are still available; local deployments keep automatic XLSX by default.
+    if (process.env.RENDER === 'true' && process.env.AUTO_EXCEL_WORKBOOK !== 'true') return;
     this.excelDirty = true;
     if (this.excelDebounceTimer || this.excelWriting) return;
     this.excelDebounceTimer = setTimeout(() => {
@@ -1161,7 +1164,8 @@ class Database {
   public getCaixasBaseStats(): { total: number; totalSeparadas: number; totalPendentes: number } {
     const total = Math.max(this.cloudCaixasTotal, this.getCaixasBase().length);
     const launchedBoxesSet = new Set(this.data.lancamentos.map(l => l.caixa.trim().toUpperCase()));
-    const totalSeparadas = this.getCaixasBase().filter(c => launchedBoxesSet.has(c.caixa.trim().toUpperCase())).length;
+    let totalSeparadas=0;
+    for(const c of this.getCaixasBase())if(launchedBoxesSet.has(c.caixa.trim().toUpperCase()))totalSeparadas++;
     const totalPendentes = Math.max(0, total - totalSeparadas);
     return { total, totalSeparadas, totalPendentes };
   }
@@ -1180,32 +1184,31 @@ class Database {
     pageSize: number;
     totalPages: number;
   } {
-    let list = this.getCaixasBase();
-    const totalBase = list.length;
-
-    // Filtro por termo de busca se informado
-    if (options?.search) {
-      const term = options.search.toLowerCase().trim();
-      list = list.filter(c =>
-        c.caixa.toLowerCase().includes(term) ||
-        c.pedido.toLowerCase().includes(term) ||
-        (c.cep_entrega && c.cep_entrega.toLowerCase().includes(term)) ||
-        (c.rota && c.rota.toLowerCase().includes(term))
-      );
+    const list=this.getCaixasBase();
+    const totalBase=list.length;
+    const term=options?.search?.toLowerCase().trim()||'';
+    const limit=Math.min(50,Math.max(1,options?.limit??50));
+    const offset=Math.max(0,options?.offset??0);
+    const requestedPage=Math.floor(offset/limit)+1;
+    const matches=(c:CaixaBase)=>!term||c.caixa.toLowerCase().includes(term)||c.pedido.toLowerCase().includes(term)||!!c.cep_entrega?.toLowerCase().includes(term)||!!c.rota?.toLowerCase().includes(term);
+    const launched=new Set(this.data.lancamentos.map(l=>l.caixa.trim().toUpperCase()));
+    let total=0,totalSeparadas=0;
+    let pageData:CaixaBase[]=[];
+    const start=(requestedPage-1)*limit;
+    for(const box of list){
+      if(launched.has(box.caixa.trim().toUpperCase()))totalSeparadas++;
+      if(!matches(box))continue;
+      if(total>=start&&pageData.length<limit)pageData.push(box);
+      total++;
     }
-
-    const total = list.length;
-    const limit = options?.limit !== undefined ? Math.max(1, options.limit) : 50;
-    const offset = options?.offset !== undefined ? Math.max(0, options.offset) : 0;
-    const totalPages = Math.ceil(total / limit) || 1;
-    const page = Math.min(Math.floor(offset / limit) + 1, totalPages);
-    const effectiveOffset = (page - 1) * limit;
-    const pageData = list.slice(effectiveOffset, effectiveOffset + limit);
-
-    // Estatísticas de separação em tempo real (0ms, em memória)
-    const launchedBoxesSet = new Set(this.data.lancamentos.map(l => l.caixa.trim().toUpperCase()));
-    const totalSeparadas = this.getCaixasBase().filter(c => launchedBoxesSet.has(c.caixa.trim().toUpperCase())).length;
-    const totalPendentes = totalBase - totalSeparadas;
+    const totalPages=Math.ceil(total/limit)||1;
+    const page=Math.min(requestedPage,totalPages);
+    if(page!==requestedPage){
+      const finalStart=(page-1)*limit;
+      let position=0;pageData=[];
+      for(const box of list){if(!matches(box))continue;if(position++>=finalStart)pageData.push(box);if(pageData.length===limit)break;}
+    }
+    const totalPendentes=totalBase-totalSeparadas;
 
     return {
       total,
