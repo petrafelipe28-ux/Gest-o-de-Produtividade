@@ -4,7 +4,6 @@ import { readSessionCookie } from './server/sessionSecurity';
 import { createSecurity } from './server/securityMiddleware';
 import { getRedisClient } from './server/redis';
 import { summarizeLaunches } from './server/launchSummary';
-import { reportedMaterials } from './src/utils/reportedMaterials';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { writeSync } from 'node:fs';
@@ -1089,7 +1088,7 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
       : `caixas_base_page_${currPage}_limit_${lim}_offset_${off}_search_${search || 'none'}`);
 
     // A versão já foi conferida pelo middleware; reaproveita a memória antes da rede.
-    if (!isRefresh) {
+    if (!isRefresh && all !== 'true') {
       let cachedPayload: any = myCache.get(cacheKey);
       if (!cachedPayload) {
         cachedPayload = await redisGet(redisKey);
@@ -1137,9 +1136,7 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
         totalPendentes: stats.totalPendentes,
         data: list
       };
-      // Apenas cache derivado de consulta: a resposta não aguarda sua cópia no Redis.
-      void redisSet(redisKey, result, DEFAULT_REDIS_TTL).catch(error => console.warn('Cache da página não atualizado:', error));
-      myCache.set(cacheKey, result, DEFAULT_REDIS_TTL);
+      // A full export is explicit; never duplicate it in both caches.
       return res.json(result);
     }
 
@@ -2417,17 +2414,9 @@ async function startServer() {
   await runStartupStage('database_recovery', 120000, async () => {
     if (!await db.initialize(isFirestoreQuotaContingency()) || !operationalDataReady()) throw new Error('recovery_incomplete');
   }, log);
-  if (process.env.LANCAMENTOS_CONTINGENCIA_LOTE) {
-    try {
-      await db.importarLoteContingencia(process.env.LANCAMENTOS_CONTINGENCIA_LOTE);
-    } catch (error) {
-      console.error('[Contingência] Lote administrativo não confirmado:', error instanceof Error ? error.message : 'erro desconhecido');
-    }
-  }
-
-
-  const materialAudit=reportedMaterials(db.getLancamentos());
-  console.info('[Materiais informados] conferência:',JSON.stringify({ajuste:materialAudit.adjustment,detalhes:materialAudit.details,hoje:summarizeLaunches(db.getLancamentos())}));
+  if(process.env.LANCAMENTOS_CONTINGENCIA_LOTE)console.warn('[Contingência] Lote de ambiente ignorado; use a importação administrativa autenticada.');
+  const daily=summarizeLaunches(db.getLancamentos());
+  console.info('[Produção] recuperação:',JSON.stringify({data:daily.data,total:daily.total,pedidos:daily.totalPedidosHoje,itens:daily.totalItensHoje,rssMiB:Math.round(process.memoryUsage.rss()/1048576)}));
   if (process.env.NODE_ENV !== 'production') {
     const { createServer } = await import('vite');
     const vite = await createServer({
@@ -2446,7 +2435,7 @@ async function startServer() {
   }
 
   app.listen(PORT, HOST, () => {
-    sharePointService.startQueue(()=>db.getLancamentos());
+    setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
     setInterval(()=>console.info('[Consumo] rotinas:',JSON.stringify(getDbUsage())),15*60_000).unref();
     if(process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
       let running=false;
@@ -2457,7 +2446,7 @@ async function startServer() {
         catch(error){console.error('[Contingência] Firebase espelhamento não confirmado:',error instanceof Error?error.message:'erro desconhecido');}
         finally{running=false;}
       };
-      setTimeout(()=>void mirror(),15_000).unref();
+      setTimeout(()=>void mirror(),60_000).unref();
       setInterval(()=>void mirror(),120_000).unref();
     }
     log({ stage: 'http_listen', result: 'ok', host: HOST, port: PORT, rssMiB: Math.round(process.memoryUsage.rss() / 1048576) });
