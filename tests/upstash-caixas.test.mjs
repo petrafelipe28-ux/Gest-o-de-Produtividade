@@ -10,13 +10,14 @@ const file=new URL('cache.mjs',directory);await writeFile(file,result.outputFile
 const {readCaixasSnapshot,publishCaixasSnapshot,CAIXAS_DURABLE_KEY}=await import(file.href);
 
 test('base vazia confirmada é válida; metadados ausentes e registros truncados são rejeitados',async()=>{
-  const client={hgetall:async()=>({__revision:'1:token',__count:'0'})};
+  let values={__revision:'1:token',__count:'0'};
+  const client={hmget:async(_key,...fields)=>fields.map(k=>values[k]??null),hscan:async()=>['0',Object.entries(values).filter(([k])=>k.startsWith('box:')).flat()]};
   assert.deepEqual(await readCaixasSnapshot(client),{revision:'1:token',items:[]});
-  client.hgetall=async()=>({__revision:'1:token',__count:'1'});
+  values={__revision:'1:token',__count:'1'};
   assert.equal((await readCaixasSnapshot(client)).complete,false);
-  client.hgetall=async()=>({__revision:'1:token',__count:'1','box:NEW':'{"id":"OTHER","caixa":"NEW"}'});
+  values={__revision:'1:token',__count:'1','box:NEW':'{"id":"OTHER","caixa":"NEW"}'};
   assert.equal((await readCaixasSnapshot(client)).complete,false);
-  client.hgetall=async()=>({__revision:'1:token',__count:'1','box:NEW':'corrompido'});
+  values={__revision:'1:token',__count:'1','box:NEW':'corrompido'};
   assert.equal((await readCaixasSnapshot(client)).complete,false);
 });
 
@@ -42,4 +43,15 @@ test('montagem limita tamanho dos comandos e passa a versão anterior para publi
   assert.equal(invocation[1],2);
   assert.equal(invocation[2],CAIXAS_DURABLE_KEY);
   assert.equal(invocation.at(-1),'1:old');
+});
+
+test('snapshot rejeita revisão concorrente e tolera repetições HSCAN',async()=>{
+ let revision='1:token',calls=0;
+ const client={hmget:async()=>[revision,'2'],hscan:async(_key,cursor,...args)=>{
+  assert.deepEqual(args,['MATCH','box:*','COUNT',512]);calls++;
+  return cursor==='0'?['1',['box:A','{"id":"A","caixa":"A"}']]:['0',['box:A','{"id":"A","caixa":"A"}','box:B','{"id":"B","caixa":"B"}']];
+ }};
+ assert.equal((await readCaixasSnapshot(client)).items.length,2);assert.equal(calls,2);
+ const scan=client.hscan;client.hscan=async(...args)=>{const result=await scan(...args);revision='2:token';return result;};
+ assert.equal((await readCaixasSnapshot(client)).complete,false);
 });
