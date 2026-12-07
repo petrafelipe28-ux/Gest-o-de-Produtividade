@@ -21,6 +21,7 @@ export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
         checked+=rows.length;
         if(result.replayed){existing+=rows.length;}else{inserted+=Number(result.totalInserted)||0;existing+=Number(result.duplicatesCount)||0;provisional+=Number(result.provisorios)||0;}
         setStatus('Conferidos '+checked+'/'+parsed.rows.length+' · '+inserted+' registrados no lote · '+existing+' já existentes · '+provisional+' provisórios');
+        if(offset+32<parsed.rows.length)await new Promise(resolve=>window.setTimeout(resolve,2000));
       }
       setStatus('Concluído: '+checked+' pedidos conferidos · '+inserted+' registrados nos lotes · '+existing+' já existentes · '+provisional+' provisórios.');
     }catch(e){uncertain=true;setError('Interrompido após '+checked+' pedidos conferidos. '+(e instanceof Error?e.message:'Falha de conexão.')+' Corrija o problema e repita a mesma lista; não serão duplicados.');}
