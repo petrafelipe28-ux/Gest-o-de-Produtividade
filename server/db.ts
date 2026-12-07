@@ -2,7 +2,8 @@ import { picking0712Rows, picking0712PreviousRows, picking0712AdditionalRows, pi
 import {recordDbUsage} from './dbUsage';
 import {planCaixasImport} from './caixasImportPlan';
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
-import { CaixaLookupIndex, caixaAliases } from './caixaLookupIndex';
+import { CaixaLookupIndex } from './caixaLookupIndex';
+import { LaunchIndex, BoxStatsIndex } from './launchIndex';
 import {sharePointOutbox} from './sharepointOutbox';
 import { modoContingencia, readContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, retirarLucasProvisorios11, reconciliarDiario673, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
@@ -287,6 +288,8 @@ export function areCodesMatching(codeA: string | undefined | null, codeB: string
 
 class Database {
   private data: DatabaseSchema;
+  private launchIndex = new LaunchIndex<Lancamento>();
+  private boxStatsIndex = new BoxStatsIndex<CaixaBase>();
   private isWriting = false;
   private writeQueue: (() => void)[] = [];
   private lastFirebaseSync: string = '';
@@ -457,9 +460,13 @@ class Database {
       const original=r.provisionalCompletion?.originals.find(old=>old.id===item.id);
       if(same&&original&&same.pedidoPendente&&same.itens===0&&same.caixa===original.caixa&&same.separador_id===original.separador_id&&(same.pedido===original.pedido||same.pedido===item.pedido)){
         Object.assign(same,item);
+        this.launchIndex.invalidate();
+        this.data.lancamentos=this.data.lancamentos.slice();
       } else if (same && r.correctedIds?.includes(item.id)) {
         if (same.caixa !== item.caixa || same.pedido !== item.pedido) throw new Error('Correção de contingência incompatível com o histórico.');
         Object.assign(same, item);
+        this.launchIndex.invalidate();
+        this.data.lancamentos=this.data.lancamentos.slice();
       } else if (!same) {
         const conflict = this.findDuplicateLancamento(item.caixa, item.pedido);
         if (conflict) throw new Error('Conflito entre diário de contingência e histórico oficial; conciliação necessária.');
@@ -1162,10 +1169,9 @@ class Database {
   }
 
   public getCaixasBaseStats(): { total: number; totalSeparadas: number; totalPendentes: number } {
-    const total = Math.max(this.cloudCaixasTotal, this.getCaixasBase().length);
-    const launchedBoxesSet = new Set(this.data.lancamentos.map(l => l.caixa.trim().toUpperCase()));
-    let totalSeparadas=0;
-    for(const c of this.getCaixasBase())if(launchedBoxesSet.has(c.caixa.trim().toUpperCase()))totalSeparadas++;
+    const list=this.getCaixasBase();
+    const total=Math.max(this.cloudCaixasTotal,list.length);
+    const totalSeparadas=this.boxStatsIndex.count(list,this.caixasCacheRevision,this.launchIndex.separatedCodes(this.data.lancamentos));
     const totalPendentes = Math.max(0, total - totalSeparadas);
     return { total, totalSeparadas, totalPendentes };
   }
@@ -1191,12 +1197,16 @@ class Database {
     const offset=Math.max(0,options?.offset??0);
     const requestedPage=Math.floor(offset/limit)+1;
     const matches=(c:CaixaBase)=>!term||c.caixa.toLowerCase().includes(term)||c.pedido.toLowerCase().includes(term)||!!c.cep_entrega?.toLowerCase().includes(term)||!!c.rota?.toLowerCase().includes(term);
-    const launched=new Set(this.data.lancamentos.map(l=>l.caixa.trim().toUpperCase()));
-    let total=0,totalSeparadas=0;
+    const totalSeparadas=this.boxStatsIndex.count(list,this.caixasCacheRevision,this.launchIndex.separatedCodes(this.data.lancamentos));
+    if(!term){
+      const totalPages=Math.ceil(totalBase/limit)||1;
+      const page=Math.min(requestedPage,totalPages);
+      return {total:totalBase,totalBase,totalSeparadas,totalPendentes:totalBase-totalSeparadas,data:list.slice((page-1)*limit,page*limit),page,pageSize:limit,totalPages};
+    }
+    let total=0;
     let pageData:CaixaBase[]=[];
     const start=(requestedPage-1)*limit;
     for(const box of list){
-      if(launched.has(box.caixa.trim().toUpperCase()))totalSeparadas++;
       if(!matches(box))continue;
       if(total>=start&&pageData.length<limit)pageData.push(box);
       total++;
@@ -1519,14 +1529,12 @@ class Database {
   // --- Lancamentos ---
   public getLancamentos(): Lancamento[] {
     this.requireLancamentosReady();
-    // Parse timestamps once per row, not twice per sort comparison.
-    return this.data.lancamentos.map(row => ({row, time: Date.parse(row.data)}))
-      .sort((a,b) => b.time-a.time).map(entry=>entry.row);
+    return this.launchIndex.ordered(this.data.lancamentos);
   }
 
   public getLancamentosByCaixa(caixaCode: string): Lancamento[] {
     const clean = caixaCode.trim().toUpperCase();
-    return this.data.lancamentos.filter(l => areCodesMatching(l.caixa, clean) || areCodesMatching(l.pedido, clean));
+    return this.launchIndex.candidates(this.data.lancamentos,[clean]).filter(l => areCodesMatching(l.caixa, clean) || areCodesMatching(l.pedido, clean));
   }
 
   public findDuplicateLancamento(caixaCode: string, pedidoCode?: string): Lancamento | undefined {
@@ -1537,26 +1545,7 @@ class Database {
     const knownCaixa = baseBox?.caixa?.trim().toUpperCase();
     const knownPedido = baseBox?.pedido?.trim().toUpperCase();
 
-    return this.data.lancamentos.find(l => {
-      const lCaixa = l.caixa.trim().toUpperCase();
-      const lPedido = l.pedido ? l.pedido.trim().toUpperCase() : '';
-
-      // 1. Confronto Caixa <-> Caixa
-      if (areCodesMatching(cleanCaixa, lCaixa)) return true;
-      if (knownCaixa && areCodesMatching(knownCaixa, lCaixa)) return true;
-
-      // 2. Confronto Pedido <-> Pedido
-      if (cleanPedido && areCodesMatching(cleanPedido, lPedido)) return true;
-      if (knownPedido && areCodesMatching(knownPedido, lPedido)) return true;
-
-      // 3. Cruzamento Caixa <-> Pedido (caso operador bipe pedido no lugar de caixa ou vice-versa)
-      if (areCodesMatching(cleanCaixa, lPedido)) return true;
-      if (cleanPedido && areCodesMatching(cleanPedido, lCaixa)) return true;
-      if (knownCaixa && areCodesMatching(knownCaixa, lPedido)) return true;
-      if (knownPedido && areCodesMatching(knownPedido, lCaixa)) return true;
-
-      return false;
-    });
+    return this.launchIndex.duplicate(this.data.lancamentos,cleanCaixa,cleanPedido,knownCaixa,knownPedido,areCodesMatching);
   }
 
   private lancamentosWriteTail: Promise<void> = Promise.resolve();
@@ -1595,12 +1584,6 @@ class Database {
         if(!stillPresent)throw bad('Lote anterior alterado; confira o histórico antes de repetir.',409);
         return {...prior.response,replayed:true};
       }
-      // Build candidates for the requested aliases in one pass over history.
-      // Keep the original matching predicate as the final integrity check.
-      const wanted=new Map<string,Set<Lancamento>>();
-      const aliases=(caixa:string,pedido:string)=>new Set([...caixaAliases(caixa||''),...caixaAliases(pedido||'')]);
-      for(const entry of rows)for(const key of aliases(entry.caixa,entry.pedido))wanted.set(key,new Set());
-      for(const old of this.data.lancamentos)for(const key of aliases(old.caixa,old.pedido))wanted.get(key)?.add(old);
       const additions:Lancamento[]=[];
       let existing=0;
       const now=new Date().toISOString();
@@ -1608,9 +1591,7 @@ class Database {
         const matches=this.data.separadores.filter(sep=>normalizePickingName(sep.nome)===entry.name);
         if(matches.length!==1)throw bad('Cadastro de colaborador não confirmado: '+entry.name,409);
         const sep=matches[0];
-        const candidates=new Set<Lancamento>();
-        for(const key of aliases(entry.caixa,entry.pedido))for(const old of wanted.get(key)||[])candidates.add(old);
-        const hits=[...candidates].filter(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa));
+        const hits=this.launchIndex.candidates(this.data.lancamentos,[entry.caixa,entry.pedido]).filter(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa));
         if(hits.length){
           if(hits.length===1&&hits[0].caixa===entry.caixa&&hits[0].pedido===entry.pedido&&hits[0].separador_id===sep.id&&getSaoPauloDateStr(Date.parse(hits[0].data))===today){existing++;continue;}
           throw bad('Lançamento existente divergente: '+entry.caixa,409);
@@ -2299,8 +2280,9 @@ class Database {
   }
 
   private async publishConfirmedLancamentos(lancamentos: Lancamento[], tempos: TempoOperacao[], emergency = false) {
+    const ids=new Set(this.data.lancamentos.map(l=>l.id));
     for (const item of lancamentos) {
-      if (!this.data.lancamentos.some(l => l.id === item.id)) this.data.lancamentos.push(item);
+      if(!ids.has(item.id)){this.data.lancamentos.push(item);ids.add(item.id);}
     }
     if (!this.data.tempos_operacao) this.data.tempos_operacao = [];
     const novosTempos = tempos.filter(tempo => !this.data.tempos_operacao.some(t => t.id === tempo.id));
