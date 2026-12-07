@@ -4,6 +4,7 @@ import { readSessionCookie } from './server/sessionSecurity';
 import { createSecurity } from './server/securityMiddleware';
 import { getRedisClient } from './server/redis';
 import { summarizeLaunches } from './server/launchSummary';
+import { getSaoPauloDateStr } from './src/utils/dateUtils';
 import { reportedMaterials } from './src/utils/reportedMaterials';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
@@ -71,6 +72,23 @@ app.use('/api', (req, res, next) => {
   }
   next();
 });
+const perfRoutes=new Set(['/lancamentos','/lancamentos/batch','/lancamentos/resumo','/admin/picking/import','/ranking','/caixas_base','/caixas_base_stats','/tempos-operacao/metricas','/separadores']);
+const perfStats=new Map<string,{calls:number;totalMs:number;maxMs:number;slow:number}>();
+app.use('/api',(req,res,next)=>{
+ const route=req.path;if(!perfRoutes.has(route))return next();
+ const key=req.method+' '+route,start=process.hrtime.bigint();
+ res.once('finish',()=>{
+  const ms=Number(process.hrtime.bigint()-start)/1e6;
+  const stat=perfStats.get(key)||{calls:0,totalMs:0,maxMs:0,slow:0};
+  stat.calls++;stat.totalMs+=ms;stat.maxMs=Math.max(stat.maxMs,ms);if(ms>=1000)stat.slow++;
+  perfStats.set(key,stat);
+ });next();
+});
+setInterval(()=>{
+ if(!perfStats.size)return;
+ console.info('[Desempenho] rotas:',JSON.stringify([...perfStats].map(([route,p])=>({route,calls:p.calls,avgMs:Math.round(p.totalMs/p.calls),maxMs:Math.round(p.maxMs),slow:p.slow}))));
+ perfStats.clear();
+},60_000).unref();
 app.use('/api', security.middleware);
 app.post('/api/auth/logout', security.logout);
 app.post('/api/auth/activity', (_req,res)=>res.json({success:true}));
@@ -830,7 +848,10 @@ app.post('/api/auth/reset-to-only-felipe', async (req: Request, res: Response) =
 // --- LANÇAMENTOS ---
 app.get('/api/lancamentos/resumo', (_req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json(summarizeLaunches(db.getLancamentos()));
+  const now=new Date(),key='stats_launch_summary_'+getSaoPauloDateStr(now.getTime());
+  let result=myCache.get<ReturnType<typeof summarizeLaunches>>(key);
+  if(!result){result=summarizeLaunches(db.getLancamentos(),now);myCache.set(key,result,60);}
+  res.json({...result,atualizadoEm:now.toISOString()});
 });
 
 app.get('/api/lancamentos', (req: Request, res: Response) => {
@@ -906,7 +927,7 @@ app.post('/api/lancamentos', async (req: Request, res: Response) => {
     }, confirmacaoId);
     if (result.replayed) return res.status(201).json(result);
 
-    invalidateCache('Novo lançamento inserido');
+    invalidateCache('Novo lançamento inserido','launches');
 
     // Real-time broadcast to all connected supervisors
     broadcastSSE('LANCAMENTO_CREATED', {
@@ -957,7 +978,7 @@ app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
     const result = await db.bulkAddLancamentos(formattedEntries, confirmacaoId);
     if (result.replayed || result.totalInserted === 0) return res.status(201).json(result);
 
-    invalidateCache(`Lote de ${result.totalInserted} lançamentos inserido`);
+    invalidateCache(`Lote de ${result.totalInserted} lançamentos inserido`,'launches');
 
     // Broadcast batch to all supervisors
     broadcastSSE('LANCAMENTOS_BATCH_CREATED', {
@@ -998,7 +1019,7 @@ app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
     const result=await db.importarPickingAdministrativo(req.body,{name:user.name,email:user.email});
     // A reconciliation or replay did not change any operational records.
     if(!result.replayed&&result.totalInserted>0){
-      invalidateCache('Importação administrativa de picking');
+      invalidateCache('Importação administrativa de picking','launches');
       broadcastSSE('LANCAMENTOS_BATCH_CREATED',{lancamentos:result.lancamentos,count:result.totalInserted,duplicatesRejected:result.duplicatesCount,administrativePicking:true},user.name);
     }
     return res.status(201).json(result);
@@ -1012,7 +1033,7 @@ app.put('/api/lancamentos/:id', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
 
-  invalidateCache(`Lançamento ${id} atualizado`);
+  invalidateCache(`Lançamento ${id} atualizado`,'launches');
   broadcastSSE('LANCAMENTO_UPDATED', { lancamento: updated }, req.body.autor || 'Supervisor');
   res.json(updated);
 });
@@ -1024,7 +1045,7 @@ app.post('/api/lancamentos/bulk-delete', async (req: Request, res: Response) => 
   }
 
   const result = await db.bulkDeleteLancamentos(ids);
-  invalidateCache(`${result.deletedCount} lançamentos excluídos em lote`);
+  invalidateCache(`${result.deletedCount} lançamentos excluídos em lote`,'launches');
   
   // Broadcast to all supervisors
   broadcastSSE('LANCAMENTOS_BULK_DELETED', {
@@ -1042,7 +1063,7 @@ app.post('/api/lancamentos/bulk-update', async (req: Request, res: Response) => 
   }
 
   const result = await db.bulkUpdateLancamentos(ids, updates || {});
-  invalidateCache(`${result.updatedCount} lançamentos atualizados em lote`);
+  invalidateCache(`${result.updatedCount} lançamentos atualizados em lote`,'launches');
   
   // Broadcast to all supervisors
   broadcastSSE('LANCAMENTOS_BULK_UPDATED', {
@@ -1060,7 +1081,7 @@ app.delete('/api/lancamentos/:id', async (req: Request, res: Response) => {
     return res.status(404).json({ error: 'Lançamento não encontrado' });
   }
 
-  invalidateCache(`Lançamento ${id} excluído`);
+  invalidateCache(`Lançamento ${id} excluído`,'launches');
   broadcastSSE('LANCAMENTO_DELETED', { id }, req.authenticatedUser?.name || 'Supervisor');
   res.json({ success: true, id });
 });
