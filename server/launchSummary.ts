@@ -1,8 +1,8 @@
 import { reportedMaterials } from '../src/utils/reportedMaterials';
 import { declaredProduction } from './declaredProduction';
+const format = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
 /** Counts canonical records in memory, never the browser's current page. */
 export function summarizeLaunches(records: Array<{ data: string; itens?: number; pedido?: string; caixa?: string; pedidoPendente?: boolean; separador_nome?: string }>, now = new Date()) {
-  const format = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
   const today = format.format(now);
   let totalHoje = 0;
   let totalItensHoje = 0;
