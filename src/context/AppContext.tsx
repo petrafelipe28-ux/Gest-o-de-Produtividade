@@ -811,10 +811,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   setLancamentos(prev => {
                     const existingIds = new Set(prev.map(l => l.id));
                     const toAdd = newItems.filter(l => !existingIds.has(l.id));
-                    return [...toAdd, ...prev];
+                    return toAdd.length ? [...toAdd, ...prev] : prev;
                   });
                 }
-                fetchMetricasProdutividade();
+                // Administrative picking has no synthetic beep intervals.
+                if(!sse.payload.administrativePicking)fetchMetricasProdutividade();
                 if (sse.sender !== currentSupervisor.name) {
                   addNotification(
                     `Lançou lote com ${count || newItems?.length || 'vários'} picklists`,
@@ -1826,7 +1827,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Debounce successive state updates and reuse the same in-flight request on navigation.
   useEffect(() => {
     if (!currentSupervisor?.email || document.visibilityState === 'hidden') return;
-    const timer = window.setTimeout(() => { void getRanking('hoje', undefined, undefined, true).catch(() => {}); }, 250);
+    const timer = window.setTimeout(() => { void getRanking('hoje', undefined, undefined, true).catch(() => {}); }, 1500);
     return () => window.clearTimeout(timer);
   }, [getRanking, currentSupervisor?.email]);
 
