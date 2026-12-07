@@ -13,6 +13,13 @@ export class CaixasFreshness {
     now?: () => number;
   }) {}
 
+  // A complete snapshot validated against Firebase during boot already meets the first check.
+  seedValidated(revision:string):void{
+    const now=this.operations.now?.()??Date.now();
+    this.knownRevision=revision;this.nextProbe=now+5_000;
+    this.nextValidation=now+15*60_000;this.nextForcedValidation=now+5*60_000;this.lastError=null;
+  }
+
   invalidate(): void {
     this.nextProbe = 0;
     this.nextValidation = 0;
