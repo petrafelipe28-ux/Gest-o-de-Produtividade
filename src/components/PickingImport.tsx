@@ -3,7 +3,7 @@ import {Upload,X} from 'lucide-react';
 import {parsePickingImport} from '../utils/parsePickingImport';
 const todaySP=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const style='px-3 py-2 rounded-md border border-[#D4C3B3]/40 text-sm font-semibold';
-export function PickingImport({onDone}:{onDone:()=>void}){
+export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
   const [open,setOpen]=useState(false),[raw,setRaw]=useState(''),[allow,setAllow]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState('');
   const parsed=useMemo(()=>parsePickingImport(raw),[raw]);
   const run=async()=>{
@@ -11,19 +11,20 @@ export function PickingImport({onDone}:{onDone:()=>void}){
     const day=todaySP();
     if(!window.confirm('Importar '+parsed.rows.length+' pedidos de '+day+'? Os já lançados serão preservados.'))return;
     setBusy(true);setError('');setStatus('Iniciando conferência…');
-    let checked=0,inserted=0,existing=0,provisional=0;
+    let checked=0,inserted=0,existing=0,provisional=0,uncertain=false;
     try{
       for(let offset=0;offset<parsed.rows.length;offset+=32){
         const rows=parsed.rows.slice(offset,offset+32);
         const res=await fetch('/api/admin/picking/import',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({day,rows,allowProvisional:allow})});
         const result=await res.json().catch(()=>null);
         if(!res.ok||!result)throw Error(result?.error||'Conexão interrompida; o último lote ainda precisa ser conferido.');
-        checked+=rows.length;inserted+=Number(result.totalInserted)||0;existing+=Number(result.duplicatesCount)||0;provisional+=Number(result.provisorios)||0;
+        checked+=rows.length;
+        if(result.replayed){existing+=rows.length;}else{inserted+=Number(result.totalInserted)||0;existing+=Number(result.duplicatesCount)||0;provisional+=Number(result.provisorios)||0;}
         setStatus('Conferidos '+checked+'/'+parsed.rows.length+' · '+inserted+' registrados no lote · '+existing+' já existentes · '+provisional+' provisórios');
       }
       setStatus('Concluído: '+checked+' pedidos conferidos · '+inserted+' registrados nos lotes · '+existing+' já existentes · '+provisional+' provisórios.');
-    }catch(e){setError('Interrompido após '+checked+' pedidos conferidos. '+(e instanceof Error?e.message:'Falha de conexão.')+' Corrija o problema e repita a mesma lista; não serão duplicados.');}
-    finally{setBusy(false);onDone();}
+    }catch(e){uncertain=true;setError('Interrompido após '+checked+' pedidos conferidos. '+(e instanceof Error?e.message:'Falha de conexão.')+' Corrija o problema e repita a mesma lista; não serão duplicados.');}
+    finally{setBusy(false);onDone(inserted>0||uncertain);}
   };
   return <>
     <button type="button" onClick={()=>setOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[rgba(230,215,195,0.15)] bg-[#2C1A2C] hover:bg-[#382238] text-[#F7EFE5] text-xs font-semibold"><Upload size={14}/>Importar picking</button>
