@@ -1,4 +1,5 @@
 import { reportedMaterials } from '../src/utils/reportedMaterials';
+import { declaredProduction } from './declaredProduction';
 /** Counts canonical records in memory, never the browser's current page. */
 export function summarizeLaunches(records: Array<{ data: string; itens?: number; pedido?: string; caixa?: string; pedidoPendente?: boolean; separador_nome?: string }>, now = new Date()) {
   const format = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -19,5 +20,5 @@ export function summarizeLaunches(records: Array<{ data: string; itens?: number;
     else if (pedido) pedidos.add(pedido);
   }
   totalItensHoje+=reportedMaterials(rowsToday).adjustment;
-  return { data: today, total: records.length, totalHoje, totalItensHoje, totalPedidosHoje: pedidos.size, atualizadoEm: now.toISOString() };
+  return { data: today, total: records.length, totalHoje, totalItensHoje, totalPedidosHoje: pedidos.size, atualizadoEm: now.toISOString(), producaoInformada: declaredProduction(today) };
 }

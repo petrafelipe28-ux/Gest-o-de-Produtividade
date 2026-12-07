@@ -3,7 +3,7 @@ import { useApp } from '../context/AppContext';
 import { getSaoPauloNow } from '../utils/dateUtils';
 import { safeFetchJson } from '../utils/apiUtils';
 
-type DailyTotals = { data: string; totalItensHoje: number; totalPedidosHoje: number; atualizadoEm: string };
+type DailyTotals = { data: string; totalItensHoje: number; totalPedidosHoje: number; atualizadoEm: string; producaoInformada?: {data:string;fonte:string;totalPedidos:number;totalItens:number;colaboradores:Array<{colaborador:string;pedidos:number;itens:number}>} };
 
 /** Daily production is independent of ranking filters and uses the complete server list. */
 export const DailyProductionTotals: React.FC = () => {
@@ -53,6 +53,7 @@ export const DailyProductionTotals: React.FC = () => {
     };
   }, [lancamentos, isConnected, day]);
   const current = result?.data === day ? result : null;
+  const report=current?.producaoInformada?.data===day ? current.producaoInformada : undefined;
   const number = (value: number | undefined) => value === undefined ? '—' : value.toLocaleString('pt-BR');
   const updated = current ? new Date(current.atualizadoEm).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
   return (
@@ -62,6 +63,14 @@ export const DailyProductionTotals: React.FC = () => {
         <thead className="bg-[#1D101D] text-[#D4C3B3] text-[10px] uppercase"><tr><th className="px-4 pt-2 pb-1 w-1/2 font-semibold">Total de pedidos do dia</th><th className="px-4 pt-2 pb-1 font-semibold">Total de itens do dia</th></tr></thead>
         <tbody><tr className="text-[#F7EFE5] font-bold font-mono text-xl"><td className="px-4 py-2">{number(current?.totalPedidosHoje)}</td><td className="px-4 py-2">{number(current?.totalItensHoje)}</td></tr></tbody>
       </table>
+      {report && <details open className="border-t border-[rgba(230,215,195,0.15)] px-4 py-2">
+        <summary className="cursor-pointer text-xs font-semibold text-[#D4C3B3]">Produção informada · {number(report.totalPedidos)} pedidos · {number(report.totalItens)} itens</summary>
+        <p className="text-[10px] text-[#B8A898] py-1">Controle de picking de 07/12. Totais declarados, separados dos lançamentos confirmados acima. Não somar os dois controles.</p>
+        <table className="w-full text-left text-xs">
+          <thead className="text-[#D4C3B3]"><tr><th className="py-1">Colaborador</th><th className="text-right">Pedidos</th><th className="text-right">Itens</th></tr></thead>
+          <tbody className="text-[#F7EFE5]">{report.colaboradores.map(row=><tr key={row.colaborador}><td className="py-1">{row.colaborador}</td><td className="text-right">{number(row.pedidos)}</td><td className="text-right font-semibold">{number(row.itens)}</td></tr>)}</tbody>
+        </table>
+      </details>}
       <div className="px-4 pb-2 flex flex-wrap justify-between gap-2 text-[10px] text-[#B8A898]">
        
         <span role="status">{failed ? 'Atualização indisponível' + (current ? ` · Última confirmação às ${updated}` : '') : refreshing ? 'Atualizando…' : current ? `Atualizado às ${updated}` : 'Aguardando os totais do dia…'}</span>
