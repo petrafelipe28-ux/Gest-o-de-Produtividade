@@ -91,7 +91,7 @@ class SharePointService {
     void reconcile();
     // The durable outbox stages every confirmed write immediately. Full-history
     // reconciliation is a safety net, not the primary delivery mechanism.
-    setInterval(()=>void reconcile(),300000).unref();
+    setInterval(()=>void reconcile(),600000).unref();
     setInterval(()=>void this.processQueue(),30000).unref();
   }
 
