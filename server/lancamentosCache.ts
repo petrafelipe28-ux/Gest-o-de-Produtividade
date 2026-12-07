@@ -10,6 +10,7 @@ return 0`;
 const LEGACY = 'upstash:lancamentos';
 type Entry = { month: string; key: string; count: number };
 const baselines = new WeakMap<object, string | null>();
+const snapshots = new WeakMap<object,{rows:any[];length:number;manifest:string}>();
 const PUBLISH = `
 local current = redis.call('GET', KEYS[1]) or ''
 if current ~= ARGV[1] then return 0 end
@@ -42,6 +43,7 @@ function monthOf(row: any): string {
 export async function loadLancamentosPartitions(client: any, recoverMonth: (month: string) => Promise<any[]>, forceCanonical = false): Promise<any[] | undefined> {
   const raw = await client.get(LANCAMENTOS_MANIFEST);
   baselines.set(client, raw);
+  snapshots.delete(client);
   if (forceCanonical) return undefined;
   if (!raw) {
     const legacy = await client.get(LEGACY);
@@ -70,22 +72,37 @@ export async function loadLancamentosPartitions(client: any, recoverMonth: (mont
   return decode(JSON.stringify(rows));
 }
 
-export async function saveLancamentosPartitions(client: any, rows: any[]): Promise<void> {
-  decode(JSON.stringify(rows));
+export async function saveLancamentosPartitions(client: any, rows: any[], appendOnly=false): Promise<void> {
+  if(!Array.isArray(rows)||rows.some(r=>!r||typeof r.id!=='string'))throw new Error('Cache de lançamentos inválido.');
+  if(new Set(rows.map(r=>r.id)).size!==rows.length)throw new Error('IDs duplicados no cache de lançamentos.');
+  const snapshotLength=rows.length;
   if (!baselines.has(client)) throw new Error('Cache de lançamentos precisa ser carregado antes da publicação.');
   const expected = baselines.get(client) ?? '';
   if ((await client.get(LANCAMENTOS_MANIFEST) ?? '') !== expected) throw new Error('Cache atualizado por outra instância; publicação cancelada.');
   const groups = new Map<string, any[]>();
-  for (const row of rows) {
+  for (let i=0;i<snapshotLength;i++) {
+    const row=rows[i];
     const month = monthOf(row);
     const group = groups.get(month) || [];
     group.push(row); groups.set(month, group);
   }
   const parts: Entry[] = [];
-  const previousKeys=new Set<string>(expected?JSON.parse(expected).parts.map((p:Entry)=>p.key):[]);
+  const previousParts:Entry[]=expected?JSON.parse(expected).parts:[];
+  const previousKeys=new Set(previousParts.map(p=>p.key));
+  const previousByMonth=new Map(previousParts.map(p=>[p.month,p]));
+  const previous=snapshots.get(client);
+  const canReuse=appendOnly&&previous?.rows===rows&&previous.manifest===expected&&previous.length<=snapshotLength;
+  const dirtyMonths=new Set(canReuse?rows.slice(previous!.length,snapshotLength).map(monthOf):[]);
+  // A failed publication must not become an eligible append baseline.
+  snapshots.delete(client);
   let writes=0,skipped=0,bytes=0;
   for (const [month, items] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+    const old=previousByMonth.get(month);
+    if(canReuse&&!dirtyMonths.has(month)&&old&&old.count===items.length&&await client.exists(old.key)){
+      parts.push(old);skipped++;continue;
+    }
     const payload = JSON.stringify([...items].sort((a, b) => a.id.localeCompare(b.id)));
+    decode(payload);
     const digest = createHash('sha256').update(payload).digest('hex');
     const key = `upstash:lancamentos:month:${month}:${digest}`;
     // NX preserves an unchanged month's deadline instead of extending it on every save.
@@ -100,10 +117,12 @@ export async function saveLancamentosPartitions(client: any, rows: any[]): Promi
   const next = JSON.stringify({ version: 1, parts });
   if(next===expected){
     if((await client.get(LANCAMENTOS_MANIFEST)??'')!==expected)throw new Error('Cache atualizado por outra instância; publicação cancelada.');
+    snapshots.set(client,{rows,length:snapshotLength,manifest:next});
     recordDbUsage('Upstash / partições de lançamentos',{writes,skipped:skipped+1,bytes});return;
   }
   const published = await client.eval(PUBLISH, 2, LANCAMENTOS_MANIFEST, LEGACY, expected, next, LANCAMENTOS_CACHE_TTL);
   if (published !== 1) throw new Error('Publicação de cache recusada: outra instância atualizou o histórico.');
   baselines.set(client, next);
+  snapshots.set(client,{rows,length:snapshotLength,manifest:next});
   recordDbUsage('Upstash / partições de lançamentos',{writes:writes+1,skipped,bytes:bytes+Buffer.byteLength(next)});
 }
