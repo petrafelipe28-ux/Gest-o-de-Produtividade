@@ -2162,7 +2162,7 @@ class Database {
     if(!this.mirrorSnapshot||this.mirrorSnapshot.revision!==revision||Date.now()-this.mirrorSnapshot.loadedAt>=30*60_000){
       const receipts=await loadContingenciaIdentificada();
       this.mirrorSnapshot={revision,loadedAt:Date.now(),receipts:receipts.map(x=>({...x,digest:createHash('sha256').update(JSON.stringify(x.receipt)).digest('hex')})),ack:await redis.hgetall(key)};
-      recordDbUsage('Upstash / recuperação do diário',{bytes:Buffer.byteLength(JSON.stringify(receipts))});
+      recordDbUsage('Upstash / recuperação do diário',{reads:receipts.length});
     }
     const snapshot=this.mirrorSnapshot;
     const pending=snapshot.receipts.filter(x=>snapshot.ack[x.id]!==x.digest);
