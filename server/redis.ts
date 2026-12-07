@@ -249,11 +249,11 @@ export async function saveSupervisoresToUpstash(supervisores: any[]): Promise<vo
 /**
  * Salva lançamentos em partições mensais de cache com prazo de 48 horas
  */
-export async function saveLancamentosToUpstash(lancamentos: any[]): Promise<void> {
+export async function saveLancamentosToUpstash(lancamentos: any[], appendOnly=false): Promise<void> {
   const client = getRedisClient();
   if (!client) return;
   try {
-    await saveLancamentosPartitions(client, lancamentos);
+    await saveLancamentosPartitions(client, lancamentos,appendOnly);
   } catch (err: any) {
     console.warn('⚠️ [Upstash Redis] Erro ao salvar lançamentos:', err.message);
   }
