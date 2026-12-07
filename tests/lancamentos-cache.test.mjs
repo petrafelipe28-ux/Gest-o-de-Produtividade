@@ -106,3 +106,14 @@ test('unchanged month is not sent again and missing part is repaired',async()=>{
  await save(f.client,rows);assert.equal(f.calls.length,0);
  f.data.delete(p[0].key);await save(f.client,rows);assert.deepEqual(f.calls.map(x=>x[0]),[p[0].key]);
 });
+
+test('append-only publication skips unchanged old serialization and repairs missing partition',async()=>{
+ const f=fake();await load(f.client,()=>[]);let reads=0;
+ const first={id:'old',data:'2026-09-01',get itens(){reads++;return 2}};
+ const history=[first,{id:'new',data:'2026-12-01'}];await save(f.client,history);const initial=reads;
+ history.push({id:'append',data:'2026-12-02'});await save(f.client,history,true);assert.equal(reads,initial);
+ const old=JSON.parse(f.data.get(manifest)).parts.find(p=>p.month==='2026-09');f.data.delete(old.key);
+ await save(f.client,history,true);assert.ok(reads>initial);assert.ok(f.data.has(old.key));
+ const edited=history.map(row=>row.id==='old'?{...row,itens:9}:row);await save(f.client,edited,true);
+ const next=JSON.parse(f.data.get(manifest)).parts.find(p=>p.month==='2026-09');assert.equal(JSON.parse(f.data.get(next.key))[0].itens,9);
+});
