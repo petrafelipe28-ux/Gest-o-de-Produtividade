@@ -1,3 +1,4 @@
+import { picking0712Rows, picking0712Groups, picking0712Day, normalizePickingName } from '../src/utils/picking0712';
 import {recordDbUsage} from './dbUsage';
 import {planCaixasImport} from './caixasImportPlan';
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
@@ -1569,6 +1570,7 @@ class Database {
     if (!modoContingencia()) throw new Error('Contingência não habilitada.');
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
+    if(input?.id==='admin_20261207_lista_479_v1')return this.registrarLista479();
     if(input?.id==='admin_20261204_adicional_24_v1')return this.registrarAdicional24();
     if(input?.id==='admin_20261204_adicional_32_v1')return this.registrarAdicional32();
     if(input?.id==='admin_20261204_lista_673_v1')return this.reconciliarLista673();
@@ -1794,6 +1796,51 @@ class Database {
       await this.publishConfirmedLancamentos(saved.rows,[],true);
       console.info('[Contingência] adicional 53:',JSON.stringify({solicitadas:53,inseridas:saved.rows.length,confirmadas:saved.rows.length,duplicadas:rejectedDuplicates.length,conflitos:conflicts,provisorias:saved.rows.filter(r=>r.pedidoPendente).length,itens:saved.rows.reduce((n,r)=>n+r.itens,0),porSeparador:Object.fromEntries(names.map(name=>[name,saved.rows.filter(r=>r.separador_id===operators.get(name)!.id).length])),replayed:false}));
       return saved.response;
+    });
+  }
+
+  private async registrarLista479(){
+    const expected=picking0712Rows;
+    return this.runLancamentosWrite(async()=>{
+      const names=picking0712Groups.map(g=>g.name);
+      const operators=new Map<string,Separador>();
+      for(const name of names){
+        const matches=this.data.separadores.filter(s=>normalizePickingName(s.nome)===name);
+        if(matches.length!==1)throw new Error('Cadastro não confirmado: '+name);
+        operators.set(name,matches[0]);
+      }
+      const identity=confirmationIdentity('administrative-479',{rows:expected,operators:names.map(n=>operators.get(n)!.id)},'admin_20261207_lista_479_v1');
+      const prior=await readContingencia(identity);
+      if(prior){this.aplicarContingencia(prior);console.info('[Contingência] lista 479 já confirmada:',JSON.stringify({novas:prior.rows.length,replayed:true}));return prior.response;}
+      const now=new Date().toISOString();
+      if(getSaoPauloDateStr(Date.parse(now))!==picking0712Day)throw new Error('Data do lote 07/12 divergente; não será criado em outro dia.');
+      const base=new Map(this.getCaixasBase().map(box=>[box.caixa,box]));
+      const additions:Lancamento[]=[],existing:string[]=[],conflicts:Array<{caixa:string;motivo:string}>=[];
+      for(const entry of expected){
+        const sep=operators.get(entry.name)!;
+        const box=base.get(entry.caixa);
+        if(box&&box.pedido!==entry.pedido){conflicts.push({caixa:entry.caixa,motivo:'Pedido divergente na Base Geral'});continue;}
+        const hits=this.data.lancamentos.filter(r=>areCodesMatching(r.caixa,entry.caixa)||areCodesMatching(r.pedido,entry.pedido)||areCodesMatching(r.caixa,entry.pedido)||areCodesMatching(r.pedido,entry.caixa));
+        if(hits.length){
+          if(hits.length===1&&hits[0].caixa===entry.caixa&&hits[0].pedido===entry.pedido&&hits[0].separador_id===sep.id&&getSaoPauloDateStr(Date.parse(hits[0].data))===picking0712Day){existing.push(entry.caixa);continue;}
+          conflicts.push({caixa:entry.caixa,motivo:'Lançamento existente divergente'});continue;
+        }
+        if(this.findDuplicateLancamento(entry.caixa,entry.pedido)){conflicts.push({caixa:entry.caixa,motivo:'Identificação já utilizada'});continue;}
+        const valid=Boolean(box&&Number.isSafeInteger(box.itens)&&box.itens>0);
+        additions.push({id:'lanc_'+randomUUID(),data:now,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,pedido:entry.pedido,itens:valid?box!.itens:0,...(!valid?{pedidoPendente:true}:{}),autor:'Importação administrativa (contingência)',autor_email:'',observacoes:valid?'Registro administrativo de lista informada pelo responsável.':'Provisório: número do pedido informado; aguardando confirmação dos materiais.',createdAt:now});
+      }
+      const all=new Set(expected.map(r=>r.caixa));
+      const daily=this.data.lancamentos.filter(r=>getSaoPauloDateStr(Date.parse(r.data))===picking0712Day);
+      console.info('[Contingência] conferência 479:',JSON.stringify({anteriores:daily.length,existentes:existing.length,novas:additions.length,conflitos:conflicts,foraDaLista:daily.filter(r=>!all.has(r.caixa)).length}));
+      if(conflicts.length||existing.length+additions.length!==479)throw new Error('Conciliação 479 divergente; nenhuma alteração aplicada.');
+      const response={lancamentos:additions,totalInserted:additions.length,duplicatesCount:existing.length};
+      if(additions.length){
+        const saved=await commitContingencia(identity,additions,response,[]);
+        this.pendingLancamentosCount+=saved.rows.length;
+        await this.publishConfirmedLancamentos(saved.rows,[],true);
+      }
+      console.info('[Contingência] lista 479 confirmada:',JSON.stringify({solicitadas:479,novas:additions.length,jaExistentes:existing.length,provisorias:additions.filter(r=>r.pedidoPendente).length,materiaisIndividuais:additions.reduce((n,r)=>n+r.itens,0),totalDia:this.data.lancamentos.filter(r=>getSaoPauloDateStr(Date.parse(r.data))===picking0712Day).length}));
+      return response;
     });
   }
 

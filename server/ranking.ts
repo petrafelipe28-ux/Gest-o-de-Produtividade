@@ -1,4 +1,5 @@
 import { reportedMaterials } from '../src/utils/reportedMaterials';
+import { normalizePickingName } from '../src/utils/picking0712';
 import { Lancamento, Separador, RankingItem, RankingSummary, ClassificacaoRanking } from '../src/types';
 
 export function calculateRanking(
@@ -83,7 +84,7 @@ export function calculateRanking(
   const reportedByOperator=reportedMaterials(filtered);
   for(const detail of reportedByOperator.details){
     if(!detail.applied)continue;
-    const entries=[...map.values()].filter(e=>{const name=e.separador.nome.trim().toUpperCase();return (name==='CONDE'?'LUCAS CONDE':name)===detail.name;});
+    const entries=[...map.values()].filter(e=>normalizePickingName(e.separador.nome)===detail.name);
     if(entries.length===1)entries[0].total_itens+=detail.adjustment;
   }
   // Compute base raw metrics for each separador

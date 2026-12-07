@@ -2427,7 +2427,7 @@ async function startServer() {
 
 
   const materialAudit=reportedMaterials(db.getLancamentos());
-  console.info('[Materiais informados 04/12] conferência:',JSON.stringify({ajuste:materialAudit.adjustment,detalhes:materialAudit.details,hoje:summarizeLaunches(db.getLancamentos())}));
+  console.info('[Materiais informados] conferência:',JSON.stringify({ajuste:materialAudit.adjustment,detalhes:materialAudit.details,hoje:summarizeLaunches(db.getLancamentos())}));
   if (process.env.NODE_ENV !== 'production') {
     const { createServer } = await import('vite');
     const vite = await createServer({
