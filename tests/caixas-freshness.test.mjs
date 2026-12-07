@@ -75,3 +75,13 @@ test('cópia divergente não repete leituras em cada atualização da tela e bac
  now=3600000;await assert.rejects(sync.ensure(true),/quota/);assert.equal(calls,1);
  now=21600000;await assert.rejects(sync.ensure(),/quota/);assert.equal(calls,2);
  });
+
+test('a recuperação integral já validada na inicialização não é repetida na primeira consulta',async()=>{
+ let now=0,revision='1:boot',probes=0;const reloads=[];
+ const sync=new CaixasFreshness({now:()=>now,probe:async()=>{probes++;return revision;},reload:async validate=>{reloads.push(validate);return {revision,validated:validate};}});
+ sync.seedValidated(revision);
+ await sync.ensure();assert.equal(probes,0);assert.deepEqual(reloads,[]);
+ now=6000;await sync.ensure();assert.equal(probes,1);assert.deepEqual(reloads,[]);
+ now=12000;revision='2:new';await sync.ensure();assert.deepEqual(reloads,[false]);
+ now=900000;await sync.ensure();assert.deepEqual(reloads,[false,true]);
+});
