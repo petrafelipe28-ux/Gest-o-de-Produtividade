@@ -845,6 +845,17 @@ export async function patchDurableCaixasInUpstash(before: string, after: string,
 
 
 /** Consulta leve: só a versão, sem transferir novamente milhares de caixas. */
+// Atomic metadata check: detects missing/extra hash entries without downloading 38k JSON documents.
+export async function getDurableCaixasMetadata(): Promise<{revision:string;count:number}|null>{
+  const client=getRedisClient();if(!client)return null;
+  try{
+    const {CAIXAS_DURABLE_KEY}=await import('./caixasUpstashCache');
+    const result=await client.eval("local r=redis.call('HGET',KEYS[1],'__revision'); local c=redis.call('HGET',KEYS[1],'__count'); if not r or not c or tonumber(c) ~= redis.call('HLEN',KEYS[1])-2 then return {} end return {r,c}",1,CAIXAS_DURABLE_KEY) as string[];
+    if(!Array.isArray(result)||result.length!==2||!/^\d+$/.test(result[1]))return null;
+    return {revision:result[0],count:Number(result[1])};
+  }catch{return null;}
+}
+
 export async function getDurableCaixasRevision(): Promise<string | null> {
   const client = getRedisClient();
   if (!client) return null;
