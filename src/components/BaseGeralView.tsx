@@ -26,6 +26,8 @@ import { CaixaBase, ImportPreviewRow } from '../types';
 import { formatDateTimeSP } from '../utils/dateUtils';
 import { exportBaseGeral, downloadSampleBaseTemplate } from '../utils/exportUtils';
 import { parseBaseFile } from '../utils/importParser';
+import { getHierarchyLevel } from '../utils/hierarchy';
+import { PickingImport } from './PickingImport';
 
 export const BaseGeralView: React.FC = () => {
   const {
@@ -40,7 +42,9 @@ export const BaseGeralView: React.FC = () => {
     importCaixas,
     addOrUpdateCaixa,
     deleteCaixa,
-    clearBaseGeral
+    clearBaseGeral,
+    currentSupervisor,
+    refreshAll
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -487,8 +491,9 @@ export const BaseGeralView: React.FC = () => {
             </p>
           </div>
 
-          {/* Template download buttons */}
-          <div className="flex items-center gap-2">
+          {/* Administrative picking import and separate Base Geral templates */}
+          <div className="flex flex-wrap items-center gap-2">
+            {currentSupervisor && getHierarchyLevel(currentSupervisor.cargo,currentSupervisor.role,currentSupervisor.email)>=3 && <PickingImport onDone={()=>{void refreshAll();void loadPage(currentPage,searchTerm);}}/>}
             <span className="text-xs text-[#D4C3B3] font-medium">Baixar Modelo:</span>
             <button
               onClick={() => downloadSampleBaseTemplate('xlsx')}
