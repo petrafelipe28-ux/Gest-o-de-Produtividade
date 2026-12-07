@@ -11,11 +11,14 @@ const UNLOCK="if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL'
 type Event={tipo_evento:'LANCAMENTO_EXPEDICAO'|'LANCAMENTO_EXCLUIDO';operacao:'UPSERT'|'DELETE';pedido:string;caixa:string;colaborador:string;itens:number;data:string;hora:string;timestamp:string;supervisor:string;observacao:string;chave_evento:string};
 type Order=Pick<Lancamento,'pedido'|'caixa'|'separador_nome'|'itens'|'data'|'autor'|'observacoes'|'pedidoPendente'>;
 function client(){const c=getRedisClient();if(!c)throw new Error('Redis indisponível para fila SharePoint.');return c;}
+// Reuse ICU formatters; creating thousands during reconciliation spikes native RSS.
+const outboxDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
+const outboxTime=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'numeric',minute:'numeric',second:'numeric',hour12:false});
 function makeEvent(row:Order,operation:'UPSERT'|'DELETE'):Event {
   const pedido=String(row.pedido||'').trim();
   if(!pedido || !row.caixa || !Number.isFinite(Date.parse(row.data))) throw new Error('Lançamento sem identificação válida.');
   const date=new Date(row.data);
-  const body={tipo_evento:operation==='UPSERT'?'LANCAMENTO_EXPEDICAO' as const:'LANCAMENTO_EXCLUIDO' as const,operacao:operation,pedido,caixa:row.caixa,colaborador:row.separador_nome,itens:row.itens,data:new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(date),hora:date.toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo',hour12:false}),timestamp:row.data,supervisor:row.autor||'Supervisor',observacao:row.observacoes||''};
+  const body={tipo_evento:operation==='UPSERT'?'LANCAMENTO_EXPEDICAO' as const:'LANCAMENTO_EXCLUIDO' as const,operacao:operation,pedido,caixa:row.caixa,colaborador:row.separador_nome,itens:row.itens,data:outboxDate.format(date),hora:outboxTime.format(date),timestamp:row.data,supervisor:row.autor||'Supervisor',observacao:row.observacoes||''};
   return {...body,chave_evento:createHash('sha256').update(JSON.stringify(body)).digest('hex')};
 }
 export class SharePointOutbox {
@@ -45,8 +48,8 @@ export class SharePointOutbox {
       const list=[...events.values()].filter(e=>force||this.known.get(e.pedido)!==e.chave_evento);
       if(!list.length)return 0;
       const c=client();let queued=0;
-      for(let i=0;i<list.length;i+=100){
-        const chunk=list.slice(i,i+100);
+      for(let i=0;i<list.length;i+=32){
+        const chunk=list.slice(i,i+32);
         const args=chunk.flatMap(e=>[e.pedido,JSON.stringify(e),e.chave_evento]);
         queued+=Number(await c.eval(STAGE,2,PENDING,ACK,...args));
         for(const e of chunk)this.known.set(e.pedido,e.chave_evento);
