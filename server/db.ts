@@ -1,4 +1,4 @@
-import { picking0712Rows, picking0712Groups, picking0712Day, normalizePickingName } from '../src/utils/picking0712';
+import { picking0712Rows, picking0712PreviousRows, picking0712AdditionalRows, picking0712Day, normalizePickingName } from '../src/utils/picking0712';
 import {recordDbUsage} from './dbUsage';
 import {planCaixasImport} from './caixasImportPlan';
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
@@ -1571,6 +1571,7 @@ class Database {
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
     if(input?.id==='admin_20261207_lista_479_v1')return this.registrarLista479();
+    if(input?.id==='admin_20261207_adicional_64_v1')return this.registrarLista479(true);
     if(input?.id==='admin_20261204_adicional_24_v1')return this.registrarAdicional24();
     if(input?.id==='admin_20261204_adicional_32_v1')return this.registrarAdicional32();
     if(input?.id==='admin_20261204_lista_673_v1')return this.reconciliarLista673();
@@ -1799,19 +1800,21 @@ class Database {
     });
   }
 
-  private async registrarLista479(){
-    const expected=picking0712Rows;
+  private async registrarLista479(additional=false){
+    const expected=additional?picking0712AdditionalRows:picking0712PreviousRows;
+    const label=additional?'64 adicionais':'479';
+    const batchRoot=additional?'admin_20261207_adicional_64_v1':'admin_20261207_lista_479_v1';
     return this.runLancamentosWrite(async()=>{
-      const names=picking0712Groups.map(g=>g.name);
+      const names=[...new Set(expected.map(row=>row.name))];
       const operators=new Map<string,Separador>();
       for(const name of names){
         const matches=this.data.separadores.filter(s=>normalizePickingName(s.nome)===name);
         if(matches.length!==1)throw new Error('Cadastro não confirmado: '+name);
         operators.set(name,matches[0]);
       }
-      const identity=confirmationIdentity('administrative-479',{rows:expected,operators:names.map(n=>operators.get(n)!.id)},'admin_20261207_lista_479_v1');
+      const identity=confirmationIdentity(additional?'administrative-64':'administrative-479',{rows:expected,operators:names.map(n=>operators.get(n)!.id)},batchRoot);
       const prior=await readContingencia(identity);
-      if(prior){this.aplicarContingencia(prior);console.info('[Contingência] lista 479 já confirmada:',JSON.stringify({novas:prior.rows.length,replayed:true}));return prior.response;}
+      if(prior){this.aplicarContingencia(prior);console.info('[Contingência] lista '+label+' já confirmada:',JSON.stringify({novas:prior.rows.length,replayed:true}));return prior.response;}
       const now=new Date().toISOString();
       if(getSaoPauloDateStr(Date.parse(now))!==picking0712Day)throw new Error('Data do lote 07/12 divergente; não será criado em outro dia.');
       const base=new Map(this.getCaixasBase().map(box=>[box.caixa,box]));
@@ -1829,10 +1832,10 @@ class Database {
         const valid=Boolean(box&&Number.isSafeInteger(box.itens)&&box.itens>0);
         additions.push({id:'lanc_'+randomUUID(),data:now,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,pedido:entry.pedido,itens:valid?box!.itens:0,...(!valid?{pedidoPendente:true}:{}),autor:'Importação administrativa (contingência)',autor_email:'',observacoes:valid?'Registro administrativo de lista informada pelo responsável.':'Provisório: número do pedido informado; aguardando confirmação dos materiais.',createdAt:now});
       }
-      const all=new Set(expected.map(r=>r.caixa));
+      const all=new Set(picking0712Rows.map(r=>r.caixa));
       const daily=this.data.lancamentos.filter(r=>getSaoPauloDateStr(Date.parse(r.data))===picking0712Day);
-      console.info('[Contingência] conferência 479:',JSON.stringify({anteriores:daily.length,existentes:existing.length,novas:additions.length,conflitos:conflicts,foraDaLista:daily.filter(r=>!all.has(r.caixa)).length}));
-      if(conflicts.length||existing.length+additions.length!==479)throw new Error('Conciliação 479 divergente; nenhuma alteração aplicada.');
+      console.info('[Contingência] conferência '+label+':',JSON.stringify({anteriores:daily.length,existentes:existing.length,novas:additions.length,conflitos:conflicts,foraDaLista:daily.filter(r=>!all.has(r.caixa)).length}));
+      if(conflicts.length||existing.length+additions.length!==expected.length)throw new Error('Conciliação '+label+' divergente; nenhuma alteração aplicada.');
       
       // Keep the existing journal size and alias safeguards. Preflight the entire
       // list before saving, then commit independent, deterministic sub-lots.
@@ -1840,22 +1843,22 @@ class Database {
       const committed:Lancamento[]=[];
       try {
         const missingByCaixa=new Map(additions.map(row=>[row.caixa,row]));
-        for(let offset=0;offset<expected.length;offset+=50){
-          const batch=expected.slice(offset,offset+50).map(entry=>missingByCaixa.get(entry.caixa)).filter((row):row is Lancamento=>Boolean(row));
+        for(let offset=0;offset<expected.length;offset+=(additional?32:50)){
+          const batch=expected.slice(offset,offset+(additional?32:50)).map(entry=>missingByCaixa.get(entry.caixa)).filter((row):row is Lancamento=>Boolean(row));
           if(!batch.length)continue;
-          const batchIdentity=confirmationIdentity('administrative-479-part',{rows:batch.map(row=>({caixa:row.caixa,pedido:row.pedido,separador_id:row.separador_id})),day:picking0712Day},'admin_20261207_lista_479_v1_part_'+offset+'_'+createHash('sha256').update(batch.map(row=>row.caixa).join(',')).digest('hex').slice(0,16));
+          const batchIdentity=confirmationIdentity(additional?'administrative-64-part':'administrative-479-part',{rows:batch.map(row=>({caixa:row.caixa,pedido:row.pedido,separador_id:row.separador_id})),day:picking0712Day},batchRoot+'_part_'+offset+'_'+createHash('sha256').update(batch.map(row=>row.caixa).join(',')).digest('hex').slice(0,16));
           const priorBatch=await readContingencia(batchIdentity);
           const saved=priorBatch??await commitContingencia(batchIdentity,batch,{lancamentos:batch,totalInserted:batch.length,duplicatesCount:0},[]);
           this.aplicarContingencia(saved);
           this.pendingLancamentosCount+=saved.rows.length;
           committed.push(...saved.rows);
-          console.info('[Contingência] lista 479 parcial:',JSON.stringify({offset,confirmadas:saved.rows.length,acumuladas:committed.length,jaExistentes:existing.length}));
+          console.info('[Contingência] lista '+label+' parcial:',JSON.stringify({offset,confirmadas:saved.rows.length,acumuladas:committed.length,jaExistentes:existing.length}));
         }
       } finally {
         if(committed.length)await this.publishConfirmedLancamentos(committed,[],true);
       }
-      if(committed.length+existing.length!==479)throw new Error('Conciliação 479 incompleta; recibos confirmados preservados para retomada.');
-      console.info('[Contingência] lista 479 confirmada:',JSON.stringify({solicitadas:479,novas:additions.length,jaExistentes:existing.length,provisorias:additions.filter(r=>r.pedidoPendente).length,materiaisIndividuais:additions.reduce((n,r)=>n+r.itens,0),totalDia:this.data.lancamentos.filter(r=>getSaoPauloDateStr(Date.parse(r.data))===picking0712Day).length}));
+      if(committed.length+existing.length!==expected.length)throw new Error('Conciliação '+label+' incompleta; recibos confirmados preservados para retomada.');
+      console.info('[Contingência] lista '+label+' confirmada:',JSON.stringify({solicitadas:expected.length,novas:additions.length,jaExistentes:existing.length,provisorias:additions.filter(r=>r.pedidoPendente).length,materiaisIndividuais:additions.reduce((n,r)=>n+r.itens,0),totalDia:this.data.lancamentos.filter(r=>getSaoPauloDateStr(Date.parse(r.data))===picking0712Day).length}));
       return {lancamentos:committed,totalInserted:committed.length,duplicatesCount:existing.length};
     });
   }
