@@ -1,7 +1,7 @@
 name: Validate internal performance changes
 on:
   push:
-    branches: [otimizacao-interna-0712]
+    branches: [otimizacao-interna-0712, otimizacao-bipes-0712]
   pull_request:
     branches: [main]
 permissions:
@@ -12,9 +12,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
-      - run: node --test tests/launch-index.test.mjs tests/lancamentos-cache.test.mjs tests/caixa-lookup-index.test.mjs
+      - run: node --test tests/launch-index.test.mjs tests/lancamentos-cache.test.mjs tests/caixa-lookup-index.test.mjs tests/caixas-freshness.test.mjs tests/operation-report-equivalence.test.mjs tests/caixas-read-economy.test.mjs
       - run: npm run build
