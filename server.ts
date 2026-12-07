@@ -4,6 +4,7 @@ import { readSessionCookie } from './server/sessionSecurity';
 import { createSecurity } from './server/securityMiddleware';
 import { getRedisClient } from './server/redis';
 import { summarizeLaunches } from './server/launchSummary';
+import { reportedMaterials } from './src/utils/reportedMaterials';
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { writeSync } from 'node:fs';
