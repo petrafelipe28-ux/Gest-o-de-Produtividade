@@ -43,12 +43,14 @@ export const RankingView: React.FC = () => {
     previousFilter.current = filter;
     setLoading(true);
     setError(null);
-    getRanking(periodo, customStart, customEnd, onlyActive)
-      .then(summary => { if (active) { setRankingData(summary); setResultFilter(filter); } })
-      .catch(err => { if (active) setError(err?.message || 'Não foi possível carregar o ranking.'); })
-      .finally(() => { if (active) setLoading(false); });
+    const timer = window.setTimeout(() => {
+      getRanking(periodo, customStart, customEnd, onlyActive)
+        .then(summary => { if (active) { setRankingData(summary); setResultFilter(filter); } })
+        .catch(err => { if (active) setError(err?.message || 'Não foi possível carregar o ranking.'); })
+        .finally(() => { if (active) setLoading(false); });
+    }, rankingData ? 1800 : 150);
     // Old responses must never overwrite a newer filter or an unmounted view.
-    return () => { active = false; };
+    return () => { active = false; window.clearTimeout(timer); };
   }, [periodo, customStart, customEnd, onlyActive, getRanking, retry]);
 
   const items = rankingData?.items || [];
