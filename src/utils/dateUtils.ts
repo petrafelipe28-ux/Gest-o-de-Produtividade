@@ -392,13 +392,11 @@ export interface SaoPauloDayBoundaries {
 /**
  * Retorna a data no formato YYYY-MM-DD no fuso America/Sao_Paulo
  */
+const saoPauloDayFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: SAO_PAULO_TZ,year:'numeric',month:'2-digit',day:'2-digit'
+});
 export function getSaoPauloDateStr(timestampMs: number = Date.now()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: SAO_PAULO_TZ,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).format(new Date(timestampMs));
+  return saoPauloDayFormatter.format(new Date(timestampMs));
 }
 
 /**
