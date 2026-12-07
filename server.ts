@@ -89,6 +89,7 @@ interface SSEClient {
 const sseClients = new Map<string, SSEClient>();
 
 function broadcastSSE(type: SSEMessage['type'], payload: any, sender: string = 'Sistema') {
+  if (!sseClients.size) return;
   if (type.startsWith('LANCAMENTO') || ['BASE_IMPORTED', 'CAIXA_UPDATED', 'CAIXA_DELETED', 'FULL_SYNC'].includes(type)) {
     payload = { ...payload, baseStats: db.getCaixasBaseStats() };
   }
@@ -1392,9 +1393,14 @@ app.get('/api/separadores', (req: Request, res: Response) => {
   const separadores = db.getSeparadores();
   const lancamentos = db.getLancamentos();
 
-  // Attach quick all-time stats
+  // Group once instead of scanning all launches once per collaborator.
+  const bySeparador = new Map<string, typeof lancamentos>();
+  for (const row of lancamentos) {
+    const group = bySeparador.get(row.separador_id);
+    if (group) group.push(row); else bySeparador.set(row.separador_id, [row]);
+  }
   let withStats = separadores.map(s => {
-    const userLaunches = lancamentos.filter(l => l.separador_id === s.id);
+    const userLaunches = bySeparador.get(s.id) || [];
     const totalItens = userLaunches.reduce((acc, l) => acc + (l.pedidoPendente ? 0 : (Number(l.itens) || 1)), 0)+reportedMaterials(userLaunches).adjustment;
     const totalPedidos = new Set(userLaunches.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size;
     const ultimoLancamento = userLaunches.length > 0 ? userLaunches[0].data : null;
@@ -1668,7 +1674,20 @@ app.get('/api/tempos-operacao/metricas', (req: Request, res: Response) => {
   // Usuários de nível hierárquico superior (>= 2: Líder, Supervisor, Gestor, Admin, Felipe) ou chave master
   const canViewTeamMetrics = isMaster || reqLevel >= 2;
 
-  const metricas = db.getMetricasProdutividadeOperadores(data as string);
+  // Do not run the report for a forbidden request. Cache only the shared
+  // calculation, never the permission decision or the response.
+  if (!canViewTeamMetrics && !req.query.operador_id) {
+    return res.status(403).json({error:'Acesso restrito. Apenas líderes, supervisores e gestores autorizados podem consultar o detalhamento individual de produtividade dos colaboradores.', requiresElevation:true});
+  }
+  const requestedDay = typeof data === 'string' ? data : undefined;
+  const cacheKey = 'stats_metricas_' + (requestedDay || 'today');
+  let metricas = myCache.get<ReturnType<typeof db.getMetricasProdutividadeOperadores>>(cacheKey);
+  if (!metricas) {
+    metricas = db.getMetricasProdutividadeOperadores(requestedDay);
+    // Keep only the latest report key, not an unbounded collection of dates.
+    myCache.del(myCache.keys().filter(k => k.startsWith('stats_metricas_')));
+    myCache.set(cacheKey, metricas, 10);
+  }
 
   if (!canViewTeamMetrics) {
     const sepId = req.query.operador_id as string;
