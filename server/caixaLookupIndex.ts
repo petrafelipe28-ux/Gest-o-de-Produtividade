@@ -14,23 +14,23 @@ export function caixaAliases(value: string): string[] {
 
 export class CaixaLookupIndex<T extends { caixa?: string; pedido?: string }> {
   private source: readonly T[] | null = null;
-  private index = new Map<string, { row: T; position: number }>();
+  private index = new Map<string, number>();
 
   find(rows: readonly T[], code: string): T | undefined {
     if (rows !== this.source) {
       this.index.clear();
       rows.forEach((row, position) => {
         for (const key of [...caixaAliases(row.caixa || ''), ...caixaAliases(row.pedido || '')]) {
-          if (!this.index.has(key)) this.index.set(key, { row, position });
+          if (!this.index.has(key)) this.index.set(key, position);
         }
       });
       this.source = rows;
     }
-    let found: { row: T; position: number } | undefined;
+    let found: number | undefined;
     for (const key of caixaAliases(code)) {
       const candidate = this.index.get(key);
-      if (candidate && (!found || candidate.position < found.position)) found = candidate;
+      if(candidate!==undefined&&(found===undefined||candidate<found))found=candidate;
     }
-    return found?.row;
+    return found===undefined?undefined:rows[found];
   }
 }
