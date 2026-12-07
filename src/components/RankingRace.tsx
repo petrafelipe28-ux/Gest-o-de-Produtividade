@@ -78,7 +78,7 @@ function PodiumMedal({position}:{position:number}) {
 type Props = { summary: RankingSummary | null; loading: boolean; error: string | null; onSelect: (row: RankingItem) => void };
 export function RankingRace({ summary, loading, error, onSelect }: Props) {
   const rows = useMemo(() => (summary?.items || []).filter(row => row.total_pedidos > 0).sort((a,b)=>a.posicao-b.posicao), [summary]);
-  const goal = 130;
+  const goal = 140;
   const scale = Math.max(150, ...rows.map(row => row.total_pedidos + 10));
   const goalProgress = goal / scale;
   const panelRef = useRef<HTMLElement>(null);
@@ -159,7 +159,7 @@ export function RankingRace({ summary, loading, error, onSelect }: Props) {
           })}
         </ol>
         </div>
-        <p className="petra-race__foot">A pista representa os pedidos do período: a linha quadriculada marca 130 pedidos. A classificação continua pela fórmula do ranking. Clique no separador para ver os lançamentos.</p>
+        <p className="petra-race__foot">A pista representa os pedidos do período: a linha quadriculada marca {goal} pedidos. A classificação continua pela fórmula do ranking. Clique no separador para ver os lançamentos.</p>
       </>}
     </section>
   );
