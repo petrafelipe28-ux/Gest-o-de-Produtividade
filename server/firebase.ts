@@ -403,10 +403,11 @@ export async function carregarNovasCaixasFirestore(afterDate: string): Promise<a
 
 const CAIXAS_INITIAL_REVISION = 'initial-v2';
 
-async function getCaixasRevision(): Promise<string> {
+export async function getCaixasRevision(): Promise<string> {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firestore indisponível para validar a Base Geral.');
-  const snapshot = await getDoc(doc(db, 'config', 'caixas_base_revision'));
+  const snapshot = await getDocFromServer(doc(db, 'config', 'caixas_base_revision'));
+  recordDbUsage('Firebase / revisão da Base Geral',{reads:1});
   return snapshot.exists() ? snapshot.data().revision : CAIXAS_INITIAL_REVISION;
 }
 
@@ -468,6 +469,7 @@ async function recuperarMudancasCaixas(items: any[], cachedRevision: string, tar
   if (end <= start || end - start > 500) throw new Error('Recuperação limitada a 500 lotes de alterações. Restaure uma exportação atualizada no Upstash.');
   const changes = await getDocs(query(collection(getFirestoreDb(), 'caixas_base_changes'),
     where('sequence', '>', start), orderBy('sequence'), limit(501)));
+  recordDbUsage('Firebase / diário de alterações da Base Geral',{reads:Math.max(1,changes.size)});
   const relevant = changes.docs.map(item => item.data()).filter(item => item.sequence <= end);
   if (relevant.length !== end - start || relevant.some((item, index) => item.sequence !== start + index + 1)
       || relevant.at(-1)?.revision !== targetRevision) {
