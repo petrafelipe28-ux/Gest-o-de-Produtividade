@@ -25,31 +25,90 @@ function carColor(row: RankingItem) {
 
 function RaceCar({ color }: { color: string }) {
   const id = useId();
+  const ref = (name: string) => `url(#${id}-${name})`;
+  const wheel = (x: number) => (
+    <g key={x} transform={`translate(${x} 91)`}>
+      <circle r="23.5" fill="#07090c"/>
+      <circle r="22" fill={ref('rubber')} stroke="#15171c" strokeWidth="1.2"/>
+      <circle r="17.8" fill="#343941" stroke="#959ca4" strokeWidth=".8"/>
+      <circle r="15.4" fill="#13171e" stroke="#5a616b" strokeWidth="1.1"/>
+      <circle r="11.5" fill="#454952"/>
+      <path d="M10 -10Q17 -5 14 6L9 7Z" fill="#e6ad39"/>
+      <g className="petra-race__wheel-spokes">
+        {Array.from({length:7}, (_, j) => <path key={j} d="M-2 -3L-5 -15L-1 -17L1 -8L5 -15L8 -13L2 -3Z" fill={ref('rim')} stroke="#171c24" strokeWidth=".4" transform={`rotate(${j*360/7})`}/>)}
+        <circle r="4.5" fill="#a9b0b6" stroke="#15191f"/><circle r="2" fill="#14181e"/>
+      </g>
+      <path d="M-17 -13A22 22 0 0 1 11 -19" stroke="#d8e0e7" strokeOpacity=".23" fill="none"/>
+    </g>
+  );
   return (
-    <svg className="petra-race__car-art" viewBox="0 0 240 94" aria-hidden="true" focusable="false">
+    <svg className="petra-race__car-art" viewBox="0 0 300 122" aria-hidden="true" focusable="false">
       <defs>
-        <linearGradient id={id+'paint'} x1="0" y1="0" x2="0" y2="1">
-          <stop stopColor="#fff" stopOpacity=".44"/><stop offset=".38" stopColor="#fff" stopOpacity=".06"/>
-          <stop offset="1" stopColor="#000" stopOpacity=".48"/>
+        <linearGradient id={id+'-paint'} x1="0%" y1="0%" x2="12%" y2="100%">
+          <stop stopColor="#fff"/><stop offset=".16" stopColor={color}/><stop offset=".36" stopColor={color}/><stop offset=".55" stopColor="#141b28" stopOpacity=".6"/><stop offset=".72" stopColor={color}/><stop offset="1" stopColor="#05080d"/>
         </linearGradient>
-        <linearGradient id={id+'glass'} x1="0" y1="0" x2="1" y2="1">
-          <stop stopColor="#567488"/><stop offset="1" stopColor="#172e3d"/>
+        <linearGradient id={id+'-side'} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop stopColor="#fff" stopOpacity=".8"/><stop offset=".17" stopColor={color}/><stop offset=".42" stopColor={color}/><stop offset=".73" stopColor="#0c121c" stopOpacity=".8"/><stop offset="1" stopColor="#090c12"/>
         </linearGradient>
+        <linearGradient id={id+'-glass'} x1="0%" y1="0%" x2="60%" y2="100%">
+          <stop stopColor="#b3c1d0"/><stop offset=".16" stopColor="#40566d"/><stop offset=".45" stopColor="#121e2b"/><stop offset=".8" stopColor="#03070e"/><stop offset="1" stopColor="#1e2c3d"/>
+        </linearGradient>
+        <linearGradient id={id+'-rim'} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop stopColor="#e8ecf1"/><stop offset=".42" stopColor="#646c76"/><stop offset=".64" stopColor="#2d333b"/><stop offset="1" stopColor="#b5bcc5"/>
+        </linearGradient>
+        <radialGradient id={id+'-rubber'}><stop offset=".58" stopColor="#0a0c10"/><stop offset=".84" stopColor="#34383e"/><stop offset="1" stopColor="#07080a"/></radialGradient>
+        <radialGradient id={id+'-shadow'}><stop stopColor="#000" stopOpacity=".88"/><stop offset="1" stopColor="#000" stopOpacity="0"/></radialGradient>
+        <linearGradient id={id+'-carbon'} x1="0%" y1="0%" x2="0%" y2="100%"><stop stopColor="#6c727b"/><stop offset=".25" stopColor="#272d36"/><stop offset=".65" stopColor="#080b11"/><stop offset="1" stopColor="#323740"/></linearGradient>
+        <linearGradient id={id+'-led'}><stop stopColor="#98e7ff"/><stop offset=".52" stopColor="white"/><stop offset="1" stopColor="#a3dfff"/></linearGradient>
+        <radialGradient id={id+'-beam'}><stop stopColor="#b2dfff" stopOpacity=".26"/><stop offset="1" stopColor="#b2dfff" stopOpacity="0"/></radialGradient>
       </defs>
-      <ellipse cx="120" cy="85" rx="104" ry="7" fill="#151b25" opacity=".55"/>
-      {[48,174].map(x=><g key={x} fill="#161c25" stroke="#0c1118" strokeWidth="2">
-        <rect x={x} y="4" width="32" height="15" rx="5"/><rect x={x} y="75" width="32" height="15" rx="5"/>
-        <path d={`M${x+6} 6v9m8-9v9m8-9v9 M${x+6} 79v9m8-9v9m8-9v9`} stroke="#43505a" strokeWidth="1.5"/>
-      </g>)}
-      <path d="M24 24 Q35 10 57 11 H177 Q211 10 227 30 Q235 43 230 62 Q220 83 188 83 H53 Q20 83 13 62 Q8 43 24 24Z" fill={color} stroke="#182634" strokeWidth="2.5"/>
-      <path d="M24 24 Q35 10 57 11 H177 Q211 10 227 30 Q235 43 230 62 Q220 83 188 83 H53 Q20 83 13 62 Q8 43 24 24Z" fill={`url(#${id}paint)`}/>
-      <path d="M24 22 Q56 17 80 19 M26 72 Q58 77 85 75 M172 18 Q200 17 218 30 M172 76 Q200 76 218 63" stroke="#fff" strokeOpacity=".42" strokeWidth="3" fill="none" strokeLinecap="round"/>
-      <path d="M62 22 L79 17 H156 L183 26 L194 47 L183 68 L156 77 H79 L62 71 L48 47Z" fill={`url(#${id}glass)`} stroke="#1a2b38" strokeWidth="3"/>
-      <path d="M81 23 H150 L164 33 V61 L150 71 H81 L68 60 V34Z" fill={color} stroke="#263c4a" strokeWidth="2.5"/>
-      <path d="M84 27 H145 M84 66 H145" stroke="#fff" strokeOpacity=".4" strokeWidth="2"/>
-      <path d="M19 31l6-5 2 13-8 6z M19 63l6 6 2-13-8-6z" fill="#ff6574"/>
-      <path d="M211 24l14 9 2 7-10-4z M211 70l14-9 2-7-10 4z" fill="#e7f3ff"/>
-      <path d="M227 43v8 M14 43v8" stroke="#172632" strokeWidth="3" strokeLinecap="round"/>
+      <ellipse cx="150" cy="108" rx="145" ry="12" fill={ref('shadow')}/>
+      <ellipse cx="282" cy="81" rx="18" ry="14" fill={ref('beam')}/>
+      <path d="M13 67L24 47 49 39 86 32 109 23Q143 9 170 21L205 44 249 56 282 68 291 82 284 97 260 102 29 102 8 91Z" fill={color} stroke="#090e15" strokeWidth="2"/>
+      <path d="M13 67L24 47 49 39 86 32 109 23Q143 9 170 21L205 44 249 56 282 68 291 82 284 97 260 102 29 102 8 91Z" fill={ref('paint')}/>
+      <path d="M28 47L51 41 85 36 113 22Q143 13 167 23L201 45 183 48 103 46 58 52Z" fill={color} stroke="#ebf9ff" strokeOpacity=".3" strokeWidth="1.2"/>
+      <path d="M83 37L111 25Q139 15 164 23L187 38 158 38 112 34 99 42Z" fill={ref('glass')} stroke="#121c28" strokeWidth="1.3"/>
+      <path d="M130 20Q150 17 165 25L176 31 144 30 120 31Z" fill="#141c26"/>
+      <path d="M115 23Q145 13 167 24" fill="none" stroke="#fff" strokeOpacity=".8" strokeWidth="1.6"/>
+      <path d="M91 43L113 35 155 37 185 46 161 52 112 51 84 47Z" fill="#05090f" stroke="#17212e" strokeWidth="2.1"/>
+      <path d="M98 43L115 37 154 39 178 46 160 49 113 49 92 46Z" fill={ref('glass')}/>
+      <path d="M135 38L139 50" stroke="#090e16" strokeWidth="3.2"/>
+      <path d="M166 26L182 34 202 45 185 46 174 38Z" fill={ref('glass')} stroke="#0c131d"/>
+      <path d="M170 27L198 44" stroke="#e6f6ff" strokeOpacity=".6" strokeWidth="1.1"/>
+      <path d="M33 47L60 41 87 43 72 49 43 54Z" fill="#0a111a"/>
+      <path d="M40 47L61 44M44 50L67 46M52 52L71 49" stroke="#727e89" strokeWidth="1.1"/>
+      <path d="M203 46L246 56 278 69 256 70 220 58 185 52Z" fill={color}/>
+      <path d="M201 48L244 58 263 66 248 64 222 56Z" fill="#fff" opacity=".5"/>
+      <path d="M219 51L240 55 249 60 232 58Z" fill="#16222d" opacity=".9"/>
+      <path d="M17 65Q39 56 62 58L99 66 176 59 203 57Q240 53 278 70L290 81 284 96 260 102H29L8 91Z" fill={ref('side')} stroke="#151923" strokeWidth="1"/>
+      <path d="M20 64Q43 53 63 59L99 66 174 59 203 58Q247 55 276 70" stroke="#fff" strokeOpacity=".78" strokeWidth="1.5" fill="none"/>
+      <path d="M92 66L112 59 166 56 188 60 174 87 113 92 91 83Z" fill={color} stroke="#101b28" strokeWidth="1.15"/>
+      <path d="M101 68L124 71 183 61 168 80 118 88 98 82Z" fill="#0b111a" opacity=".34"/>
+      <path d="M93 67L105 70 123 82 102 86 90 77Z" fill="#070c14"/>
+      <path d="M99 69L108 73 119 81" fill="none" stroke="#6f889c" strokeOpacity=".65"/>
+      <path d="M119 86L168 79 181 62 190 60 177 88 109 96Z" fill={ref('carbon')}/>
+      <path d="M115 62L164 58" stroke="#fff" strokeOpacity=".48" strokeWidth="1"/>
+      <path d="M143 60l13 -1" stroke="#111721" strokeWidth="2.1" strokeLinecap="round"/>
+      <path d="M178 49L188 44 198 46 196 51 184 54Z" fill={color} stroke="#111b26"/>
+      <path d="M183 47L194 46" stroke="#fff" strokeOpacity=".8" strokeWidth="1.2"/>
+      <path d="M7 86L26 91 35 103 16 101 6 94Z" fill={ref('carbon')}/>
+      <path d="M90 94L193 91 195 101 91 105Z" fill={ref('carbon')}/>
+      <path d="M254 93L285 84 295 91 291 100 261 106 246 103Z" fill={ref('carbon')} stroke="#080b10" strokeWidth="1.2"/>
+      <path d="M267 81L288 77 290 85 271 91Z" fill="#080d16"/>
+      <path d="M273 83L286 80M274 86L287 83" stroke="#424c58" strokeWidth=".9"/>
+      <path d="M255 64L277 70 287 77 268 77 253 70Z" fill="#07141f" stroke="#9cb8c9" strokeWidth=".6"/>
+      <path d="M256 66L275 71 282 75 269 74Z" fill={ref('led')}/>
+      <path d="M256 66L273 70 269 72 282 75" fill="none" stroke="#e5f8ff" strokeWidth="2.1" style={{filter:'drop-shadow(0 0 3px #6cceff)'}}/>
+      <path d="M16 58L31 54 41 58 28 64 15 65Z" fill="#591020" stroke="#191821"/>
+      <path d="M16 60L29 57 36 59 26 62" stroke="#ff4d64" strokeWidth="2.5" fill="none" style={{filter:'drop-shadow(0 0 3px #ff2144)'}}/>
+      <path d="M21 47L18 26 25 25 31 44M52 39L47 22 54 22 61 36" fill={ref('carbon')} stroke="#0e141c" strokeWidth="1"/>
+      <path d="M4 24L27 17 62 18 72 22 68 27 31 28 8 32Z" fill={ref('carbon')} stroke="#090d13" strokeWidth="1.3"/>
+      <path d="M8 24L29 19 63 20" stroke="#c2cbd4" strokeOpacity=".7" fill="none"/>
+      <path d="M4 20L9 21 10 33 4 32ZM67 16L73 17 73 28 67 28Z" fill="#1a212b" stroke="#070a10" strokeWidth=".7"/>
+      <path d="M36 94A26 26 0 0 1 88 94V102H36ZM195 94A26 26 0 0 1 247 94V102H195Z" fill="#080b10"/>
+      {[62,221].map(wheel)}
+      <path d="M36 89A26 26 0 0 1 88 89M195 89A26 26 0 0 1 247 89" stroke={color} strokeWidth="2.8" fill="none"/>
+      <path d="M42 72Q62 58 81 73M201 72Q221 58 240 73" stroke="#fff" strokeOpacity=".48" strokeWidth="1" fill="none"/>
     </svg>
   );
 }
