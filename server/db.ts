@@ -1,3 +1,4 @@
+import { parsePickingDate } from '../src/utils/parsePickingImport';
 import { picking0712Rows, picking0712PreviousRows, picking0712AdditionalRows, picking0712Day, normalizePickingName } from '../src/utils/picking0712';
 import {recordDbUsage} from './dbUsage';
 import {planCaixasImport} from './caixasImportPlan';
@@ -5,7 +6,7 @@ import { collection, query, where, getDocsFromServer, doc, getDocFromServer, lim
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import { LaunchIndex, BoxStatsIndex } from './launchIndex';
 import {sharePointOutbox} from './sharepointOutbox';
-import { modoContingencia, readContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, retirarLucasProvisorios11, reconciliarDiario673, type Receipt, type Identity } from './lancamentosContingencia';
+import { modoContingencia, readContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, retirarLucasProvisorios11, reconciliarDiario673, reconciliarDiarioPicking, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
 import { CAIXAS_IMPORTACAO_PENDENTE_KEY, parseCaixasPendentes, combinarCaixasPendentes } from './caixasImportacaoPendente';
 import { buildWorkbook } from './workbook';
@@ -1606,19 +1607,22 @@ class Database {
   public async importarPickingAdministrativo(input: unknown, actor: {name:string;email:string}) {
     const bad=(message:string,statusCode=400)=>Object.assign(new Error(message),{statusCode});
     if(!this.contingenciaAtiva())throw bad('Importação administrativa exige o diário durável de contingência.',503);
-    const body=input as {rows?:unknown;allowProvisional?:unknown;day?:unknown};
+    const body=input as {rows?:unknown;allowProvisional?:unknown;day?:unknown;allowInactiveHistorical?:unknown};
     if(!body||!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>32)throw bad('Informe de 1 a 32 pedidos por lote.');
     const today=getSaoPauloDateStr(Date.now());
-    if(body.day!==today)throw bad('A importação deve corresponder ao dia atual de São Paulo.');
+    const day=typeof body.day==='string'?parsePickingDate(body.day):null;
+    if(!day||day!==body.day||day>today)throw bad('Informe uma data operacional válida e não futura.');
     const rows=body.rows.map((raw:any)=>{
-      if(!raw||typeof raw.caixa!=='string'||typeof raw.pedido!=='string'||typeof raw.name!=='string'||!/^\d{10}$/.test(raw.caixa)||!/^\d{9}$/.test(raw.pedido)||!raw.name.trim()||raw.name.length>120)throw bad('Caixa, pedido ou colaborador inválido.');
-      return {caixa:raw.caixa,pedido:raw.pedido,name:normalizePickingName(raw.name)};
+      if(!raw||typeof raw.caixa!=='string'||typeof raw.pedido!=='string'||typeof raw.name!=='string'||!/^\d{10}$/.test(raw.caixa)||!((/^\d{9}$/.test(raw.pedido)&&!/^0+$/.test(raw.pedido))||raw.pedido==='0'||raw.pedido==='')||!raw.name.trim()||raw.name.length>120)throw bad('Caixa, pedido ou colaborador inválido.');
+      return {caixa:raw.caixa,pedido:raw.pedido==='0'?'':raw.pedido,name:normalizePickingName(raw.name)};
     }).sort((a,b)=>a.caixa.localeCompare(b.caixa));
-    if(new Set(rows.map(r=>r.caixa)).size!==rows.length||new Set(rows.map(r=>r.pedido)).size!==rows.length)throw bad('Caixas ou pedidos repetidos no lote.');
-    const payload={day:today,rows,allowProvisional:body.allowProvisional===true};
+    const known=rows.filter(r=>r.pedido);
+    if(new Set(rows.map(r=>r.caixa)).size!==rows.length||new Set(known.map(r=>r.pedido)).size!==known.length)throw bad('Caixas ou pedidos repetidos no lote.');
+    if(known.length!==rows.length&&body.allowProvisional!==true)throw bad('Autorize caixas provisórias sem pedido.');
+    const payload={day,rows,allowProvisional:body.allowProvisional===true,...(body.allowInactiveHistorical===true?{allowInactiveHistorical:true}:{})};
     const identity=confirmationIdentity('picking-admin-v1',payload,'picking_'+createHash('sha256').update(JSON.stringify(payload)).digest('hex'));
     return this.runLancamentosWrite(async()=>{
-      if(getSaoPauloDateStr(Date.now())!==today)throw bad('Data alterada durante a importação; confira o dia.');
+      if(day>getSaoPauloDateStr(Date.now()))throw bad('Data futura.');
       if(!this.caixasBaseStatus.ready)throw bad('Base Geral indisponível; nenhuma gravação foi realizada.',503);
       const prior=await readContingencia(identity);
       if(prior){
@@ -1626,33 +1630,51 @@ class Database {
         if(!stillPresent)throw bad('Lote anterior alterado; confira o histórico antes de repetir.',409);
         return {...prior.response,replayed:true};
       }
-      const additions:Lancamento[]=[];
+      const additions:Lancamento[]=[],replacements:Array<{original:Lancamento;next:Lancamento}>=[];
       let existing=0;
       const now=new Date().toISOString();
+      // Midnight is a date anchor only, never counted as a real scan.
+      const data=new Date(day+'T00:00:00-03:00').toISOString();
+      const seen=new Set<string>();
       for(const entry of rows){
         const matches=this.data.separadores.filter(sep=>normalizePickingName(sep.nome)===entry.name);
         if(matches.length!==1)throw bad('Cadastro de colaborador não confirmado: '+entry.name,409);
         const sep=matches[0];
         const hits=this.launchIndex.candidates(this.data.lancamentos,[entry.caixa,entry.pedido]).filter(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa));
-        if(hits.length){
-          if(hits.length===1&&hits[0].caixa===entry.caixa&&hits[0].pedido===entry.pedido&&hits[0].separador_id===sep.id&&getSaoPauloDateStr(Date.parse(hits[0].data))===today){existing++;continue;}
-          throw bad('Lançamento existente divergente: '+entry.caixa,409);
-        }
-        if(!sep.ativo)throw bad('Colaborador inativo: '+entry.name,409);
-        const box=this.findCaixaByCodeSync(entry.caixa)||this.findCaixaByCodeSync(entry.pedido);
+        const old=hits.length===1?hits[0]:undefined;
+        if(hits.length&&(!old||old.caixa!==entry.caixa||old.separador_id!==sep.id||getSaoPauloDateStr(Date.parse(old.data))!==day||(old.pedido&&entry.pedido&&old.pedido!==entry.pedido)))throw bad('Lançamento existente divergente: '+entry.caixa,409);
+        if(old&&(!old.pedidoPendente||!entry.pedido)){existing++;continue;}
+        if(!sep.ativo&&!(day<today&&body.allowInactiveHistorical===true))throw bad('Colaborador inativo: '+entry.name,409);
+        const box=entry.pedido?(this.findCaixaByCodeSync(entry.caixa)||this.findCaixaByCodeSync(entry.pedido)):undefined;
         if(box&&(box.caixa!==entry.caixa||box.pedido!==entry.pedido))throw bad('Caixa/pedido divergente na Base Geral: '+entry.caixa,409);
-        if(this.findDuplicateLancamento(entry.caixa,entry.pedido))throw bad('Identificação já utilizada: '+entry.caixa,409);
-        if(additions.some(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa)))throw bad('Identificação repetida dentro do lote: '+entry.caixa,409);
+        if(!old&&this.findDuplicateLancamento(entry.caixa,entry.pedido))throw bad('Identificação já utilizada: '+entry.caixa,409);
+        if(seen.has(entry.caixa)||(entry.pedido&&seen.has(entry.pedido)))throw bad('Identificação repetida dentro do lote: '+entry.caixa,409);
+        seen.add(entry.caixa);if(entry.pedido)seen.add(entry.pedido);
         const valid=!!box&&Number.isSafeInteger(box.itens)&&box.itens>0;
         if(!valid&&body.allowProvisional!==true)throw bad('Materiais não confirmados na Base Geral: '+entry.caixa+'. Autorize provisórios ou confira a base.',409);
-        additions.push({id:'lanc_'+randomUUID(),data:now,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,pedido:entry.pedido,itens:valid?box!.itens:0,...(!valid?{pedidoPendente:true}:{}),autor:actor.name,autor_email:actor.email,observacoes:valid?'Importação administrativa de picking.':'Provisório: pedido informado, materiais aguardando confirmação.',createdAt:now});
+        if(old&&old.pedido===entry.pedido&&!valid){existing++;continue;}
+        const values={pedido:entry.pedido,itens:valid?box!.itens:0,pedidoPendente:!valid,observacoes:valid?'Importação administrativa de picking; horário não informado.':'Provisório de picking; pedido ou materiais aguardando confirmação; horário não informado.'};
+        if(old){replacements.push({original:old,next:{...old,...values,updatedAt:now}});continue;}
+        additions.push({id:'lanc_'+randomUUID(),data,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,...values,pickingSemHorario:true,autor:actor.name,autor_email:actor.email,createdAt:now});
       }
-      const response={lancamentos:additions,totalInserted:additions.length,duplicatesCount:existing,provisorios:additions.filter(row=>row.pedidoPendente).length,itens:additions.reduce((n,row)=>n+row.itens,0)};
-      if(!additions.length)return response;
-      const saved=await commitContingencia(identity,additions,response,[]);
-      this.pendingLancamentosCount+=saved.rows.length;
-      await this.publishConfirmedLancamentos(saved.rows,[],true);
-      return saved.response;
+      const updated=replacements.map(p=>p.next);
+      const response={lancamentos:additions,atualizados:updated,totalInserted:additions.length,totalUpdated:updated.length,duplicatesCount:existing,provisorios:[...additions,...updated].filter(row=>row.pedidoPendente).length,itens:additions.reduce((n,row)=>n+row.itens,0)+updated.reduce((n,row)=>n+row.itens,0)};
+      if(!additions.length&&!updated.length)return response;
+      if(updated.length){
+        await reconciliarDiarioPicking(identity,additions,replacements,response);
+        const patch=new Map(updated.map(row=>[row.id,row]));
+        this.data.lancamentos=this.data.lancamentos.map(row=>patch.get(row.id)||row);
+        this.launchIndex.invalidate();
+        await sharePointOutbox.stage(updated).catch(()=>console.warn('[SharePoint] Complementos serão recuperados pela reconciliação.'));
+      }else{
+        const saved=await commitContingencia(identity,additions,response,[]);
+        this.pendingLancamentosCount+=saved.rows.length;
+        await this.publishConfirmedLancamentos(saved.rows,[],true);
+        return saved.response;
+      }
+      this.pendingLancamentosCount+=additions.length;
+      await this.publishConfirmedLancamentos(additions,[],true);
+      return response;
     });
   }
 
@@ -3730,7 +3752,7 @@ class Database {
       // A. Coleta dos lançamentos
       if (Array.isArray(this.data.lancamentos)) {
         for (const lanc of opLaunches) {
-          if (!lanc.data) continue;
+          if (!lanc.data || lanc.pickingSemHorario) continue;
           const confirmationTime = lanc.loteConfirmadoEm || lanc.data;
           const dt = context.local(new Date(confirmationTime).getTime());
           if (dt.date >= startDate && dt.date <= endDate) {
