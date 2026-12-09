@@ -1,3 +1,4 @@
+import {isBorgesDateCorrection} from '../src/utils/declaredPicking0912';
 import { parsePickingDate } from '../src/utils/parsePickingImport';
 import { picking0712Rows, picking0712PreviousRows, picking0712AdditionalRows, picking0712Day, normalizePickingName } from '../src/utils/picking0712';
 import {recordDbUsage} from './dbUsage';
@@ -1642,7 +1643,9 @@ class Database {
         const sep=matches[0];
         const hits=this.launchIndex.candidates(this.data.lancamentos,[entry.caixa,entry.pedido]).filter(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa));
         const old=hits.length===1?hits[0]:undefined;
-        if(hits.length&&(!old||old.caixa!==entry.caixa||old.separador_id!==sep.id||getSaoPauloDateStr(Date.parse(old.data))!==day||(old.pedido&&entry.pedido&&old.pedido!==entry.pedido)))throw bad('Lançamento existente divergente: '+entry.caixa,409);
+        const corrigirData=!!old&&!entry.pedido&&body.allowProvisional===true&&old.caixa===entry.caixa&&old.separador_id===sep.id&&isBorgesDateCorrection(old,data);
+        if(hits.length&&(!old||old.caixa!==entry.caixa||old.separador_id!==sep.id||(!corrigirData&&getSaoPauloDateStr(Date.parse(old.data))!==day)||(old.pedido&&entry.pedido&&old.pedido!==entry.pedido)))throw bad('Lançamento existente divergente: '+entry.caixa,409);
+        if(old&&corrigirData){replacements.push({original:old,next:{...old,data,updatedAt:now}});continue;}
         if(old&&(!old.pedidoPendente||!entry.pedido)){existing++;continue;}
         if(!sep.ativo&&!(day<today&&body.allowInactiveHistorical===true))throw bad('Colaborador inativo: '+entry.name,409);
         const box=entry.pedido?(this.findCaixaByCodeSync(entry.caixa)||this.findCaixaByCodeSync(entry.pedido)):undefined;
@@ -1663,7 +1666,7 @@ class Database {
       if(prior&&additions.length)throw bad('Lote anterior divergente; confira o histórico.',409);
       if(updated.length){
         // A later material confirmation of the same order is a separate audited transition.
-        const transition={payload,changes:replacements.map(({original,next})=>({id:original.id,from:[original.pedido,original.itens,original.pedidoPendente],to:[next.pedido,next.itens,next.pedidoPendente]}))};
+        const transition={payload,changes:replacements.map(({original,next})=>({id:original.id,from:[original.pedido,original.itens,original.pedidoPendente,original.data],to:[next.pedido,next.itens,next.pedidoPendente,next.data]}))};
         const completionIdentity=confirmationIdentity('picking-admin-completion-v1',transition,'picking_complete_'+createHash('sha256').update(JSON.stringify(transition)).digest('hex'));
         await reconciliarDiarioPicking(completionIdentity,additions,replacements,response);
         const patch=new Map(updated.map(row=>[row.id,row]));
