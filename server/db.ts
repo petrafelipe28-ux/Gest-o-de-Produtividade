@@ -1628,14 +1628,15 @@ class Database {
       if(prior){
         const stillPresent=prior.rows.every(row=>this.data.lancamentos.some(old=>old.id===row.id&&old.caixa===row.caixa&&old.pedido===row.pedido&&old.separador_id===row.separador_id));
         if(!stillPresent)throw bad('Lote anterior alterado; confira o histórico antes de repetir.',409);
-        return {...prior.response,replayed:true};
+        // Recheck pending materials even when the exact original list is pasted again.
+        if(!prior.rows.some(row=>row.pedidoPendente))return {...prior.response,replayed:true};
       }
       const additions:Lancamento[]=[],replacements:Array<{original:Lancamento;next:Lancamento}>=[];
       let existing=0;
       const now=new Date().toISOString();
       // Midnight is a date anchor only, never counted as a real scan.
       const data=new Date(day+'T00:00:00-03:00').toISOString();
-      const seen=new Set<string>();
+      const seen:string[]=[];
       for(const entry of rows){
         const matches=this.data.separadores.filter(sep=>normalizePickingName(sep.nome)===entry.name);
         if(matches.length!==1)throw bad('Cadastro de colaborador não confirmado: '+entry.name,409);
@@ -1648,8 +1649,8 @@ class Database {
         const box=entry.pedido?(this.findCaixaByCodeSync(entry.caixa)||this.findCaixaByCodeSync(entry.pedido)):undefined;
         if(box&&(box.caixa!==entry.caixa||box.pedido!==entry.pedido))throw bad('Caixa/pedido divergente na Base Geral: '+entry.caixa,409);
         if(!old&&this.findDuplicateLancamento(entry.caixa,entry.pedido))throw bad('Identificação já utilizada: '+entry.caixa,409);
-        if(seen.has(entry.caixa)||(entry.pedido&&seen.has(entry.pedido)))throw bad('Identificação repetida dentro do lote: '+entry.caixa,409);
-        seen.add(entry.caixa);if(entry.pedido)seen.add(entry.pedido);
+        if(seen.some(code=>areCodesMatching(code,entry.caixa)||areCodesMatching(code,entry.pedido))||areCodesMatching(entry.caixa,entry.pedido))throw bad('Identificação repetida dentro do lote: '+entry.caixa,409);
+        seen.push(entry.caixa);if(entry.pedido)seen.push(entry.pedido);
         const valid=!!box&&Number.isSafeInteger(box.itens)&&box.itens>0;
         if(!valid&&body.allowProvisional!==true)throw bad('Materiais não confirmados na Base Geral: '+entry.caixa+'. Autorize provisórios ou confira a base.',409);
         if(old&&old.pedido===entry.pedido&&!valid){existing++;continue;}
@@ -1660,8 +1661,12 @@ class Database {
       const updated=replacements.map(p=>p.next);
       const response={lancamentos:additions,atualizados:updated,totalInserted:additions.length,totalUpdated:updated.length,duplicatesCount:existing,provisorios:[...additions,...updated].filter(row=>row.pedidoPendente).length,itens:additions.reduce((n,row)=>n+row.itens,0)+updated.reduce((n,row)=>n+row.itens,0)};
       if(!additions.length&&!updated.length)return response;
+      if(prior&&additions.length)throw bad('Lote anterior divergente; confira o histórico.',409);
       if(updated.length){
-        await reconciliarDiarioPicking(identity,additions,replacements,response);
+        // A later material confirmation of the same order is a separate audited transition.
+        const transition={payload,changes:replacements.map(({original,next})=>({id:original.id,from:[original.pedido,original.itens,original.pedidoPendente],to:[next.pedido,next.itens,next.pedidoPendente]}))};
+        const completionIdentity=confirmationIdentity('picking-admin-completion-v1',transition,'picking_complete_'+createHash('sha256').update(JSON.stringify(transition)).digest('hex'));
+        await reconciliarDiarioPicking(completionIdentity,additions,replacements,response);
         const patch=new Map(updated.map(row=>[row.id,row]));
         this.data.lancamentos=this.data.lancamentos.map(row=>patch.get(row.id)||row);
         this.launchIndex.invalidate();
