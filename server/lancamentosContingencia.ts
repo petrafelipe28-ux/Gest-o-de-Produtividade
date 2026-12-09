@@ -323,9 +323,13 @@ export async function reconciliarDiarioPicking(identity:Identity, additions:Lanc
   const mapped=new Map<string,Lancamento>(),originals:Lancamento[]=[];
   for(const p of patches){
    const old=receipt.rows.find(row=>row.id===p.original.id),next=p.next;
+   if(mapped.has(p.original.id))throw fail('Complemento repetido.');
    if(!old||!old.pedidoPendente||old.itens!==0||old.caixa!==p.original.caixa||old.pedido!==p.original.pedido||old.data!==p.original.data||old.separador_id!==p.original.separador_id||
       next.id!==old.id||next.caixa!==old.caixa||next.data!==old.data||next.separador_id!==old.separador_id||(old.pedido&&old.pedido!==next.pedido)||!/^\d{9}$/.test(next.pedido)||
       (next.pedidoPendente?next.itens!==0:!Number.isSafeInteger(next.itens)||next.itens<=0)||!receipt.response.lancamentos.some((row:Lancamento)=>row.id===old.id))throw fail('Provisório original divergente: '+p.original.caixa);
+   // Every old box alias must still belong to its original receipt.
+   const oldKeys=caixaAliases(old.caixa).map(k=>'a:'+k);
+   if((await Promise.all(oldKeys.map(key=>c.hget(JOURNAL,key)))).some(owner=>owner!==field))throw fail('Índice de caixa divergente.');
    await reserve(next,field,true);mapped.set(old.id,next);originals.push(old);
   }
   receipt.rows=receipt.rows.map(row=>mapped.get(row.id)||row);
