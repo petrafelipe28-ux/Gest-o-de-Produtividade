@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {getRedisClient} from './redis';
 import type {Lancamento} from '../src/types';
+import {checkSharePointAck,isOrderRejection,sharePointRetryDelay} from './sharepointContract';
 
 const PENDING='sharepoint:pedidos:outbox:v1';
 const ACK='sharepoint:pedidos:ack:v1';
@@ -23,27 +24,36 @@ function makeEvent(row:Order,operation:'UPSERT'|'DELETE'):Event {
 }
 export class SharePointOutbox {
   pending=0;
+  historyAudit?:{provisorios:number;invalidos:number;ambiguos:number;atualizadoEm:string};
   acknowledged=0;
   lastSync:string|undefined;
   lastStatus:'success'|'error'|'idle'='idle';
+  lastMessage='Aguardando confirmação de gravação.';
   private tail:Promise<unknown>=Promise.resolve();
   private running=false;
   private known=new Map<string,string>();
+  private cursor='0';
+  private page:string[]=[];
+  private retry=new Map<string,{event:string;attempts:number;until:number}>();
+  private pauseUntil=0;
+  get deferred(){return this.retry.size;}
+  get retryAt(){return this.pauseUntil>Date.now()?new Date(this.pauseUntil).toISOString():undefined;}
   private serialize<T>(f:()=>Promise<T>):Promise<T>{
     const next=this.tail.then(f,f);this.tail=next.catch(()=>{});return next;
   }
-  async stage(rows:Order[],operation:'UPSERT'|'DELETE'='UPSERT',force=false){
+  async stage(rows:Order[],operation:'UPSERT'|'DELETE'='UPSERT',force=false,auditHistory=false){
     return this.serialize(async()=>{
       const events=new Map<string,Event>(), ambiguous=new Set<string>();
-      let invalid=0;
+      let invalid=0,provisional=0;
       for(const row of rows){
-        if(row.pedidoPendente)continue; // Never send incomplete orders to SharePoint.
+        if(row.pedidoPendente){provisional++;continue;} // Never send incomplete orders to SharePoint.
         let event:Event;try{event=makeEvent(row,operation);}catch{invalid++;continue;}
         const previous=events.get(event.pedido);
         if(previous&&previous.chave_evento!==event.chave_evento)ambiguous.add(event.pedido);
         events.set(event.pedido,event);
       }
       for(const pedido of ambiguous)events.delete(pedido);
+      if(auditHistory)this.historyAudit={provisorios:provisional,invalidos:invalid,ambiguos:ambiguous.size,atualizadoEm:new Date().toISOString()};
       if(ambiguous.size||invalid)console.warn('[SharePoint] Registros não enfileirados por identificação:',JSON.stringify({ambiguos:ambiguous.size,invalidos:invalid}));
       const list=[...events.values()].filter(e=>force||this.known.get(e.pedido)!==e.chave_evento);
       if(!list.length)return 0;
@@ -64,24 +74,50 @@ export class SharePointOutbox {
     [this.pending,this.acknowledged]=await Promise.all([c.hlen(PENDING),c.hlen(ACK)]);
   }
   async dispatch(url:string){
-    if(this.running||process.env.SHAREPOINT_UPSERT_READY!=='true')return;
+    if(this.running||process.env.SHAREPOINT_UPSERT_READY!=='true'||Date.now()<this.pauseUntil)return;
     this.running=true;
     let c:ReturnType<typeof client>|undefined;const token=randomUUID();let locked=false;
     try{
       c=client();locked=await c.set(LOCK,token,'EX',120,'NX')==='OK';if(!locked)return;
-      const [,fields]=await c.hscan(PENDING,'0','COUNT',20);
-      for(let i=0;i<Math.min(fields.length,8);i+=2){
-        const key=fields[i],raw=fields[i+1],item=JSON.parse(raw) as Event;
+      // Keep cursor and unprocessed keys between ticks; do not always retry page zero.
+      // Read the current value before delivery, since a correction can replace an event.
+      let sent=0,inspected=0,failures=0;
+      while(sent<4&&inspected<40){
+        if(!this.page.length){
+          const [next,fields]=await c.hscan(PENDING,this.cursor,'COUNT',20);
+          this.cursor=next;
+          this.page=fields.filter((_,i)=>i%2===0);
+          if(!this.page.length)break;
+        }
+        const key=this.page.shift()!;inspected++;
+        const raw=await c.hget(PENDING,key);
+        if(!raw){this.retry.delete(key);continue;}
+        const item=JSON.parse(raw) as Event;
+        const previous=this.retry.get(key);
+        if(previous?.event===item.chave_evento&&previous.until>Date.now())continue;
+        if(previous&&previous.event!==item.chave_evento)this.retry.delete(key);
+        sent++;
         const body={...item,Pedido:item.pedido,numero_pedido:item.pedido,NumeroPedido:item.pedido,Caixa:item.caixa,Colaborador:item.colaborador,separador:item.colaborador,Separador:item.colaborador,Materiais:item.itens,materiais:item.itens,Itens:item.itens,ITENS:item.itens,Data:item.data,Hora:item.hora,Supervisor:item.supervisor};
         const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','User-Agent':'CD-Logistica-SharePoint-Sync/4.0'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000),redirect:'error'});
         const ack=await response.json().catch(()=>null);
-        if(!response.ok||response.status===202||ack?.ok!==true||String(ack?.pedido)!==item.pedido||ack?.operacao!==item.operacao||ack?.chave_evento!==item.chave_evento){
-          this.lastStatus='error';console.warn('[SharePoint] Sem confirmação de gravação; item mantido:',response.status);break;
+        const reason=checkSharePointAck(response.status,ack,item);
+        if(reason){
+          this.lastStatus='error';this.lastMessage=reason;failures++;console.warn('[SharePoint] Sem confirmação de gravação; item mantido:',reason);
+          if(isOrderRejection(response.status,ack,item)){
+            const attempts=(previous?.event===item.chave_evento?previous.attempts:0)+1;
+            this.retry.set(key,{event:item.chave_evento,attempts,until:Date.now()+sharePointRetryDelay(attempts)});
+            continue;
+          }
+          // A global or uncertain failure must not release thousands of events.
+          this.page.unshift(key);this.pauseUntil=Date.now()+300_000;break;
         }
         await c.eval(CONFIRM,2,PENDING,ACK,key,raw,item.chave_evento);
-        this.lastStatus='success';this.lastSync=new Date().toISOString();
+        this.retry.delete(key);
+        if(!failures){this.lastStatus='success';this.lastMessage='Gravação confirmada pelo fluxo Power Automate.';}
+        this.lastSync=new Date().toISOString();
+        if(!this.page.length&&this.cursor==='0')break;
       }
-    }catch{this.lastStatus='error';console.warn('[SharePoint] Comunicação ou fila indisponível; pendências preservadas.');}
+    }catch{this.pauseUntil=Date.now()+300_000;this.lastStatus='error';this.lastMessage='Comunicação ou fila indisponível; pendências preservadas.';console.warn('[SharePoint] Comunicação ou fila indisponível; pendências preservadas.');}
     finally{if(c&&locked)await c.eval(UNLOCK,1,LOCK,token).catch(()=>{});await this.refresh().catch(()=>{});this.running=false;}
   }
 }
