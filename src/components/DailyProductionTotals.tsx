@@ -3,7 +3,7 @@ import { useApp } from '../context/AppContext';
 import { getSaoPauloNow } from '../utils/dateUtils';
 import { safeFetchJson } from '../utils/apiUtils';
 
-type DailyTotals = { data: string; totalItensHoje: number; totalPedidosHoje: number; atualizadoEm: string; producaoInformada?: {data:string;fonte:string;totalPedidos:number;totalItens:number;colaboradores:Array<{colaborador:string;pedidos:number;itens:number}>} };
+type DailyTotals = { data: string; totalItensHoje: number; totalPedidosHoje: number; totalItensConfirmadosHoje?:number; pedidosProvisoriosHoje?:number; saldoItensInformadosHoje?:number; atualizadoEm: string; producaoInformada?: {data:string;fonte:string;totalPedidos:number;totalItens:number;colaboradores:Array<{colaborador:string;pedidos:number;itens:number}>} };
 
 /** Daily production is independent of ranking filters and uses the complete server list. */
 export const DailyProductionTotals: React.FC = () => {
@@ -73,6 +73,7 @@ export const DailyProductionTotals: React.FC = () => {
       </details>}
       <div className="px-4 pb-2 flex flex-wrap justify-between gap-2 text-[10px] text-[#B8A898]">
        
+        {current && ((current.pedidosProvisoriosHoje??0)>0||(current.saldoItensInformadosHoje??0)>0) && <span title="Materiais informados historicamente não são confirmação individual da Base Geral.">{number(current.totalItensConfirmadosHoje)} itens confirmados · {number(current.pedidosProvisoriosHoje)} provisórios{(current.saldoItensInformadosHoje??0)>0? ' · '+number(current.saldoItensInformadosHoje)+' itens de saldo histórico':''}</span>}
         <span role="status">{failed ? 'Atualização indisponível' + (current ? ` · Última confirmação às ${updated}` : '') : refreshing ? 'Atualizando…' : current ? `Atualizado às ${updated}` : 'Aguardando os totais do dia…'}</span>
       </div>
     </section>

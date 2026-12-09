@@ -1,3 +1,4 @@
+import {confirmedMaterialCount} from '../src/utils/materialQuantity';
 import { reportedMaterials } from '../src/utils/reportedMaterials';
 import { declaredProduction } from './declaredProduction';
 import { declaredPickingDay } from '../src/utils/declaredPicking0912';
@@ -15,12 +16,13 @@ export function summarizeLaunches(records: Array<{ data: string; itens?: number;
     if (!Number.isFinite(date.getTime()) || format.format(date) !== today) continue;
     totalHoje++;
     rowsToday.push(record);
-    const itens = Number(record.itens);
-    if (!record.pedidoPendente && Number.isFinite(itens) && itens >= 0) totalItensHoje += itens;
+    totalItensHoje += confirmedMaterialCount(record);
     const pedido = String(record.pedido || '').trim().toUpperCase();
     if (record.pedidoPendente && record.caixa) pedidos.add('PROVISORIO_CAIXA:'+record.caixa);
     else if (pedido) pedidos.add(pedido);
   }
+  const totalItensConfirmadosHoje=totalItensHoje;
+  const pedidosProvisoriosHoje=rowsToday.filter(row=>row.pedidoPendente).length;
   const materials=reportedMaterials(rowsToday);
   totalItensHoje+=materials.adjustment;
   const adjustments=today===declaredPickingDay?pickingProductionAdjustments(rowsToday):[];
@@ -28,6 +30,6 @@ export function summarizeLaunches(records: Array<{ data: string; itens?: number;
   totalItensHoje+=adjustments.reduce((sum,row)=>sum+row.itens,0);
   const reported=declaredProduction(today);
   const reconciled=reported&&materials.details.filter(d=>d.day===today&&d.complete&&d.verified!==undefined&&d.verified+d.adjustment===d.reported).length===reported.colaboradores.length;
-  return { data: today, total: records.length, totalHoje, totalProducaoHoje: totalHoje + additionalOrders, totalItensHoje, totalPedidosHoje: pedidos.size + additionalOrders, atualizadoEm: now.toISOString(), producaoInformada: reconciled?undefined:reported };
+  return { data: today, total: records.length, totalHoje, totalProducaoHoje: totalHoje + additionalOrders, totalItensHoje, totalItensConfirmadosHoje, pedidosProvisoriosHoje, saldoItensInformadosHoje: totalItensHoje-totalItensConfirmadosHoje, totalPedidosHoje: pedidos.size + additionalOrders, atualizadoEm: now.toISOString(), producaoInformada: reconciled?undefined:reported };
 }
 

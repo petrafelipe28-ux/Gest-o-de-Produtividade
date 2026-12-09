@@ -1,3 +1,4 @@
+import {positiveMaterials} from '../src/utils/materialQuantity';
 import {createHash,randomUUID} from 'node:crypto';
 import {getRedisClient} from './redis';
 import type {Lancamento} from '../src/types';
@@ -17,7 +18,7 @@ const outboxDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',y
 const outboxTime=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'numeric',minute:'numeric',second:'numeric',hour12:false});
 function makeEvent(row:Order,operation:'UPSERT'|'DELETE'):Event {
   const pedido=String(row.pedido||'').trim();
-  if(!pedido || !row.caixa || !Number.isFinite(Date.parse(row.data))) throw new Error('Lançamento sem identificação válida.');
+  if(!pedido || !row.caixa || !Number.isFinite(Date.parse(row.data)) || (operation==='UPSERT'&&positiveMaterials(row.itens)===null)) throw new Error('Lançamento sem identificação ou materiais válidos.');
   const date=new Date(row.data);
   const body={tipo_evento:operation==='UPSERT'?'LANCAMENTO_EXPEDICAO' as const:'LANCAMENTO_EXCLUIDO' as const,operacao:operation,pedido,caixa:row.caixa,colaborador:row.separador_nome,itens:row.itens,data:outboxDate.format(date),hora:outboxTime.format(date),timestamp:row.data,supervisor:row.autor||'Supervisor',observacao:row.observacoes||''};
   return {...body,chave_evento:createHash('sha256').update(JSON.stringify(body)).digest('hex')};

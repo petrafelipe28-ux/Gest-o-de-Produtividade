@@ -1,3 +1,4 @@
+import {requirePositiveMaterials} from '../src/utils/materialQuantity';
 import type {CaixaBase} from '../src/types';
 type Input={caixa:string;pedido:string;itens:number;data_captacao?:string;cep_entrega?:string;rota?:string};
 const dateKey=(v:unknown)=>typeof v==='string'&&Number.isFinite(Date.parse(v))?new Date(v).toISOString():String(v??'');
@@ -9,7 +10,7 @@ export function planCaixasImport(current:CaixaBase[],rows:Input[],now:string){
     if(!row.caixa||!row.pedido)continue;
     const code=String(row.caixa).trim().toUpperCase();
     const old=planned.get(code)||original.get(code);
-    const pedido=String(row.pedido).trim(),itens=Math.max(1,parseInt(String(row.itens),10)||1);
+    const pedido=String(row.pedido).trim(),itens=requirePositiveMaterials(row.itens);
     const data_captacao=row.data_captacao?new Date(row.data_captacao).toISOString():old?.data_captacao||now;
     const cep=String(row.cep_entrega||'').trim(),rota=String(row.rota||'').trim();
     const next:CaixaBase={...old,id:old?.id||'cx_'+code.replace(/[^A-Za-z0-9_-]/g,'_'),caixa:code,pedido,itens,data_captacao,cep_entrega:cep||old?.cep_entrega,rota:rota||old?.rota,updatedAt:now};

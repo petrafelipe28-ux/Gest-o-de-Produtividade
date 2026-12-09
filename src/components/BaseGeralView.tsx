@@ -283,7 +283,7 @@ export const BaseGeralView: React.FC = () => {
       await addOrUpdateCaixa({
         caixa: formCaixa.trim().toUpperCase(),
         pedido: formPedido.trim(),
-        itens: formItens || 1,
+        itens: formItens,
         data_captacao: editingCaixa ? editingCaixa.data_captacao : new Date().toISOString(),
         cep_entrega: formCepEntrega.trim() || undefined,
         rota: formRota.trim() || undefined

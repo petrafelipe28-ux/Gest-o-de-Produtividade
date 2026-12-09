@@ -1,3 +1,4 @@
+import { positiveMaterials } from './src/utils/materialQuantity';
 import {getDbUsage} from './server/dbUsage';
 import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency } from './server/firebase';
 import { readSessionCookie } from './server/sessionSecurity';
@@ -1012,6 +1013,11 @@ app.post('/api/lancamentos/batch', async (req: Request, res: Response) => {
 });
 
 // Existing security middleware requires hierarchy level 3 for /admin.
+app.get('/api/admin/picking/status',(req:Request,res:Response)=>{
+  const user=req.authenticatedUser;
+  if(!user||getHierarchyLevel(user.cargo,user.role,user.email)<3)return res.status(403).json({error:'Consulta restrita à gestão superior.'});
+  try{return res.json(db.getPickingReconciliationStatus());}catch{return res.status(503).json({error:'Histórico indisponível para conferência.'});}
+});
 app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
   const user=req.authenticatedUser;
   if(!user||getHierarchyLevel(user.cargo,user.role,user.email)<3)return res.status(403).json({error:'Importação restrita à gestão superior.'});
@@ -1302,10 +1308,12 @@ app.post('/api/caixas_base', async (req: Request, res: Response) => {
       return res.status(400).json({ error: 'Caixa e Pedido são obrigatórios' });
     }
 
+    const quantidade=positiveMaterials(itens);
+    if(quantidade===null)return res.status(400).json({error:'Informe a quantidade real de materiais (inteiro positivo).'});
     const result = await db.upsertCaixa({
       caixa,
       pedido,
-      itens: Number(itens) || 1,
+      itens: quantidade,
       data_captacao: data_captacao || new Date().toISOString(),
       cep_entrega: cep_entrega || undefined,
       rota: rota || undefined
@@ -1328,6 +1336,7 @@ const handleImportCaixas = async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Nenhuma linha válida fornecida para importação' });
   }
 
+  if(rows.some(row=>!row||positiveMaterials(row.itens)===null))return res.status(400).json({error:'Existem caixas sem quantidade válida de materiais. Corrija a planilha antes de importar.'});
   try {
     const {changedCaixas,...stats} = await db.bulkUpsertCaixas(rows);
     if(changedCaixas.length){
@@ -2493,6 +2502,20 @@ async function startServer() {
 
   app.listen(PORT, HOST, () => {
     setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
+    // Small serial batches, outside the HTTP import path. No timers for real beeps.
+    let reconcilingPicking=false;
+    const reconcilePicking=async()=>{
+      if(reconcilingPicking||!operationalDataReady())return;
+      reconcilingPicking=true;
+      try{
+        const updated=await db.reconciliarPickingAutomatico();
+        if(updated.length){invalidateCache('Materiais conciliados automaticamente','launches');
+          for(const lancamento of updated)broadcastSSE('LANCAMENTO_UPDATED',{lancamento},'Sistema');}
+      }catch{console.warn('[Picking] Base ou diário indisponível; próxima conferência automática preservada.');}
+      finally{reconcilingPicking=false;}
+    };
+    setTimeout(()=>void reconcilePicking(),90_000).unref();
+    setInterval(()=>void reconcilePicking(),60_000).unref();
     setInterval(()=>console.info('[Consumo] rotinas:',JSON.stringify(getDbUsage())),15*60_000).unref();
     if(process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
       let running=false;

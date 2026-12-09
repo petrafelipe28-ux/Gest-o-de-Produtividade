@@ -1,0 +1,27 @@
+# Conciliação automática de picking — proposta para revisão
+
+Base: PR #24 (518 pedidos e 4.356 itens declarados de 09/12). Não publicar sem autorização. Não há acesso a export operacional ou ao Power Automate nesta revisão.
+
+## Diagnóstico
+- O importador consultava apenas o índice permissivo de memória, exigia pedido informado e não renovava a Base Geral antes da importação.
+- Não existia rotina contínua de complemento de provisórios. Uma importação posterior da Base Geral não reavaliava automaticamente os lançamentos.
+- Vários caminhos de leitura e importação da Base Geral usavam quantidade 1 como fallback; material inválido podia ser interpretado como real.
+- Ranking e resumo usavam regras de quantidade diferentes fora de 09/12. O saldo declarado de datas anteriores não é material individual comprovado.
+- SharePoint exclui pedidos provisórios e requer validação externa UPSERT; a fila não pode ser liberada sem validar o destino.
+
+## Implementação
+1. Índice exato de caixa/pedido para picking, independente do leitor de bipes. Rejeita colisões, inconsistências e quantidades não inteiras/positivas. Pedido ausente pode ser identificado pela caixa; a origem é a Base Geral operacional, após renovação. Sem busca remota ilimitada; se a cópia não contém o pedido, continua pendente até atualização.
+2. Conciliação automática no servidor: início após 90 s, ciclos de 60 s, até oito registros e 128 verificações locais por ciclo. Usa o mesmo diário durável e a mesma serialização das gravações normais. Preserva ID, caixa, colaborador, data, autoria e horários; não cria eventos de bipagem. Grava primeiro no diário, depois atualiza memória, cache, SSE e fila SharePoint. Falhas mantêm registros; próximos ciclos isolam lotes e avançam o cursor. Receipts antigos incompatíveis ou registros fora do diário exigem revisão específica; não forçar.
+3. Quantidades inválidas deixam de ser convertidas em 1 na importação e leitura pontual da base. Excel precisa ter coluna de materiais reconhecível. Linhas inválidas são identificadas; requisição direta com materiais inválidos é rejeitada.
+4. Resumo e ranking compartilham a regra de materiais confirmados em todas as datas. Fórmula de desempenho, pesos e layout principal preservados. Saldo histórico de 09/12 continua separado e identificado como informado, evitando sumir com a produção declarada; não representa confirmação por caixa. Novas datas usam dados individuais, sem adicionar constantes ao código.
+5. Diagnóstico somente leitura na tela de importação: pendentes, conciliáveis, sem base, divergentes e inválidos. Total individual confirmado e saldo histórico aparecem de forma discreta nos indicadores/ranking. O worker de SharePoint não enfileira UPSERT sem materiais válidos, e a trava de liberação segue ativa.
+6. Limitação: se o diário retorna resultado incerto, não publicar o complemento na memória até confirmação. Recuperação do diário no restart é necessária em caso de commit remoto sem resposta; não se força uma segunda gravação. A revisão real do Excel é necessária para confirmar os 4.356 itens e detectar quantidades antigas que já foram gravadas como 1.
+
+## Verificação antes de publicar
+- Testar em cópia com export do histórico e Base Geral reais, comparar os oito operadores do dia 09/12, checar duplicidades e divergências.
+- Validar testes focados, TypeScript e build. Suíte integral tinha 25 falhas reproduzidas na base; não prometer 100%.
+- Validar Power Automate em ambiente controlado (create/update idempotente e ACK após gravação); só então liberar fila.
+- Publicar após autorização, monitorar logs [Picking], conferir resumo/ranking/corrida e cache após SSE, acompanhar pendências e confirmações SharePoint. Sem limpeza de Redis nem alteração de credenciais.
+
+## Limites
+Não se recupera material que não existe em fonte autorizada. Não se comprova a lista Microsoft a partir de testes simulados. A rotina não transforma totais agregados em números de materiais por caixa. Sem acesso real, não afirmar que todos os itens foram recuperados.
