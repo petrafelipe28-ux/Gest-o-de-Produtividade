@@ -1,4 +1,4 @@
-export type PickingImportRow={caixa:string;pedido:string;name:string;day:string};
+export type PickingImportRow={caixa:string;pedido:string;name:string;day:string;captureDay?:string};
 export function parsePickingDate(value:string):string|null{
  const input=value.trim();
  const br=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(input);
@@ -25,7 +25,7 @@ export function parsePickingImport(text:string,defaultDay=new Intl.DateTimeForma
   const day=parsePickingDate(date||defaultDay);
   if(!day||(today&&day>today)){errors.push('Linha '+(idx+1)+': data inválida, ausente ou futura.');continue;}
   const n=name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toUpperCase();
-  const row={caixa,pedido:pedido==='0'?'':pedido,name:n==='CONDE'?'LUCAS CONDE':n,day};
+  const row={caixa,pedido:pedido==='0'?'':pedido,name:n==='CONDE'?'LUCAS CONDE':n,day,...(date?{captureDay:day}:{})};
   const before=boxes.get(caixa)||(row.pedido?orders.get(row.pedido):undefined);
   if(before){if(before.caixa===caixa&&before.pedido===row.pedido&&before.name===row.name&&before.day===day)duplicates++;else errors.push('Linha '+(idx+1)+': caixa ou pedido em conflito.');continue;}
   boxes.set(caixa,row);if(row.pedido)orders.set(row.pedido,row);rows.push(row);
