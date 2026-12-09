@@ -21,3 +21,42 @@ test('somente rejeição explícita correlacionada é isolada; falhas gerais nã
  assert.equal(sharePointRetryDelay(2),120_000);
  assert.equal(sharePointRetryDelay(99),3600_000);
 });
+
+const workerCode=(await build({entryPoints:['server/sharepointOutbox.ts'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'fake-redis',setup(build){build.onResolve({filter:/^\.\/redis$/},()=>({path:'fake-redis',namespace:'fixture'}));build.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export function getRedisClient(){return globalThis.__sharePointFixtureRedis}',loader:'js'}));}}]})).outputFiles[0].text;
+const {SharePointOutbox}=await import('data:text/javascript;base64,'+Buffer.from(workerCode).toString('base64'));
+test('worker preserva rejeitado, confirma os demais e pausa diante de ACK incerto',async()=>{
+ const oldFetch=globalThis.fetch,oldReady=process.env.SHAREPOINT_UPSERT_READY;
+ const pending=new Map(),acks=new Map();let scanCount=0;
+ const mk=(pedido)=>({pedido,caixa:'C'+pedido,colaborador:'Teste',itens:3,operacao:'UPSERT',chave_evento:'key-'+pedido});
+ for(const pedido of ['A','B','C','D','E'])pending.set(pedido,JSON.stringify(mk(pedido)));
+ globalThis.__sharePointFixtureRedis={
+  set:async()=> 'OK',hlen:async(k)=>k.includes(':ack:')?acks.size:pending.size,
+  hscan:async()=>{scanCount++;return ['0',[...pending].flat()]},
+  hget:async(_k,id)=>pending.get(id)||null,
+  eval:async(_script,count,...args)=>{if(count===2){const [,,id,raw,hash]=args;acks.set(id,hash);if(pending.get(id)===raw)pending.delete(id)}return 1}
+ };
+ const calls=[];
+ try{
+  const worker=new SharePointOutbox();
+  globalThis.fetch=async(_url,opts)=>{
+   const item=JSON.parse(opts.body);calls.push(item.pedido);
+   const base={pedido:item.pedido,operacao:item.operacao,chave_evento:item.chave_evento};
+   if(item.pedido==='A')return new Response(JSON.stringify({ok:false,escopo:'pedido',...base}),{status:422});
+   if(item.pedido==='E')return new Response(null,{status:202});
+   return new Response(JSON.stringify({ok:true,...base}),{status:200});
+  };
+  process.env.SHAREPOINT_UPSERT_READY='false';
+  await worker.dispatch('https://example.invalid');
+  assert.equal(calls.length,0);assert.equal(pending.size,5);
+  process.env.SHAREPOINT_UPSERT_READY='true';
+  await worker.dispatch('https://example.invalid');
+  assert.deepEqual(calls,['A','B','C','D']);assert.deepEqual([...pending.keys()],['A','E']);assert.equal(acks.size,3);assert.equal(worker.deferred,1);
+  await worker.dispatch('https://example.invalid');
+  assert.deepEqual(calls,['A','B','C','D','E']);assert.equal(pending.size,2);assert.ok(worker.retryAt);assert.equal(scanCount,1);
+  await worker.dispatch('https://example.invalid');
+  assert.equal(calls.length,5);
+ }finally{
+  globalThis.fetch=oldFetch;delete globalThis.__sharePointFixtureRedis;
+  if(oldReady===undefined)delete process.env.SHAREPOINT_UPSERT_READY;else process.env.SHAREPOINT_UPSERT_READY=oldReady;
+ }
+});
