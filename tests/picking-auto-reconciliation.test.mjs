@@ -78,3 +78,12 @@ test('diagnóstico offline informa materiais recuperáveis sem alterar backup ne
  assert.equal(result.total.pedidosProvisorios,1);assert.equal(result.total.itensRecuperaveis,7);assert.equal(result.total.conciliaveis,1);
  assert.equal(JSON.stringify(data),before);assert.ok(!JSON.stringify(result).includes(base.pedido));assert.ok(!JSON.stringify(result).includes(base.caixa));
 });
+
+test('ranking and summary agree on order identity and unknown quantity across dates',()=>{
+ const rows=[{...original,id:'A',caixa:'C1',pedido:' ABC ',pedidoPendente:false,itens:3},{...original,id:'B',caixa:'C2',pedido:'abc',pedidoPendente:false,itens:2},{...original,id:'C',caixa:'C3',pedido:'',pedidoPendente:false,itens:0},{...original,id:'D',caixa:'C4',pedido:'',pedidoPendente:true,itens:100}];
+ const seps=[{id:'s',nome:'TESTE',ativo:true}],options={startDate:original.data,endDate:'2026-12-12T02:59:59.999Z'};
+ const daily=summarizeLaunches(rows,new Date(original.data)),ranking=calculateRanking(rows,seps,options);
+ assert.equal(daily.totalPedidosHoje,2);assert.equal(ranking.totalPedidos,2);
+ assert.equal(daily.totalItensHoje,5);assert.equal(ranking.totalItens,5);
+ assert.equal(ranking.items[0].total_pedidos,2);
+});

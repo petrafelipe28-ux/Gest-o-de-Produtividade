@@ -1609,12 +1609,14 @@ class Database {
   private pickingIsolating=0;
   private pickingLastRun?:{conferidos:number;confirmados:number;falhas:number;atualizadoEm:string};
   private lancamentosWriteTail: Promise<void> = Promise.resolve();
+  private lancamentosWritesPending=0;
 
   private runLancamentosWrite<T>(operation: () => Promise<T>): Promise<T> {
     if (this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) {
       return Promise.reject(Object.assign(new Error("Histórico de lançamentos ou zeragens indisponível."), { status: 503, statusCode: 503 }));
     }
-    const result = this.lancamentosWriteTail.then(() => { this.requireLancamentosReady(); return operation(); });
+    this.lancamentosWritesPending++;
+    const result = this.lancamentosWriteTail.then(() => { this.requireLancamentosReady(); return operation(); }).finally(()=>{this.lancamentosWritesPending--;});
     this.lancamentosWriteTail = result.then(() => {}, () => {});
     return result;
   }
@@ -1734,8 +1736,9 @@ class Database {
   /** Bounded, durable completion of existing provisional rows. No new launch,
    * no changed date/operator, and no fabricated scan time. */
   public async reconciliarPickingAutomatico(){
-    if(!this.contingenciaAtiva()||!this.caixasBaseStatus.ready||!this.data.lancamentos.some(row=>row.pedidoPendente))return [];
+    if(this.lancamentosWritesPending||!this.contingenciaAtiva()||!this.caixasBaseStatus.ready||!this.data.lancamentos.some(row=>row.pedidoPendente))return [];
     await this.ensureCaixasAtualizadas();
+    if(this.lancamentosWritesPending)return []; // Give existing operator writes priority.
     return this.runLancamentosWrite(async()=>{
       if(!this.caixasBaseStatus.ready)return [];
       const pending=this.data.lancamentos.filter(row=>row.pedidoPendente);
@@ -1743,7 +1746,7 @@ class Database {
       const replacements:Array<{original:Lancamento;next:Lancamento}>=[];
       const now=new Date().toISOString();
       let checked=0,failures=0;
-      const limit=this.pickingIsolating>0?1:8;
+      const limit=this.pickingIsolating>0?1:4;
       if(this.pickingIsolating>0)this.pickingIsolating--;
       const reserved=new Set<string>();
       while(checked<Math.min(128,pending.length)&&replacements.length<limit){

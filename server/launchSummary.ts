@@ -1,4 +1,4 @@
-import {confirmedMaterialCount} from '../src/utils/materialQuantity';
+import {confirmedMaterialCount,productionOrderKey} from '../src/utils/materialQuantity';
 import { reportedMaterials } from '../src/utils/reportedMaterials';
 import { declaredProduction } from './declaredProduction';
 import { declaredPickingDay } from '../src/utils/declaredPicking0912';
@@ -17,9 +17,8 @@ export function summarizeLaunches(records: Array<{ data: string; itens?: number;
     totalHoje++;
     rowsToday.push(record);
     totalItensHoje += confirmedMaterialCount(record);
-    const pedido = String(record.pedido || '').trim().toUpperCase();
-    if (record.pedidoPendente && record.caixa) pedidos.add('PROVISORIO_CAIXA:'+record.caixa);
-    else if (pedido) pedidos.add(pedido);
+    const pedido=productionOrderKey(record);
+    if(pedido)pedidos.add(pedido);
   }
   const totalItensConfirmadosHoje=totalItensHoje;
   const pedidosProvisoriosHoje=rowsToday.filter(row=>row.pedidoPendente).length;

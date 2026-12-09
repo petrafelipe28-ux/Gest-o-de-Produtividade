@@ -12,3 +12,10 @@ export function requirePositiveMaterials(value:unknown):number{
 export function confirmedMaterialCount(row:{itens?:unknown;pedidoPendente?:boolean}):number{
   return row.pedidoPendente?0:positiveMaterials(row.itens)??0;
 }
+
+/** Same identity for ranking and summary, without counting an empty order. */
+export function productionOrderKey(row:{pedido?:string;caixa?:string;pedidoPendente?:boolean}):string|null{
+  const caixa=String(row.caixa||'').trim().toUpperCase();
+  if(row.pedidoPendente&&caixa)return 'PROVISORIO_CAIXA:'+caixa;
+  return String(row.pedido||'').trim().toUpperCase()||null;
+}

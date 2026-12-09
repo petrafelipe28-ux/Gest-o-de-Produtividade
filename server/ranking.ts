@@ -1,4 +1,4 @@
-import {confirmedMaterialCount} from '../src/utils/materialQuantity';
+import {confirmedMaterialCount,productionOrderKey} from '../src/utils/materialQuantity';
 import { reportedMaterials } from '../src/utils/reportedMaterials';
 import { declaredPicking0712, declaredPickingDay } from '../src/utils/declaredPicking0912';
 import { includesPickingProductionDay, pickingProductionAdjustments } from './pickingProductionAdjustments';
@@ -81,7 +81,8 @@ export function calculateRanking(
     }
 
     entry.total_itens += confirmedMaterialCount(l);
-    entry.pedidosSet.add(l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido);
+    const pedido=productionOrderKey(l);
+    if(pedido)entry.pedidosSet.add(pedido);
     entry.total_caixas += 1;
     entry.lancamentos_ids.push(l.id);
   }
@@ -181,7 +182,7 @@ export function calculateRanking(
   });
 
   const totalItens = rankedItems.reduce((acc, item) => acc + item.total_itens, 0);
-  const totalPedidos = new Set(filtered.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size + declaredOrders;
+  const totalPedidos = new Set(filtered.map(productionOrderKey).filter(Boolean)).size + declaredOrders;
   const totalCaixas = filtered.length + declaredBoxes;
   const totalItensConfirmados=filtered.reduce((n,row)=>n+confirmedMaterialCount(row),0);
   const pedidosProvisorios=filtered.filter(row=>row.pedidoPendente).length;

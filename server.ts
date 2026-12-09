@@ -2515,7 +2515,7 @@ async function startServer() {
       finally{reconcilingPicking=false;}
     };
     setTimeout(()=>void reconcilePicking(),90_000).unref();
-    setInterval(()=>void reconcilePicking(),60_000).unref();
+    setInterval(()=>void reconcilePicking(),30_000).unref();
     setInterval(()=>console.info('[Consumo] rotinas:',JSON.stringify(getDbUsage())),15*60_000).unref();
     if(process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
       let running=false;
