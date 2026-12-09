@@ -1,4 +1,5 @@
 import { reportedMaterials } from '../src/utils/reportedMaterials';
+import { declaredPicking0712, declaredPickingDay } from '../src/utils/declaredPicking0912';
 import { normalizePickingName } from '../src/utils/picking0712';
 import { Lancamento, Separador, RankingItem, RankingSummary, ClassificacaoRanking } from '../src/types';
 
@@ -170,6 +171,7 @@ export function calculateRanking(
     maxItens,
     maxPedidos,
     maxItensPorPedido: Number(maxItensPorPedido.toFixed(2)),
-    items: rankedItems
+    items: rankedItems,
+    ...((!startDate||Date.parse(startDate)<=Date.parse(declaredPickingDay+'T23:59:59.999-03:00'))&&(!endDate||Date.parse(endDate)>=Date.parse(declaredPickingDay+'T00:00:00-03:00'))?{pickingDeclarado:declaredPicking0712(lancamentos)}:{})
   };
 }
