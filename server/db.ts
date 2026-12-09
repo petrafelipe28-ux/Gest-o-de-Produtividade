@@ -1,4 +1,4 @@
-import {isBorgesDateCorrection} from '../src/utils/declaredPicking0912';
+import {isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
 import { parsePickingDate } from '../src/utils/parsePickingImport';
 import { picking0712Rows, picking0712PreviousRows, picking0712AdditionalRows, picking0712Day, normalizePickingName } from '../src/utils/picking0712';
 import {recordDbUsage} from './dbUsage';
@@ -1618,19 +1618,21 @@ class Database {
   public async importarPickingAdministrativo(input: unknown, actor: {name:string;email:string}) {
     const bad=(message:string,statusCode=400)=>Object.assign(new Error(message),{statusCode});
     if(!this.contingenciaAtiva())throw bad('Importação administrativa exige o diário durável de contingência.',503);
-    const body=input as {rows?:unknown;allowProvisional?:unknown;day?:unknown;allowInactiveHistorical?:unknown};
+    const body=input as {rows?:unknown;allowProvisional?:unknown;day?:unknown;allowInactiveHistorical?:unknown;captureMode?:unknown;correctProductionDate?:unknown};
     if(!body||!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>32)throw bad('Informe de 1 a 32 pedidos por lote.');
     const today=getSaoPauloDateStr(Date.now());
     const day=typeof body.day==='string'?parsePickingDate(body.day):null;
     if(!day||day!==body.day||day>today)throw bad('Informe uma data operacional válida e não futura.');
     const rows=body.rows.map((raw:any)=>{
       if(!raw||typeof raw.caixa!=='string'||typeof raw.pedido!=='string'||typeof raw.name!=='string'||!/^\d{10}$/.test(raw.caixa)||!((/^\d{9}$/.test(raw.pedido)&&!/^0+$/.test(raw.pedido))||raw.pedido==='0'||raw.pedido==='')||!raw.name.trim()||raw.name.length>120)throw bad('Caixa, pedido ou colaborador inválido.');
-      return {caixa:raw.caixa,pedido:raw.pedido==='0'?'':raw.pedido,name:normalizePickingName(raw.name)};
+      const captureDay=raw.captureDay===undefined?undefined:typeof raw.captureDay==='string'?parsePickingDate(raw.captureDay):null;
+      if(captureDay===null||(captureDay&&captureDay>day))throw bad('Data de captação inválida ou posterior à produção.');
+      return {caixa:raw.caixa,pedido:raw.pedido==='0'?'':raw.pedido,name:normalizePickingName(raw.name),...(captureDay?{captureDay}:{})};
     }).sort((a,b)=>a.caixa.localeCompare(b.caixa));
     const known=rows.filter(r=>r.pedido);
     if(new Set(rows.map(r=>r.caixa)).size!==rows.length||new Set(known.map(r=>r.pedido)).size!==known.length)throw bad('Caixas ou pedidos repetidos no lote.');
     if(known.length!==rows.length&&body.allowProvisional!==true)throw bad('Autorize caixas provisórias sem pedido.');
-    const payload={day,rows,allowProvisional:body.allowProvisional===true,...(body.allowInactiveHistorical===true?{allowInactiveHistorical:true}:{})};
+    const payload={day,rows,allowProvisional:body.allowProvisional===true,...(body.allowInactiveHistorical===true?{allowInactiveHistorical:true}:{}),...(body.captureMode===true?{captureMode:true}:{}),...(body.correctProductionDate===true?{correctProductionDate:true}:{})};
     const identity=confirmationIdentity('picking-admin-v1',payload,'picking_'+createHash('sha256').update(JSON.stringify(payload)).digest('hex'));
     return this.runLancamentosWrite(async()=>{
       if(day>getSaoPauloDateStr(Date.now()))throw bad('Data futura.');
@@ -1653,9 +1655,10 @@ class Database {
         const sep=matches[0];
         const hits=this.launchIndex.candidates(this.data.lancamentos,[entry.caixa,entry.pedido]).filter(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa));
         const old=hits.length===1?hits[0]:undefined;
-        const corrigirData=!!old&&!entry.pedido&&body.allowProvisional===true&&old.caixa===entry.caixa&&old.separador_id===sep.id&&isBorgesDateCorrection(old,data);
-        if(hits.length&&(!old||old.caixa!==entry.caixa||old.separador_id!==sep.id||(!corrigirData&&getSaoPauloDateStr(Date.parse(old.data))!==day)||(old.pedido&&entry.pedido&&old.pedido!==entry.pedido)))throw bad('Lançamento existente divergente: '+entry.caixa,409);
-        if(old&&corrigirData){replacements.push({original:old,next:{...old,data,updatedAt:now}});continue;}
+        const corrigirData=!!old&&body.captureMode===true&&body.correctProductionDate===true&&old.caixa===entry.caixa&&old.separador_id===sep.id&&old.pedido===entry.pedido&&isPickingProductionDateCorrection(old,data,entry.captureDay);
+        if(hits.length&&(!old||old.caixa!==entry.caixa||old.separador_id!==sep.id||(!corrigirData&&body.captureMode!==true&&getSaoPauloDateStr(Date.parse(old.data))!==day)||(old.pedido&&entry.pedido&&old.pedido!==entry.pedido)))throw bad('Lançamento existente divergente: '+entry.caixa,409);
+        if(old&&corrigirData){replacements.push({original:old,next:{...old,data,dataCaptacao:'2026-12-07',updatedAt:now}});continue;}
+        if(old&&body.correctProductionDate===true&&getSaoPauloDateStr(Date.parse(old.data))!==day)throw bad('Caixa não elegível para correção automática da data: '+entry.caixa,409);
         if(old&&(!old.pedidoPendente||!entry.pedido)){existing++;continue;}
         if(!sep.ativo&&!(day<today&&body.allowInactiveHistorical===true))throw bad('Colaborador inativo: '+entry.name,409);
         const box=entry.pedido?(this.findCaixaByCodeSync(entry.caixa)||this.findCaixaByCodeSync(entry.pedido)):undefined;
@@ -1668,7 +1671,7 @@ class Database {
         if(old&&old.pedido===entry.pedido&&!valid){existing++;continue;}
         const values={pedido:entry.pedido,itens:valid?box!.itens:0,pedidoPendente:!valid,observacoes:valid?'Importação administrativa de picking; horário não informado.':'Provisório de picking; pedido ou materiais aguardando confirmação; horário não informado.'};
         if(old){replacements.push({original:old,next:{...old,...values,updatedAt:now}});continue;}
-        additions.push({id:'lanc_'+randomUUID(),data,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,...values,pickingSemHorario:true,autor:actor.name,autor_email:actor.email,createdAt:now});
+        additions.push({id:'lanc_'+randomUUID(),data,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,...values,pickingSemHorario:true,...(entry.captureDay?{dataCaptacao:entry.captureDay}:{}),autor:actor.name,autor_email:actor.email,createdAt:now});
       }
       const updated=replacements.map(p=>p.next);
       const response={lancamentos:additions,atualizados:updated,totalInserted:additions.length,totalUpdated:updated.length,duplicatesCount:existing,provisorios:[...additions,...updated].filter(row=>row.pedidoPendente).length,itens:additions.reduce((n,row)=>n+row.itens,0)+updated.reduce((n,row)=>n+row.itens,0)};
