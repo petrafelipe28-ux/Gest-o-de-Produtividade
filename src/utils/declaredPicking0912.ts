@@ -11,6 +11,18 @@ export const declaredPickingRows=[
  {name:'DAIANE TEREZA',pedidos:20,itens:144},
  {name:'GABRIEL BORGES',pedidos:40,itens:0}
 ];
+// Latest aggregate control supplied on 09/12. Keep the original 440/2888
+// control above for historical comparison; these are not quantities per box.
+export const currentPickingRows=[
+ {name:'CLAUDIA VALERIA',pedidos:120,itens:1080},
+ {name:'GUSTAVO',pedidos:90,itens:859},
+ {name:'LUCAS CONDE',pedidos:79,itens:543},
+ {name:'BRUNO HENRIQUE',pedidos:80,itens:480},
+ {name:'GABRIEL BORGES',pedidos:50,itens:435},
+ {name:'EDUARDO',pedidos:50,itens:398},
+ {name:'DAIANE TEREZA',pedidos:39,itens:382},
+ {name:'GABRIEL SOUZA',pedidos:10,itens:179}
+];
 export const borgesBoxes=['1669092518','1669094146','1669094138','1669094103','1669094081','1669094057','1669094014','1669093972','1669093948','1669093891','1669093867','1669093832','1669093808','1669093760','1669093727','1669093670','1669093638','1669093590','1669093549','1669093506','1669093468','1669093409','1669093336','1669093298','1669093247','1669093182','1669093131','1669093085','1669093050','1669092992','1669092950','1669092925','1669092879','1669092852','1669092801','1669092771','1669092704','1669092658','1669092607','1669092542'];
 const format=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
 const normalize=(name:string)=>name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().replace(/\s+/g,' ').toUpperCase();
@@ -49,3 +61,4 @@ export function isPickingProductionDateCorrection(old:PickingRow,nextData:string
  const isBorges=borgesBoxes.includes(old.caixa)&&normalize(old.separador_nome)==='GABRIEL BORGES'&&old.pedidoPendente===true&&old.itens===0;
  return isBorges||(capture==='2026-12-07'&&/^\d{9}$/.test(old.pedido)&&!/^0+$/.test(old.pedido)&&typeof old.createdAt==='string'&&Number.isFinite(Date.parse(old.createdAt))&&format.format(new Date(old.createdAt))==='2026-12-09');
 }
+

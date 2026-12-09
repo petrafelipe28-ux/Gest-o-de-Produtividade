@@ -49,6 +49,7 @@ interface BatchItem {
   caixa: string;
   pedido: string;
   itens: number;
+  pedidoPendente?: boolean;
   cep_entrega?: string;
   rota?: string;
   origem: 'base' | 'manual';

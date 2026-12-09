@@ -16,7 +16,7 @@ export function summarizeLaunches(records: Array<{ data: string; itens?: number;
     totalHoje++;
     rowsToday.push(record);
     const itens = Number(record.itens);
-    if (Number.isFinite(itens) && itens >= 0) totalItensHoje += itens;
+    if (!record.pedidoPendente && Number.isFinite(itens) && itens >= 0) totalItensHoje += itens;
     const pedido = String(record.pedido || '').trim().toUpperCase();
     if (record.pedidoPendente && record.caixa) pedidos.add('PROVISORIO_CAIXA:'+record.caixa);
     else if (pedido) pedidos.add(pedido);
@@ -30,3 +30,4 @@ export function summarizeLaunches(records: Array<{ data: string; itens?: number;
   const reconciled=reported&&materials.details.filter(d=>d.day===today&&d.complete&&d.verified!==undefined&&d.verified+d.adjustment===d.reported).length===reported.colaboradores.length;
   return { data: today, total: records.length, totalHoje, totalProducaoHoje: totalHoje + additionalOrders, totalItensHoje, totalPedidosHoje: pedidos.size + additionalOrders, atualizadoEm: now.toISOString(), producaoInformada: reconciled?undefined:reported };
 }
+
