@@ -1018,9 +1018,10 @@ app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
   try{
     const result=await db.importarPickingAdministrativo(req.body,{name:user.name,email:user.email});
     // A reconciliation or replay did not change any operational records.
-    if(!result.replayed&&result.totalInserted>0){
+    if(!result.replayed&&(result.totalInserted>0||result.totalUpdated>0)){
       invalidateCache('Importação administrativa de picking','launches');
-      broadcastSSE('LANCAMENTOS_BATCH_CREATED',{lancamentos:result.lancamentos,count:result.totalInserted,duplicatesRejected:result.duplicatesCount,administrativePicking:true},user.name);
+      if(result.totalInserted>0)broadcastSSE('LANCAMENTOS_BATCH_CREATED',{lancamentos:result.lancamentos,count:result.totalInserted,duplicatesRejected:result.duplicatesCount,administrativePicking:true},user.name);
+      for(const lancamento of result.atualizados||[])broadcastSSE('LANCAMENTO_UPDATED',{lancamento},user.name);
     }
     return res.status(201).json(result);
   }catch(error:any){return res.status(error.statusCode||503).json({error:error.statusCode?error.message:'Importação não confirmada; repita a mesma lista para conferir.'});}
