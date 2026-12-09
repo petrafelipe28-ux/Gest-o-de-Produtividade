@@ -135,80 +135,22 @@ export function formatRelativeSP(dateStrOrObj: string | Date | undefined): strin
   return formatDateSP(date);
 }
 
-export function getPeriodDates(periodo: PeriodoFiltro, customStart?: string, customEnd?: string): { startDate?: string; endDate?: string; label: string } {
-  const now = new Date();
-
-  // Helper to get local date boundaries in SP
-  const getDayStart = (d: Date) => {
-    const res = new Date(d);
-    res.setHours(0, 0, 0, 0);
-    return res.toISOString();
-  };
-
-  const getDayEnd = (d: Date) => {
-    const res = new Date(d);
-    res.setHours(23, 59, 59, 999);
-    return res.toISOString();
-  };
-
-  switch (periodo) {
-    case 'hoje':
-      return {
-        startDate: getDayStart(now),
-        endDate: getDayEnd(now),
-        label: 'Hoje'
-      };
-
-    case 'ontem': {
-      const yesterday = new Date(now);
-      yesterday.setDate(yesterday.getDate() - 1);
-      return {
-        startDate: getDayStart(yesterday),
-        endDate: getDayEnd(yesterday),
-        label: 'Ontem'
-      };
-    }
-
-    case 'ultimos_7_dias': {
-      const sevenDaysAgo = new Date(now);
-      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
-      return {
-        startDate: getDayStart(sevenDaysAgo),
-        endDate: getDayEnd(now),
-        label: 'Últimos 7 dias'
-      };
-    }
-
-    case 'esta_semana': {
-      const current = new Date(now);
-      const day = current.getDay(); // 0 is Sunday
-      const diffToMonday = current.getDate() - day + (day === 0 ? -6 : 1);
-      const monday = new Date(current.setDate(diffToMonday));
-      return {
-        startDate: getDayStart(monday),
-        endDate: getDayEnd(now),
-        label: 'Esta Semana'
-      };
-    }
-
-    case 'este_mes': {
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-      return {
-        startDate: getDayStart(firstDay),
-        endDate: getDayEnd(now),
-        label: 'Este Mês'
-      };
-    }
-
-    case 'personalizado':
-      return {
-        startDate: customStart ? getDayStart(new Date(customStart)) : undefined,
-        endDate: customEnd ? getDayEnd(new Date(customEnd)) : undefined,
-        label: 'Personalizado'
-      };
-
-    default:
-      return { label: 'Todos os registros' };
+export function getPeriodDates(periodo: PeriodoFiltro, customStart?: string, customEnd?: string, now = new Date()): { startDate?: string; endDate?: string; label: string } {
+  // Calendar arithmetic in UTC over the São Paulo calendar date, not the browser zone.
+  const day = new Intl.DateTimeFormat('en-CA', {timeZone:SAO_PAULO_TZ,year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+  const calendar = new Date(day+'T00:00:00Z');
+  const shift=(days:number)=>new Date(calendar.getTime()+days*86400000).toISOString().slice(0,10);
+  const valid=(value?:string)=>{if(!value||!/^\d{4}-\d{2}-\d{2}$/.test(value))return undefined;const d=new Date(value+'T00:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value?value:undefined;};
+  const start=(value?:string)=>value?new Date(value+'T00:00:00-03:00').toISOString():undefined;
+  const end=(value?:string)=>value?new Date(value+'T23:59:59.999-03:00').toISOString():undefined;
+  switch(periodo){
+    case 'hoje':return {startDate:start(day),endDate:end(day),label:'Hoje'};
+    case 'ontem':return {startDate:start(shift(-1)),endDate:end(shift(-1)),label:'Ontem'};
+    case 'ultimos_7_dias':return {startDate:start(shift(-6)),endDate:end(day),label:'Últimos 7 dias'};
+    case 'esta_semana':return {startDate:start(shift(-((calendar.getUTCDay()+6)%7))),endDate:end(day),label:'Esta Semana'};
+    case 'este_mes':return {startDate:start(day.slice(0,7)+'-01'),endDate:end(day),label:'Este Mês'};
+    case 'personalizado':return {startDate:start(valid(customStart)),endDate:end(valid(customEnd)),label:'Personalizado'};
+    default:return {label:'Todos os registros'};
   }
 }
 

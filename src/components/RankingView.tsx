@@ -53,6 +53,8 @@ export const RankingView: React.FC = () => {
     return () => { active = false; window.clearTimeout(timer); };
   }, [periodo, customStart, customEnd, onlyActive, getRanking, retry]);
 
+  // Recover a missed SSE update or a day rollover while the ranking stays open.
+  useEffect(()=>{const refresh=()=>{if(document.visibilityState==='visible')setRetry(n=>n+1);};const timer=window.setInterval(refresh,60_000);window.addEventListener('focus',refresh);return()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);};},[]);
   const items = rankingData?.items || [];
 
 

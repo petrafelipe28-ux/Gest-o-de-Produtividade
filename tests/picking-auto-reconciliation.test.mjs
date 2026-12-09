@@ -47,3 +47,26 @@ test('nova produção em qualquer data atualiza resumo e ranking por caixa sem c
  assert.equal(confirmedMaterialCount({...next,itens:0}),0);
  assert.equal(confirmedMaterialCount({...next,pedidoPendente:true}),0);
 });
+
+test('calendar uses São Paulo regardless of browser zone; custom days include full production',async()=>{
+ const {getPeriodDates}=await load('src/utils/dateUtils.ts');
+ const now=new Date('2026-12-10T01:30:00Z');
+ assert.deepEqual(getPeriodDates('hoje',undefined,undefined,now),{startDate:'2026-12-09T03:00:00.000Z',endDate:'2026-12-10T02:59:59.999Z',label:'Hoje'});
+ assert.equal(getPeriodDates('ontem',undefined,undefined,now).startDate,'2026-12-08T03:00:00.000Z');
+ assert.equal(getPeriodDates('esta_semana',undefined,undefined,now).startDate,'2026-12-07T03:00:00.000Z');
+ assert.equal(getPeriodDates('este_mes',undefined,undefined,now).startDate,'2026-12-01T03:00:00.000Z');
+ assert.equal(getPeriodDates('personalizado','2026-12-09','2026-12-09',now).endDate,'2026-12-10T02:59:59.999Z');
+});
+test('Excel materials column recognized, blank or fractional quantities cannot become one',async()=>{
+ const {parseBaseFile,detectColumnMapping}=await load('src/utils/importParser.ts');
+ const XLSX=await import('xlsx');
+ assert.equal(detectColumnMapping(['Caixa','Pedido','Materiais']).itensKey,'Materiais');
+ assert.equal(detectColumnMapping(['Caixa','Pedido','Rota']).itensKey,undefined);
+ const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet([['Caixa','Pedido','Materiais'],['1669092518','545950928',7],['1669092519','545950929',''],['1669092520','545950930',1.5]]);
+ XLSX.utils.book_append_sheet(wb,ws,'Dados');
+ const bytes=XLSX.write(wb,{type:'buffer',bookType:'xlsx'});
+ const parsed=await parseBaseFile(new File([bytes],'base.xlsx'),new Set());
+ assert.equal(parsed.summary.novas,1);assert.equal(parsed.summary.invalidas,2);
+ assert.equal(parsed.rows[0].itens,7);
+ assert.ok(parsed.rows.slice(1).every(r=>r.status==='invalido'&&r.itens===0));
+});
