@@ -102,6 +102,7 @@ export interface RankingSummary {
   maxPedidos: number;
   maxItensPorPedido: number;
   items: RankingItem[];
+  pickingDeclarado?: {rows:Array<{name:string;pedidos:number;itens:number}>;totalPedidos:number;originalMaterials:number;totalMaterials:number;confirmed:number;identified:number;pending:number};
 }
 
 export type PeriodoFiltro = 'hoje' | 'ontem' | 'ultimos_7_dias' | 'esta_semana' | 'este_mes' | 'personalizado';
