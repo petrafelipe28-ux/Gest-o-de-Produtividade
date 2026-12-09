@@ -34,3 +34,8 @@ export function declaredPicking0712(records:readonly Row[]){
  const rows=declaredPickingRows.map(row=>({...row,itens:row.name==='GABRIEL BORGES'?materials:row.itens}));
  return {rows,totalPedidos:440,originalMaterials:2888,totalMaterials:2888+materials,confirmed,identified,pending:40-confirmed};
 }
+
+// One explicitly scoped correction for the mistaken 09/12 import. Never moves real scans or unrelated boxes.
+export function isBorgesDateCorrection(old:Row & {pickingSemHorario?:boolean;loteConfirmacaoId?:string;loteConfirmadoEm?:string}, nextData:string):boolean{
+ return borgesBoxes.includes(old.caixa)&&normalize(old.separador_nome)==='GABRIEL BORGES'&&old.pickingSemHorario===true&&old.pedidoPendente===true&&old.pedido===''&&old.itens===0&&!old.loteConfirmacaoId&&!old.loteConfirmadoEm&&old.data==='2026-12-09T03:00:00.000Z'&&nextData==='2026-12-07T03:00:00.000Z';
+}
