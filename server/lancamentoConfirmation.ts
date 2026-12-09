@@ -117,7 +117,11 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
       if(data.fingerprint!==receipt.fingerprint) throw new Error('Comprovante Firebase divergente: '+id);
       if(data.contingenciaMirrorDigest===digest) return {gravados:0,confirmados:receipt.rows.length,replayed:true,provisorios:provisional.length,documentWrites:0};
       // Complete existing provisional receipts without rewriting confirmed rows.
-      const completion=receipt.provisionalCompletion;
+      const history=receipt.pickingCompletions||[];
+      const historyStart=history.findIndex(step=>step.previousDigest===data.contingenciaMirrorDigest);
+      const originals=new Map<string,Lancamento>();
+      if(historyStart>=0)for(const step of history.slice(historyStart))for(const row of step.originals)if(!originals.has(row.id))originals.set(row.id,row);
+      const completion=historyStart>=0?{previousDigest:data.contingenciaMirrorDigest,originals:[...originals.values()]}:receipt.provisionalCompletion;
       if(completion && (data.contingenciaMirrorDigest===completion.previousDigest ||
          (id==='admin_20261204_lucas_provisorios_21_v1'&&receipt.provisionalRemoval&&data.contingenciaMirrorDigest===receipt.provisionalRemoval.previousDigest)) &&
          !tempos.length && completion.originals.length){
