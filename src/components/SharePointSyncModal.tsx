@@ -29,6 +29,9 @@ interface SharePointConfigData {
   lastMessage?: string;
   totalSyncedCount: number;
   queueSize: number;
+  pedidosLiberados?: boolean;
+  pedidosPendentes?: number;
+  pedidosConfirmados?: number;
 }
 
 interface SharePointSyncModalProps {
@@ -179,6 +182,8 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
   "type": "object",
   "properties": {
     "tipo_evento": { "type": "string" },
+    "operacao": { "type": "string" },
+    "chave_evento": { "type": "string" },
     "data": { "type": "string" },
     "hora": { "type": "string" },
     "colaborador": { "type": "string" },
@@ -236,7 +241,9 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
                   Status do Envio
                 </span>
                 <div className="flex items-center gap-1.5 mt-1 font-bold">
-                  {config.enabled && config.webhookConfigured ? (
+                  {config.pedidosLiberados === false && config.enabled && config.syncLancamentos ? (
+                    <span className="text-amber-400 flex items-center gap-1"><Lock className="w-4 h-4" /> Envio de pedidos bloqueado</span>
+                  ) : config.enabled && config.webhookConfigured ? (
                     config.lastStatus === 'success' ? (
                       <span className="text-emerald-400 flex items-center gap-1">
                         <CheckCircle2 className="w-4 h-4" /> Ativo e Conectado
@@ -294,11 +301,13 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             </div>
           </div>
 
+          {config.lastMessage && <div role="status" className="text-xs text-[#D4C3B3] border border-[rgba(230,215,195,0.15)] rounded-[6px] p-2">{config.lastMessage}{config.pedidosPendentes !== undefined && <> · Pedidos na fila: {config.pedidosPendentes} · Gravações confirmadas na fila durável: {config.pedidosConfirmados ?? 0}</>}</div>}
+
           {/* Blindagem Explanation */}
           <div className="bg-[#2D8A66]/15 border border-[#2D8A66]/30 rounded-[8px] p-3 flex items-start gap-2.5 text-[#F7EFE5]">
             <ShieldCheck className="w-4 h-4 text-[#2D8A66] shrink-0 mt-0.5" />
             <div className="text-[11px] leading-relaxed">
-              <strong>Garantia de Não-Travamento:</strong> Todo envio para o Power Automate roda em <em>background (segundo plano não-bloqueante)</em> com timeout de 8 segundos. Se a Microsoft demorar para responder ou o Excel Online estiver aberto por outra pessoa, o sistema <strong>continua 100% rápido</strong> e guarda os registros na fila para reenvio automático.
+              <strong>Garantia de Não-Travamento:</strong> Todo envio para o Power Automate roda em <em>background (segundo plano não-bloqueante)</em>. O envio de pedidos aguarda confirmação de gravação; falhas preservam os registros na fila para reenvio.
             </div>
           </div>
 
@@ -386,7 +395,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             <div className="pt-2 border-t border-[rgba(230,215,195,0.1)] flex items-center justify-between gap-3">
               <div>
                 <span className="font-semibold text-[#F7EFE5] block text-xs">Sincronizar Histórico Já Lançado</span>
-                <span className="text-[10px] text-[#D4C3B3]">Envia todos os bipes registrados no sistema para a lista do SharePoint</span>
+                <span className="text-[10px] text-[#D4C3B3]">Prepara os pedidos completos do histórico na fila permanente; o envio depende da liberação e confirmação do fluxo.</span>
               </div>
               <button
                 type="button"
@@ -453,7 +462,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             </div>
 
             <p className="text-[11px] text-[#D4C3B3]">
-              No seu fluxo do Power Automate, clique em <strong>"Usar amostra de carga para gerar o esquema"</strong> e cole este código:
+              No gatilho HTTP do Power Automate, cole este JSON no campo <strong>Esquema JSON do corpo da solicitação</strong>. Para pedidos, use Pedido como chave única: UPSERT cria apenas se não existir e atualiza se existir. Responda HTTP 200 após a gravação, com ok=true, pedido, operacao e chave_evento iguais aos recebidos. HTTP 202 não confirma gravação. Trate TESTE separadamente, sem criar pedidos.
             </p>
 
             <pre className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[6px] p-3 text-[10px] font-mono text-[#F7EFE5] overflow-x-auto max-h-36">

@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {getRedisClient} from './redis';
 import type {Lancamento} from '../src/types';
+import {checkSharePointAck} from './sharepointContract';
 
 const PENDING='sharepoint:pedidos:outbox:v1';
 const ACK='sharepoint:pedidos:ack:v1';
@@ -26,6 +27,7 @@ export class SharePointOutbox {
   acknowledged=0;
   lastSync:string|undefined;
   lastStatus:'success'|'error'|'idle'='idle';
+  lastMessage='Aguardando confirmação de gravação.';
   private tail:Promise<unknown>=Promise.resolve();
   private running=false;
   private known=new Map<string,string>();
@@ -75,13 +77,14 @@ export class SharePointOutbox {
         const body={...item,Pedido:item.pedido,numero_pedido:item.pedido,NumeroPedido:item.pedido,Caixa:item.caixa,Colaborador:item.colaborador,separador:item.colaborador,Separador:item.colaborador,Materiais:item.itens,materiais:item.itens,Itens:item.itens,ITENS:item.itens,Data:item.data,Hora:item.hora,Supervisor:item.supervisor};
         const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','User-Agent':'CD-Logistica-SharePoint-Sync/4.0'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000),redirect:'error'});
         const ack=await response.json().catch(()=>null);
-        if(!response.ok||response.status===202||ack?.ok!==true||String(ack?.pedido)!==item.pedido||ack?.operacao!==item.operacao||ack?.chave_evento!==item.chave_evento){
-          this.lastStatus='error';console.warn('[SharePoint] Sem confirmação de gravação; item mantido:',response.status);break;
+        const reason=checkSharePointAck(response.status,ack,item);
+        if(reason){
+          this.lastStatus='error';this.lastMessage=reason;console.warn('[SharePoint] Sem confirmação de gravação; item mantido:',reason);break;
         }
         await c.eval(CONFIRM,2,PENDING,ACK,key,raw,item.chave_evento);
-        this.lastStatus='success';this.lastSync=new Date().toISOString();
+        this.lastStatus='success';this.lastMessage='Gravação confirmada pelo fluxo Power Automate.';this.lastSync=new Date().toISOString();
       }
-    }catch{this.lastStatus='error';console.warn('[SharePoint] Comunicação ou fila indisponível; pendências preservadas.');}
+    }catch{this.lastStatus='error';this.lastMessage='Comunicação ou fila indisponível; pendências preservadas.';console.warn('[SharePoint] Comunicação ou fila indisponível; pendências preservadas.');}
     finally{if(c&&locked)await c.eval(UNLOCK,1,LOCK,token).catch(()=>{});await this.refresh().catch(()=>{});this.running=false;}
   }
 }

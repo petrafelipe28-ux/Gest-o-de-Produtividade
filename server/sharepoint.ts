@@ -36,7 +36,7 @@ const DATA_DIR = path.join(process.cwd(), 'data');
 const CONFIG_FILE = path.join(DATA_DIR, 'sharepoint_config.json');
 const QUEUE_FILE = path.join(DATA_DIR, 'sharepoint_queue.json');
 
-type PublicSharePointConfig = Pick<SharePointConfig, 'enabled' | 'syncLancamentos' | 'syncTemposOciosos' | 'lastSync' | 'lastStatus' | 'totalSyncedCount'> & { webhookUrl: ''; webhookConfigured: boolean; queueSize: number; lastMessage: string };
+type PublicSharePointConfig = Pick<SharePointConfig, 'enabled' | 'syncLancamentos' | 'syncTemposOciosos' | 'lastSync' | 'lastStatus' | 'totalSyncedCount'> & { webhookUrl: ''; webhookConfigured: boolean; queueSize: number; lastMessage: string; pedidosLiberados: boolean; pedidosPendentes: number; pedidosConfirmados: number };
 
 function allowedWebhook(value: string): boolean {
   try {
@@ -150,10 +150,10 @@ class SharePointService {
 
   public getConfig(): PublicSharePointConfig {
     const { enabled, syncLancamentos, syncTemposOciosos, lastSync, lastStatus, totalSyncedCount } = this.config;
-    return { enabled, syncLancamentos, syncTemposOciosos, lastSync:sharePointOutbox.lastSync||lastSync, lastStatus:sharePointOutbox.lastStatus==='idle'?lastStatus:sharePointOutbox.lastStatus, totalSyncedCount:sharePointOutbox.acknowledged+totalSyncedCount,
+    const pedidosLiberados=process.env.SHAREPOINT_UPSERT_READY==='true';
+    return { enabled, syncLancamentos, syncTemposOciosos, pedidosLiberados, pedidosPendentes:sharePointOutbox.pending, pedidosConfirmados:sharePointOutbox.acknowledged, lastSync:sharePointOutbox.lastSync||lastSync, lastStatus:sharePointOutbox.lastStatus==='idle'?lastStatus:sharePointOutbox.lastStatus, totalSyncedCount:sharePointOutbox.acknowledged+totalSyncedCount,
       webhookUrl: '', webhookConfigured: !!this.config.webhookUrl, queueSize: sharePointOutbox.pending + this.queue.filter(item=>item.tipo_evento!=='LANCAMENTO_EXPEDICAO').length,
-      lastMessage: process.env.SHAREPOINT_UPSERT_READY!=='true' ? 'Fila permanente preparada; envio de pedidos bloqueado até validação do fluxo Power Automate.' : lastStatus === 'success' ? 'Última comunicação concluída.' : lastStatus === 'error'
-        ? 'Última comunicação falhou. Verifique o fluxo do Power Automate.' : 'Aguardando sincronização.' };
+      lastMessage: !pedidosLiberados ? 'Fila permanente preparada; envio de pedidos bloqueado até validação do fluxo Power Automate.' : !enabled || !syncLancamentos ? 'Envio de pedidos pausado na configuração.' : !allowedWebhook(this.config.webhookUrl) ? 'Webhook de pedidos não configurado ou inválido.' : sharePointOutbox.lastMessage };
   }
 
   public updateConfig(updates: Partial<SharePointConfig>): PublicSharePointConfig {
