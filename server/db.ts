@@ -1628,8 +1628,7 @@ class Database {
       if(prior){
         const stillPresent=prior.rows.every(row=>this.data.lancamentos.some(old=>old.id===row.id&&old.caixa===row.caixa&&old.pedido===row.pedido&&old.separador_id===row.separador_id));
         if(!stillPresent)throw bad('Lote anterior alterado; confira o histórico antes de repetir.',409);
-        // Recheck pending materials even when the exact original list is pasted again.
-        if(!prior.rows.some(row=>row.pedidoPendente))return {...prior.response,replayed:true};
+        // Recheck all rows, including previously existing pending boxes, after a safe replay.
       }
       const additions:Lancamento[]=[],replacements:Array<{original:Lancamento;next:Lancamento}>=[];
       let existing=0;
