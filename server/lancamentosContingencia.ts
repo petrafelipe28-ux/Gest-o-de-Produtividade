@@ -5,7 +5,7 @@ import { caixaAliases } from './caixaLookupIndex';
 
 export const JOURNAL = 'upstash:lancamentos:contingencia:v1';
 export type Identity = { id: string; fingerprint: string };
-export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[]; removedRows?: Lancamento[]; firebaseCorrection?: { previousDigest:string; originals:Lancamento[] }; provisionalRemoval?: {previousDigest:string}; provisionalCompletion?: {previousDigest:string; originals:Lancamento[]} };
+export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[]; removedRows?: Lancamento[]; firebaseCorrection?: { previousDigest:string; originals:Lancamento[] }; provisionalRemoval?: {previousDigest:string}; provisionalCompletion?: {previousDigest:string; originals:Lancamento[]}; pickingCompletions?: Array<{previousDigest:string; originals:Lancamento[]}> };
 const fail = (msg: string) => Object.assign(new Error(msg), { statusCode: 503 });
 function client() { const c = getRedisClient(); if (!c) throw fail('Upstash indisponível; lançamento não confirmado.'); return c; }
 export function modoContingencia() { return process.env.LANCAMENTOS_CONTINGENCIA === 'true'; }
@@ -288,4 +288,58 @@ export async function reconciliarDiario673(identity:Identity, additions:Lancamen
   const audit=JSON.stringify({fingerprint:identity.fingerprint,at:new Date().toISOString(),inserted:additions.length,updated:replacements.length,originals:replacements.map(p=>p.original)});
   if(Number(await c.eval(RECONCILE_673,1,JOURNAL,JSON.stringify(changes),JSON.stringify([...aliases.values()]),auditKey,audit,fields.__revision||'0'))!==1)throw fail('Conciliação não confirmada.');
   return {replayed:false,inserted:additions.length,updated:replacements.length};
+}
+
+// Atomic generic picking reconciliation. Read only affected receipts and aliases, never HGETALL.
+export async function reconciliarDiarioPicking(identity:Identity, additions:Lancamento[], replacements:Array<{original:Lancamento;next:Lancamento}>,response:any){
+ const c=client(),auditKey='c:'+identity.id,newField='r:'+identity.id;
+ if(additions.length+replacements.length>32||!replacements.length)throw fail('Conciliação de picking inválida.');
+ const revision=await c.hget(JOURNAL,'__revision')||'0';
+ const audit=await c.hget(JOURNAL,auditKey);
+ if(audit){if(JSON.parse(audit).fingerprint!==identity.fingerprint)throw fail('Conciliação divergente.');throw Object.assign(new Error('Conciliação já registrada; recarregue o histórico antes de repetir.'),{statusCode:409});}
+ const groups=new Map<string,typeof replacements>();
+ const keyFor=(row:Lancamento)=>'a:'+caixaAliases(row.caixa)[0];
+ for(const patch of replacements){
+  const owner=await c.hget(JOURNAL,keyFor(patch.original));
+  if(!owner||!owner.startsWith('r:'))throw fail('Caixa não localizada no diário: '+patch.original.caixa);
+  const group=groups.get(owner)||[];group.push(patch);groups.set(owner,group);
+ }
+ const changes:Array<{field:string;old:string;next:string}>=[];
+ const aliases=new Map<string,{key:string;old:string;owner:string}>();
+ const reserve=async(row:Lancamento,field:string,existing:boolean)=>{
+  const keys=[...new Set([...caixaAliases(row.caixa),...caixaAliases(row.pedido||'')].map(k=>'a:'+k))];
+  const owners=await Promise.all(keys.map(key=>c.hget(JOURNAL,key)));
+  keys.forEach((key,i)=>{
+   const old=owners[i]||'';
+   if((old&&old!==field)||(!existing&&old)||(aliases.has(key)&&aliases.get(key)!.owner!==field))throw fail('Conflito de identificação: '+row.caixa);
+   if(!old)aliases.set(key,{key,old,owner:field});
+  });
+ };
+ for(const [field,patches] of groups){
+  const raw=await c.hget(JOURNAL,field);if(!raw)throw fail('Comprovante ausente.');
+  const receipt=parse(raw);
+  if(receipt.tempos.length||receipt.provisionalCompletion||receipt.provisionalRemoval||receipt.firebaseCorrection||!Array.isArray(receipt.response.lancamentos))throw fail('Comprovante exige conciliação específica.');
+  const previousDigest=createHash('sha256').update(JSON.stringify([receipt.fingerprint,receipt.rows,receipt.tempos,receipt.response])).digest('hex');
+  const mapped=new Map<string,Lancamento>(),originals:Lancamento[]=[];
+  for(const p of patches){
+   const old=receipt.rows.find(row=>row.id===p.original.id),next=p.next;
+   if(!old||!old.pedidoPendente||old.itens!==0||old.caixa!==p.original.caixa||old.pedido!==p.original.pedido||old.data!==p.original.data||old.separador_id!==p.original.separador_id||
+      next.id!==old.id||next.caixa!==old.caixa||next.data!==old.data||next.separador_id!==old.separador_id||(old.pedido&&old.pedido!==next.pedido)||!/^\d{9}$/.test(next.pedido)||
+      (next.pedidoPendente?next.itens!==0:!Number.isSafeInteger(next.itens)||next.itens<=0)||!receipt.response.lancamentos.some((row:Lancamento)=>row.id===old.id))throw fail('Provisório original divergente: '+p.original.caixa);
+   await reserve(next,field,true);mapped.set(old.id,next);originals.push(old);
+  }
+  receipt.rows=receipt.rows.map(row=>mapped.get(row.id)||row);
+  receipt.response={...receipt.response,lancamentos:receipt.response.lancamentos.map((row:Lancamento)=>mapped.get(row.id)||row)};
+  receipt.pickingCompletions=[...(receipt.pickingCompletions||[]),{previousDigest,originals}];
+  const next=JSON.stringify(receipt);if(Buffer.byteLength(next)>750000)throw fail('Comprovante muito grande.');
+  changes.push({field,old:raw,next});
+ }
+ for(const row of additions)await reserve(row,newField,false);
+ if(additions.length){
+  const next=JSON.stringify({fingerprint:identity.fingerprint,rows:additions,tempos:[],response});
+  if(Buffer.byteLength(next)>750000)throw fail('Comprovante muito grande.');
+  changes.push({field:newField,old:'',next});
+ }
+ const auditValue=JSON.stringify({fingerprint:identity.fingerprint,at:new Date().toISOString(),inserted:additions.length,updated:replacements.length,originals:replacements.map(p=>p.original)});
+ if(Number(await c.eval(RECONCILE_673,1,JOURNAL,JSON.stringify(changes),JSON.stringify([...aliases.values()]),auditKey,auditValue,revision))!==1)throw fail('Conciliação não confirmada.');
 }
