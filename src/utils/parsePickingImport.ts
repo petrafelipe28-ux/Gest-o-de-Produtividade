@@ -7,7 +7,7 @@ export function parsePickingDate(value:string):string|null{
  const ms=Date.parse(iso+'T00:00:00Z');
  return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===iso?iso:null;
 }
-export function parsePickingImport(text:string,defaultDay='',today=defaultDay){
+export function parsePickingImport(text:string,defaultDay=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),today=defaultDay){
  const rows:PickingImportRow[]=[],errors:string[]=[];
  const boxes=new Map<string,PickingImportRow>(),orders=new Map<string,PickingImportRow>();
  let duplicates=0,skipped=0;
