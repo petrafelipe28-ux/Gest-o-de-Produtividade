@@ -36,7 +36,7 @@ const DATA_DIR = path.join(process.cwd(), 'data');
 const CONFIG_FILE = path.join(DATA_DIR, 'sharepoint_config.json');
 const QUEUE_FILE = path.join(DATA_DIR, 'sharepoint_queue.json');
 
-type PublicSharePointConfig = Pick<SharePointConfig, 'enabled' | 'syncLancamentos' | 'syncTemposOciosos' | 'lastSync' | 'lastStatus' | 'totalSyncedCount'> & { webhookUrl: ''; webhookConfigured: boolean; queueSize: number; lastMessage: string; pedidosLiberados: boolean; pedidosPendentes: number; pedidosConfirmados: number; pedidosEmRetentativa: number; proximaRetentativa?: string; auditoriaHistorico?: {provisorios:number;invalidos:number;ambiguos:number;atualizadoEm:string} };
+type PublicSharePointConfig = Pick<SharePointConfig, 'enabled' | 'syncLancamentos' | 'syncTemposOciosos' | 'lastSync' | 'lastStatus' | 'totalSyncedCount'> & { webhookUrl: ''; webhookConfigured: boolean; queueSize: number; lastMessage: string; pedidosLiberados: boolean; pedidosPendentes: number; pedidosConfirmados: number; pedidosEmRetentativa: number; proximaRetentativa?: string; pedidosRetidos?: number; auditoriaHistorico?: {provisorios:number;invalidos:number;ambiguos:number;atualizadoEm:string} };
 
 function allowedWebhook(value: string): boolean {
   try {
@@ -61,6 +61,7 @@ class SharePointService {
 
   private queue: SharePointPayload[] = [];
   private isProcessing = false;
+  private getHistory?:()=>Lancamento[];
 
   constructor() {
     this.ensureDir();
@@ -76,6 +77,7 @@ class SharePointService {
   }
 
   public startQueue(getHistory:()=>Lancamento[]) {
+    this.getHistory=getHistory;
     let reconciling=false;
     const reconcile=async()=>{
       if(reconciling)return;
@@ -151,7 +153,7 @@ class SharePointService {
   public getConfig(): PublicSharePointConfig {
     const { enabled, syncLancamentos, syncTemposOciosos, lastSync, lastStatus, totalSyncedCount } = this.config;
     const pedidosLiberados=process.env.SHAREPOINT_UPSERT_READY==='true';
-    return { enabled, syncLancamentos, syncTemposOciosos, pedidosLiberados, pedidosPendentes:sharePointOutbox.pending, pedidosConfirmados:sharePointOutbox.acknowledged, pedidosEmRetentativa:sharePointOutbox.deferred, proximaRetentativa:sharePointOutbox.retryAt, auditoriaHistorico:sharePointOutbox.historyAudit, lastSync:sharePointOutbox.lastSync||lastSync, lastStatus:sharePointOutbox.lastStatus==='idle'?lastStatus:sharePointOutbox.lastStatus, totalSyncedCount:sharePointOutbox.acknowledged+totalSyncedCount,
+    return { enabled, syncLancamentos, syncTemposOciosos, pedidosLiberados, pedidosPendentes:sharePointOutbox.pending, pedidosConfirmados:sharePointOutbox.acknowledged, pedidosEmRetentativa:sharePointOutbox.deferred, proximaRetentativa:sharePointOutbox.retryAt, auditoriaHistorico:sharePointOutbox.historyAudit, pedidosRetidos:sharePointOutbox.retainedCount, lastSync:sharePointOutbox.lastSync||lastSync, lastStatus:sharePointOutbox.lastStatus==='idle'?lastStatus:sharePointOutbox.lastStatus, totalSyncedCount:sharePointOutbox.acknowledged+totalSyncedCount,
       webhookUrl: '', webhookConfigured: !!this.config.webhookUrl, queueSize: sharePointOutbox.pending + this.queue.filter(item=>item.tipo_evento!=='LANCAMENTO_EXPEDICAO').length,
       lastMessage: !pedidosLiberados ? 'Fila permanente preparada; envio de pedidos bloqueado até validação do fluxo Power Automate.' : !enabled || !syncLancamentos ? 'Envio de pedidos pausado na configuração.' : !allowedWebhook(this.config.webhookUrl) ? 'Webhook de pedidos não configurado ou inválido.' : sharePointOutbox.lastMessage };
   }
@@ -250,7 +252,7 @@ class SharePointService {
   }
 
   public async processQueue() {
-    if(this.config.enabled&&this.config.syncLancamentos&&allowedWebhook(this.config.webhookUrl))void sharePointOutbox.dispatch(this.config.webhookUrl);
+    if(this.getHistory&&this.config.enabled&&this.config.syncLancamentos&&allowedWebhook(this.config.webhookUrl))void sharePointOutbox.dispatch(this.config.webhookUrl,this.getHistory);
     if (this.isProcessing || this.queue.length === 0 || !this.config.enabled || !allowedWebhook(this.config.webhookUrl)) {
       return;
     }

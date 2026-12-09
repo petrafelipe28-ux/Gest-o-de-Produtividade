@@ -23,7 +23,7 @@ test('somente rejeição explícita correlacionada é isolada; falhas gerais nã
 });
 
 const workerCode=(await build({entryPoints:['server/sharepointOutbox.ts'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'fake-redis',setup(build){build.onResolve({filter:/^\.\/redis$/},()=>({path:'fake-redis',namespace:'fixture'}));build.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export function getRedisClient(){return globalThis.__sharePointFixtureRedis}',loader:'js'}));}}]})).outputFiles[0].text;
-const {SharePointOutbox}=await import('data:text/javascript;base64,'+Buffer.from(workerCode).toString('base64'));
+const {SharePointOutbox,createSharePointHistoryGuard}=await import('data:text/javascript;base64,'+Buffer.from(workerCode).toString('base64'));
 test('worker preserva rejeitado, confirma os demais e pausa diante de ACK incerto',async()=>{
  const oldFetch=globalThis.fetch,oldReady=process.env.SHAREPOINT_UPSERT_READY;
  const pending=new Map(),acks=new Map();let scanCount=0;
@@ -59,4 +59,15 @@ test('worker preserva rejeitado, confirma os demais e pausa diante de ACK incert
   globalThis.fetch=oldFetch;delete globalThis.__sharePointFixtureRedis;
   if(oldReady===undefined)delete process.env.SHAREPOINT_UPSERT_READY;else process.env.SHAREPOINT_UPSERT_READY=oldReady;
  }
+});
+
+test('events are not sent when their current history is missing, provisional or ambiguous',()=>{
+ const row={pedido:'545950928',caixa:'1669092518',separador_nome:'TESTE',itens:7,data:'2026-12-11T03:00:00.000Z',autor:'Sistema',observacoes:'Conferido'};
+ const identity={pedido:row.pedido,operacao:'UPSERT',chave_evento:'old'};
+ assert.equal(createSharePointHistoryGuard([])(identity),false);
+ assert.equal(createSharePointHistoryGuard([{...row,pedidoPendente:true}])(identity),false);
+ assert.equal(createSharePointHistoryGuard([row,{...row,caixa:'1669092519'}])(identity),false);
+ assert.equal(createSharePointHistoryGuard([row])({...identity,operacao:'DELETE'}),false);
+ assert.equal(createSharePointHistoryGuard([])({...identity,operacao:'DELETE'}),true);
+ assert.equal(createSharePointHistoryGuard([row])(identity),false);
 });

@@ -33,6 +33,7 @@ interface SharePointConfigData {
   pedidosPendentes?: number;
   pedidosConfirmados?: number;
   pedidosEmRetentativa?: number;
+  pedidosRetidos?: number;
   proximaRetentativa?: string;
   auditoriaHistorico?: {provisorios:number;invalidos:number;ambiguos:number;atualizadoEm:string};
 }
@@ -304,7 +305,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             </div>
           </div>
 
-          {config.lastMessage && <div role="status" className="text-xs text-[#D4C3B3] border border-[rgba(230,215,195,0.15)] rounded-[6px] p-2">{config.lastMessage}{config.pedidosPendentes !== undefined && <> · Pedidos na fila: {config.pedidosPendentes} · Gravações confirmadas na fila durável: {config.pedidosConfirmados ?? 0} · Pedidos em retentativa individual: {config.pedidosEmRetentativa ?? 0}</>}{config.proximaRetentativa && <> · Nova tentativa geral após {new Date(config.proximaRetentativa).toLocaleTimeString('pt-BR')}</>}</div>}
+          {config.lastMessage && <div role="status" className="text-xs text-[#D4C3B3] border border-[rgba(230,215,195,0.15)] rounded-[6px] p-2">{config.lastMessage}{config.pedidosPendentes !== undefined && <> · Pedidos na fila: {config.pedidosPendentes} · Gravações confirmadas na fila durável: {config.pedidosConfirmados ?? 0} · Pedidos em retentativa individual: {config.pedidosEmRetentativa ?? 0} · Eventos retidos por divergência com o histórico: {config.pedidosRetidos ?? 0}</>}{config.proximaRetentativa && <> · Nova tentativa geral após {new Date(config.proximaRetentativa).toLocaleTimeString('pt-BR')}</>}</div>}
 
           {config.auditoriaHistorico && <p className="text-[11px] text-[#D4C3B3]">Histórico: {config.auditoriaHistorico.provisorios} registros provisórios, {config.auditoriaHistorico.invalidos} inválidos e {config.auditoriaHistorico.ambiguos} pedidos com identificação divergente, não enfileirados na última conferência. Esses números não devem ser somados automaticamente à fila.</p>}
 

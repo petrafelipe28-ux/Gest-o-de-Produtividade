@@ -1720,7 +1720,15 @@ class Database {
       else if(result.kind==='invalid')counts.invalidos++;
       else counts.divergentes++;
     }
-    return {pendentes:pending.length,...counts,basePronta:this.caixasBaseStatus.ready,baseValidada:this.caixasBaseStatus.validated===true,ultimaExecucao:this.pickingLastRun};
+    const day=getSaoPauloDateStr(Date.now());
+    const divergenciasConfirmados={pedidos:0,itensLancados:0,itensBase:0,semCorrespondencia:0};
+    for(const row of this.data.lancamentos){
+      if(row.pedidoPendente||!row.pickingSemHorario||getSaoPauloDateStr(Date.parse(row.data))!==day)continue;
+      const result=this.pickingBaseIndex.resolve(this.getCaixasBase(),row);
+      if(result.kind!=='confirmed'){divergenciasConfirmados.semCorrespondencia++;continue;}
+      if(result.itens!==row.itens){divergenciasConfirmados.pedidos++;divergenciasConfirmados.itensLancados+=row.itens;divergenciasConfirmados.itensBase+=result.itens;}
+    }
+    return {pendentes:pending.length,...counts,divergenciasConfirmados,basePronta:this.caixasBaseStatus.ready,baseValidada:this.caixasBaseStatus.validated===true,ultimaExecucao:this.pickingLastRun};
   }
 
   /** Bounded, durable completion of existing provisional rows. No new launch,
