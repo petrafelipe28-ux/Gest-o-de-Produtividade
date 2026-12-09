@@ -98,7 +98,7 @@ test('reproduz as capturas: 40 registros, 440 pedidos, 2888 itens em todos os in
    assert.equal(row.lancamentos_ids.length,name==='GABRIEL BORGES'?40:0);
  }
  assert.equal(ranking.items[0].separador_nome,'CLAUDIA VALERIA');
- assert.equal(ranking.items[0].score,1);
+ assert.equal(ranking.items[0].score,Number((0.5+0.3+0.2*((818/101)/(682/80))).toFixed(4)));
 });
 test('ranking e resumo acompanham conferencia e novas producoes sem duplicar',()=>{
  const rows=provisional();
