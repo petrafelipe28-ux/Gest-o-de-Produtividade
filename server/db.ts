@@ -463,6 +463,16 @@ class Database {
   private aplicarContingencia(r: Receipt) {
     for (const item of r.rows) {
       const same = this.data.lancamentos.find(l => l.id === item.id);
+      const pickingHistory=(r.pickingCompletions||[]).flatMap(step=>step.originals).filter(old=>old.id===item.id);
+      if(same&&pickingHistory.length){
+        const sameCore=(a:Lancamento,b:Lancamento)=>a.id===b.id&&a.caixa===b.caixa&&a.pedido===b.pedido&&a.data===b.data&&a.separador_id===b.separador_id&&a.itens===b.itens&&!!a.pedidoPendente===!!b.pedidoPendente;
+        if(sameCore(same,item))continue;
+        if(!pickingHistory.some(old=>sameCore(same,old)))throw new Error('Complemento de picking incompatível com o histórico.');
+        Object.assign(same,item);
+        this.launchIndex.invalidate();
+        this.data.lancamentos=this.data.lancamentos.slice();
+        continue;
+      }
       const original=r.provisionalCompletion?.originals.find(old=>old.id===item.id);
       if(same&&original&&same.pedidoPendente&&same.itens===0&&same.caixa===original.caixa&&same.separador_id===original.separador_id&&(same.pedido===original.pedido||same.pedido===item.pedido)){
         Object.assign(same,item);
