@@ -24,6 +24,7 @@ function makeEvent(row:Order,operation:'UPSERT'|'DELETE'):Event {
 }
 export class SharePointOutbox {
   pending=0;
+  historyAudit?:{provisorios:number;invalidos:number;ambiguos:number;atualizadoEm:string};
   acknowledged=0;
   lastSync:string|undefined;
   lastStatus:'success'|'error'|'idle'='idle';
@@ -40,18 +41,19 @@ export class SharePointOutbox {
   private serialize<T>(f:()=>Promise<T>):Promise<T>{
     const next=this.tail.then(f,f);this.tail=next.catch(()=>{});return next;
   }
-  async stage(rows:Order[],operation:'UPSERT'|'DELETE'='UPSERT',force=false){
+  async stage(rows:Order[],operation:'UPSERT'|'DELETE'='UPSERT',force=false,auditHistory=false){
     return this.serialize(async()=>{
       const events=new Map<string,Event>(), ambiguous=new Set<string>();
-      let invalid=0;
+      let invalid=0,provisional=0;
       for(const row of rows){
-        if(row.pedidoPendente)continue; // Never send incomplete orders to SharePoint.
+        if(row.pedidoPendente){provisional++;continue;} // Never send incomplete orders to SharePoint.
         let event:Event;try{event=makeEvent(row,operation);}catch{invalid++;continue;}
         const previous=events.get(event.pedido);
         if(previous&&previous.chave_evento!==event.chave_evento)ambiguous.add(event.pedido);
         events.set(event.pedido,event);
       }
       for(const pedido of ambiguous)events.delete(pedido);
+      if(auditHistory)this.historyAudit={provisorios:provisional,invalidos:invalid,ambiguos:ambiguous.size,atualizadoEm:new Date().toISOString()};
       if(ambiguous.size||invalid)console.warn('[SharePoint] Registros não enfileirados por identificação:',JSON.stringify({ambiguos:ambiguous.size,invalidos:invalid}));
       const list=[...events.values()].filter(e=>force||this.known.get(e.pedido)!==e.chave_evento);
       if(!list.length)return 0;

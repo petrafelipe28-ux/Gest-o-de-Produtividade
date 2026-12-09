@@ -17,3 +17,5 @@ O worker atual tenta até quatro eventos a cada 30 segundos; a fila histórica p
 
 ## Limites
 Não há acesso ao fluxo Microsoft nem à lista real neste repositório. Este procedimento não comprova que o destino já implementa UPSERT. Não alterar data, materiais ou registros de produção para contornar a fila.
+
+A auditoria do histórico informa separadamente registros provisórios, inválidos e pedidos ambíguos excluídos na conferência, sem somá-los à fila. Os contadores representam a última reconciliação e não uma consulta à lista Microsoft.

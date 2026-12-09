@@ -34,6 +34,7 @@ interface SharePointConfigData {
   pedidosConfirmados?: number;
   pedidosEmRetentativa?: number;
   proximaRetentativa?: string;
+  auditoriaHistorico?: {provisorios:number;invalidos:number;ambiguos:number;atualizadoEm:string};
 }
 
 interface SharePointSyncModalProps {
@@ -305,6 +306,8 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
 
           {config.lastMessage && <div role="status" className="text-xs text-[#D4C3B3] border border-[rgba(230,215,195,0.15)] rounded-[6px] p-2">{config.lastMessage}{config.pedidosPendentes !== undefined && <> · Pedidos na fila: {config.pedidosPendentes} · Gravações confirmadas na fila durável: {config.pedidosConfirmados ?? 0} · Pedidos em retentativa individual: {config.pedidosEmRetentativa ?? 0}</>}{config.proximaRetentativa && <> · Nova tentativa geral após {new Date(config.proximaRetentativa).toLocaleTimeString('pt-BR')}</>}</div>}
 
+          {config.auditoriaHistorico && <p className="text-[11px] text-[#D4C3B3]">Histórico: {config.auditoriaHistorico.provisorios} registros provisórios, {config.auditoriaHistorico.invalidos} inválidos e {config.auditoriaHistorico.ambiguos} pedidos com identificação divergente, não enfileirados na última conferência. Esses números não devem ser somados automaticamente à fila.</p>}
+
           {/* Blindagem Explanation */}
           <div className="bg-[#2D8A66]/15 border border-[#2D8A66]/30 rounded-[8px] p-3 flex items-start gap-2.5 text-[#F7EFE5]">
             <ShieldCheck className="w-4 h-4 text-[#2D8A66] shrink-0 mt-0.5" />
@@ -432,7 +435,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
                 )}
                 <div>
                   <span className="font-bold block">
-                    {testResult.success ? 'Conexão Confirmada!' : 'Falha na Validação'}
+                    {testResult.success ? 'Comunicação confirmada (não comprova gravação)' : 'Falha na Validação'}
                   </span>
                   <span>{testResult.message}</span>
                 </div>

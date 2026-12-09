@@ -36,7 +36,7 @@ const DATA_DIR = path.join(process.cwd(), 'data');
 const CONFIG_FILE = path.join(DATA_DIR, 'sharepoint_config.json');
 const QUEUE_FILE = path.join(DATA_DIR, 'sharepoint_queue.json');
 
-type PublicSharePointConfig = Pick<SharePointConfig, 'enabled' | 'syncLancamentos' | 'syncTemposOciosos' | 'lastSync' | 'lastStatus' | 'totalSyncedCount'> & { webhookUrl: ''; webhookConfigured: boolean; queueSize: number; lastMessage: string; pedidosLiberados: boolean; pedidosPendentes: number; pedidosConfirmados: number; pedidosEmRetentativa: number; proximaRetentativa?: string };
+type PublicSharePointConfig = Pick<SharePointConfig, 'enabled' | 'syncLancamentos' | 'syncTemposOciosos' | 'lastSync' | 'lastStatus' | 'totalSyncedCount'> & { webhookUrl: ''; webhookConfigured: boolean; queueSize: number; lastMessage: string; pedidosLiberados: boolean; pedidosPendentes: number; pedidosConfirmados: number; pedidosEmRetentativa: number; proximaRetentativa?: string; auditoriaHistorico?: {provisorios:number;invalidos:number;ambiguos:number;atualizadoEm:string} };
 
 function allowedWebhook(value: string): boolean {
   try {
@@ -81,7 +81,7 @@ class SharePointService {
       if(reconciling)return;
       reconciling=true;
       try{
-        await sharePointOutbox.stage(getHistory());
+        await sharePointOutbox.stage(getHistory(),'UPSERT',false,true);
         await sharePointOutbox.refresh();
         this.queue=this.queue.filter(item=>item.tipo_evento!=='LANCAMENTO_EXPEDICAO');
         this.saveQueue();
@@ -144,14 +144,14 @@ class SharePointService {
   }
 
   public async syncHistory(lancamentos:Lancamento[]):Promise<{queued:number;message:string}>{
-    const queued=await sharePointOutbox.stage(lancamentos,'UPSERT',true);
+    const queued=await sharePointOutbox.stage(lancamentos,'UPSERT',true,true);
     return {queued,message:queued+' pedido(s) preparados na fila permanente. Envio depende do fluxo UPSERT confirmado.'};
   }
 
   public getConfig(): PublicSharePointConfig {
     const { enabled, syncLancamentos, syncTemposOciosos, lastSync, lastStatus, totalSyncedCount } = this.config;
     const pedidosLiberados=process.env.SHAREPOINT_UPSERT_READY==='true';
-    return { enabled, syncLancamentos, syncTemposOciosos, pedidosLiberados, pedidosPendentes:sharePointOutbox.pending, pedidosConfirmados:sharePointOutbox.acknowledged, pedidosEmRetentativa:sharePointOutbox.deferred, proximaRetentativa:sharePointOutbox.retryAt, lastSync:sharePointOutbox.lastSync||lastSync, lastStatus:sharePointOutbox.lastStatus==='idle'?lastStatus:sharePointOutbox.lastStatus, totalSyncedCount:sharePointOutbox.acknowledged+totalSyncedCount,
+    return { enabled, syncLancamentos, syncTemposOciosos, pedidosLiberados, pedidosPendentes:sharePointOutbox.pending, pedidosConfirmados:sharePointOutbox.acknowledged, pedidosEmRetentativa:sharePointOutbox.deferred, proximaRetentativa:sharePointOutbox.retryAt, auditoriaHistorico:sharePointOutbox.historyAudit, lastSync:sharePointOutbox.lastSync||lastSync, lastStatus:sharePointOutbox.lastStatus==='idle'?lastStatus:sharePointOutbox.lastStatus, totalSyncedCount:sharePointOutbox.acknowledged+totalSyncedCount,
       webhookUrl: '', webhookConfigured: !!this.config.webhookUrl, queueSize: sharePointOutbox.pending + this.queue.filter(item=>item.tipo_evento!=='LANCAMENTO_EXPEDICAO').length,
       lastMessage: !pedidosLiberados ? 'Fila permanente preparada; envio de pedidos bloqueado até validação do fluxo Power Automate.' : !enabled || !syncLancamentos ? 'Envio de pedidos pausado na configuração.' : !allowedWebhook(this.config.webhookUrl) ? 'Webhook de pedidos não configurado ou inválido.' : sharePointOutbox.lastMessage };
   }
@@ -233,7 +233,7 @@ class SharePointService {
         this.saveConfig();
         return {
           success: true,
-          message: 'Webhook testado com sucesso! Resposta HTTP ' + response.status
+          message: 'Webhook respondeu HTTP ' + response.status + '. Este teste confirma comunicação, não a gravação de pedidos nem a validação UPSERT.'
         };
       } else {
         this.config.lastStatus = 'error';
