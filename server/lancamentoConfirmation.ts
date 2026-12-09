@@ -1,4 +1,4 @@
-import {isBorgesDateCorrection} from '../src/utils/declaredPicking0912';
+import {isBorgesDateCorrection,isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
 import {recordDbUsage} from './dbUsage';
 import { createHash, randomUUID } from 'node:crypto';
 import { doc, getDocFromServer, runTransaction } from 'firebase/firestore';
@@ -130,20 +130,23 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
         if(!Array.isArray(previousRows))throw new Error('Comprovante anterior inválido.');
         const patches=completion.originals.map(old=>{
           const prior=previousRows.find(r=>r.id===old.id),next=receipt.rows.find(r=>r.id===old.id);
-          const correctedDate=!!next&&historyStart>=0&&isBorgesDateCorrection(old,next.data)&&next.pickingSemHorario===true;
-          const stillPending=correctedDate&&next?.pedido===''&&next.pedidoPendente===true&&next.itens===0;
-          if(!prior||!next||!old.pedidoPendente||old.itens!==0||prior.caixa!==old.caixa||prior.pedido!==old.pedido||prior.separador_id!==old.separador_id||prior.itens!==0||
+          const productionCorrection=!!next&&historyStart>=0&&isPickingProductionDateCorrection(old,next.data,next.dataCaptacao)&&next.pickingSemHorario===true&&id.startsWith('picking_');
+          const correctedDate=productionCorrection||!!next&&historyStart>=0&&isBorgesDateCorrection(old,next.data)&&next.pickingSemHorario===true;
+          const stillPending=historyStart>=0&&next?.pedido===''&&next.pedidoPendente===true&&next.itens===0&&old.pedido===''&&(correctedDate||next.data===old.data);
+          if(!prior||!next||(!productionCorrection&&(!old.pedidoPendente||old.itens!==0))||prior.caixa!==old.caixa||prior.pedido!==old.pedido||prior.separador_id!==old.separador_id||prior.itens!==old.itens||(!old.pedidoPendente&&(next.pedido!==old.pedido||next.itens!==old.itens||next.pedidoPendente))||
              next.caixa!==old.caixa||next.separador_id!==old.separador_id||(!correctedDate&&next.data!==old.data)||(correctedDate&&prior.data!==old.data)||(old.pedido&&next.pedido!==old.pedido)||(!stillPending&&!/^\d{9}$/.test(next.pedido)))throw new Error('Complemento Firebase divergente.');
-          return {next,ref:doc(db,'lancamentos',next.id)};
+          return {next,original:old,productionCorrection,ref:doc(db,'lancamentos',next.id)};
         });
         const promoted=patches.filter(p=>!p.next.pedidoPendente);
         const snapshots=await Promise.all(promoted.map(p=>transaction.get(p.ref)));
         let gravados=0;
         for(let i=0;i<promoted.length;i++){
           const p=promoted[i],old=snapshots[i],v=old.data();
-          if(old.exists()&&(!v||v.caixa!==p.next.caixa||v.pedido!==p.next.pedido||v.itens!==p.next.itens||v.separador_id!==p.next.separador_id||v.data!==p.next.data))throw new Error('Documento já existente divergente.');
+          const sameCore=(row:Lancamento)=>v&&v.caixa===row.caixa&&v.pedido===row.pedido&&v.itens===row.itens&&v.separador_id===row.separador_id&&v.data===row.data;
+          if(p.productionCorrection&&!p.original.pedidoPendente){if(!old.exists()||(!sameCore(p.original)&&!sameCore(p.next)))throw new Error('Documento original Firebase divergente.');}
+          else if(old.exists()&&!sameCore(p.next))throw new Error('Documento já existente divergente.');
         }
-        promoted.forEach((p,i)=>{if(!snapshots[i].exists()){transaction.set(p.ref,JSON.parse(JSON.stringify(p.next)));gravados++;}});
+        promoted.forEach((p,i)=>{if(!snapshots[i].exists()||(p.productionCorrection&&!p.original.pedidoPendente&&snapshots[i].data()?.data!==p.next.data)){transaction.set(p.ref,JSON.parse(JSON.stringify(p.next)));gravados++;}});
         transaction.set(ref,JSON.parse(JSON.stringify({fingerprint:receipt.fingerprint,response:receipt.response,tempos,contingenciaMirrorDigest:digest})));
         return {gravados,confirmados:receipt.rows.length,replayed:false,provisorios:provisional.length,documentWrites:gravados+1};
       }
