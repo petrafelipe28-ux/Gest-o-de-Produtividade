@@ -22,7 +22,7 @@ const source=readFileSync('server/lancamentosContingencia.ts','utf8');
 const start=source.indexOf('export async function reconciliarDiarioPicking(');
 const pre=source.slice(source.indexOf('export const JOURNAL'),source.indexOf('export async function readContingencia')).replace("const c = getRedisClient();","const c = redis;");
 const lua=source.slice(source.indexOf('const RECONCILE_673 ='),source.indexOf('export async function reconciliarDiario673'));
-const code=`import {createHash} from 'node:crypto';import {caixaAliases} from './server/caixaLookupIndex';import type {Lancamento,TempoOperacao} from './src/types';let redis:any;export function configure(c:any){redis=c};${pre}\n${lua}\n${source.slice(start)}`;
+const code=`import {createHash} from 'node:crypto';import {caixaAliases} from './server/caixaLookupIndex';import {isBorgesDateCorrection} from './src/utils/declaredPicking0912';import type {Lancamento,TempoOperacao} from './src/types';let redis:any;export function configure(c:any){redis=c};${pre}\n${lua}\n${source.slice(start)}`;
 const compiled=(await build({stdin:{contents:code,loader:'ts',resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false})).outputFiles[0].text;
 const {reconciliarDiarioPicking,configure}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const {caixaAliases}=await load('server/caixaLookupIndex.ts');
@@ -55,4 +55,15 @@ test('conflito de pedido, colaborador e CAS não alteram recibo original',async(
  await assert.rejects(reconciliarDiarioPicking({id:'other',fingerprint:'y'},[],[{original:row,next:{...row,pedido:'545950929',separador_id:'outro'}}],{}),/divergente/);
  f.setConflict();await assert.rejects(reconciliarDiarioPicking({id:'cas',fingerprint:'z'},[],[{original:row,next:{...row,pedido:'545950929',itens:7,pedidoPendente:false}}],{}),/CAS/);
  assert.deepEqual(JSON.parse(f.fields.get('r:original')),original);
+});
+
+test('corrige apenas a data das caixas provisórias autorizadas do Gabriel e preserva o ID',async()=>{
+ const f=fake(),original={...row,data:'2026-12-09T03:00:00.000Z',pickingSemHorario:true};
+ seed(f);const receipt=JSON.parse(f.fields.get('r:original'));receipt.rows=[original];receipt.response.lancamentos=[original];f.fields.set('r:original',JSON.stringify(receipt));
+ const next={...original,data:'2026-12-07T03:00:00.000Z'};
+ await assert.rejects(reconciliarDiarioPicking({id:'bad-day',fingerprint:'x'},[],[{original,next:{...next,data:'2026-12-06T03:00:00.000Z'}}],{}),/divergente/);
+ await reconciliarDiarioPicking({id:'date-only',fingerprint:'date'},[],[{original,next}],{});
+ let saved=JSON.parse(f.fields.get('r:original'));assert.deepEqual(saved.rows,[next]);assert.equal(saved.pickingCompletions[0].previousDigest,digest(receipt));
+ await reconciliarDiarioPicking({id:'after-date',fingerprint:'after'},[],[{original:next,next:{...next,pedido:'545950928',itens:7,pedidoPendente:false}}],{});
+ saved=JSON.parse(f.fields.get('r:original'));assert.equal(saved.rows[0].id,original.id);assert.equal(saved.rows[0].data,next.data);assert.equal(saved.rows[0].itens,7);assert.equal([...f.fields.keys()].filter(k=>k.startsWith('r:')).length,1);
 });
