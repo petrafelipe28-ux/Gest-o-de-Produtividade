@@ -153,3 +153,8 @@ MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
   .petra-race__goal-card::after{width:10%}
   .petra-race__medal{width:30px;height:35px;flex-basis:30px}
 }
+
+/* GT supercar wheel animation, scoped to the race panel. */
+.petra-race__wheel-spokes{transform-box:fill-box;transform-origin:center;animation:petra-race-wheel-spin .65s linear infinite}
+@keyframes petra-race-wheel-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.petra-race__wheel-spokes{animation:none}}
