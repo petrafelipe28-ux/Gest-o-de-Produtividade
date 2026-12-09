@@ -1,6 +1,7 @@
 // Totals explicitly declared in the user's 07/12/2026 picking report received 09/12.
 // This is a separate cohort, not a replacement for the day's canonical history.
-export const declaredPickingDay='2026-12-07';
+export const declaredPickingDay='2026-12-09';
+export const declaredPickingCaptureDay='2026-12-07';
 export const declaredPickingRows=[
  {name:'CLAUDIA VALERIA',pedidos:101,itens:818},
  {name:'GUSTAVO',pedidos:80,itens:682},
@@ -38,4 +39,13 @@ export function declaredPicking0712(records:readonly Row[]){
 // One explicitly scoped correction for the mistaken 09/12 import. Never moves real scans or unrelated boxes.
 export function isBorgesDateCorrection(old:Row & {pickingSemHorario?:boolean;loteConfirmacaoId?:string;loteConfirmadoEm?:string}, nextData:string):boolean{
  return borgesBoxes.includes(old.caixa)&&normalize(old.separador_nome)==='GABRIEL BORGES'&&old.pickingSemHorario===true&&old.pedidoPendente===true&&old.pedido===''&&old.itens===0&&!old.loteConfirmacaoId&&!old.loteConfirmadoEm&&old.data==='2026-12-09T03:00:00.000Z'&&nextData==='2026-12-07T03:00:00.000Z';
+}
+
+// Explicit correction of this import's production day; not a generic historical move.
+type PickingRow=Row & {pickingSemHorario?:boolean;loteConfirmacaoId?:string;loteConfirmadoEm?:string;createdAt?:string;dataCaptacao?:string};
+export function isPickingProductionDateCorrection(old:PickingRow,nextData:string,capture?:string):boolean{
+ if(old.pickingSemHorario!==true||old.loteConfirmacaoId||old.loteConfirmadoEm||old.data!=='2026-12-07T03:00:00.000Z'||nextData!=='2026-12-09T03:00:00.000Z')return false;
+ if(old.dataCaptacao&&old.dataCaptacao!=='2026-12-07')return false;
+ const isBorges=borgesBoxes.includes(old.caixa)&&normalize(old.separador_nome)==='GABRIEL BORGES'&&old.pedidoPendente===true&&old.itens===0;
+ return isBorges||(capture==='2026-12-07'&&/^\d{9}$/.test(old.pedido)&&!/^0+$/.test(old.pedido)&&typeof old.createdAt==='string'&&Number.isFinite(Date.parse(old.createdAt))&&format.format(new Date(old.createdAt))==='2026-12-09');
 }
