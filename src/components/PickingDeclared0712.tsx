@@ -1,8 +1,6 @@
-import React,{useMemo} from 'react';
-import {declaredPicking0712} from '../utils/declaredPicking0912';
-import type {Lancamento} from '../types';
-export function PickingDeclared0712({lancamentos}:{lancamentos:readonly Lancamento[]}){
- const report=useMemo(()=>declaredPicking0712(lancamentos),[lancamentos]);
+import React from 'react';
+import type {RankingSummary} from '../types';
+export function PickingDeclared0712({report}:{report:NonNullable<RankingSummary['pickingDeclarado']>}){
  const fmt=(n:number)=>n.toLocaleString('pt-BR');
  return <details open className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl p-4 text-[#F7EFE5]">
  <summary className="cursor-pointer font-semibold">Controle informado · 07/12/2026 · {fmt(report.totalPedidos)} pedidos · {fmt(report.totalMaterials)} materiais</summary>
