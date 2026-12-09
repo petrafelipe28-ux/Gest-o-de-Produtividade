@@ -300,8 +300,9 @@ export async function reconciliarDiarioPicking(identity:Identity, additions:Lanc
  if(audit){if(JSON.parse(audit).fingerprint!==identity.fingerprint)throw fail('Conciliação divergente.');throw Object.assign(new Error('Conciliação já registrada; recarregue o histórico antes de repetir.'),{statusCode:409});}
  const groups=new Map<string,typeof replacements>();
  const keyFor=(row:Lancamento)=>'a:'+caixaAliases(row.caixa)[0];
- for(const patch of replacements){
-  const owner=await c.hget(JOURNAL,keyFor(patch.original));
+ const owners=await c.hmget(JOURNAL,...replacements.map(patch=>keyFor(patch.original)));
+ for(const [index,patch] of replacements.entries()){
+  const owner=owners[index];
   if(!owner||!owner.startsWith('r:'))throw fail('Caixa não localizada no diário: '+patch.original.caixa);
   const group=groups.get(owner)||[];group.push(patch);groups.set(owner,group);
  }
@@ -309,7 +310,7 @@ export async function reconciliarDiarioPicking(identity:Identity, additions:Lanc
  const aliases=new Map<string,{key:string;old:string;owner:string}>();
  const reserve=async(row:Lancamento,field:string,existing:boolean)=>{
   const keys=[...new Set([...caixaAliases(row.caixa),...caixaAliases(row.pedido||'')].map(k=>'a:'+k))];
-  const owners=await Promise.all(keys.map(key=>c.hget(JOURNAL,key)));
+  const owners=await c.hmget(JOURNAL,...keys);
   keys.forEach((key,i)=>{
    const old=owners[i]||'';
    if((old&&old!==field)||(!existing&&old)||(aliases.has(key)&&aliases.get(key)!.owner!==field))throw fail('Conflito de identificação: '+row.caixa);
@@ -332,7 +333,7 @@ export async function reconciliarDiarioPicking(identity:Identity, additions:Lanc
       (next.pedidoPendente?next.itens!==0:!Number.isSafeInteger(next.itens)||next.itens<=0)||!receipt.response.lancamentos.some((row:Lancamento)=>row.id===old.id))throw fail('Provisório original divergente: '+p.original.caixa);
    // Every old box alias must still belong to its original receipt.
    const oldKeys=caixaAliases(old.caixa).map(k=>'a:'+k);
-   if((await Promise.all(oldKeys.map(key=>c.hget(JOURNAL,key)))).some(owner=>owner!==field))throw fail('Índice de caixa divergente.');
+   if((await c.hmget(JOURNAL,...oldKeys)).some(owner=>owner!==field))throw fail('Índice de caixa divergente.');
    await reserve(next,field,true);mapped.set(old.id,next);originals.push(old);
   }
   receipt.rows=receipt.rows.map(row=>mapped.get(row.id)||row);
@@ -349,4 +350,27 @@ export async function reconciliarDiarioPicking(identity:Identity, additions:Lanc
  }
  const auditValue=JSON.stringify({fingerprint:identity.fingerprint,at:new Date().toISOString(),inserted:additions.length,updated:replacements.length,originals:replacements.map(p=>p.original)});
  if(Number(await c.eval(RECONCILE_673,1,JOURNAL,JSON.stringify(changes),JSON.stringify([...aliases.values()]),auditKey,auditValue,revision))!==1)throw fail('Conciliação não confirmada.');
+}
+
+/** Recover an uncertain completion only from the durable, audited receipt.
+ * The expected state is compared with the actual row, never fabricated locally.
+ */
+export async function recoverPickingCompletions(replacements:Array<{original:Lancamento;next:Lancamento}>):Promise<Lancamento[]>{
+ const c=client();
+ if(!replacements.length||replacements.length>32)return [];
+ const revision=await c.hget(JOURNAL,'__revision');
+ const owners=await c.hmget(JOURNAL,...replacements.map(p=>'a:'+caixaAliases(p.original.caixa)[0]));
+ const fields=[...new Set(owners.filter((key):key is string=>typeof key==='string'&&key.startsWith('r:')))];
+ if(!fields.length)return [];
+ const raw=await c.hmget(JOURNAL,...fields);
+ const receipts=new Map(fields.flatMap((field,i)=>raw[i]?[[field,parse(raw[i]!)] as const]:[]));
+ const sameCore=(a:Lancamento,b:Lancamento)=>a.id===b.id&&a.caixa===b.caixa&&a.pedido===b.pedido&&a.data===b.data&&a.separador_id===b.separador_id&&a.itens===b.itens&&!!a.pedidoPendente===!!b.pedidoPendente;
+ const recovered:Lancamento[]=[];
+ for(const [index,p] of replacements.entries()){
+  const receipt=receipts.get(owners[index]||'');
+  if(!receipt||!receipt.pickingCompletions?.some(step=>step.originals.some(old=>sameCore(old,p.original))))continue;
+  const row=receipt.rows.find(item=>sameCore(item,p.next));
+  if(row)recovered.push(row);
+ }
+ return revision===await c.hget(JOURNAL,'__revision')?recovered:[];
 }

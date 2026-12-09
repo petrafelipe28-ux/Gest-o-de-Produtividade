@@ -1,3 +1,4 @@
+import {positiveMaterials} from '../src/utils/materialQuantity';
 import {createHash,randomUUID} from 'node:crypto';
 import {getRedisClient} from './redis';
 import type {Lancamento} from '../src/types';
@@ -15,12 +16,32 @@ function client(){const c=getRedisClient();if(!c)throw new Error('Redis indispon
 // Reuse ICU formatters; creating thousands during reconciliation spikes native RSS.
 const outboxDate=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'});
 const outboxTime=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'numeric',minute:'numeric',second:'numeric',hour12:false});
-function makeEvent(row:Order,operation:'UPSERT'|'DELETE'):Event {
+export function makeEvent(row:Order,operation:'UPSERT'|'DELETE'):Event {
   const pedido=String(row.pedido||'').trim();
-  if(!pedido || !row.caixa || !Number.isFinite(Date.parse(row.data))) throw new Error('Lançamento sem identificação válida.');
+  if(!pedido || !row.caixa || !Number.isFinite(Date.parse(row.data)) || (operation==='UPSERT'&&positiveMaterials(row.itens)===null)) throw new Error('Lançamento sem identificação ou materiais válidos.');
   const date=new Date(row.data);
   const body={tipo_evento:operation==='UPSERT'?'LANCAMENTO_EXPEDICAO' as const:'LANCAMENTO_EXCLUIDO' as const,operacao:operation,pedido,caixa:row.caixa,colaborador:row.separador_nome,itens:row.itens,data:outboxDate.format(date),hora:outboxTime.format(date),timestamp:row.data,supervisor:row.autor||'Supervisor',observacao:row.observacoes||''};
   return {...body,chave_evento:createHash('sha256').update(JSON.stringify(body)).digest('hex')};
+}
+/** A pending event may predate a correction or deletion. Never send a stale
+ * UPSERT solely because it was present in Redis. Explicit DELETE remains allowed
+ * only when no current launch claims that order. Ambiguous orders are held.
+ */
+export function createSharePointHistoryGuard(history:readonly Order[]){
+  const current=new Map<string,Order|null>(),boxes=new Set<string>();
+  for(const row of history){
+    if(row.caixa)boxes.add(row.caixa);
+    const key=String(row.pedido||'').trim();
+    if(!key)continue;
+    if(current.has(key)||row.pedidoPendente){current.set(key,null);continue;}
+    current.set(key,row);
+  }
+  return (item:Event)=>{
+    if(item.operacao==='DELETE')return !current.has(item.pedido)&&!boxes.has(item.caixa);
+    const row=current.get(item.pedido);
+    if(item.operacao!=='UPSERT'||!row)return false;
+    try{return makeEvent(row,'UPSERT').chave_evento===item.chave_evento;}catch{return false;}
+  };
 }
 export class SharePointOutbox {
   pending=0;
@@ -36,6 +57,8 @@ export class SharePointOutbox {
   private page:string[]=[];
   private retry=new Map<string,{event:string;attempts:number;until:number}>();
   private pauseUntil=0;
+  private retained=new Set<string>();
+  get retainedCount(){return this.retained.size;}
   get deferred(){return this.retry.size;}
   get retryAt(){return this.pauseUntil>Date.now()?new Date(this.pauseUntil).toISOString():undefined;}
   private serialize<T>(f:()=>Promise<T>):Promise<T>{
@@ -73,12 +96,13 @@ export class SharePointOutbox {
     const c=client();
     [this.pending,this.acknowledged]=await Promise.all([c.hlen(PENDING),c.hlen(ACK)]);
   }
-  async dispatch(url:string){
+  async dispatch(url:string,getHistory:()=>Order[]){
     if(this.running||process.env.SHAREPOINT_UPSERT_READY!=='true'||Date.now()<this.pauseUntil)return;
     this.running=true;
     let c:ReturnType<typeof client>|undefined;const token=randomUUID();let locked=false;
     try{
       c=client();locked=await c.set(LOCK,token,'EX',120,'NX')==='OK';if(!locked)return;
+      const guard=createSharePointHistoryGuard(getHistory());
       // Keep cursor and unprocessed keys between ticks; do not always retry page zero.
       // Read the current value before delivery, since a correction can replace an event.
       let sent=0,inspected=0,failures=0;
@@ -91,8 +115,13 @@ export class SharePointOutbox {
         }
         const key=this.page.shift()!;inspected++;
         const raw=await c.hget(PENDING,key);
-        if(!raw){this.retry.delete(key);continue;}
+        if(!raw){this.retry.delete(key);this.retained.delete(key);continue;}
         const item=JSON.parse(raw) as Event;
+        if(!guard(item)){
+          this.retained.add(key); // Retain the event for reconciliation; never erase or send stale data.
+          continue;
+        }
+        this.retained.delete(key);
         const previous=this.retry.get(key);
         if(previous?.event===item.chave_evento&&previous.until>Date.now())continue;
         if(previous&&previous.event!==item.chave_evento)this.retry.delete(key);
@@ -112,7 +141,7 @@ export class SharePointOutbox {
           this.page.unshift(key);this.pauseUntil=Date.now()+300_000;break;
         }
         await c.eval(CONFIRM,2,PENDING,ACK,key,raw,item.chave_evento);
-        this.retry.delete(key);
+        this.retry.delete(key);this.retained.delete(key);
         if(!failures){this.lastStatus='success';this.lastMessage='Gravação confirmada pelo fluxo Power Automate.';}
         this.lastSync=new Date().toISOString();
         if(!this.page.length&&this.cursor==='0')break;

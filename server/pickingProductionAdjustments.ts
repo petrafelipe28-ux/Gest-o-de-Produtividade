@@ -1,3 +1,4 @@
+import {productionOrderKey,confirmedMaterialCount} from '../src/utils/materialQuantity';
 import { borgesBoxes, currentPickingRows, declaredPickingDay, declaredPickingCaptureDay } from '../src/utils/declaredPicking0912';
 import { normalizePickingName } from '../src/utils/picking0712';
 
@@ -29,12 +30,10 @@ export function pickingProductionAdjustments(records:readonly RecordRow[]){
     const orders=new Set<string>(),boxes=new Set<string>();
     let items=0;
     for(const row of byName.get(declared.name)||[]){
-      const pedido=String(row.pedido||'').trim().toUpperCase();
-      if(row.pedidoPendente&&row.caixa)orders.add('PROVISORIO_CAIXA:'+row.caixa);
-      else if(pedido)orders.add(pedido);
+      const pedido=productionOrderKey(row);
+      if(pedido)orders.add(pedido);
       if(row.caixa)boxes.add(row.caixa);
-      const qty=Number(row.itens);
-      if(!row.pedidoPendente&&Number.isFinite(qty)&&qty>=0)items+=qty;
+      items+=confirmedMaterialCount(row);
     }
     // Claudia's one unidentified order has no known box.
     const reportedBoxes=declared.pedidos-(declared.name==='CLAUDIA VALERIA'?1:0);

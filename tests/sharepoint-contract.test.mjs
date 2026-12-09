@@ -23,12 +23,13 @@ test('somente rejeição explícita correlacionada é isolada; falhas gerais nã
 });
 
 const workerCode=(await build({entryPoints:['server/sharepointOutbox.ts'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'fake-redis',setup(build){build.onResolve({filter:/^\.\/redis$/},()=>({path:'fake-redis',namespace:'fixture'}));build.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export function getRedisClient(){return globalThis.__sharePointFixtureRedis}',loader:'js'}));}}]})).outputFiles[0].text;
-const {SharePointOutbox}=await import('data:text/javascript;base64,'+Buffer.from(workerCode).toString('base64'));
+const {SharePointOutbox,createSharePointHistoryGuard,makeEvent}=await import('data:text/javascript;base64,'+Buffer.from(workerCode).toString('base64'));
 test('worker preserva rejeitado, confirma os demais e pausa diante de ACK incerto',async()=>{
  const oldFetch=globalThis.fetch,oldReady=process.env.SHAREPOINT_UPSERT_READY;
  const pending=new Map(),acks=new Map();let scanCount=0;
- const mk=(pedido)=>({pedido,caixa:'C'+pedido,colaborador:'Teste',itens:3,operacao:'UPSERT',chave_evento:'key-'+pedido});
- for(const pedido of ['A','B','C','D','E'])pending.set(pedido,JSON.stringify(mk(pedido)));
+ const mk=(pedido)=>({pedido,caixa:'C'+pedido,separador_nome:'Teste',itens:3,data:'2026-12-09T12:00:00Z',autor:'Teste'});
+ const history=['A','B','C','D','E'].map(mk);
+ for(const row of history)pending.set(row.pedido,JSON.stringify(makeEvent(row,'UPSERT')));
  globalThis.__sharePointFixtureRedis={
   set:async()=> 'OK',hlen:async(k)=>k.includes(':ack:')?acks.size:pending.size,
   hscan:async()=>{scanCount++;return ['0',[...pending].flat()]},
@@ -46,17 +47,33 @@ test('worker preserva rejeitado, confirma os demais e pausa diante de ACK incert
    return new Response(JSON.stringify({ok:true,...base}),{status:200});
   };
   process.env.SHAREPOINT_UPSERT_READY='false';
-  await worker.dispatch('https://example.invalid');
+  await worker.dispatch('https://example.invalid',()=>history);
   assert.equal(calls.length,0);assert.equal(pending.size,5);
   process.env.SHAREPOINT_UPSERT_READY='true';
-  await worker.dispatch('https://example.invalid');
+  await worker.dispatch('https://example.invalid',()=>history);
   assert.deepEqual(calls,['A','B','C','D']);assert.deepEqual([...pending.keys()],['A','E']);assert.equal(acks.size,3);assert.equal(worker.deferred,1);
-  await worker.dispatch('https://example.invalid');
+  await worker.dispatch('https://example.invalid',()=>history);
   assert.deepEqual(calls,['A','B','C','D','E']);assert.equal(pending.size,2);assert.ok(worker.retryAt);assert.equal(scanCount,1);
-  await worker.dispatch('https://example.invalid');
+  await worker.dispatch('https://example.invalid',()=>history);
   assert.equal(calls.length,5);
  }finally{
   globalThis.fetch=oldFetch;delete globalThis.__sharePointFixtureRedis;
   if(oldReady===undefined)delete process.env.SHAREPOINT_UPSERT_READY;else process.env.SHAREPOINT_UPSERT_READY=oldReady;
  }
+});
+
+test('events are not sent when their current history is missing, provisional or ambiguous',()=>{
+ const row={pedido:'545950928',caixa:'1669092518',separador_nome:'TESTE',itens:7,data:'2026-12-11T03:00:00.000Z',autor:'Sistema',observacoes:'Conferido'};
+ const identity={pedido:row.pedido,operacao:'UPSERT',chave_evento:'old'};
+ assert.equal(createSharePointHistoryGuard([])(identity),false);
+ assert.equal(createSharePointHistoryGuard([{...row,pedidoPendente:true}])(identity),false);
+ assert.equal(createSharePointHistoryGuard([row,{...row,caixa:'1669092519'}])(identity),false);
+ assert.equal(createSharePointHistoryGuard([row])({...identity,operacao:'DELETE'}),false);
+ assert.equal(createSharePointHistoryGuard([])({...identity,operacao:'DELETE'}),true);
+ assert.equal(createSharePointHistoryGuard([row])(identity),false);
+ const event=makeEvent(row,'UPSERT');
+ assert.equal(createSharePointHistoryGuard([row])(event),true);
+ assert.equal(createSharePointHistoryGuard([{...row,itens:8}])(event),false);
+ assert.equal(createSharePointHistoryGuard([{...row,itens:0}])(event),false);
+ assert.equal(createSharePointHistoryGuard([{...row,pedido:'',pedidoPendente:true}])({...event,operacao:'DELETE'}),false);
 });

@@ -18,6 +18,7 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
-      - run: node --test tests/launch-index.test.mjs tests/lancamentos-cache.test.mjs tests/caixa-lookup-index.test.mjs tests/caixas-freshness.test.mjs tests/operation-report-equivalence.test.mjs tests/caixas-read-economy.test.mjs tests/picking-import.test.mjs tests/picking-retroativo.test.mjs tests/daily-summary.test.mjs tests/sharepoint-contract.test.mjs tests/picking-report-0912.test.mjs tests/picking-report-diagnostic.test.mjs
+      - run: node --test tests/launch-index.test.mjs tests/lancamentos-cache.test.mjs tests/caixa-lookup-index.test.mjs tests/caixas-freshness.test.mjs tests/operation-report-equivalence.test.mjs tests/caixas-read-economy.test.mjs tests/picking-import.test.mjs tests/picking-retroativo.test.mjs tests/daily-summary.test.mjs tests/sharepoint-contract.test.mjs tests/picking-report-0912.test.mjs tests/picking-report-diagnostic.test.mjs tests/picking-auto-reconciliation.test.mjs tests/caixas-import-plan.test.mjs
+      - run: npm run lint
       - run: npm run build
 

@@ -1,6 +1,7 @@
+import {confirmedMaterialCount,productionOrderKey} from '../src/utils/materialQuantity';
 import { reportedMaterials } from '../src/utils/reportedMaterials';
 import { declaredPicking0712, declaredPickingDay } from '../src/utils/declaredPicking0912';
-import { includesPickingProductionDay, isPickingProductionDay, pickingProductionAdjustments } from './pickingProductionAdjustments';
+import { includesPickingProductionDay, pickingProductionAdjustments } from './pickingProductionAdjustments';
 import { normalizePickingName } from '../src/utils/picking0712';
 import { Lancamento, Separador, RankingItem, RankingSummary, ClassificacaoRanking } from '../src/types';
 
@@ -79,8 +80,9 @@ export function calculateRanking(
       map.set(l.separador_id, entry);
     }
 
-    entry.total_itens += l.pedidoPendente ? 0 : (isPickingProductionDay(l.data) ? (Number.isFinite(Number(l.itens)) && Number(l.itens)>=0 ? Number(l.itens) : 0) : (Number(l.itens) || 1));
-    entry.pedidosSet.add(l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido);
+    entry.total_itens += confirmedMaterialCount(l);
+    const pedido=productionOrderKey(l);
+    if(pedido)entry.pedidosSet.add(pedido);
     entry.total_caixas += 1;
     entry.lancamentos_ids.push(l.id);
   }
@@ -180,8 +182,10 @@ export function calculateRanking(
   });
 
   const totalItens = rankedItems.reduce((acc, item) => acc + item.total_itens, 0);
-  const totalPedidos = new Set(filtered.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size + declaredOrders;
+  const totalPedidos = new Set(filtered.map(productionOrderKey).filter(Boolean)).size + declaredOrders;
   const totalCaixas = filtered.length + declaredBoxes;
+  const totalItensConfirmados=filtered.reduce((n,row)=>n+confirmedMaterialCount(row),0);
+  const pedidosProvisorios=filtered.filter(row=>row.pedidoPendente).length;
 
   return {
     periodo: periodoName,
@@ -189,6 +193,9 @@ export function calculateRanking(
     dataFim: endDate || (filtered.length > 0 ? filtered[0].data : new Date().toISOString()),
     totalSeparadores: rankedItems.filter(i => i.total_caixas > 0 || i.total_pedidos > 0).length,
     totalItens,
+    totalItensConfirmados,
+    pedidosProvisorios,
+    saldoItensInformados:totalItens-totalItensConfirmados,
     totalPedidos,
     totalCaixas,
     maxItens,

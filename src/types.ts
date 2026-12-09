@@ -99,6 +99,9 @@ export interface RankingSummary {
   dataFim: string;
   totalSeparadores: number;
   totalItens: number;
+  totalItensConfirmados?: number;
+  pedidosProvisorios?: number;
+  saldoItensInformados?: number;
   totalPedidos: number;
   totalCaixas: number;
   maxItens: number;

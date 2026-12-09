@@ -1,3 +1,4 @@
+import {positiveMaterials} from './materialQuantity';
 import * as XLSX from 'xlsx';
 import { ImportPreviewRow, ImportSeparadorPreviewRow, Separador } from '../types';
 
@@ -91,8 +92,8 @@ export function detectColumnMapping(headers: string[]): {
 
     // Itens detection
     if (!mapping.itensKey) {
-      if (['itens', 'qtditens', 'quantidade', 'qtd', 'totalitens', 'unidades', 'items', 'qty', 'volumeitens', 'pecas'].includes(norm) ||
-          norm.includes('iten') || norm.includes('qtd') || norm.includes('quant')) {
+      if (['itens', 'qtditens', 'quantidade', 'qtd', 'totalitens', 'unidades', 'items', 'qty', 'volumeitens', 'pecas', 'materiais', 'qtdmateriais', 'totalmateriais'].includes(norm) ||
+          norm.includes('iten') || norm.includes('materiai') || norm.includes('qtd') || norm.includes('quant')) {
         mapping.itensKey = header;
         continue;
       }
@@ -129,7 +130,7 @@ export function detectColumnMapping(headers: string[]): {
   // Fallback defaults if exact match not found
   if (!mapping.caixaKey && headers.length > 0) mapping.caixaKey = headers[0];
   if (!mapping.pedidoKey && headers.length > 1) mapping.pedidoKey = headers[1];
-  if (!mapping.itensKey && headers.length > 2) mapping.itensKey = headers[2];
+  // Do not infer the quantity column from position: it may be a date or route.
 
   return mapping;
 }
@@ -154,6 +155,7 @@ export async function parseBaseFile(file: File, existingCaixas: Set<string>): Pr
   
   // Parse JSON rows
   const rawData = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '', raw: false });
+  const rawQuantities = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '', raw: true });
   if (rawData.length === 0) {
     throw new Error('O arquivo selecionado está vazio.');
   }
@@ -170,17 +172,17 @@ export async function parseBaseFile(file: File, existingCaixas: Set<string>): Pr
     const raw = rawData[i];
     const caixaVal = mapping.caixaKey ? String(raw[mapping.caixaKey] ?? '').trim().toUpperCase() : '';
     const pedidoVal = mapping.pedidoKey ? String(raw[mapping.pedidoKey] ?? '').trim() : '';
-    const itensRaw = mapping.itensKey ? raw[mapping.itensKey] : 1;
+    const itensRaw = mapping.itensKey ? rawQuantities[i]?.[mapping.itensKey] : undefined;
     const cepVal = mapping.cepKey ? String(raw[mapping.cepKey] ?? '').trim() : undefined;
     const rotaVal = mapping.rotaKey ? String(raw[mapping.rotaKey] ?? '').trim() : undefined;
     const dataRaw = mapping.dataKey ? raw[mapping.dataKey] : undefined;
 
-    let itensVal = parseInt(String(itensRaw).replace(/[^\d]/g, ''), 10);
-    if (isNaN(itensVal) || itensVal <= 0) itensVal = 1;
+    const quantity=positiveMaterials(itensRaw);
+    const itensVal=quantity??0;
 
     const dataISO = parseDateTimeFlexible(dataRaw);
 
-    if (!caixaVal || !pedidoVal) {
+    if (!caixaVal || !pedidoVal || quantity===null) {
       invalidas++;
       rows.push({
         caixa: caixaVal || `(Linha ${i + 2} sem Caixa)`,
@@ -190,7 +192,7 @@ export async function parseBaseFile(file: File, existingCaixas: Set<string>): Pr
         cep_entrega: cepVal,
         rota: rotaVal,
         status: 'invalido',
-        erro: !caixaVal ? 'Caixa ausente' : 'Pedido ausente'
+        erro: !caixaVal ? 'Caixa ausente' : !pedidoVal ? 'Pedido ausente' : 'Materiais ausentes ou inválidos'
       });
       continue;
     }

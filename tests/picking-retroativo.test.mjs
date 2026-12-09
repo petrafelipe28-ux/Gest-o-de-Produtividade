@@ -24,11 +24,11 @@ const pre=source.slice(source.indexOf('export const JOURNAL'),source.indexOf('ex
 const lua=source.slice(source.indexOf('const RECONCILE_673 ='),source.indexOf('export async function reconciliarDiario673'));
 const code=`import {createHash} from 'node:crypto';import {caixaAliases} from './server/caixaLookupIndex';import {isBorgesDateCorrection,isPickingProductionDateCorrection} from './src/utils/declaredPicking0912';import type {Lancamento,TempoOperacao} from './src/types';let redis:any;export function configure(c:any){redis=c};${pre}\n${lua}\n${source.slice(start)}`;
 const compiled=(await build({stdin:{contents:code,loader:'ts',resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false})).outputFiles[0].text;
-const {reconciliarDiarioPicking,configure}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
+const {reconciliarDiarioPicking,recoverPickingCompletions,configure}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const {caixaAliases}=await load('server/caixaLookupIndex.ts');
 function fake(){
  const fields=new Map([['__revision','1']]);let conflict=false;
- const c={hget:async(_j,k)=>fields.get(k)||null,eval:async(_script,_n,_key,changesRaw,aliasesRaw,auditKey,auditValue,rev)=>{
+ const c={hget:async(_j,k)=>fields.get(k)||null,hmget:async(_j,...keys)=>keys.map(k=>fields.get(k)||null),eval:async(_script,_n,_key,changesRaw,aliasesRaw,auditKey,auditValue,rev)=>{
   const changes=JSON.parse(changesRaw),aliases=JSON.parse(aliasesRaw);
   if(conflict||fields.has(auditKey)||fields.get('__revision')!==rev||changes.some(v=>(fields.get(v.field)||'')!==v.old)||aliases.some(v=>(fields.get(v.key)||'')!==v.old))throw Error('CAS conflict');
   for(const v of changes)fields.set(v.field,v.next);for(const v of aliases)fields.set(v.key,v.owner);fields.set(auditKey,auditValue);fields.set('__revision',String(Number(rev)+1));return 1;
@@ -84,4 +84,14 @@ test('correção autorizada da produção mantém identidade, materiais e confir
  await assert.rejects(reconciliarDiarioPicking({id:'bad-material',fingerprint:'bad'},[],[{original:old,next:{...next,itens:20}}],{}),/divergente/);
  await reconciliarDiarioPicking({id:'today',fingerprint:'today'},[],[{original:old,next}],{});
  const saved=JSON.parse(f.fields.get(field));assert.deepEqual(saved.rows,[next]);assert.equal(saved.pickingCompletions[0].previousDigest,digest(receipt));assert.equal([...f.fields.keys()].filter(k=>k.startsWith('r:')).length,1);
+});
+
+test('recovery reads only an exact audited completion after uncertain response',async()=>{
+ const f=fake();seed(f);
+ const next={...row,pedido:'545950928',itens:7,pedidoPendente:false};
+ assert.deepEqual(await recoverPickingCompletions([{original:row,next}]),[]);
+ await reconciliarDiarioPicking({id:'auto',fingerprint:'auto'},[],[{original:row,next}],{});
+ assert.deepEqual(await recoverPickingCompletions([{original:row,next}]),[next]);
+ assert.deepEqual(await recoverPickingCompletions([{original:row,next:{...next,itens:9}}]),[]);
+ assert.deepEqual(await recoverPickingCompletions([{original:{...row,separador_id:'outro'},next}]),[]);
 });

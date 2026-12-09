@@ -53,6 +53,8 @@ export const RankingView: React.FC = () => {
     return () => { active = false; window.clearTimeout(timer); };
   }, [periodo, customStart, customEnd, onlyActive, getRanking, retry]);
 
+  // Recover a missed SSE update or a day rollover while the ranking stays open.
+  useEffect(()=>{const refresh=()=>{if(document.visibilityState==='visible')setRetry(n=>n+1);};const timer=window.setInterval(refresh,60_000);window.addEventListener('focus',refresh);return()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);};},[]);
   const items = rankingData?.items || [];
 
 
@@ -92,6 +94,7 @@ export const RankingView: React.FC = () => {
         <button type="button" className="ml-3 underline" onClick={() => setRetry(n => n + 1)}>Tentar novamente</button>
       </div>}
       {loading && rankingData && <p role="status" className="text-xs opacity-70">Atualizando ranking…</p>}
+      {rankingData && ((rankingData.pedidosProvisorios??0)>0||(rankingData.saldoItensInformados??0)>0) && <p className="text-xs text-[#D4C3B3]">{rankingData.totalItensConfirmados?.toLocaleString('pt-BR')} itens confirmados · {rankingData.pedidosProvisorios} registros provisórios{(rankingData.saldoItensInformados??0)>0?' · '+rankingData.saldoItensInformados?.toLocaleString('pt-BR')+' itens de saldo histórico informado':''}.</p>}
       {/* SECTION 1: COMPACT CONTROLS & FILTER BAR */}
       <div className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-xl px-5 py-3 shadow-md flex flex-wrap items-center justify-between gap-3">
         {/* Period Dropdown Selector */}
