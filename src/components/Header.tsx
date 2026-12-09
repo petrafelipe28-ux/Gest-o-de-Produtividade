@@ -109,8 +109,9 @@ export const Header: React.FC<HeaderProps> = ({
         const response = await fetch('/api/lancamentos/resumo', { signal: controller.signal });
         if (!response.ok) throw new Error('Contagem indisponível');
         const data = await response.json();
-        if (!Number.isInteger(data.totalHoje) || data.totalHoje < 0) throw new Error('Contagem inválida');
-        if (!controller.signal.aborted) setLaunchesTodayCount(data.totalHoje);
+        const count = data.totalProducaoHoje ?? data.totalHoje;
+        if (!Number.isInteger(count) || count < 0) throw new Error('Contagem inválida');
+        if (!controller.signal.aborted) setLaunchesTodayCount(count);
       } catch {
         if (!controller.signal.aborted) setLaunchesTodayCount(null);
       }
@@ -390,6 +391,7 @@ export const Header: React.FC<HeaderProps> = ({
             <Boxes className="w-4 h-4" />
             <span>Lançamentos</span>
             <span
+              title="Produção do dia: lançamentos individuais e saldo informado sem duplicidade"
               className={`nav-badge text-[11px] font-mono px-1.5 py-0.5 rounded ${
                 activeTab === 'lancamentos'
                   ? 'font-bold'
