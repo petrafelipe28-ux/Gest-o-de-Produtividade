@@ -446,6 +446,7 @@ export const RankingView: React.FC = () => {
                 Caixas Lançadas no Período ({selectedColabLaunches.length})
               </h4>
 
+              {selectedColab.saldoInformado && <p className="text-xs text-[#D4C3B3] pb-2">Saldo de produção de 09/12: {selectedColab.saldoInformado.pedidos} pedidos, {selectedColab.saldoInformado.itens} itens e {selectedColab.saldoInformado.caixas} caixas sem detalhamento individual neste relatório. Os lançamentos abaixo são somente os registros existentes.</p>}
               {selectedColabLaunches.length === 0 ? (
                 <p className="text-xs text-[#D4C3B3] py-4 text-center">
                   Nenhum lançamento no período filtrado.

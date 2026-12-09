@@ -1,5 +1,6 @@
 import { reportedMaterials } from '../src/utils/reportedMaterials';
 import { declaredPicking0712, declaredPickingDay } from '../src/utils/declaredPicking0912';
+import { includesPickingProductionDay, isPickingProductionDay, pickingProductionAdjustments } from './pickingProductionAdjustments';
 import { normalizePickingName } from '../src/utils/picking0712';
 import { Lancamento, Separador, RankingItem, RankingSummary, ClassificacaoRanking } from '../src/types';
 
@@ -40,6 +41,9 @@ export function calculateRanking(
     pedidosSet: Set<string>;
     total_caixas: number;
     lancamentos_ids: string[];
+    declaredOrders?: number;
+    declaredItems?: number;
+    declaredBoxes?: number;
   }>();
 
   // Initialize for all relevant separadores
@@ -75,7 +79,7 @@ export function calculateRanking(
       map.set(l.separador_id, entry);
     }
 
-    entry.total_itens += l.pedidoPendente ? 0 : (Number(l.itens) || 1);
+    entry.total_itens += l.pedidoPendente ? 0 : (isPickingProductionDay(l.data) ? (Number.isFinite(Number(l.itens)) && Number(l.itens)>=0 ? Number(l.itens) : 0) : (Number(l.itens) || 1));
     entry.pedidosSet.add(l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido);
     entry.total_caixas += 1;
     entry.lancamentos_ids.push(l.id);
@@ -88,9 +92,26 @@ export function calculateRanking(
     const entries=[...map.values()].filter(e=>normalizePickingName(e.separador.nome)===detail.name);
     if(entries.length===1)entries[0].total_itens+=detail.adjustment;
   }
+  // Merge the same aggregate balance used by the daily summary before normalization.
+  // Only match real registered collaborators; do not generate synthetic launch IDs.
+  let declaredOrders=0,declaredBoxes=0;
+  if(includesPickingProductionDay(startDate,endDate)){
+    for(const detail of pickingProductionAdjustments(filtered)){
+      const entries=[...map.values()].filter(e=>normalizePickingName(e.separador.nome)===detail.name);
+      if(entries.length!==1)continue;
+      const entry=entries[0];
+      entry.declaredOrders=detail.pedidos;
+      entry.declaredItems=detail.itens;
+      entry.declaredBoxes=detail.caixas;
+      entry.total_itens+=detail.itens;
+      entry.total_caixas+=detail.caixas;
+      declaredOrders+=detail.pedidos;
+      declaredBoxes+=detail.caixas;
+    }
+  }
   // Compute base raw metrics for each separador
   const rawList = Array.from(map.values()).map(e => {
-    const total_pedidos = e.pedidosSet.size;
+    const total_pedidos = e.pedidosSet.size + (e.declaredOrders||0);
     const itens_por_pedido = total_pedidos > 0 ? (e.total_itens / total_pedidos) : 0;
     return {
       separador_id: e.separador.id,
@@ -100,7 +121,8 @@ export function calculateRanking(
       total_pedidos,
       total_caixas: e.total_caixas,
       itens_por_pedido,
-      lancamentos_ids: e.lancamentos_ids
+      lancamentos_ids: e.lancamentos_ids,
+      saldoInformado: e.declaredOrders||e.declaredItems||e.declaredBoxes ? {pedidos:e.declaredOrders||0,itens:e.declaredItems||0,caixas:e.declaredBoxes||0} : undefined
     };
   });
 
@@ -140,7 +162,8 @@ export function calculateRanking(
       score: Number(score.toFixed(4)),
       classificacao,
       posicao: 1, // will be assigned after sort
-      lancamentos_ids: r.lancamentos_ids
+      lancamentos_ids: r.lancamentos_ids,
+      ...(r.saldoInformado ? {saldoInformado:r.saldoInformado} : {})
     };
   });
 
@@ -157,14 +180,14 @@ export function calculateRanking(
   });
 
   const totalItens = rankedItems.reduce((acc, item) => acc + item.total_itens, 0);
-  const totalPedidos = new Set(filtered.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size;
-  const totalCaixas = filtered.length;
+  const totalPedidos = new Set(filtered.map(l => (l.pedidoPendente ? 'PROVISORIO_CAIXA:'+l.caixa : l.pedido))).size + declaredOrders;
+  const totalCaixas = filtered.length + declaredBoxes;
 
   return {
     periodo: periodoName,
     dataInicio: startDate || (filtered.length > 0 ? filtered[filtered.length - 1].data : new Date().toISOString()),
     dataFim: endDate || (filtered.length > 0 ? filtered[0].data : new Date().toISOString()),
-    totalSeparadores: rankedItems.filter(i => i.total_caixas > 0).length,
+    totalSeparadores: rankedItems.filter(i => i.total_caixas > 0 || i.total_pedidos > 0).length,
     totalItens,
     totalPedidos,
     totalCaixas,

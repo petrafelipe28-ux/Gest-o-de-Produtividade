@@ -76,3 +76,42 @@ test('produção acima do declarado não é reduzida',()=>{
  const result=summarizeLaunches(rows,new Date('2026-12-09T15:00:00Z'));
  assert.equal(result.totalPedidosHoje,441);assert.equal(result.totalItensHoje,2954);
 });
+
+const rankCode=(await build({entryPoints:['server/ranking.ts'],bundle:true,platform:'node',format:'esm',write:false})).outputFiles[0].text;
+const {calculateRanking}=await import('data:text/javascript;base64,'+Buffer.from(rankCode).toString('base64'));
+const dayStart='2026-12-09T03:00:00.000Z',dayEnd='2026-12-10T02:59:59.999Z';
+const options={startDate:dayStart,endDate:dayEnd,onlyActive:true,periodoName:'Hoje'};
+const expected=[['CLAUDIA VALERIA',101,818,100],['GUSTAVO',80,682,80],['LUCAS CONDE',79,543,79],['BRUNO HENRIQUE',80,480,80],['EDUARDO',40,221,40],['DAIANE TEREZA',20,144,20],['GABRIEL BORGES',40,0,40]];
+const seps=expected.map(([nome],i)=>({id:String(i),nome,ativo:true}));
+const borgesCode=(await build({entryPoints:['src/utils/declaredPicking0912.ts'],bundle:true,platform:'node',format:'esm',write:false})).outputFiles[0].text;
+const {borgesBoxes}=await import('data:text/javascript;base64,'+Buffer.from(borgesCode).toString('base64'));
+const provisional=()=>borgesBoxes.map((caixa,i)=>({id:'B'+i,data:dayStart,separador_id:'6',separador_nome:'GABRIEL BORGES',caixa,pedido:'',itens:0,pedidoPendente:true}));
+test('reproduz as capturas: 40 registros, 440 pedidos, 2888 itens em todos os indicadores',()=>{
+ const rows=provisional(),daily=summarizeLaunches(rows,new Date(dayStart)),ranking=calculateRanking(rows,seps,options);
+ assert.equal(daily.totalHoje,40);assert.equal(daily.totalProducaoHoje,440);
+ assert.equal(ranking.totalPedidos,daily.totalPedidosHoje);assert.equal(ranking.totalItens,daily.totalItensHoje);
+ assert.equal(ranking.totalPedidos,440);assert.equal(ranking.totalItens,2888);
+ assert.equal(ranking.totalSeparadores,7);assert.equal(ranking.totalCaixas,439);
+ for(const [name,pedidos,itens,caixas] of expected){
+   const row=ranking.items.find(r=>r.separador_nome===name);
+   assert.deepEqual([row.total_pedidos,row.total_itens,row.total_caixas],[pedidos,itens,caixas]);
+   assert.equal(row.lancamentos_ids.length,name==='GABRIEL BORGES'?40:0);
+ }
+ assert.equal(ranking.items[0].separador_nome,'CLAUDIA VALERIA');
+ assert.equal(ranking.items[0].score,Number((0.5+0.3+0.2*((818/101)/(682/80))).toFixed(4)));
+});
+test('ranking e resumo acompanham conferencia e novas producoes sem duplicar',()=>{
+ const rows=provisional();
+ rows[0]={...rows[0],pedido:'545950928',itens:7,pedidoPendente:false};
+ rows.push({id:'A',data:dayStart,caixa:'C1',pedido:'P1',itens:10,separador_id:'0',separador_nome:'CLAUDIA VALERIA',pickingSemHorario:true,dataCaptacao:'2026-12-07'});
+ rows.push({id:'N',data:'2026-12-09T14:00:00Z',caixa:'C2',pedido:'P2',itens:5,separador_id:'0',separador_nome:'CLAUDIA VALERIA'});
+ const daily=summarizeLaunches(rows,new Date(dayStart)),ranking=calculateRanking(rows,seps,options);
+ assert.equal(daily.totalProducaoHoje,441);
+ assert.equal(daily.totalPedidosHoje,441);assert.equal(daily.totalItensHoje,2900);
+ assert.equal(ranking.totalPedidos,441);assert.equal(ranking.totalItens,2900);
+ assert.equal(ranking.items.find(r=>r.separador_id==='6').total_pedidos,40);
+ const other=calculateRanking(rows,seps,{startDate:'2026-12-10T03:00:00Z',endDate:'2026-12-11T02:59:59Z'});
+ assert.equal(other.totalPedidos,0);assert.equal(other.totalItens,0);
+ const wide=calculateRanking(rows,seps,{startDate:'2026-12-08T03:00:00Z',endDate:'2026-12-11T02:59:59Z'});
+ assert.equal(wide.totalPedidos,441);assert.equal(wide.totalItens,2900);
+});

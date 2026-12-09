@@ -90,6 +90,7 @@ export interface RankingItem {
   classificacao: ClassificacaoRanking;
   posicao: number;
   lancamentos_ids: string[];
+  saldoInformado?: {pedidos:number;itens:number;caixas:number};
 }
 
 export interface RankingSummary {
