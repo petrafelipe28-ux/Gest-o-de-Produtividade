@@ -28,3 +28,6 @@ Base: PR #24 (518 pedidos e 4.356 itens declarados de 09/12). Não publicar sem 
 
 ## Limites
 Não se recupera material que não existe em fonte autorizada. Não se comprova a lista Microsoft a partir de testes simulados. A rotina não transforma totais agregados em números de materiais por caixa. Sem acesso real, não afirmar que todos os itens foram recuperados.
+
+## Auditoria operacional antes da autorização
+Execute `node scripts/diagnosticar-picking-base.mjs backup.json 2026-12-09` com backup JSON contendo `lancamentos` e `caixas_base`. Somente leitura, sem DB, rede ou credenciais; mostra itens realmente registrados, materiais recuperáveis da base, faltantes, divergências e possíveis diferenças de registros já confirmados por colaborador. Candidato não significa confirmação no diário. O backup precisa ser atual; não substitui validar o Power Automate. 

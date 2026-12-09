@@ -70,3 +70,11 @@ test('Excel materials column recognized, blank or fractional quantities cannot b
  assert.equal(parsed.rows[0].itens,7);
  assert.ok(parsed.rows.slice(1).every(r=>r.status==='invalido'&&r.itens===0));
 });
+
+test('diagnóstico offline informa materiais recuperáveis sem alterar backup nem imprimir pedidos',async()=>{
+ const {diagnoseBase}=await import('../scripts/diagnosticar-picking-base.mjs');
+ const data={lancamentos:[original],caixas_base:[base]};
+ const before=JSON.stringify(data),result=await diagnoseBase(data,'2026-12-11');
+ assert.equal(result.total.pedidosProvisorios,1);assert.equal(result.total.itensRecuperaveis,7);assert.equal(result.total.conciliaveis,1);
+ assert.equal(JSON.stringify(data),before);assert.ok(!JSON.stringify(result).includes(base.pedido));assert.ok(!JSON.stringify(result).includes(base.caixa));
+});
