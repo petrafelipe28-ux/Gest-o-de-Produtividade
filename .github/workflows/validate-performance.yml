@@ -1,7 +1,7 @@
 name: Validate internal performance changes
 on:
   push:
-    branches: [otimizacao-interna-0712, otimizacao-bipes-0712, picking-retroativo-0912, corrigir-data-borges-0912]
+    branches: [otimizacao-interna-0712, otimizacao-bipes-0712, picking-retroativo-0912, corrigir-data-borges-0912, picking-data-producao-0912]
   pull_request:
     branches: [main]
 permissions:
