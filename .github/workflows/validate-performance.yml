@@ -18,5 +18,5 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --no-audit --no-fund
-      - run: node --test tests/launch-index.test.mjs tests/lancamentos-cache.test.mjs tests/caixa-lookup-index.test.mjs tests/caixas-freshness.test.mjs tests/operation-report-equivalence.test.mjs tests/caixas-read-economy.test.mjs tests/picking-import.test.mjs tests/picking-retroativo.test.mjs
+      - run: node --test tests/launch-index.test.mjs tests/lancamentos-cache.test.mjs tests/caixa-lookup-index.test.mjs tests/caixas-freshness.test.mjs tests/operation-report-equivalence.test.mjs tests/caixas-read-economy.test.mjs tests/picking-import.test.mjs tests/picking-retroativo.test.mjs tests/daily-summary.test.mjs
       - run: npm run build
