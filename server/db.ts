@@ -1,5 +1,6 @@
 import { picking0712Rows, picking0712PreviousRows, picking0712AdditionalRows, picking0712Day, normalizePickingName } from '../src/utils/picking0712';
 import {recordDbUsage} from './dbUsage';
+import {normalizePickingDate} from '../src/utils/parsePickingImport';
 import {planCaixasImport} from './caixasImportPlan';
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
 import { CaixaLookupIndex } from './caixaLookupIndex';
@@ -1609,33 +1610,37 @@ class Database {
     const body=input as {rows?:unknown;allowProvisional?:unknown;day?:unknown};
     if(!body||!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>32)throw bad('Informe de 1 a 32 pedidos por lote.');
     const today=getSaoPauloDateStr(Date.now());
-    if(body.day!==today)throw bad('A importação deve corresponder ao dia atual de São Paulo.');
+    const day=typeof body.day==='string'?normalizePickingDate(body.day):undefined;
+    if(!day||day!==body.day||day>today)throw bad('Informe uma data operacional válida, não futura, em AAAA-MM-DD.');
+    const historical=day<today;
     const rows=body.rows.map((raw:any)=>{
       if(!raw||typeof raw.caixa!=='string'||typeof raw.pedido!=='string'||typeof raw.name!=='string'||!/^\d{10}$/.test(raw.caixa)||!/^\d{9}$/.test(raw.pedido)||!raw.name.trim()||raw.name.length>120)throw bad('Caixa, pedido ou colaborador inválido.');
       return {caixa:raw.caixa,pedido:raw.pedido,name:normalizePickingName(raw.name)};
     }).sort((a,b)=>a.caixa.localeCompare(b.caixa));
     if(new Set(rows.map(r=>r.caixa)).size!==rows.length||new Set(rows.map(r=>r.pedido)).size!==rows.length)throw bad('Caixas ou pedidos repetidos no lote.');
-    const payload={day:today,rows,allowProvisional:body.allowProvisional===true};
+    const payload={day,rows,allowProvisional:body.allowProvisional===true};
     const identity=confirmationIdentity('picking-admin-v1',payload,'picking_'+createHash('sha256').update(JSON.stringify(payload)).digest('hex'));
     return this.runLancamentosWrite(async()=>{
       if(getSaoPauloDateStr(Date.now())!==today)throw bad('Data alterada durante a importação; confira o dia.');
       if(!this.caixasBaseStatus.ready)throw bad('Base Geral indisponível; nenhuma gravação foi realizada.',503);
       const prior=await readContingencia(identity);
       if(prior){
-        const stillPresent=prior.rows.every(row=>this.data.lancamentos.some(old=>old.id===row.id&&old.caixa===row.caixa&&old.pedido===row.pedido&&old.separador_id===row.separador_id));
+        const stillPresent=prior.rows.every(row=>this.data.lancamentos.some(old=>old.id===row.id&&old.caixa===row.caixa&&old.pedido===row.pedido&&old.separador_id===row.separador_id&&getSaoPauloDateStr(Date.parse(old.data))===day));
         if(!stillPresent)throw bad('Lote anterior alterado; confira o histórico antes de repetir.',409);
         return {...prior.response,replayed:true};
       }
       const additions:Lancamento[]=[];
       let existing=0;
       const now=new Date().toISOString();
+      // Date-only historical rows have a storage anchor, not a claimed beep time.
+      const operationalDate=historical?new Date(day+'T00:00:00-03:00').toISOString():now;
       for(const entry of rows){
         const matches=this.data.separadores.filter(sep=>normalizePickingName(sep.nome)===entry.name);
         if(matches.length!==1)throw bad('Cadastro de colaborador não confirmado: '+entry.name,409);
         const sep=matches[0];
         const hits=this.launchIndex.candidates(this.data.lancamentos,[entry.caixa,entry.pedido]).filter(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa));
         if(hits.length){
-          if(hits.length===1&&hits[0].caixa===entry.caixa&&hits[0].pedido===entry.pedido&&hits[0].separador_id===sep.id&&getSaoPauloDateStr(Date.parse(hits[0].data))===today){existing++;continue;}
+          if(hits.length===1&&hits[0].caixa===entry.caixa&&hits[0].pedido===entry.pedido&&hits[0].separador_id===sep.id&&getSaoPauloDateStr(Date.parse(hits[0].data))===day){existing++;continue;}
           throw bad('Lançamento existente divergente: '+entry.caixa,409);
         }
         if(!sep.ativo)throw bad('Colaborador inativo: '+entry.name,409);
@@ -1645,7 +1650,7 @@ class Database {
         if(additions.some(row=>areCodesMatching(row.caixa,entry.caixa)||areCodesMatching(row.pedido,entry.pedido)||areCodesMatching(row.caixa,entry.pedido)||areCodesMatching(row.pedido,entry.caixa)))throw bad('Identificação repetida dentro do lote: '+entry.caixa,409);
         const valid=!!box&&Number.isSafeInteger(box.itens)&&box.itens>0;
         if(!valid&&body.allowProvisional!==true)throw bad('Materiais não confirmados na Base Geral: '+entry.caixa+'. Autorize provisórios ou confira a base.',409);
-        additions.push({id:'lanc_'+randomUUID(),data:now,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,pedido:entry.pedido,itens:valid?box!.itens:0,...(!valid?{pedidoPendente:true}:{}),autor:actor.name,autor_email:actor.email,observacoes:valid?'Importação administrativa de picking.':'Provisório: pedido informado, materiais aguardando confirmação.',createdAt:now});
+        additions.push({id:'lanc_'+randomUUID(),data:operationalDate,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,pedido:entry.pedido,itens:valid?box!.itens:0,...(!valid?{pedidoPendente:true}:{}),autor:actor.name,autor_email:actor.email,observacoes:(historical?'Importação administrativa retroativa sem horário informado. ':'')+(valid?'Importação administrativa de picking.':'Provisório: pedido informado, materiais aguardando confirmação.'),createdAt:now});
       }
       const response={lancamentos:additions,totalInserted:additions.length,duplicatesCount:existing,provisorios:additions.filter(row=>row.pedidoPendente).length,itens:additions.reduce((n,row)=>n+row.itens,0)};
       if(!additions.length)return response;
@@ -3730,7 +3735,7 @@ class Database {
       // A. Coleta dos lançamentos
       if (Array.isArray(this.data.lancamentos)) {
         for (const lanc of opLaunches) {
-          if (!lanc.data) continue;
+          if (!lanc.data || lanc.observacoes?.startsWith('Importação administrativa retroativa sem horário informado.')) continue;
           const confirmationTime = lanc.loteConfirmadoEm || lanc.data;
           const dt = context.local(new Date(confirmationTime).getTime());
           if (dt.date >= startDate && dt.date <= endDate) {
@@ -3953,7 +3958,7 @@ opLancamentosPeriodo = opLancamentosPeriodo.filter(
 
     const lotesConfirmados = resumirLotesConfirmados(opLancamentosPeriodo);
       // Não reutiliza um grupo antigo quando o lançamento mais recente não tem vínculo.
-      const ultimoRegistro = [...opLancamentosPeriodo].sort((a, b) =>
+      const ultimoRegistro = opLancamentosPeriodo.filter(l=>!l.observacoes?.startsWith('Importação administrativa retroativa sem horário informado.')).sort((a, b) =>
         Date.parse(b.createdAt || b.data) - Date.parse(a.createdAt || a.data))[0];
       const ultimoLoteConfirmado = ultimoRegistro?.loteConfirmacaoId
         ? lotesConfirmados.find(l => l.id === ultimoRegistro.loteConfirmacaoId)
