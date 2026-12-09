@@ -55,6 +55,8 @@ export interface Lancamento {
   pedidoPendente?: boolean;
   /** Administrative import with a date but no actual scan time. */
   pickingSemHorario?: boolean;
+  /** Date the order was captured, independent of the production date. */
+  dataCaptacao?: string;
   loteConfirmacaoId?: string;
   loteConfirmadoEm?: string;
   id: string;
