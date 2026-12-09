@@ -28,3 +28,44 @@ test('validates real dates and refuses future dates and date conflicts',()=>{
  assert.equal(parse(row+'07/12/2026\n'+row+'08/12/2026','2026-12-09').errors.length,1);
  assert.equal(parse(row+'07/12/2026\n'+row+'07/12/2026','2026-12-09').duplicates,1);
 });
+
+import {readFileSync} from 'node:fs';
+const source=readFileSync('server/db.ts','utf8');
+const start=source.indexOf('async importarPickingAdministrativo('),end=source.indexOf('  public async importarLoteContingencia(',start);
+assert.ok(start>=0&&end>start);
+const method=source.slice(start,end);
+const isolated=await build({stdin:{contents:`
+import {normalizePickingDate} from './src/utils/parsePickingImport';
+import {randomUUID,createHash} from 'node:crypto';
+const getSaoPauloDateStr=ms=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));
+const normalizePickingName=s=>s.trim().toUpperCase();
+const areCodesMatching=(a,b)=>!!a&&a===b;
+const confirmationIdentity=(_kind,payload,id)=>({payload,id});
+const receipts=new Map();
+const readContingencia=async id=>receipts.get(id.id);
+const commitContingencia=async(id,rows,response,tempos)=>{const receipt={rows,response,tempos};receipts.set(id.id,receipt);return receipt};
+export class Fixture{
+ data={lancamentos:[],separadores:[{id:'a',nome:'BRUNO HENRIQUE',ativo:true}]};
+ caixasBaseStatus={ready:true};pendingLancamentosCount=0;
+ contingenciaAtiva=()=>true;runLancamentosWrite=fn=>fn();
+ launchIndex={candidates:rows=>rows};
+ findCaixaByCodeSync=()=>({caixa:'1669036812',pedido:'545950928',itens:6});
+ findDuplicateLancamento=()=>undefined;
+ publishConfirmedLancamentos=async(rows,tempos)=>{if(tempos.length)throw Error('horários artificiais');this.data.lancamentos.push(...rows)};
+ ${method}
+}
+`,loader:'ts',resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false});
+const {Fixture}=await import('data:text/javascript;base64,'+Buffer.from(isolated.outputFiles[0].text).toString('base64'));
+test('servidor aceita data retroativa, mantém data real da gravação e não cria registro de tempo; reenvio é idempotente',async()=>{
+ const f=new Fixture(), actor={name:'Gestor',email:'gestor@example.invalid'};
+ const input={day:'2026-12-07',rows:[{caixa:'1669036812',pedido:'545950928',name:'BRUNO HENRIQUE'}]};
+ const a=await f.importarPickingAdministrativo(input,actor);
+ assert.equal(a.totalInserted,1);assert.equal(a.lancamentos[0].data,'2026-12-07T03:00:00.000Z');
+ assert.match(a.lancamentos[0].observacoes,/sem horário informado/);
+ assert.equal(a.lancamentos[0].itens,6);assert.equal(a.lancamentos[0].loteConfirmacaoId,undefined);
+ const again=await f.importarPickingAdministrativo(input,actor);
+ assert.equal(again.replayed,true);assert.equal(f.data.lancamentos.length,1);
+ await assert.rejects(f.importarPickingAdministrativo({...input,day:'2026-12-06'},actor),/divergente/);
+ await assert.rejects(f.importarPickingAdministrativo({...input,day:'2099-01-01'},actor),/data operacional/);
+ await assert.rejects(f.importarPickingAdministrativo({...input,day:'2026-02-30'},actor),/data operacional/);
+});
