@@ -32,6 +32,8 @@ interface SharePointConfigData {
   pedidosLiberados?: boolean;
   pedidosPendentes?: number;
   pedidosConfirmados?: number;
+  pedidosEmRetentativa?: number;
+  proximaRetentativa?: string;
 }
 
 interface SharePointSyncModalProps {
@@ -301,7 +303,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             </div>
           </div>
 
-          {config.lastMessage && <div role="status" className="text-xs text-[#D4C3B3] border border-[rgba(230,215,195,0.15)] rounded-[6px] p-2">{config.lastMessage}{config.pedidosPendentes !== undefined && <> · Pedidos na fila: {config.pedidosPendentes} · Gravações confirmadas na fila durável: {config.pedidosConfirmados ?? 0}</>}</div>}
+          {config.lastMessage && <div role="status" className="text-xs text-[#D4C3B3] border border-[rgba(230,215,195,0.15)] rounded-[6px] p-2">{config.lastMessage}{config.pedidosPendentes !== undefined && <> · Pedidos na fila: {config.pedidosPendentes} · Gravações confirmadas na fila durável: {config.pedidosConfirmados ?? 0} · Pedidos em retentativa individual: {config.pedidosEmRetentativa ?? 0}</>}{config.proximaRetentativa && <> · Nova tentativa geral após {new Date(config.proximaRetentativa).toLocaleTimeString('pt-BR')}</>}</div>}
 
           {/* Blindagem Explanation */}
           <div className="bg-[#2D8A66]/15 border border-[#2D8A66]/30 rounded-[8px] p-3 flex items-start gap-2.5 text-[#F7EFE5]">
@@ -462,7 +464,7 @@ export const SharePointSyncModal: React.FC<SharePointSyncModalProps> = ({
             </div>
 
             <p className="text-[11px] text-[#D4C3B3]">
-              No gatilho HTTP do Power Automate, cole este JSON no campo <strong>Esquema JSON do corpo da solicitação</strong>. Para pedidos, use Pedido como chave única: UPSERT cria apenas se não existir e atualiza se existir. Responda HTTP 200 após a gravação, com ok=true, pedido, operacao e chave_evento iguais aos recebidos. HTTP 202 não confirma gravação. Trate TESTE separadamente, sem criar pedidos.
+              No gatilho HTTP do Power Automate, cole este JSON no campo <strong>Esquema JSON do corpo da solicitação</strong>. Para pedidos, use Pedido como chave única: UPSERT cria apenas se não existir e atualiza se existir. Responda HTTP 200 após a gravação, com ok=true, pedido, operacao e chave_evento iguais aos recebidos. HTTP 202 não confirma gravação. Rejeição exclusiva de um pedido: HTTP 400, 409 ou 422 com ok=false, escopo=pedido e as mesmas chaves recebidas. Falhas gerais pausam a fila. Trate TESTE separadamente, sem criar pedidos.
             </p>
 
             <pre className="bg-[#231523] border border-[rgba(230,215,195,0.15)] rounded-[6px] p-3 text-[10px] font-mono text-[#F7EFE5] overflow-x-auto max-h-36">

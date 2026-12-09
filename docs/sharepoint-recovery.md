@@ -13,7 +13,7 @@ O envio de pedidos da fila Redis exige SHAREPOINT_UPSERT_READY=true. Não confun
 7. Se houver falhas, desabilitar a liberação e investigar, sem descartar pendências.
 
 ## Ritmo
-O worker atual tenta até quatro eventos a cada 30 segundos; a fila histórica pode exigir várias horas mesmo com o destino saudável. Falha de ACK interrompe o ciclo e mantém o evento.
+O worker atual tenta até quatro eventos a cada 30 segundos; a fila histórica pode exigir várias horas mesmo com o destino saudável. O cursor avança entre ciclos, com leitura atualizada do registro antes de enviar. Uma rejeição explicitamente identificada como exclusiva de um pedido (HTTP 400/409/422, ok:false, escopo:pedido e identidade exata) preserva esse evento e permite continuar os demais, com retentativa de 1 a 60 minutos. Respostas incertas, falhas de rede, autenticação ou limitação pausam os envios por cinco minutos. Nenhuma falha apaga eventos. O estado de espera é em memória; reinícios não perdem a fila Redis.
 
 ## Limites
 Não há acesso ao fluxo Microsoft nem à lista real neste repositório. Este procedimento não comprova que o destino já implementa UPSERT. Não alterar data, materiais ou registros de produção para contornar a fila.
