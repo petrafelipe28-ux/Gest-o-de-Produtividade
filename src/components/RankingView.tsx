@@ -1,5 +1,4 @@
 import { DailyProductionTotals } from './DailyProductionTotals';
-import { PickingDeclared0712 } from './PickingDeclared0712';
 import { RankingRace } from './RankingRace';
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
@@ -88,7 +87,6 @@ export const RankingView: React.FC = () => {
   return (
     <div className="space-y-4 text-[#F7EFE5]">
       <DailyProductionTotals />
-      {rankingData?.pickingDeclarado&&<PickingDeclared0712 report={rankingData.pickingDeclarado}/>}
       {error && <div role="alert" className="rounded-lg border border-rose-300 p-3 text-sm">
         {error} {rankingData && 'Exibindo a última consulta concluída.'}
         <button type="button" className="ml-3 underline" onClick={() => setRetry(n => n + 1)}>Tentar novamente</button>

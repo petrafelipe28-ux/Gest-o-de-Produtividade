@@ -42,3 +42,37 @@ test('produção declarada de 07/12 não cria pedidos nem duplica materiais do d
  assert.equal(actual.producaoInformada.totalPedidos,543);
  assert.equal(summarizeLaunches([],new Date('2026-12-08T03:00:00Z')).producaoInformada,undefined);
 });
+
+test('produção 09/12 aparece nos totais diários sem criar lançamentos',()=>{
+ const now=new Date('2026-12-09T14:00:00Z');
+ const result=summarizeLaunches([],now);
+ assert.equal(result.totalPedidosHoje,440);
+ assert.equal(result.totalItensHoje,2888);
+ assert.equal(result.totalHoje,0);
+ assert.equal(result.total,0);
+ const tomorrow=summarizeLaunches([],new Date('2026-12-10T03:00:00Z'));
+ assert.equal(tomorrow.totalPedidosHoje,0);assert.equal(tomorrow.totalItensHoje,0);
+});
+test('importação e complemento do mesmo picking não duplicam totais; bipes externos permanecem',()=>{
+ const now=new Date('2026-12-09T14:00:00Z');
+ const data='2026-12-09T03:00:00Z';
+ const admin={data,pickingSemHorario:true,dataCaptacao:'2026-12-07',separador_nome:'CLAUDIA VALERIA'};
+ const rows=[{...admin,caixa:'C1',pedido:'P1',itens:10},
+   {...admin,caixa:'C2',pedido:'',itens:0,pedidoPendente:true},
+   {data,caixa:'1669092518',pedido:'',itens:0,pedidoPendente:true,separador_nome:'GABRIEL BORGES'}];
+ let result=summarizeLaunches(rows,now);
+ assert.equal(result.totalPedidosHoje,440);assert.equal(result.totalItensHoje,2888);
+ rows[2]={...rows[2],pedido:'545950928',itens:7,pedidoPendente:false};
+ result=summarizeLaunches(rows,now);
+ assert.equal(result.totalPedidosHoje,440);assert.equal(result.totalItensHoje,2895);
+ rows.push({data:now.toISOString(),pedido:'P3',itens:5,separador_nome:'CLAUDIA VALERIA'},
+   {...admin,dataCaptacao:'2026-12-08',pedido:'P4',itens:3});
+ result=summarizeLaunches(rows,now);
+ assert.equal(result.totalPedidosHoje,442);assert.equal(result.totalItensHoje,2903);
+});
+test('produção acima do declarado não é reduzida',()=>{
+ const data='2026-12-09T03:00:00Z';
+ const rows=Array.from({length:21},(_,i)=>({data,pickingSemHorario:true,separador_nome:'DAIANE TEREZA',pedido:'D'+i,itens:10}));
+ const result=summarizeLaunches(rows,new Date('2026-12-09T15:00:00Z'));
+ assert.equal(result.totalPedidosHoje,441);assert.equal(result.totalItensHoje,2954);
+});
