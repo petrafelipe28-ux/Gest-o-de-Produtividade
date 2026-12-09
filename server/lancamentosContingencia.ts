@@ -1,3 +1,4 @@
+import {isBorgesDateCorrection} from '../src/utils/declaredPicking0912';
 import { createHash } from 'node:crypto';
 import type { Lancamento, TempoOperacao } from '../src/types';
 import { getRedisClient } from './redis';
@@ -324,8 +325,9 @@ export async function reconciliarDiarioPicking(identity:Identity, additions:Lanc
   for(const p of patches){
    const old=receipt.rows.find(row=>row.id===p.original.id),next=p.next;
    if(mapped.has(p.original.id))throw fail('Complemento repetido.');
+   const dateOnly=!!old&&isBorgesDateCorrection(old,next.data)&&next.pedido===''&&next.pedidoPendente===true&&next.itens===0&&next.pickingSemHorario===true;
    if(!old||!old.pedidoPendente||old.itens!==0||old.caixa!==p.original.caixa||old.pedido!==p.original.pedido||old.data!==p.original.data||old.separador_id!==p.original.separador_id||
-      next.id!==old.id||next.caixa!==old.caixa||next.data!==old.data||next.separador_id!==old.separador_id||(old.pedido&&old.pedido!==next.pedido)||!/^\d{9}$/.test(next.pedido)||
+      next.id!==old.id||next.caixa!==old.caixa||(!dateOnly&&next.data!==old.data)||next.separador_id!==old.separador_id||(old.pedido&&old.pedido!==next.pedido)||(!dateOnly&&!/^\d{9}$/.test(next.pedido))||
       (next.pedidoPendente?next.itens!==0:!Number.isSafeInteger(next.itens)||next.itens<=0)||!receipt.response.lancamentos.some((row:Lancamento)=>row.id===old.id))throw fail('Provisório original divergente: '+p.original.caixa);
    // Every old box alias must still belong to its original receipt.
    const oldKeys=caixaAliases(old.caixa).map(k=>'a:'+k);
