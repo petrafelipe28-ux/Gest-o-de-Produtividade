@@ -88,7 +88,7 @@ export const RankingView: React.FC = () => {
   return (
     <div className="space-y-4 text-[#F7EFE5]">
       <DailyProductionTotals />
-      {periodo==='personalizado'&&customStart&&customEnd&&customStart<='2026-12-07'&&customEnd>='2026-12-07'&&<PickingDeclared0712 lancamentos={lancamentos}/>}
+      {rankingData?.pickingDeclarado&&<PickingDeclared0712 report={rankingData.pickingDeclarado}/>}
       {error && <div role="alert" className="rounded-lg border border-rose-300 p-3 text-sm">
         {error} {rankingData && 'Exibindo a última consulta concluída.'}
         <button type="button" className="ml-3 underline" onClick={() => setRetry(n => n + 1)}>Tentar novamente</button>
