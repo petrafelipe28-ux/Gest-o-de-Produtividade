@@ -1,7 +1,7 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {build} from 'esbuild';import {readFileSync} from 'node:fs';import {createHash} from 'node:crypto';
 async function load(path){const code=(await build({entryPoints:[path],bundle:true,platform:'node',format:'esm',write:false})).outputFiles[0].text;return import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'))}
 const {parsePickingImport,parsePickingDate}=await load('src/utils/parsePickingImport.ts');
-const {declaredPicking0712,borgesBoxes}=await load('src/utils/declaredPicking0912.ts');
+const {declaredPicking0712,borgesBoxes,isPickingProductionDateCorrection}=await load('src/utils/declaredPicking0912.ts');
 test('datas retroativas, zero, nome composto, linha incompleta e datas diferentes',()=>{
  const result=parsePickingImport('Caixa\tPedido\tColaborador\tData\n1669036812\t545950928\tBRUNO HENRIQUE\t07/12/2026\n| 1669092518 | 0 | GABRIEL BORGES | |\n| 1669094146 | 0 | GABRIEL BORGES | |\n| | | CLAUDIA VALERIA | |\n1669094138 545950929 GABRIEL BORGES 08/12/2026','2026-12-07','2026-12-09');
  assert.deepEqual(result.errors,[]);assert.equal(result.rows.length,4);assert.equal(result.skipped,1);assert.equal(result.rows[1].pedido,'');assert.equal(result.rows[2].day,'2026-12-07');assert.equal(result.rows[3].day,'2026-12-08');assert.equal(parsePickingDate('31/02/2026'),null);
@@ -10,7 +10,7 @@ test('datas retroativas, zero, nome composto, linha incompleta e datas diferente
 test('controle informado: 440/2888, só complementos exatos de Borges acrescentam materiais',()=>{
  assert.equal(borgesBoxes.length,40);assert.equal(new Set(borgesBoxes).size,40);
  const initial=declaredPicking0712([]);assert.equal(initial.totalPedidos,440);assert.equal(initial.totalMaterials,2888);
- const row={caixa:borgesBoxes[0],pedido:'545950928',data:'2026-12-07T03:00:00Z',separador_nome:'GABRIEL BORGES',itens:7,pedidoPendente:false};
+ const row={caixa:borgesBoxes[0],pedido:'545950928',data:'2026-12-09T03:00:00Z',separador_nome:'GABRIEL BORGES',itens:7,pedidoPendente:false};
  assert.equal(declaredPicking0712([row]).totalMaterials,2895);assert.equal(declaredPicking0712([row]).totalPedidos,440);
  assert.equal(declaredPicking0712([{...row,pedidoPendente:true}]).totalMaterials,2888);
  assert.equal(declaredPicking0712([row,row]).totalMaterials,2888);
@@ -22,7 +22,7 @@ const source=readFileSync('server/lancamentosContingencia.ts','utf8');
 const start=source.indexOf('export async function reconciliarDiarioPicking(');
 const pre=source.slice(source.indexOf('export const JOURNAL'),source.indexOf('export async function readContingencia')).replace("const c = getRedisClient();","const c = redis;");
 const lua=source.slice(source.indexOf('const RECONCILE_673 ='),source.indexOf('export async function reconciliarDiario673'));
-const code=`import {createHash} from 'node:crypto';import {caixaAliases} from './server/caixaLookupIndex';import {isBorgesDateCorrection} from './src/utils/declaredPicking0912';import type {Lancamento,TempoOperacao} from './src/types';let redis:any;export function configure(c:any){redis=c};${pre}\n${lua}\n${source.slice(start)}`;
+const code=`import {createHash} from 'node:crypto';import {caixaAliases} from './server/caixaLookupIndex';import {isBorgesDateCorrection,isPickingProductionDateCorrection} from './src/utils/declaredPicking0912';import type {Lancamento,TempoOperacao} from './src/types';let redis:any;export function configure(c:any){redis=c};${pre}\n${lua}\n${source.slice(start)}`;
 const compiled=(await build({stdin:{contents:code,loader:'ts',resolveDir:process.cwd()},bundle:true,platform:'node',format:'esm',write:false})).outputFiles[0].text;
 const {reconciliarDiarioPicking,configure}=await import('data:text/javascript;base64,'+Buffer.from(compiled).toString('base64'));
 const {caixaAliases}=await load('server/caixaLookupIndex.ts');
@@ -66,4 +66,22 @@ test('corrige apenas a data das caixas provisórias autorizadas do Gabriel e pre
  let saved=JSON.parse(f.fields.get('r:original'));assert.deepEqual(saved.rows,[next]);assert.equal(saved.pickingCompletions[0].previousDigest,digest(receipt));
  await reconciliarDiarioPicking({id:'after-date',fingerprint:'after'},[],[{original:next,next:{...next,pedido:'545950928',itens:7,pedidoPendente:false}}],{});
  saved=JSON.parse(f.fields.get('r:original'));assert.equal(saved.rows[0].id,original.id);assert.equal(saved.rows[0].data,next.data);assert.equal(saved.rows[0].itens,7);assert.equal([...f.fields.keys()].filter(k=>k.startsWith('r:')).length,1);
+});
+
+test('captação antiga não define data de produção; preserva a coluna original',()=>{
+ const result=parsePickingImport('1669036812\t545950928\tBRUNO HENRIQUE\t07/12/2026','2026-12-09','2026-12-09');
+ assert.deepEqual(result.errors,[]);assert.equal(result.rows[0].captureDay,'2026-12-07');
+});
+test('correção autorizada da produção mantém identidade, materiais e confirmação; não move bipagem real',async()=>{
+ const f=fake(),old={...row,caixa:'1669036812',pedido:'545950928',separador_id:'bruno',separador_nome:'BRUNO HENRIQUE',itens:8,pedidoPendente:false,pickingSemHorario:true,createdAt:'2026-12-09T13:40:00.000Z'};
+ const next={...old,data:'2026-12-09T03:00:00.000Z',dataCaptacao:'2026-12-07'};
+ const receipt={fingerprint:'old',rows:[old],tempos:[],response:{lancamentos:[old],totalInserted:1}};
+ const field='r:picking_original';f.fields.set(field,JSON.stringify(receipt));for(const key of [...caixaAliases(old.caixa),...caixaAliases(old.pedido)])f.fields.set('a:'+key,field);
+ assert.equal(isPickingProductionDateCorrection(old,next.data,next.dataCaptacao),true);
+ assert.equal(isPickingProductionDateCorrection({...old,pickingSemHorario:false},next.data,next.dataCaptacao),false);
+ assert.equal(isPickingProductionDateCorrection({...old,createdAt:'2026-12-07T13:40:00Z'},next.data,next.dataCaptacao),false);
+ assert.equal(isPickingProductionDateCorrection({...old,loteConfirmacaoId:'real'},next.data,next.dataCaptacao),false);
+ await assert.rejects(reconciliarDiarioPicking({id:'bad-material',fingerprint:'bad'},[],[{original:old,next:{...next,itens:20}}],{}),/divergente/);
+ await reconciliarDiarioPicking({id:'today',fingerprint:'today'},[],[{original:old,next}],{});
+ const saved=JSON.parse(f.fields.get(field));assert.deepEqual(saved.rows,[next]);assert.equal(saved.pickingCompletions[0].previousDigest,digest(receipt));assert.equal([...f.fields.keys()].filter(k=>k.startsWith('r:')).length,1);
 });
