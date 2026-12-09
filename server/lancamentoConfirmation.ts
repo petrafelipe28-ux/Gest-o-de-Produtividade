@@ -1,3 +1,4 @@
+import {isBorgesDateCorrection} from '../src/utils/declaredPicking0912';
 import {recordDbUsage} from './dbUsage';
 import { createHash, randomUUID } from 'node:crypto';
 import { doc, getDocFromServer, runTransaction } from 'firebase/firestore';
@@ -129,8 +130,10 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
         if(!Array.isArray(previousRows))throw new Error('Comprovante anterior inválido.');
         const patches=completion.originals.map(old=>{
           const prior=previousRows.find(r=>r.id===old.id),next=receipt.rows.find(r=>r.id===old.id);
+          const correctedDate=!!next&&historyStart>=0&&isBorgesDateCorrection(old,next.data)&&next.pickingSemHorario===true;
+          const stillPending=correctedDate&&next?.pedido===''&&next.pedidoPendente===true&&next.itens===0;
           if(!prior||!next||!old.pedidoPendente||old.itens!==0||prior.caixa!==old.caixa||prior.pedido!==old.pedido||prior.separador_id!==old.separador_id||prior.itens!==0||
-             next.caixa!==old.caixa||next.separador_id!==old.separador_id||next.data!==old.data||(old.pedido&&next.pedido!==old.pedido)||!/^\d{9}$/.test(next.pedido))throw new Error('Complemento Firebase divergente.');
+             next.caixa!==old.caixa||next.separador_id!==old.separador_id||(!correctedDate&&next.data!==old.data)||(correctedDate&&prior.data!==old.data)||(old.pedido&&next.pedido!==old.pedido)||(!stillPending&&!/^\d{9}$/.test(next.pedido)))throw new Error('Complemento Firebase divergente.');
           return {next,ref:doc(db,'lancamentos',next.id)};
         });
         const promoted=patches.filter(p=>!p.next.pedidoPendente);
