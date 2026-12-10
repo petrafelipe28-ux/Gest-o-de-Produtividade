@@ -1,4 +1,4 @@
-import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,type RemoteOutcome} from './pickingBaseRemote';
+import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,type RemoteOutcome} from './pickingBaseRemote';
 import type {Identification} from './pickingBaseReconciliation';
 import { PickingBaseIndex, planPickingCompletion } from './pickingBaseReconciliation';
 import { requirePositiveMaterials } from '../src/utils/materialQuantity';
@@ -767,7 +767,7 @@ class Database {
   private pickingBaseRecoveryAfter=0;
   /** Only the picking workflow attempts recovery from contingency. No full collection scan. */
   private async recoverPickingBaseVerification():Promise<void>{
-    if(this.caixasBaseStatus.mode!=='unverified-cache')return;
+    if(this.caixasBaseStatus.validated===true)return;
     if(this.pickingBaseRecovery)return this.pickingBaseRecovery;
     if(Date.now()<this.pickingBaseRecoveryAfter||Date.now()<this.firebaseLookupBlockedUntil)return;
     this.pickingBaseRecoveryAfter=Date.now()+15*60_000;
@@ -1687,16 +1687,11 @@ class Database {
     return selectPickingOutcome(this.pickingBaseIndex.resolve(current,row),remote.outcomes.get(pickingRemoteKey(row)),current===remote.snapshot);
   }
   public async conferirBasePicking(input:unknown){
-    const bad=()=>Object.assign(Error('Informe de 1 a 32 caixas/pedidos válidos.'),{statusCode:400});
-    if(!Array.isArray(input)||!input.length||input.length>32)throw bad();
-    const rows:Identification[]=input.map(row=>{
-      if(!row||typeof row.caixa!=='string'||!/^\\d{10}$/.test(row.caixa)||/^0+$/.test(row.caixa)||typeof row.pedido!=='string'||(row.pedido&&(!/^\\d{9}$/.test(row.pedido)||/^0+$/.test(row.pedido))))throw bad();
-      return {caixa:row.caixa,pedido:row.pedido};
-    });
+    const rows=parsePickingBaseCheck(input);
     await this.ensureCaixasAtualizadas();await this.recoverPickingBaseVerification();
     if(!this.caixasBaseStatus.ready)throw Object.assign(Error('Base Geral indisponível.'),{statusCode:503});
     const remote=await this.resolvePickingBaseMissing(rows);
-    return {resultados:rows.map(row=>({...row,...this.pickingOutcome(row,remote)}))};
+    return {resultados:rows.map(row=>{const local=this.pickingBaseIndex.resolve(this.getCaixasBase(),row);const result=this.pickingOutcome(row,remote);return {...row,...result,origem:local.kind==='missing'?'consulta-remota':'copia-local'};})};
   }
   private pickingCursor=0;
   private pickingIsolating=0;
@@ -1855,8 +1850,9 @@ class Database {
       if(this.pickingIsolating>0)this.pickingIsolating--;
       const reserved=new Set<string>();
       const preferred=pending.filter(row=>remote.outcomes.get(pickingRemoteKey(row))?.kind==='confirmed');
+      const scanLimit=Math.min(128+preferred.length,pending.length+preferred.length);
       const visited=new Set<string>();
-      while(checked<Math.min(128+preferred.length,pending.length+preferred.length)&&replacements.length<limit){
+      while(checked<scanLimit&&replacements.length<limit){
         const fromPreferred=preferred.length>0;
         const original=preferred.shift()||pending[this.pickingCursor%pending.length];
         if(!fromPreferred)this.pickingCursor=(this.pickingCursor+1)%pending.length;

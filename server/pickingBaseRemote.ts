@@ -50,3 +50,13 @@ export async function resolvePickingMissing(rows:readonly Identification[],sourc
 export function selectPickingOutcome(local:Outcome,remote:RemoteOutcome|undefined,unchanged:boolean):RemoteOutcome{
  return local.kind!=='missing'?local:!unchanged?{kind:'unavailable'}:remote??local;
 }
+
+/** The preview accepts the same exact IDs as the import. No coerced numbers or aliases. */
+export function parsePickingBaseCheck(input:unknown):Identification[]{
+ const bad=()=>Object.assign(Error('Informe de 1 a 32 caixas/pedidos válidos.'),{statusCode:400});
+ if(!Array.isArray(input)||input.length<1||input.length>32)throw bad();
+ return input.map(row=>{
+  if(!row||typeof row.caixa!=='string'||!/^\d{10}$/.test(row.caixa)||/^0+$/.test(row.caixa)||typeof row.pedido!=='string'||(row.pedido&&(!/^\d{9}$/.test(row.pedido)||/^0+$/.test(row.pedido))))throw bad();
+  return {caixa:row.caixa,pedido:row.pedido};
+ });
+}

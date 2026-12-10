@@ -1035,7 +1035,14 @@ app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
       for(const lancamento of result.atualizados||[])broadcastSSE('LANCAMENTO_UPDATED',{lancamento},user.name);
     }
     return res.status(201).json(result);
-  }catch(error:any){return res.status(error.statusCode||503).json({error:error.statusCode?error.message:'Importação não confirmada; repita a mesma lista para conferir.'});}
+  }catch(error:any){
+    const status=error.statusCode||503;
+    const message=error.statusCode?error.message:'Importação não confirmada; repita a mesma lista para conferir.';
+    const caixa=typeof message==='string'?message.match(/\b\d{10}\b/)?.[0]:undefined;
+    const reason=String(message).startsWith('Caixa sem correspondência')?'base-ausente':String(message).startsWith('Consulta à fonte')?'base-indisponivel':String(message).startsWith('Quantidade ou identificação')?'base-invalida':String(message).startsWith('Caixa/pedido divergente')?'base-divergente':String(message).startsWith('Lançamento existente divergente')?'historico-divergente':'outra-validacao';
+    console.warn('[Picking] Importação recusada:',JSON.stringify({status,reason,...(caixa?{caixa}:{})}));
+    return res.status(status).json({error:message});
+  }
 });
 
 app.put('/api/lancamentos/:id', async (req: Request, res: Response) => {
