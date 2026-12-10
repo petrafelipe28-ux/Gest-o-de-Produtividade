@@ -60,3 +60,18 @@ export function parsePickingBaseCheck(input:unknown):Identification[]{
   return {caixa:row.caixa,pedido:row.pedido};
  });
 }
+
+/** A retry budget only for automatic remote misses. Explicit operator checks
+ * are independent; local confirmations are never delayed by this budget. */
+export class PickingAutomaticLookupCooldown{
+ private checked=new Map<string,number>();
+ eligible(row:Identification,now:number){return (this.checked.get(pickingRemoteKey(row))||0)<=now;}
+ record(row:Identification,result:RemoteOutcome|undefined,now:number){
+  const delay=result?.kind==='confirmed'?60_000:result?.kind==='unavailable'||!result?60_000:6*60*60_000;
+  this.checked.set(pickingRemoteKey(row),now+delay);
+ }
+ prune(pending:readonly Identification[]){
+  const active=new Set(pending.map(pickingRemoteKey));
+  for(const key of this.checked.keys())if(!active.has(key))this.checked.delete(key);
+ }
+}

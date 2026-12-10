@@ -1,6 +1,6 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import {build} from 'esbuild';
 async function load(path){const b=await build({entryPoints:[path],bundle:true,platform:'node',format:'esm',write:false});return import('data:text/javascript;base64,'+Buffer.from(b.outputFiles[0].text).toString('base64'));}
-const {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck}=await load('server/pickingBaseRemote.ts');
+const {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown}=await load('server/pickingBaseRemote.ts');
 const {PickingBaseIndex}=await load('server/pickingBaseReconciliation.ts');
 const target={caixa:'1670373541',pedido:'546318185'};
 const row={id:'cx_1670373541',...target,itens:8};
@@ -53,4 +53,18 @@ test('preview validates real numeric IDs and preserves optional missing order',(
  assert.deepEqual(parsePickingBaseCheck([target]),[target]);
  assert.deepEqual(parsePickingBaseCheck([{...target,pedido:''}]),[{...target,pedido:''}]);
  for(const bad of [[],[null],[{...target,caixa:'0000000000'}],[{...target,caixa:123}],[{...target,pedido:'0'}],[{...target,pedido:'abc'}]])assert.throws(()=>parsePickingBaseCheck(bad),/Informe/);
+});
+
+test('automatic misses have cooldown but a new box and explicit query are not blocked',async()=>{
+ const cooldown=new PickingAutomaticLookupCooldown(),now=1000,other={caixa:'1670373542',pedido:'546318186'};
+ assert.equal(cooldown.eligible(target,now),true);
+ cooldown.record(target,{kind:'missing'},now);
+ assert.equal(cooldown.eligible(target,now+30000),false);
+ assert.equal(cooldown.eligible(other,now+30000),true);
+ assert.equal(cooldown.eligible(target,now+6*60*60_000),true);
+ // Explicit preflight is independent of the automatic budget.
+ assert.equal((await resolve([row])).kind,'confirmed');
+ cooldown.record(other,{kind:'unavailable'},now);
+ assert.equal(cooldown.eligible(other,now+60_000),true);
+ cooldown.prune([other]);assert.equal(cooldown.eligible(target,now),true);
 });

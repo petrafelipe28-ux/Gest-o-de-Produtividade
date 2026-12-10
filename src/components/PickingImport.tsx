@@ -6,7 +6,7 @@ const style='px-3 py-2 rounded-md border border-[#D4C3B3]/40 text-sm font-semibo
 export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
   const [open,setOpen]=useState(false),[raw,setRaw]=useState(''),[allow,setAllow]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState('');
   const [referenceDay,setReferenceDay]=useState(todaySP),[allowInactive,setAllowInactive]=useState(false),[correctDate,setCorrectDate]=useState(false);
-  const [baseCheck,setBaseCheck]=useState<{checked:number;confirmed:number;issues:{caixa:string;pedido:string;kind:string}[]}|null>(null);
+  const [baseCheck,setBaseCheck]=useState<{checked:number;confirmed:number;remoteConfirmed:number;issues:{caixa:string;pedido:string;kind:string;origem?:string}[]}|null>(null);
   const [audit,setAudit]=useState<{baseOficial?:number;baseComplementar?:number;baseOperacional?:number;ultimaConsultaRemota?:{consultados:number;encontrados:number;ausentes:number;divergentes:number;invalidos:number;indisponiveis:number};pendentes:number;conciliaveis:number;semBase:number;divergentes:number;invalidos:number;basePronta:boolean;baseValidada:boolean;divergenciasConfirmados?:{pedidos:number;itensLancados:number;itensBase:number;semCorrespondencia:number};ultimaExecucao?:{conferidos:number;confirmados:number;falhas:number;atualizadoEm:string}}|null>(null);
   useEffect(()=>{if(!open)return;let active=true;const refresh=async()=>{try{const res=await fetch('/api/admin/picking/status',{credentials:'same-origin',cache:'no-store'});if(!res.ok)throw Error();const data=await res.json();if(active)setAudit(data);}catch{if(active)setAudit(null);}};void refresh();const interval=window.setInterval(refresh,15000);return()=>{active=false;window.clearInterval(interval);};},[open,busy]);
   const parsed=useMemo(()=>parsePickingImport(raw,referenceDay,todaySP()),[raw,referenceDay]);
@@ -15,14 +15,14 @@ export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
   const checkBase=async()=>{
     if(busy||parsed.errors.length||!parsed.rows.length)return;
     setBusy(true);setBaseCheck(null);setError('');setStatus('Conferindo a base sem registrar produção…');
-    let checked=0,confirmed=0;const issues:{caixa:string;pedido:string;kind:string}[]=[];
+    let checked=0,confirmed=0,remoteConfirmed=0;const issues:{caixa:string;pedido:string;kind:string;origem?:string}[]=[];
     try{
       for(let i=0;i<parsed.rows.length;i+=32){
         const rows=parsed.rows.slice(i,i+32).map(({caixa,pedido})=>({caixa,pedido}));
         const res=await fetch('/api/admin/picking/check-base',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows})});
         const result=await res.json();if(!res.ok||!Array.isArray(result.resultados))throw Error(result.error||'Conferência indisponível.');
-        for(const row of result.resultados){if(row.kind==='confirmed')confirmed++;else issues.push(row);}
-        checked+=rows.length;setBaseCheck({checked,confirmed,issues:[...issues]});
+        for(const row of result.resultados){if(row.kind==='confirmed'){confirmed++;if(row.origem==='consulta-remota')remoteConfirmed++;}else issues.push(row);}
+        checked+=rows.length;setBaseCheck({checked,confirmed,remoteConfirmed,issues:[...issues]});
         setStatus('Conferidos '+checked+'/'+parsed.rows.length+' na base. Nenhum lançamento gravado.');
       }
     }catch(error){setError(error instanceof Error?error.message:'Conferência interrompida.');}finally{setBusy(false);}
@@ -58,7 +58,7 @@ export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
         <p className="text-sm">{parsed.rows.length} pedidos únicos identificados · {parsed.duplicates} repetições exatas ignoradas · {pending} caixas sem pedido · {parsed.skipped} linhas sem identificação ignoradas.</p>
         {audit&&<p className="text-xs text-[#D4C3B3]">Histórico: {audit.pendentes} provisórios · {audit.conciliaveis} conciliáveis na base atual · {audit.semBase} sem correspondência na cópia local · {audit.divergentes} divergentes · {audit.invalidos} inválidos.{!audit.baseValidada&&' Base sem verificação atual; confira a origem.'}{audit.ultimaExecucao&&' Última conciliação: '+audit.ultimaExecucao.confirmados+' confirmados / '+audit.ultimaExecucao.falhas+' não confirmados.'}</p>}
         {audit&&audit.baseOficial!==undefined&&<p className="text-xs">Base oficial em memória: {audit.baseOficial} · complemento pendente: {audit.baseComplementar} · total operacional: {audit.baseOperacional}. {audit.ultimaConsultaRemota&&'Última consulta remota: '+audit.ultimaConsultaRemota.encontrados+' encontrados / '+audit.ultimaConsultaRemota.ausentes+' ausentes / '+audit.ultimaConsultaRemota.indisponiveis+' indisponíveis.'}</p>}
-        {baseCheck&&<div className="text-xs space-y-1"><p>{baseCheck.checked} conferidos · {baseCheck.confirmed} materiais identificados · {baseCheck.issues.length} pendências (não é confirmação de gravação).</p>{baseCheck.issues.length>0&&<div className="max-h-40 overflow-auto"><table className="w-full text-left"><thead><tr><th>Caixa</th><th>Pedido</th><th>Motivo</th></tr></thead><tbody>{baseCheck.issues.map(row=><tr key={row.caixa}><td>{row.caixa}</td><td>{row.pedido}</td><td>{({missing:'Ausente na fonte consultada',invalid:'Dados inválidos',conflict:'Identificação divergente',unavailable:'Consulta indisponível'} as Record<string,string>)[row.kind]||row.kind}</td></tr>)}</tbody></table></div>}</div>}
+        {baseCheck&&<div className="text-xs space-y-1"><p>{baseCheck.checked} conferidos · {baseCheck.confirmed} caixas com materiais identificados ({baseCheck.remoteConfirmed} encontradas na fonte permanente fora da cópia local) · {baseCheck.issues.length} pendências (não é confirmação de gravação).</p>{baseCheck.issues.length>0&&<div className="max-h-40 overflow-auto"><table className="w-full text-left"><thead><tr><th>Caixa</th><th>Pedido</th><th>Motivo</th></tr></thead><tbody>{baseCheck.issues.map(row=><tr key={row.caixa}><td>{row.caixa}</td><td>{row.pedido}</td><td>{({missing:'Ausente na fonte consultada',invalid:'Dados inválidos',conflict:'Identificação divergente',unavailable:'Consulta indisponível'} as Record<string,string>)[row.kind]||row.kind}</td></tr>)}</tbody></table></div>}</div>}
         {audit?.divergenciasConfirmados&&audit.divergenciasConfirmados.pedidos>0&&<p className="text-xs text-amber-300">Hoje: {audit.divergenciasConfirmados.pedidos} pedidos administrativos já confirmados têm quantidade diferente na base atual ({audit.divergenciasConfirmados.itensLancados} lançados / {audit.divergenciasConfirmados.itensBase} na base). Confira a origem antes de corrigir histórico.</p>}
         {days.length>0&&<p className="text-xs">Datas de captação/referência: {days.join(', ')} · Produção: {referenceDay}</p>}
         {parsed.errors.length>0&&<p role="alert" className="text-sm text-rose-300">{parsed.errors.slice(0,5).join(' · ')}{parsed.errors.length>5?' · …':''}</p>}

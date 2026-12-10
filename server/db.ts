@@ -1,4 +1,4 @@
-import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,type RemoteOutcome} from './pickingBaseRemote';
+import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown,type RemoteOutcome} from './pickingBaseRemote';
 import type {Identification} from './pickingBaseReconciliation';
 import { PickingBaseIndex, planPickingCompletion } from './pickingBaseReconciliation';
 import { requirePositiveMaterials } from '../src/utils/materialQuantity';
@@ -1648,6 +1648,7 @@ class Database {
 
   private pickingBaseIndex=new PickingBaseIndex();
   private pickingRemoteCursor=0;
+  private pickingAutomaticLookupCooldown=new PickingAutomaticLookupCooldown();
   private pickingRemoteBlockedUntil=0;
   private pickingRemoteLast?:{consultados:number;encontrados:number;ausentes:number;divergentes:number;invalidos:number;indisponiveis:number;atualizadoEm:string};
   private pickingRemoteTail:Promise<void>=Promise.resolve();
@@ -1663,7 +1664,7 @@ class Database {
     const job=this.pickingRemoteTail.then(async()=>{
       if(Date.now()<Math.max(this.pickingRemoteBlockedUntil,this.firebaseLookupBlockedUntil))return unavailable();
       return resolvePickingMissing(missing,{
-        revision:getCaixasRevision,
+        revision:async()=>{try{return await getCaixasRevision();}catch(error){if(String((error as {code?:string})?.code||'').includes('resource-exhausted'))this.firebaseLookupBlockedUntil=Date.now()+30*60_000;throw error;}},
         lookup:async(field,value)=>{
           const dbFs=getFirestoreDb();if(!dbFs)throw Error('Firebase indisponível');
           try{
@@ -1835,9 +1836,12 @@ class Database {
     if(this.lancamentosWritesPending)return [];
     // Advance a separate cursor through missing records; no more than four remote checks per cycle.
     const pendingRemote=this.data.lancamentos.filter(row=>row.pedidoPendente&&this.pickingBaseIndex.resolve(this.getCaixasBase(),row).kind==='missing');
+    this.pickingAutomaticLookupCooldown.prune(pendingRemote);
+    const eligible=pendingRemote.filter(row=>this.pickingAutomaticLookupCooldown.eligible(row,Date.now()));
     const remoteRows:Identification[]=[];
-    for(let i=0;i<Math.min(4,pendingRemote.length);i++){remoteRows.push(pendingRemote[this.pickingRemoteCursor%pendingRemote.length]);this.pickingRemoteCursor=(this.pickingRemoteCursor+1)%pendingRemote.length;}
+    for(let i=0;i<Math.min(4,eligible.length);i++){remoteRows.push(eligible[this.pickingRemoteCursor%eligible.length]);this.pickingRemoteCursor=(this.pickingRemoteCursor+1)%eligible.length;}
     const remote=await this.resolvePickingBaseMissing(remoteRows);
+    for(const row of remoteRows)this.pickingAutomaticLookupCooldown.record(row,remote.outcomes.get(pickingRemoteKey(row)),Date.now());
     if(this.lancamentosWritesPending)return []; // Give existing operator writes priority.
     return this.runLancamentosWrite(async()=>{
       if(!this.caixasBaseStatus.ready)return [];
