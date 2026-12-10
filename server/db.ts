@@ -816,6 +816,24 @@ class Database {
       if (validated) snapshot = await carregarSnapshotCaixas();
       if (!snapshot || snapshot.complete === false) throw new Error('Cópia de caixas indisponível.');
       if (snapshot.revision === this.caixasCloudRevision) {
+        if(validated&&this.data.caixas_base.length!==snapshot.items.length){
+          const byId=new Map(snapshot.items.map(row=>[row.id,row]));
+          const safeSuperset=this.data.caixas_base===originalRows&&this.data.caixas_base.every(row=>{
+            const candidate=byId.get(row.id);
+            return candidate&&candidate.caixa===row.caixa&&candidate.pedido===row.pedido&&Number(candidate.itens)===Number(row.itens)&&candidate.updatedAt===row.updatedAt;
+          });
+          if(safeSuperset){
+            this.data.caixas_base=snapshot.items;
+            this.cloudCaixasTotal=snapshot.items.length;this.caixasCacheRevision++;
+            this.caixasSnapshotProof={rows:this.data.caixas_base,revision:snapshot.revision,auditedAt:Date.now()};
+            console.info('[Caixas] Snapshot da mesma revisão complementou a cópia local.');
+          }else{
+            this.caixasSnapshotProof=null;
+            this.caixasBaseStatus={...this.caixasBaseStatus,validated:false,warning:'Contagem da cópia local diverge do snapshot; dados preservados para auditoria.'};
+            console.warn('[Caixas] Contagens divergentes na mesma revisão:',JSON.stringify({local:this.data.caixas_base.length,snapshot:snapshot.items.length}));
+            return {revision:snapshot.revision,validated:false};
+          }
+        }
         if(validated)this.caixasBaseStatus={ready:true,validated:true,snapshotCount:this.data.caixas_base.length};
         // Only refresh proof for the exact snapshot already known, not for a locally changed array.
         if(proof?.rows===this.data.caixas_base&&proof.revision===snapshot.revision&&snapshot.items.length===proof.rows.length)
@@ -1839,8 +1857,9 @@ class Database {
       const preferred=pending.filter(row=>remote.outcomes.get(pickingRemoteKey(row))?.kind==='confirmed');
       const visited=new Set<string>();
       while(checked<Math.min(128+preferred.length,pending.length+preferred.length)&&replacements.length<limit){
+        const fromPreferred=preferred.length>0;
         const original=preferred.shift()||pending[this.pickingCursor%pending.length];
-        if(!remote.outcomes.has(pickingRemoteKey(original))||visited.has(original.id)||!remoteRows.includes(original))this.pickingCursor=(this.pickingCursor+1)%pending.length;
+        if(!fromPreferred)this.pickingCursor=(this.pickingCursor+1)%pending.length;
         checked++;
         if(visited.has(original.id))continue;visited.add(original.id);
         const result=this.pickingOutcome(original,remote);

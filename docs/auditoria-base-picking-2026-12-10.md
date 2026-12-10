@@ -14,3 +14,5 @@
 6. Diagnóstico exibe base oficial em memória, complemento e total operacional; diferenças não provocam restauração. Não muda ranking, corrida, regras de bipagem, histórico, SharePoint ou credenciais.
 ## Antes de publicar
 Validar testes, TypeScript e build, conferir a caixa pelo novo diagnóstico, confrontar a contagem oficial/complementar e verificar os 578 provisórios. Caso ainda ausente no Firestore, importar da origem oficial com quantidade 8 (não reimportar indiscriminadamente). Não marcar provisório por falha de rede. Nenhum deploy nem alteração de produção nesta revisão.
+
+7. Se a revisão é igual mas o número de caixas diverge, a rotina não certifica automaticamente a cópia. Adota o snapshot verificado apenas se for um complemento seguro da cópia local intacta (IDs, caixa, pedido, quantidade e updatedAt preservados); caso contrário, mantém os dados e sinaliza divergência. Esse ajuste não comprova igualdade de conteúdo quando as contagens coincidem nem recupera registros inexistentes no snapshot. Uma auditoria da fonte ainda é necessária.
