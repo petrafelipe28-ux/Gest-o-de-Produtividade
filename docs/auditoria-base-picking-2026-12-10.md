@@ -1,0 +1,16 @@
+# Auditoria Base Geral e picking — 10/12/2026
+## Evidência operacional
+- 236 pedidos no modal; 64 confirmados em dois lotes de 32; terceiro HTTP 409 às 10:11:06 (SP).
+- Caixa 1670373541, pedido 546318185, 8 materiais, captação 09/12, linha 8800 do arquivo fornecido. 9112 linhas, 5154 pares únicos, 3958 repetições exatas, 63066 materiais únicos. A origem não prova persistência.
+- Tela anterior 41111; snapshot Redis recuperado 40167 em 09/12 e 10/12; diferença 944. Pode incluir o complemento operacional pendente, cuja contagem agora fica separada. Não comprova exclusão, nem foi possível ler os documentos atuais do Firebase/Redis. Não restaurar 944 registros por inferência.
+- 1021 recebidos na importação Base Geral, 337 inseridos, 684 ignorados, 0 alterados, Firestore confirmou 337. Não se sabe quais códigos compunham o lote.
+- 578 provisórios sem correspondência na cópia local no modal; não se sabe quantos existem na fonte.
+## Alterações
+1. Picking consulta primeiro o índice exato local. Somente ausentes são consultados no Firestore por caixa e pedido, nas representações string/número. Duas consultas limitadas a dois documentos, exigindo o mesmo ID, identidade exata, materiais positivos e revisão estável. Não usa aliases nem cache pontual não validado como prova. Sem publicação ou alteração da base remota pela consulta; preserva a lógica normal de bipagem.
+2. Resultado remoto indisponível não vira ausência ou zero; conflito e inválido têm mensagens distintas. Retentativa limitada; até 32 candidatos por requisição, quatro consultas concorrentes por grupo, no máximo dois trabalhos em fila, pausa de 60 segundos em erro, proteção existente de cota. A confirmação revalida o snapshot local antes de usar o resultado. Revisão remota estável não é transação com lançamento; alterações concorrentes externas após a leitura ainda exigem auditoria.
+3. Modo de cache não verificado pode tentar validação pelo caminho existente de revisão/diário; intervalo 15 min, seis horas em cota. Mantém snapshot se falhar, não varre toda a coleção. Não altera rotina geral de recuperação fora do picking.
+4. Conciliação dos provisórios usa até quatro consultas pontuais por ciclo fora da fila de gravação; mantém a gravação original via diário e não muda data, operador, ID ou quantidade já confirmada. Pode demorar várias horas ou continuar pendente se a fonte não tiver dados.
+5. Nova conferência da base sem gravar produção, em lotes de 32, lista caixa/pedido/motivo. Não simula permissões, duplicidades de lançamentos ou conflitos do diário; importação real continua validando todos esses casos. A contagem do histórico é somente a cópia local; a última consulta remota é um lote, não uma auditoria total.
+6. Diagnóstico exibe base oficial em memória, complemento e total operacional; diferenças não provocam restauração. Não muda ranking, corrida, regras de bipagem, histórico, SharePoint ou credenciais.
+## Antes de publicar
+Validar testes, TypeScript e build, conferir a caixa pelo novo diagnóstico, confrontar a contagem oficial/complementar e verificar os 578 provisórios. Caso ainda ausente no Firestore, importar da origem oficial com quantidade 8 (não reimportar indiscriminadamente). Não marcar provisório por falha de rede. Nenhum deploy nem alteração de produção nesta revisão.

@@ -1,10 +1,10 @@
 import {positiveMaterials} from '../src/utils/materialQuantity';
 import type {Lancamento} from '../src/types';
 
-type BaseRow={caixa:string;pedido:string;itens:unknown};
-type Identification={caixa:string;pedido?:string};
-type Outcome={kind:'confirmed';pedido:string;itens:number}|{kind:'missing'|'invalid'|'conflict'};
-const boxCode=(x:unknown)=>typeof x==='string'?x.trim():'';
+export type BaseRow={caixa:string;pedido:string;itens:unknown};
+export type Identification={caixa:string;pedido?:string};
+export type Outcome={kind:'confirmed';pedido:string;itens:number}|{kind:'missing'|'invalid'|'conflict'};
+const boxCode=(x:unknown)=>typeof x==='string'?x.trim():typeof x==='number'&&Number.isSafeInteger(x)&&x>0?String(x):'';
 const validBox=(x:string)=>/^\d{10}$/.test(x)&&!/^0+$/.test(x);
 const validOrder=(x:string)=>/^\d{9}$/.test(x)&&!/^0+$/.test(x);
 /** Administrative picking requires exact, unique caixa/pedido pairs. The scanner's

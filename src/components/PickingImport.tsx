@@ -6,11 +6,27 @@ const style='px-3 py-2 rounded-md border border-[#D4C3B3]/40 text-sm font-semibo
 export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
   const [open,setOpen]=useState(false),[raw,setRaw]=useState(''),[allow,setAllow]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState('');
   const [referenceDay,setReferenceDay]=useState(todaySP),[allowInactive,setAllowInactive]=useState(false),[correctDate,setCorrectDate]=useState(false);
-  const [audit,setAudit]=useState<{pendentes:number;conciliaveis:number;semBase:number;divergentes:number;invalidos:number;basePronta:boolean;baseValidada:boolean;divergenciasConfirmados?:{pedidos:number;itensLancados:number;itensBase:number;semCorrespondencia:number};ultimaExecucao?:{conferidos:number;confirmados:number;falhas:number;atualizadoEm:string}}|null>(null);
+  const [baseCheck,setBaseCheck]=useState<{checked:number;confirmed:number;issues:{caixa:string;pedido:string;kind:string}[]}|null>(null);
+  const [audit,setAudit]=useState<{baseOficial?:number;baseComplementar?:number;baseOperacional?:number;ultimaConsultaRemota?:{consultados:number;encontrados:number;ausentes:number;divergentes:number;invalidos:number;indisponiveis:number};pendentes:number;conciliaveis:number;semBase:number;divergentes:number;invalidos:number;basePronta:boolean;baseValidada:boolean;divergenciasConfirmados?:{pedidos:number;itensLancados:number;itensBase:number;semCorrespondencia:number};ultimaExecucao?:{conferidos:number;confirmados:number;falhas:number;atualizadoEm:string}}|null>(null);
   useEffect(()=>{if(!open)return;let active=true;const refresh=async()=>{try{const res=await fetch('/api/admin/picking/status',{credentials:'same-origin',cache:'no-store'});if(!res.ok)throw Error();const data=await res.json();if(active)setAudit(data);}catch{if(active)setAudit(null);}};void refresh();const interval=window.setInterval(refresh,15000);return()=>{active=false;window.clearInterval(interval);};},[open,busy]);
   const parsed=useMemo(()=>parsePickingImport(raw,referenceDay,todaySP()),[raw,referenceDay]);
   const pending=parsed.rows.filter(row=>!row.pedido).length;
   const days=[...new Set(parsed.rows.map(row=>row.day))].sort();
+  const checkBase=async()=>{
+    if(busy||parsed.errors.length||!parsed.rows.length)return;
+    setBusy(true);setBaseCheck(null);setError('');setStatus('Conferindo a base sem registrar produção…');
+    let checked=0,confirmed=0;const issues:{caixa:string;pedido:string;kind:string}[]=[];
+    try{
+      for(let i=0;i<parsed.rows.length;i+=32){
+        const rows=parsed.rows.slice(i,i+32).map(({caixa,pedido})=>({caixa,pedido}));
+        const res=await fetch('/api/admin/picking/check-base',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows})});
+        const result=await res.json();if(!res.ok||!Array.isArray(result.resultados))throw Error(result.error||'Conferência indisponível.');
+        for(const row of result.resultados){if(row.kind==='confirmed')confirmed++;else issues.push(row);}
+        checked+=rows.length;setBaseCheck({checked,confirmed,issues:[...issues]});
+        setStatus('Conferidos '+checked+'/'+parsed.rows.length+' na base. Nenhum lançamento gravado.');
+      }
+    }catch(error){setError(error instanceof Error?error.message:'Conferência interrompida.');}finally{setBusy(false);}
+  };
   const run=async()=>{
     if(busy||parsed.errors.length||!parsed.rows.length)return;
     if(!window.confirm('Conferir '+parsed.rows.length+' caixas para produção de '+referenceDay+'? '+pending+' sem pedido; '+parsed.skipped+' linhas sem identificação ignoradas. '+(correctDate?'Corrigir a data dos registros administrativos elegíveis de 07/12 para 09/12, preservando o ID.':'As caixas existentes serão preservadas ou complementadas.')))return;
@@ -38,9 +54,11 @@ export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
         <div className="flex justify-between items-center"><h2 className="font-bold">Importação administrativa de picking</h2><button aria-label="Fechar" disabled={busy} onClick={()=>setOpen(false)}><X size={20}/></button></div>
         <p className="text-sm">Copie Caixa, Pedido, Colaborador e, opcionalmente, Data de captação. A produção será registrada na data de produção selecionada, não na data de captação. O pedido e os materiais serão buscados pela identificação exata na Base Geral; provisórios elegíveis serão conciliados automaticamente quando a base estiver disponível.</p>
         <label className="flex gap-2 items-center text-sm">Data de produção (padrão: hoje)<input type="date" value={referenceDay} max={todaySP()} disabled={busy} onChange={e=>{setReferenceDay(e.target.value);setCorrectDate(false);setStatus('');setError('');}} className={style+' bg-[#1A0E1A]'}/></label>
-        <textarea value={raw} disabled={busy} onChange={e=>{setRaw(e.target.value);setStatus('');setError('');}} rows={10} className="w-full bg-[#1A0E1A] rounded-md border border-[#D4C3B3]/40 p-3 font-mono text-xs" placeholder={'Caixa\tPedido\tColaborador'} />
+        <textarea value={raw} disabled={busy} onChange={e=>{setRaw(e.target.value);setBaseCheck(null);setStatus('');setError('');}} rows={10} className="w-full bg-[#1A0E1A] rounded-md border border-[#D4C3B3]/40 p-3 font-mono text-xs" placeholder={'Caixa\tPedido\tColaborador'} />
         <p className="text-sm">{parsed.rows.length} pedidos únicos identificados · {parsed.duplicates} repetições exatas ignoradas · {pending} caixas sem pedido · {parsed.skipped} linhas sem identificação ignoradas.</p>
-        {audit&&<p className="text-xs text-[#D4C3B3]">Histórico: {audit.pendentes} provisórios · {audit.conciliaveis} conciliáveis na base atual · {audit.semBase} sem base · {audit.divergentes} divergentes · {audit.invalidos} inválidos.{!audit.baseValidada&&' Base sem verificação atual; confira a origem.'}{audit.ultimaExecucao&&' Última conciliação: '+audit.ultimaExecucao.confirmados+' confirmados / '+audit.ultimaExecucao.falhas+' não confirmados.'}</p>}
+        {audit&&<p className="text-xs text-[#D4C3B3]">Histórico: {audit.pendentes} provisórios · {audit.conciliaveis} conciliáveis na base atual · {audit.semBase} sem correspondência na cópia local · {audit.divergentes} divergentes · {audit.invalidos} inválidos.{!audit.baseValidada&&' Base sem verificação atual; confira a origem.'}{audit.ultimaExecucao&&' Última conciliação: '+audit.ultimaExecucao.confirmados+' confirmados / '+audit.ultimaExecucao.falhas+' não confirmados.'}</p>}
+        {audit&&audit.baseOficial!==undefined&&<p className="text-xs">Base oficial em memória: {audit.baseOficial} · complemento pendente: {audit.baseComplementar} · total operacional: {audit.baseOperacional}. {audit.ultimaConsultaRemota&&'Última consulta remota: '+audit.ultimaConsultaRemota.encontrados+' encontrados / '+audit.ultimaConsultaRemota.ausentes+' ausentes / '+audit.ultimaConsultaRemota.indisponiveis+' indisponíveis.'}</p>}
+        {baseCheck&&<div className="text-xs space-y-1"><p>{baseCheck.checked} conferidos · {baseCheck.confirmed} materiais identificados · {baseCheck.issues.length} pendências (não é confirmação de gravação).</p>{baseCheck.issues.length>0&&<div className="max-h-40 overflow-auto"><table className="w-full text-left"><thead><tr><th>Caixa</th><th>Pedido</th><th>Motivo</th></tr></thead><tbody>{baseCheck.issues.map(row=><tr key={row.caixa}><td>{row.caixa}</td><td>{row.pedido}</td><td>{{missing:'Ausente na fonte consultada',invalid:'Dados inválidos',conflict:'Identificação divergente',unavailable:'Consulta indisponível'}[row.kind]||row.kind}</td></tr>)}</tbody></table></div>}</div>}
         {audit?.divergenciasConfirmados&&audit.divergenciasConfirmados.pedidos>0&&<p className="text-xs text-amber-300">Hoje: {audit.divergenciasConfirmados.pedidos} pedidos administrativos já confirmados têm quantidade diferente na base atual ({audit.divergenciasConfirmados.itensLancados} lançados / {audit.divergenciasConfirmados.itensBase} na base). Confira a origem antes de corrigir histórico.</p>}
         {days.length>0&&<p className="text-xs">Datas de captação/referência: {days.join(', ')} · Produção: {referenceDay}</p>}
         {parsed.errors.length>0&&<p role="alert" className="text-sm text-rose-300">{parsed.errors.slice(0,5).join(' · ')}{parsed.errors.length>5?' · …':''}</p>}
@@ -49,7 +67,7 @@ export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
         {referenceDay==='2026-12-09'&&<label className="flex gap-2 items-start text-xs"><input type="checkbox" checked={correctDate} disabled={busy} onChange={e=>setCorrectDate(e.target.checked)}/>Corrigir produção deste picking de 07/12 para 09/12 (somente registros administrativos elegíveis; não duplica nem altera bipes reais).</label>}
         {status&&<p role="status" className="text-sm">{status}</p>}
         {error&&<p role="alert" className="text-sm text-rose-300">{error}</p>}
-        <div className="flex justify-end gap-2"><button className={style} disabled={busy} onClick={()=>setOpen(false)}>Fechar</button><button className={style+' bg-[#6E1534] disabled:opacity-40'} disabled={busy||!parsed.rows.length||parsed.errors.length>0} onClick={()=>void run()}>{busy?'Importando…':'Conferir e importar'}</button></div>
+        <div className="flex justify-end gap-2"><button className={style} disabled={busy} onClick={()=>setOpen(false)}>Fechar</button><button className={style} disabled={busy||!parsed.rows.length||parsed.errors.length>0} onClick={()=>void checkBase()}>Conferir base sem importar</button><button className={style+' bg-[#6E1534] disabled:opacity-40'} disabled={busy||!parsed.rows.length||parsed.errors.length>0} onClick={()=>void run()}>{busy?'Importando…':'Conferir e importar'}</button></div>
       </div>
     </div>}
   </>;

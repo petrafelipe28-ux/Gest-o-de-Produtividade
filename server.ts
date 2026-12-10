@@ -1018,6 +1018,11 @@ app.get('/api/admin/picking/status',(req:Request,res:Response)=>{
   if(!user||getHierarchyLevel(user.cargo,user.role,user.email)<3)return res.status(403).json({error:'Consulta restrita à gestão superior.'});
   try{return res.json(db.getPickingReconciliationStatus());}catch{return res.status(503).json({error:'Histórico indisponível para conferência.'});}
 });
+app.post('/api/admin/picking/check-base',async(req:Request,res:Response)=>{
+  const user=req.authenticatedUser;
+  if(!user||getHierarchyLevel(user.cargo,user.role,user.email)<3)return res.status(403).json({error:'Consulta restrita à gestão superior.'});
+  try{return res.json(await db.conferirBasePicking(req.body?.rows));}catch(error:any){return res.status(error.statusCode||503).json({error:error.statusCode?error.message:'Consulta da Base Geral indisponível; nenhum lançamento foi alterado.'});}
+});
 app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
   const user=req.authenticatedUser;
   if(!user||getHierarchyLevel(user.cargo,user.role,user.email)<3)return res.status(403).json({error:'Importação restrita à gestão superior.'});
