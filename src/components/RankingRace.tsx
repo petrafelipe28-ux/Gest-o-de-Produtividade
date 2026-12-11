@@ -1,4 +1,6 @@
 /*
+From Uiverse.io by FazlahmadHotaki - https://uiverse.io/FazlahmadHotaki/foolish-cheetah-12
+MIT License, Copyright (c) FazlahmadHotaki (Fazlahmad)
 From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/popular-owl-27
 MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 */
@@ -63,7 +65,7 @@ function RaceCar({ color }: { color: string }) {
         <radialGradient id={id+'-beam'}><stop stopColor="#b2dfff" stopOpacity=".26"/><stop offset="1" stopColor="#b2dfff" stopOpacity="0"/></radialGradient>
       </defs>
       <ellipse cx="150" cy="108" rx="145" ry="12" fill={ref('shadow')}/>
-      <ellipse cx="282" cy="81" rx="18" ry="14" fill={ref('beam')}/>
+      <ellipse className="petra-race__headlight" cx="282" cy="81" rx="18" ry="14" fill={ref('beam')}/>
       <path d="M13 67L24 47 49 39 86 32 109 23Q143 9 170 21L205 44 249 56 282 68 291 82 284 97 260 102 29 102 8 91Z" fill={color} stroke="#090e15" strokeWidth="2"/>
       <path d="M13 67L24 47 49 39 86 32 109 23Q143 9 170 21L205 44 249 56 282 68 291 82 284 97 260 102 29 102 8 91Z" fill={ref('paint')}/>
       <path d="M28 47L51 41 85 36 113 22Q143 13 167 23L201 45 183 48 103 46 58 52Z" fill={color} stroke="#ebf9ff" strokeOpacity=".3" strokeWidth="1.2"/>
@@ -97,8 +99,8 @@ function RaceCar({ color }: { color: string }) {
       <path d="M267 81L288 77 290 85 271 91Z" fill="#080d16"/>
       <path d="M273 83L286 80M274 86L287 83" stroke="#424c58" strokeWidth=".9"/>
       <path d="M255 64L277 70 287 77 268 77 253 70Z" fill="#07141f" stroke="#9cb8c9" strokeWidth=".6"/>
-      <path d="M256 66L275 71 282 75 269 74Z" fill={ref('led')}/>
-      <path d="M256 66L273 70 269 72 282 75" fill="none" stroke="#e5f8ff" strokeWidth="2.1" style={{filter:'drop-shadow(0 0 3px #6cceff)'}}/>
+      <path className="petra-race__headlight" d="M256 66L275 71 282 75 269 74Z" fill={ref('led')}/>
+      <path className="petra-race__headlight" d="M256 66L273 70 269 72 282 75" fill="none" stroke="#e5f8ff" strokeWidth="2.1" style={{filter:'drop-shadow(0 0 3px #6cceff)'}}/>
       <path d="M16 58L31 54 41 58 28 64 15 65Z" fill="#591020" stroke="#191821"/>
       <path d="M16 60L29 57 36 59 26 62" stroke="#ff4d64" strokeWidth="2.5" fill="none" style={{filter:'drop-shadow(0 0 3px #ff2144)'}}/>
       <path d="M21 47L18 26 25 25 31 44M52 39L47 22 54 22 61 36" fill={ref('carbon')} stroke="#0e141c" strokeWidth="1"/>
@@ -199,6 +201,7 @@ export function RankingRace({ summary, loading, error, onSelect }: Props) {
           {rows.map((row, index) => {
             const progress = Math.min(1, row.total_pedidos / scale);
             const color = carColor(row);
+            const trailTier = Math.floor(index * 3 / rows.length) === 0 ? 'high' : Math.floor(index * 3 / rows.length) === 1 ? 'medium' : 'low';
             return <li className="petra-race__row" key={row.separador_id} style={{'--race-index':index} as React.CSSProperties}>
               <button type="button" className="petra-race__name" style={{ "--race-car-color": color } as React.CSSProperties} onClick={()=>void selectRow(row)} aria-label={`${row.posicao}º lugar — Ver lançamentos de ${row.separador_nome}`}>
                 {row.posicao >= 1 && row.posicao <= 3 ? <PodiumMedal position={row.posicao}/> : <span className="petra-race__position">{row.posicao}º</span>}
@@ -206,8 +209,15 @@ export function RankingRace({ summary, loading, error, onSelect }: Props) {
               </button>
               <div className="petra-race__lane" aria-label={`${row.total_pedidos} de ${goal} pedidos`}>
                 <div className="petra-race__finish" style={{'--race-goal':goalProgress} as React.CSSProperties} aria-hidden="true"/>
-                <div className="petra-race__car" style={{'--race-progress':progress} as React.CSSProperties}>
-                  <RaceCar color={color}/>
+                <div className="petra-race__car" data-trail-tier={trailTier} style={{'--race-progress':progress,'--race-car-color':color} as React.CSSProperties}>
+                  <div className="petra-race__motion">
+                    <svg className="petra-race__speed-trail" viewBox="0 0 65 40" fill="none" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+                      <path className="petra-race__trail-extra" d="M20 3H62M3 36H53"/>
+                      <path className="petra-race__trail-secondary" d="M10 11H65M22 29H65"/>
+                      <path d="M0 20H64"/>
+                    </svg>
+                    <RaceCar color={color}/>
+                  </div>
                 </div>
               </div>
               <div className="petra-race__metrics">
