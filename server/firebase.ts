@@ -34,6 +34,7 @@ let dbFirestore: any = null;
 let isFirebaseInitialized = false;
 
 export function getFirestoreDb() {
+  if(process.env.REDIS_PRIMARY_TEMPORARY==='true')return null;
   if (dbFirestore) return dbFirestore;
 
   try {
@@ -70,7 +71,7 @@ export function isFirestoreIdentityReady() { return identity?.ready() ?? false; 
 let quotaContingency = false;
 let startupCaixasRevision: string | undefined;
 export function getStartupCaixasRevision() { return startupCaixasRevision; }
-export function isFirestoreQuotaContingency() { return quotaContingency; }
+export function isFirestoreQuotaContingency() { return process.env.REDIS_PRIMARY_TEMPORARY==='true' || quotaContingency; }
 /** Only a successful server read under the authenticated identity ends the
  * quota incident. No reauthentication loops and no collection scan. */
 export async function probeFirestoreQuotaRecovery():Promise<boolean>{

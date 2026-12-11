@@ -121,3 +121,12 @@ test('append-only publication skips unchanged old serialization and repairs miss
 test('missing part can be restored from exact legacy snapshot without Firebase',async()=>{const f=fake({'upstash:lancamentos':JSON.stringify(rows)});await load(f.client,()=>[]);await save(f.client,rows);const p=JSON.parse(f.data.get(manifest)).parts[0];f.data.delete(p.key);assert.deepEqual(await load(f.client,()=>{throw Error('unexpected remote read')}),rows);assert.ok(f.data.has(p.key));});
 
 test('journal only restores an exact manifest hash; divergent data stays blocked',async()=>{const f=fake();await load(f.client,()=>[]);await save(f.client,rows);const p=JSON.parse(f.data.get(manifest)).parts[0];f.data.delete(p.key);await assert.rejects(load(f.client,async()=>{throw Error('quota')},false,async()=>[{...rows[0],itens:99}]),/quota/);assert.equal(f.data.has(p.key),false);assert.deepEqual(await load(f.client,async()=>{throw Error('unexpected Firebase')},false,async()=>[rows[0]]),rows);assert.ok(f.data.has(p.key));});
+
+test('Redis primary mode loads surviving months and never republishes incomplete manifest',async()=>{
+ const f=fake();await load(f.client,()=>[]);await save(f.client,rows);const original=f.data.get(manifest);const parts=JSON.parse(original).parts;
+ f.data.delete(parts[0].key);const missing=[];
+ assert.deepEqual(await load(f.client,()=>{throw Error('unexpected Firebase')},false,undefined,missing),[rows[1]]);
+ assert.deepEqual(missing,[{month:'2026-09',expected:1}]);
+ await assert.rejects(save(f.client,[rows[1],{id:'c',data:'2026-12-11'}]),/Manifesto incompleto/);
+ assert.equal(f.data.get(manifest),original);assert.ok(f.data.has(parts[1].key));
+});

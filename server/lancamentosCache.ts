@@ -5,6 +5,8 @@ export const LANCAMENTOS_MANIFEST = 'upstash:lancamentos:months:v1';
 const LEGACY = 'upstash:lancamentos';
 type Entry = { month: string; key: string; count: number };
 const baselines = new WeakMap<object, string | null>();
+const incomplete = new WeakSet<object>();
+export type MissingLaunchMonth = {month:string;expected:number};
 const snapshots = new WeakMap<object,{rows:any[];length:number;manifest:string}>();
 const PUBLISH = `
 local current = redis.call('GET', KEYS[1]) or ''
@@ -34,10 +36,11 @@ function monthOf(row: any): string {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : 'sem-data';
 }
 
-export async function loadLancamentosPartitions(client: any, recoverMonth: (month: string) => Promise<any[]>, forceCanonical = false, journalRows?: () => Promise<any[]>): Promise<any[] | undefined> {
+export async function loadLancamentosPartitions(client: any, recoverMonth: (month: string) => Promise<any[]>, forceCanonical = false, journalRows?: () => Promise<any[]>, missing?: MissingLaunchMonth[]): Promise<any[] | undefined> {
   const raw = await client.get(LANCAMENTOS_MANIFEST);
   baselines.set(client, raw);
   snapshots.delete(client);
+  incomplete.delete(client);
   if (forceCanonical) return undefined;
   if (!raw) {
     const legacy = await client.get(LEGACY);
@@ -93,6 +96,7 @@ export async function loadLancamentosPartitions(client: any, recoverMonth: (mont
         continue;
       }
       if (part.month === 'sem-data') throw new Error('Histórico legado sem data indisponível.');
+      if(missing){ missing.push({month:part.month,expected:part.count}); incomplete.add(client); continue; }
       // Failure propagates: never publish a partially recovered history as complete.
       console.warn('[Recuperação] Partição ausente no Redis:', JSON.stringify({month:part.month,expected:part.count}));
       const items = await recoverMonth(part.month);
@@ -107,6 +111,7 @@ export async function loadLancamentosPartitions(client: any, recoverMonth: (mont
 }
 
 export async function saveLancamentosPartitions(client: any, rows: any[], appendOnly=false): Promise<void> {
+  if(incomplete.has(client))throw new Error('Manifesto incompleto: publicação de histórico bloqueada.');
   if(!Array.isArray(rows)||rows.some(r=>!r||typeof r.id!=='string'))throw new Error('Cache de lançamentos inválido.');
   if(new Set(rows.map(r=>r.id)).size!==rows.length)throw new Error('IDs duplicados no cache de lançamentos.');
   const snapshotLength=rows.length;

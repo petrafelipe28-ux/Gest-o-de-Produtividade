@@ -20,6 +20,12 @@ import { Loader2 } from 'lucide-react';
 
 const MainApp: React.FC = () => {
   const { currentSupervisor, isLoading, isSessionExpired, unlockSession, logout } = useApp();
+  const [redisMode,setRedisMode]=useState<{redisPrimary:boolean;missingMonths:Array<{month:string;expected:number}>}|null>(null);
+  useEffect(()=>{
+    let active=true;
+    const refresh=()=>fetch('/api/ready',{cache:'no-store'}).then(r=>r.json()).then(data=>{if(active)setRedisMode(data);}).catch(()=>{});
+    void refresh();const timer=setInterval(refresh,60000);return()=>{active=false;clearInterval(timer);};
+  },[]);
   const [activeTab, setActiveTab] = useState<'lancamentos' | 'ranking' | 'base' | 'separadores' | 'tempo_ocioso'>('lancamentos');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<'login' | 'register' | 'manage'>('login');
@@ -132,6 +138,10 @@ const MainApp: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8">
+        {redisMode?.redisPrimary && <div role="status" className="mb-4 rounded-lg border border-amber-500/50 bg-amber-950/50 p-3 text-sm text-amber-100">
+          Redis é o banco operacional. Firebase temporariamente suspenso.
+          {!!redisMode.missingMonths?.length && <span> Histórico incompleto ({redisMode.missingMonths.map(m=>m.month+' — '+m.expected+' registros esperados').join(', ')}). Totais históricos podem estar incompletos. Novas confirmações exigem caixas identificadas e captadas após os meses ausentes.</span>}
+        </div>}
         {/* View Routing with Error Boundary */}
         <ErrorBoundary>
           {activeTab === 'lancamentos' && (

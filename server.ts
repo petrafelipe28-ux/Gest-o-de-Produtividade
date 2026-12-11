@@ -58,10 +58,11 @@ if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.en
 }
 const security = createSecurity({redis:getRedisClient,findUser:id=>db.getSupervisorById(id),secret:process.env.SESSION_SECRET,origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,production:process.env.NODE_ENV==='production'});
 const recoveryGate=new OperationalRecoveryGate();
+const redisPrimary=process.env.REDIS_PRIMARY_TEMPORARY==='true';
 function recoveredDependencies(){
-  return isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveredOperationalData();
+  return isRedisAvailable() && (redisPrimary||isFirestoreIdentityReady()) && db.hasRecoveredOperationalData();
 }
-function recoveryPortalReady(){return !recoveryGate.ready() && isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveryAccess();}
+function recoveryPortalReady(){return !redisPrimary && !recoveryGate.ready() && isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveryAccess();}
 function recoveryRoute(method:string,p:string){return (method==='GET'&&['/api/auth/session','/api/recovery/operators','/api/recovery/lookup','/api/admin/recovery-queue'].includes(p))||(method==='POST'&&['/api/auth/login','/api/auth/logout','/api/recovery/scan'].includes(p));}
 function operationalDataReady() {
   return recoveryGate.ready() && recoveredDependencies();
@@ -92,9 +93,11 @@ app.use('/api', (req, res, next) => {
       !operationalDataReady()) {
     return res.status(503).json({ error: 'Aguarde a recuperação dos dados e da conexão antes de continuar.' });
   }
-  if (isFirestoreQuotaContingency() && !['GET','HEAD','OPTIONS'].includes(req.method)) {
+  if(redisPrimary&&req.method==='GET'&&['/stats/firestore','/produtos','/network-storage/download','/network-storage/download-excel'].includes(req.path.toLowerCase().replace(/\/+$/, '')))return res.status(503).json({error:'Consulta ao Firebase ou exportação integral temporariamente suspensa.'});
+  if ((redisPrimary||isFirestoreQuotaContingency()) && !['GET','HEAD','OPTIONS'].includes(req.method)) {
     const route=req.path.toLowerCase().replace(/\/+$/, '');
     const allowed=new Set(['/auth/login','/auth/logout','/auth/activity','/auth/unlock-session','/auth/verify-admin-key','/lancamentos','/lancamentos/batch','/admin/picking/import','/caixas_base_check','/tempos-operacao/validar-exportacao']);
+    if(redisPrimary&&db.hasIncompleteHistory()&&route==='/admin/picking/import')return res.status(503).json({error:'Importação retroativa bloqueada enquanto houver meses indisponíveis.'});
     if (req.method !== 'POST' || !allowed.has(route)) return res.status(503).json({error:'Operação indisponível enquanto o Firebase estiver sem cota. Lançamentos em contingência permanecem disponíveis.'});
   }
   next();
@@ -197,7 +200,7 @@ setInterval(() => {
 app.get('/api/ready', (_req: Request, res: Response) => {
   const ready = operationalDataReady();
   res.setHeader('Cache-Control', 'no-store');
-  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering' });
+  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering', redisPrimary, missingMonths:ready?db.getMissingLaunchMonths():[] });
 });
 
 // Liveness only; readiness is exposed separately without operational details.
@@ -2535,8 +2538,8 @@ async function startServer() {
     if (event.result === 'failed' || event.result === 'timeout') writeSync(2, line + '\n');
     else console.info(line);
   };
-  await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
-  console.info(isFirestoreQuotaContingency() ? 'Identidade técnica Firebase autenticada; leitura indisponível por cota.' : 'Identidade técnica Firebase validada; acesso de leitura confirmado.');
+  if(!redisPrimary)await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
+  console.info(redisPrimary?'Modo Redis principal; Firebase suspenso.':isFirestoreQuotaContingency() ? 'Identidade técnica Firebase autenticada; leitura indisponível por cota.' : 'Identidade técnica Firebase validada; acesso de leitura confirmado.');
   await runStartupStage('redis_ping', 20000, async () => {
     const client = getRedisClient();
     if (!client || await client.ping() !== 'PONG') throw new Error('redis_unavailable');
@@ -2546,7 +2549,7 @@ async function startServer() {
   // database. Keep the gate closed until the same original checks pass.
   let firstAttempt=true;
   const recover=()=>recoveryGate.attempt(async()=>{
-    if(!firstAttempt&&isFirestoreQuotaContingency()&&Date.now()>=Date.parse('2026-12-12T09:00:00Z'))await probeFirestoreQuotaRecovery();
+    if(!redisPrimary&&!firstAttempt&&isFirestoreQuotaContingency()&&Date.now()>=Date.parse('2026-12-12T09:00:00Z'))await probeFirestoreQuotaRecovery();
     firstAttempt=false;
     let complete=false;
     // Do not race a deadline against a non-cancellable DB initialization:
@@ -2554,7 +2557,7 @@ async function startServer() {
     const watchdog=setTimeout(()=>console.warn('[Recuperação] Consulta demorada; operação permanece bloqueada.'),120000);
     watchdog.unref();
     try{
-      complete=await db.initialize(isFirestoreQuotaContingency())&&recoveredDependencies();
+      complete=await db.initialize(redisPrimary||isFirestoreQuotaContingency())&&recoveredDependencies();
       if(!complete){console.warn('[Recuperação] Histórico ainda indisponível; serviço em manutenção segura.');return false;}
       const daily=summarizeLaunches(db.getLancamentos());
       console.info('[Produção] recuperação:',JSON.stringify({data:daily.data,total:daily.total,pedidos:daily.totalPedidosHoje,itens:daily.totalItensHoje,rssMiB:Math.round(process.memoryUsage.rss()/1048576)}));
@@ -2584,15 +2587,15 @@ async function startServer() {
     const recoverAndStart=async()=>{
       if(!await recover()||workersStarted)return;
       workersStarted=true;
-      setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
-      console.info('[Recuperação] Operação liberada após validação integral.');
+      if(!db.hasIncompleteHistory())setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
+      console.info('[Recuperação] Interface original liberada:',JSON.stringify({redisPrimary,missingMonths:db.getMissingLaunchMonths()}));
     };
     void recoverAndStart();
     setInterval(()=>{if(!recoveryGate.ready())void recoverAndStart();},15*60_000).unref();
     // Small serial batches, outside the HTTP import path. No timers for real beeps.
     let reconcilingPicking=false;
     const reconcilePicking=async()=>{
-      if(reconcilingPicking||!operationalDataReady())return;
+      if(reconcilingPicking||!operationalDataReady()||db.hasIncompleteHistory())return;
       reconcilingPicking=true;
       try{
         const updated=await db.reconciliarPickingAutomatico();
@@ -2604,7 +2607,7 @@ async function startServer() {
     setTimeout(()=>void reconcilePicking(),90_000).unref();
     setInterval(()=>void reconcilePicking(),30_000).unref();
     setInterval(()=>console.info('[Consumo] rotinas:',JSON.stringify(getDbUsage())),15*60_000).unref();
-    if(process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
+    if(!redisPrimary&&process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
       let running=false;
       const mirror=async()=>{
         if(running||!operationalDataReady())return;

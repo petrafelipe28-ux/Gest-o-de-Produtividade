@@ -321,6 +321,9 @@ class Database {
     this.data = generateInitialData();
   }
 
+  private missingLaunchMonths: Array<{month:string;expected:number}> = [];
+  public getMissingLaunchMonths(){return this.missingLaunchMonths;}
+  public hasIncompleteHistory(){return this.missingLaunchMonths.length>0;}
   private recoveryAccessReady = false;
   public hasRecoveryAccess(): boolean { return this.recoveryAccessReady; }
   public recoveryOperators() { return this.recoveryAccessReady ? this.data.separadores.filter(s=>s.ativo).map(s=>({id:s.id,nome:s.nome})) : []; }
@@ -332,6 +335,7 @@ class Database {
   }
   public async initialize(quotaCacheBoot = false): Promise<boolean> {
     this.recoveryAccessReady=false;
+    this.missingLaunchMonths=[];
     this.lancamentosRecoveryBlocked = true;
     this.reiniciosRecoveryBlocked = true;
     this.lancamentosCacheRecoveryError=false;
@@ -344,10 +348,11 @@ class Database {
     // 1. Carrega dados diretamente do cluster em nuvem do Upstash Redis
     try {
       const upstashState = await loadDatabaseStateFromUpstash(quotaCacheBoot, getStartupCaixasRevision());
+      const partialAllowed=process.env.REDIS_PRIMARY_TEMPORARY==='true' && !!upstashState?.missingLaunchMonths?.length && Array.isArray(upstashState.lancamentos) && !upstashState.lancamentosRecoveryError;
       if (quotaCacheBoot && (!upstashState || upstashState.caixasRecoveryRequired ||
           upstashState.lancamentosDirtyToken || upstashState.lancamentosRecoveryError || upstashState.reiniciosRecoveryError ||
           !Array.isArray(upstashState.caixas_base) || upstashState.caixas_base.length < 10000 ||
-          !Array.isArray(upstashState.lancamentos) || !upstashState.lancamentos.length ||
+          !Array.isArray(upstashState.lancamentos) || (!upstashState.lancamentos.length && !partialAllowed) ||
           !Array.isArray(upstashState.reinicios_produtividade) ||
           !Array.isArray(upstashState.supervisores) || !upstashState.supervisores.length ||
           !Array.isArray(upstashState.separadores) || !upstashState.separadores.length ||
@@ -389,6 +394,7 @@ class Database {
           this.caixasBaseStatus = { ready: false };
           this.caixasCacheRevision++;
         }
+        this.missingLaunchMonths=upstashState.missingLaunchMonths||[];
         this.lancamentosDirtyToken = upstashState.lancamentosDirtyToken;
         this.lancamentosCacheRecoveryError = Boolean(upstashState.lancamentosRecoveryError);
         this.reiniciosCacheRecoveryError = Boolean(upstashState.reiniciosRecoveryError);
@@ -464,7 +470,7 @@ class Database {
       this.isCloudReady = false;
       this.caixasBaseStatus={...this.caixasBaseStatus,validated:false,mode:'unverified-cache',warning:'Cota Firebase esgotada; cópia operacional recuperada pelo Upstash.'};
       this.firebaseLookupBlockedUntil=Date.now()+30*60_000;
-      console.warn('[Contingência] recuperação operacional pelo Upstash concluída; Firebase não validado.');
+      console.warn('[Contingência] recuperação operacional pelo Upstash concluída; Firebase não validado.', JSON.stringify({missingMonths:this.missingLaunchMonths,availableLaunches:this.data.lancamentos.length}));
       return true;
     }
     const synced = await this.initFirestoreSync(caixasRecoveryRequired || (!verifiedCaixasRevision && this.caixasBaseStatus.mode !== 'unverified-cache'));
@@ -494,7 +500,7 @@ class Database {
   private firebaseMirrorQuotaBlocked = false;
   private mirrorBlockedUntil=0;
   private mirrorSnapshot?:{revision:string;loadedAt:number;receipts:Array<{id:string;receipt:Receipt;digest:string}>;ack:Record<string,string>};
-  private contingenciaAtiva() { return modoContingencia() || this.pendingLancamentosCount > 0; }
+  private contingenciaAtiva() { return process.env.REDIS_PRIMARY_TEMPORARY==='true' || modoContingencia() || this.pendingLancamentosCount > 0; }
   private async recuperarContingencia() {
     const receipts = await loadContingencia();
     this.pendingLancamentosCount = receipts.reduce((n, r) => n + r.rows.length, 0);
@@ -725,6 +731,7 @@ class Database {
   }
 
   public async forceReloadFromFirestore(): Promise<boolean> {
+    if(process.env.REDIS_PRIMARY_TEMPORARY==='true')throw Error('Sincronização manual suspensa no modo Redis principal.');
     // Explicit retry permits one new recovery attempt, without a background retry loop.
     this.lancamentosCacheRecoveryError = false;
     this.reiniciosCacheRecoveryError = false;
@@ -917,7 +924,7 @@ class Database {
       firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
       lastSync: this.lastFirebaseSync,
       caixasBase: { ...this.caixasBaseStatus, importacaoPendente: { totalLote: this.pendingCaixas.length, novasOperacionais: Math.max(0, this.getCaixasBase().length - this.data.caixas_base.length) } },
-      lancamentosCache: { ready: !this.lancamentosRecoveryBlocked, contingencia: this.contingenciaAtiva(), pendentesFirebase: Math.max(0,this.pendingLancamentosCount-this.firebaseMirrorConfirmedCount) },
+      lancamentosCache: { ready: !this.lancamentosRecoveryBlocked, historyComplete:!this.hasIncompleteHistory(), missingMonths:this.getMissingLaunchMonths(), contingencia: this.contingenciaAtiva(), pendentesFirebase: Math.max(0,this.pendingLancamentosCount-this.firebaseMirrorConfirmedCount) },
       reiniciosCache: { ready: !this.reiniciosRecoveryBlocked },
       counts: {
         lancamentos: this.data.lancamentos.length,
@@ -965,7 +972,7 @@ class Database {
   }
 
   private persist() {
-    if (this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) return;
+    if (this.hasIncompleteHistory() || this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) return;
     this.scheduleExcelWorkbookUpdate();
   }
 
@@ -1435,7 +1442,7 @@ class Database {
     const version=this.getCaixasBaseCacheVersion();
     const negative=this.caixaMissCache.get(clean);
     if(negative?.version===version && Date.now()<negative.until){recordDbUsage('Firebase / ausência já consultada',{skipped:1});return undefined;}
-    if(Date.now()<this.firebaseLookupBlockedUntil)throw new Error('Consulta ao Firebase temporariamente indisponível; a caixa não foi classificada como avulsa.');
+    if(process.env.REDIS_PRIMARY_TEMPORARY==='true'||Date.now()<this.firebaseLookupBlockedUntil)throw new Error('Consulta ao Firebase temporariamente indisponível; a caixa não foi classificada como avulsa.');
     // 3. Se não estiver em memória nem no Redis, consulta pontual e autoritativa no Firestore
     try {
       const dbFs = getFirestoreDb();
@@ -2463,6 +2470,7 @@ class Database {
   // succeeds. A corrected receipt gets a new digest and is checked again.
   public async espelharDiarioNoFirebase() {
     this.requireLancamentosReady();
+    if(this.hasIncompleteHistory()||process.env.REDIS_PRIMARY_TEMPORARY==='true')return;
     // Firestore daily quota resets at midnight Pacific time (05:00 in São
     // Paulo on 12 Dec 2026). Keep the incident-day journal intact.
     if(Date.now()<Date.parse('2026-12-12T09:00:00Z'))return;
@@ -2624,7 +2632,7 @@ class Database {
     // a failed confirmation or invite the operator to submit it as a new lot.
     await Promise.allSettled([
       sharePointOutbox.stage(lancamentos).catch(()=>console.warn('[SharePoint] Bipes serão recuperados pela reconciliação.')),
-      saveLancamentosToUpstash(this.data.lancamentos,true),
+      ...(this.hasIncompleteHistory()?[]:[saveLancamentosToUpstash(this.data.lancamentos,true)]),
       ...(novosTempos.length ? [saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000))] : []),
       ...novosTempos.map(async tempo => {
         const timestamp = Date.parse(tempo.timestampConfirmacao);
@@ -2640,6 +2648,16 @@ class Database {
   }
 
   private async confirmLancamentos<T>(identity: { id: string; fingerprint: string }, rows: Lancamento[], response: T) {
+    if(this.hasIncompleteHistory()){
+      const cutoff=this.missingLaunchMonths.map(x=>x.month).sort().at(-1)!;
+      for(const row of rows){
+        const box=this.findCaixaByCodeSync(row.caixa);
+        // A missing older launch month cannot safely certify old or unknown orders.
+        // Require a known box captured after that month, plus matching official material data.
+        const captured=String(box?.data_captacao||'').slice(0,10);
+        if(!box||!/^\d{4}-\d{2}-\d{2}$/.test(captured)||captured.slice(0,7)<=cutoff||row.data.slice(0,7)<=cutoff||!box.pedido||row.pedido!==box.pedido||row.itens!==box.itens||!this.getSeparadorById(row.separador_id)?.ativo)throw Object.assign(Error('Histórico anterior indisponível: confirme apenas caixas da Base Geral captadas após '+cutoff+', com pedido e materiais correspondentes.'),{statusCode:503});
+      }
+    }
     const porOperador = [...new Map(rows.map(row => [row.separador_id, row])).values()];
     // Read legacy Redis fallback before the transaction; no side effects while staging.
     const prepared = new Map<string, TempoOperacao>();
