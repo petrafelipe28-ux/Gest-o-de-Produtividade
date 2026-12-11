@@ -45,3 +45,14 @@ export function planPickingCompletion(original:Lancamento,result:Outcome,duplica
   return {...original,pedido:result.pedido,itens:result.itens,pedidoPendente:false,
     observacoes:(original.observacoes?original.observacoes+' · ':'')+'Materiais confirmados na Base Geral (conciliação automática).',updatedAt:now};
 }
+
+/** A missing historical month cannot be used to certify a newly inserted
+ * order. Require an exact locally identified order captured after every gap. */
+export function pickingAllowedWithHistoryGap(missingMonths:readonly string[],day:string,captureDate:unknown):boolean{
+ if(!missingMonths.length)return true;
+ const latest=[...missingMonths].sort().at(-1)!;
+ if(typeof captureDate!=='string')return false;
+ const capture=captureDate.slice(0,10);
+ const valid=(v:string)=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ return valid(day)&&valid(capture)&&capture<=day&&day.slice(0,7)>latest&&capture.slice(0,7)>latest;
+}
