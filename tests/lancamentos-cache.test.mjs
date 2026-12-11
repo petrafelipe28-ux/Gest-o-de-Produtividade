@@ -119,3 +119,5 @@ test('append-only publication skips unchanged old serialization and repairs miss
 });
 
 test('missing part can be restored from exact legacy snapshot without Firebase',async()=>{const f=fake({'upstash:lancamentos':JSON.stringify(rows)});await load(f.client,()=>[]);await save(f.client,rows);const p=JSON.parse(f.data.get(manifest)).parts[0];f.data.delete(p.key);assert.deepEqual(await load(f.client,()=>{throw Error('unexpected remote read')}),rows);assert.ok(f.data.has(p.key));});
+
+test('journal only restores an exact manifest hash; divergent data stays blocked',async()=>{const f=fake();await load(f.client,()=>[]);await save(f.client,rows);const p=JSON.parse(f.data.get(manifest)).parts[0];f.data.delete(p.key);await assert.rejects(load(f.client,async()=>{throw Error('quota')},false,async()=>[{...rows[0],itens:99}]),/quota/);assert.equal(f.data.has(p.key),false);assert.deepEqual(await load(f.client,async()=>{throw Error('unexpected Firebase')},false,async()=>[rows[0]]),rows);assert.ok(f.data.has(p.key));});
