@@ -1,3 +1,5 @@
+import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown,type RemoteOutcome} from './pickingBaseRemote';
+import type {Identification} from './pickingBaseReconciliation';
 import { PickingBaseIndex, planPickingCompletion } from './pickingBaseReconciliation';
 import { requirePositiveMaterials } from '../src/utils/materialQuantity';
 import {isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
@@ -761,6 +763,28 @@ class Database {
     if (this.caixasBaseStatus.ready) await this.refreshCaixasPendentes();
   }
 
+  private pickingBaseRecovery?:Promise<void>;
+  private pickingBaseRecoveryAfter=0;
+  /** Only the picking workflow attempts recovery from contingency. No full collection scan. */
+  private async recoverPickingBaseVerification():Promise<void>{
+    if(this.caixasBaseStatus.validated===true)return;
+    if(this.pickingBaseRecovery)return this.pickingBaseRecovery;
+    if(Date.now()<this.pickingBaseRecoveryAfter||Date.now()<this.firebaseLookupBlockedUntil)return;
+    this.pickingBaseRecoveryAfter=Date.now()+15*60_000;
+    this.pickingBaseRecovery=(async()=>{
+      try{
+        const result=await this.reloadCaixasSnapshot(true);
+        if(result.validated){this.caixasFreshness.seedValidated(result.revision);console.info('[Picking] Verificação da Base Geral recuperada.');}
+      }catch(error){
+        const quota=String((error as {code?:string})?.code||'').includes('resource-exhausted');
+        if(quota)this.firebaseLookupBlockedUntil=Date.now()+30*60_000;
+        this.pickingBaseRecoveryAfter=Date.now()+(quota?6*60*60_000:15*60_000);
+        console.warn('[Picking] Verificação da base ainda indisponível; cópia preservada.');
+      }
+    })();
+    try{await this.pickingBaseRecovery;}finally{this.pickingBaseRecovery=undefined;}
+  }
+
   public async recarregarCaixasBase(): Promise<void> {
     if (this.caixasBaseStatus.mode === 'unverified-cache') return;
     await this.reloadCaixasSnapshot(true);
@@ -792,6 +816,24 @@ class Database {
       if (validated) snapshot = await carregarSnapshotCaixas();
       if (!snapshot || snapshot.complete === false) throw new Error('Cópia de caixas indisponível.');
       if (snapshot.revision === this.caixasCloudRevision) {
+        if(validated&&this.data.caixas_base.length!==snapshot.items.length){
+          const byId=new Map(snapshot.items.map(row=>[row.id,row]));
+          const safeSuperset=this.data.caixas_base===originalRows&&this.data.caixas_base.every(row=>{
+            const candidate=byId.get(row.id);
+            return candidate&&candidate.caixa===row.caixa&&candidate.pedido===row.pedido&&Number(candidate.itens)===Number(row.itens)&&candidate.updatedAt===row.updatedAt;
+          });
+          if(safeSuperset){
+            this.data.caixas_base=snapshot.items;
+            this.cloudCaixasTotal=snapshot.items.length;this.caixasCacheRevision++;
+            this.caixasSnapshotProof={rows:this.data.caixas_base,revision:snapshot.revision,auditedAt:Date.now()};
+            console.info('[Caixas] Snapshot da mesma revisão complementou a cópia local.');
+          }else{
+            this.caixasSnapshotProof=null;
+            this.caixasBaseStatus={...this.caixasBaseStatus,validated:false,warning:'Contagem da cópia local diverge do snapshot; dados preservados para auditoria.'};
+            console.warn('[Caixas] Contagens divergentes na mesma revisão:',JSON.stringify({local:this.data.caixas_base.length,snapshot:snapshot.items.length}));
+            return {revision:snapshot.revision,validated:false};
+          }
+        }
         if(validated)this.caixasBaseStatus={ready:true,validated:true,snapshotCount:this.data.caixas_base.length};
         // Only refresh proof for the exact snapshot already known, not for a locally changed array.
         if(proof?.rows===this.data.caixas_base&&proof.revision===snapshot.revision&&snapshot.items.length===proof.rows.length)
@@ -1605,6 +1647,53 @@ class Database {
   }
 
   private pickingBaseIndex=new PickingBaseIndex();
+  private pickingRemoteCursor=0;
+  private pickingAutomaticLookupCooldown=new PickingAutomaticLookupCooldown();
+  private pickingRemoteBlockedUntil=0;
+  private pickingRemoteLast?:{consultados:number;encontrados:number;ausentes:number;divergentes:number;invalidos:number;indisponiveis:number;atualizadoEm:string};
+  private pickingRemoteTail:Promise<void>=Promise.resolve();
+  private pickingRemoteJobs=0;
+  private async resolvePickingBaseMissing(rows:readonly Identification[]){
+    const snapshot=this.getCaixasBase();
+    const missing=rows.filter(row=>this.pickingBaseIndex.resolve(snapshot,row).kind==='missing');
+    const unavailable=()=>new Map<string,RemoteOutcome>(missing.map(row=>[pickingRemoteKey(row),{kind:'unavailable'}]));
+    let outcomes=new Map<string,RemoteOutcome>();
+    if(!missing.length)return {snapshot,outcomes};
+    if(this.pickingRemoteJobs>=2||Date.now()<Math.max(this.pickingRemoteBlockedUntil,this.firebaseLookupBlockedUntil))return {snapshot,outcomes:unavailable()};
+    this.pickingRemoteJobs++;
+    const job=this.pickingRemoteTail.then(async()=>{
+      if(Date.now()<Math.max(this.pickingRemoteBlockedUntil,this.firebaseLookupBlockedUntil))return unavailable();
+      return resolvePickingMissing(missing,{
+        revision:async()=>{try{return await getCaixasRevision();}catch(error){if(String((error as {code?:string})?.code||'').includes('resource-exhausted'))this.firebaseLookupBlockedUntil=Date.now()+30*60_000;throw error;}},
+        lookup:async(field,value)=>{
+          const dbFs=getFirestoreDb();if(!dbFs)throw Error('Firebase indisponível');
+          try{
+            const found=await getDocsFromServer(query(collection(dbFs,'caixas_base'),where(field,'in',[value,Number(value)]),limit(2)));
+            recordDbUsage('Firebase / consulta exata de picking',{reads:Math.max(1,found.size)});
+            return found.docs.map(d=>({...d.data(),id:d.id}) as {id:string;caixa:string;pedido:string;itens:unknown});
+          }catch(error){if(String((error as {code?:string})?.code||'').includes('resource-exhausted'))this.firebaseLookupBlockedUntil=Date.now()+30*60_000;throw error;}
+        }
+      });
+    });
+    this.pickingRemoteTail=job.then(()=>{},()=>{});
+    try{outcomes=await job;}finally{this.pickingRemoteJobs--;}
+    const count=(kind:RemoteOutcome['kind'])=>[...outcomes.values()].filter(x=>x.kind===kind).length;
+    this.pickingRemoteLast={consultados:missing.length,encontrados:count('confirmed'),ausentes:count('missing'),divergentes:count('conflict'),invalidos:count('invalid'),indisponiveis:count('unavailable'),atualizadoEm:new Date().toISOString()};
+    if(count('unavailable'))this.pickingRemoteBlockedUntil=Date.now()+60_000;
+    console.info('[Picking] Consulta pontual à base:',JSON.stringify(this.pickingRemoteLast));
+    return {snapshot,outcomes};
+  }
+  private pickingOutcome(row:Identification,remote:{snapshot:CaixaBase[];outcomes:Map<string,RemoteOutcome>}):RemoteOutcome{
+    const current=this.getCaixasBase();
+    return selectPickingOutcome(this.pickingBaseIndex.resolve(current,row),remote.outcomes.get(pickingRemoteKey(row)),current===remote.snapshot);
+  }
+  public async conferirBasePicking(input:unknown){
+    const rows=parsePickingBaseCheck(input);
+    await this.ensureCaixasAtualizadas();await this.recoverPickingBaseVerification();
+    if(!this.caixasBaseStatus.ready)throw Object.assign(Error('Base Geral indisponível.'),{statusCode:503});
+    const remote=await this.resolvePickingBaseMissing(rows);
+    return {resultados:rows.map(row=>{const local=this.pickingBaseIndex.resolve(this.getCaixasBase(),row);const result=this.pickingOutcome(row,remote);return {...row,...result,origem:local.kind==='missing'?'consulta-remota':'copia-local'};})};
+  }
   private pickingCursor=0;
   private pickingIsolating=0;
   private pickingLastRun?:{conferidos:number;confirmados:number;falhas:number;atualizadoEm:string};
@@ -1643,6 +1732,10 @@ class Database {
     const payload={day,rows,allowProvisional:body.allowProvisional===true,...(body.allowInactiveHistorical===true?{allowInactiveHistorical:true}:{}),...(body.captureMode===true?{captureMode:true}:{}),...(body.correctProductionDate===true?{correctProductionDate:true}:{})};
     const identity=confirmationIdentity('picking-admin-v1',payload,'picking_'+createHash('sha256').update(JSON.stringify(payload)).digest('hex'));
     await this.ensureCaixasAtualizadas();
+    await this.recoverPickingBaseVerification();
+    if(!this.caixasBaseStatus.ready)throw bad('Base Geral indisponível; nenhuma gravação foi realizada.',503);
+    // Only unresolved rows require remote reads; no network lookup inside the operational write lock.
+    const remote=await this.resolvePickingBaseMissing(rows.filter(row=>!this.launchIndex.candidates(this.data.lancamentos,[row.caixa,row.pedido]).some(old=>old.caixa===row.caixa&&!old.pedidoPendente&&old.pedido===row.pedido)));
     return this.runLancamentosWrite(async()=>{
       if(day>getSaoPauloDateStr(Date.now()))throw bad('Data futura.');
       if(!this.caixasBaseStatus.ready)throw bad('Base Geral indisponível; nenhuma gravação foi realizada.',503);
@@ -1659,7 +1752,7 @@ class Database {
       const data=new Date(day+'T00:00:00-03:00').toISOString();
       const seen:string[]=[];
       for(const input of rows){
-        const resolved=this.pickingBaseIndex.resolve(this.getCaixasBase(),input);
+        const resolved=this.pickingOutcome(input,remote);
         if(resolved.kind==='conflict')throw bad('Caixa/pedido divergente ou não único na Base Geral: '+input.caixa,409);
         const entry={...input,pedido:resolved.kind==='confirmed'?resolved.pedido:input.pedido};
         const matches=this.data.separadores.filter(sep=>normalizePickingName(sep.nome)===entry.name);
@@ -1679,7 +1772,8 @@ class Database {
         if(seen.some(code=>areCodesMatching(code,entry.caixa)||areCodesMatching(code,entry.pedido))||areCodesMatching(entry.caixa,entry.pedido))throw bad('Identificação repetida dentro do lote: '+entry.caixa,409);
         seen.push(entry.caixa);if(entry.pedido)seen.push(entry.pedido);
         const valid=resolved.kind==='confirmed';
-        if(!valid&&body.allowProvisional!==true)throw bad('Materiais não confirmados na Base Geral: '+entry.caixa+'. Autorize provisórios ou confira a base.',409);
+        if(resolved.kind==='unavailable')throw bad('Consulta à fonte permanente indisponível ou base alterada durante a conferência: '+entry.caixa+'. Não é ausência confirmada; repita o lote.',503);
+        if(!valid&&body.allowProvisional!==true)throw bad((resolved.kind==='invalid'?'Quantidade ou identificação inválida na Base Geral: ':'Caixa sem correspondência na fonte consultada: ')+entry.caixa+'. Autorize provisórios ou confira a base.',409);
         if(old&&old.pedido===entry.pedido&&!valid){existing++;continue;}
         const values={pedido:entry.pedido,itens:resolved.kind==='confirmed'?resolved.itens:0,pedidoPendente:!valid,observacoes:valid?'Importação administrativa de picking; horário não informado.':'Provisório de picking; pedido ou materiais aguardando confirmação; horário não informado.'};
         if(old){replacements.push({original:old,next:{...old,...values,updatedAt:now}});continue;}
@@ -1730,7 +1824,7 @@ class Database {
       if(result.kind!=='confirmed'){divergenciasConfirmados.semCorrespondencia++;continue;}
       if(result.itens!==row.itens){divergenciasConfirmados.pedidos++;divergenciasConfirmados.itensLancados+=row.itens;divergenciasConfirmados.itensBase+=result.itens;}
     }
-    return {pendentes:pending.length,...counts,divergenciasConfirmados,basePronta:this.caixasBaseStatus.ready,baseValidada:this.caixasBaseStatus.validated===true,ultimaExecucao:this.pickingLastRun};
+    return {pendentes:pending.length,...counts,divergenciasConfirmados,baseOficial:this.data.caixas_base.length,baseComplementar:this.getCaixasBase().length-this.data.caixas_base.length,baseOperacional:this.getCaixasBase().length,ultimaConsultaRemota:this.pickingRemoteLast,basePronta:this.caixasBaseStatus.ready,baseValidada:this.caixasBaseStatus.validated===true,ultimaExecucao:this.pickingLastRun};
   }
 
   /** Bounded, durable completion of existing provisional rows. No new launch,
@@ -1738,6 +1832,16 @@ class Database {
   public async reconciliarPickingAutomatico(){
     if(this.lancamentosWritesPending||!this.contingenciaAtiva()||!this.caixasBaseStatus.ready||!this.data.lancamentos.some(row=>row.pedidoPendente))return [];
     await this.ensureCaixasAtualizadas();
+    await this.recoverPickingBaseVerification();
+    if(this.lancamentosWritesPending)return [];
+    // Advance a separate cursor through missing records; no more than four remote checks per cycle.
+    const pendingRemote=this.data.lancamentos.filter(row=>row.pedidoPendente&&this.pickingBaseIndex.resolve(this.getCaixasBase(),row).kind==='missing');
+    this.pickingAutomaticLookupCooldown.prune(pendingRemote);
+    const eligible=pendingRemote.filter(row=>this.pickingAutomaticLookupCooldown.eligible(row,Date.now()));
+    const remoteRows:Identification[]=[];
+    for(let i=0;i<Math.min(4,eligible.length);i++){remoteRows.push(eligible[this.pickingRemoteCursor%eligible.length]);this.pickingRemoteCursor=(this.pickingRemoteCursor+1)%eligible.length;}
+    const remote=await this.resolvePickingBaseMissing(remoteRows);
+    for(const row of remoteRows)this.pickingAutomaticLookupCooldown.record(row,remote.outcomes.get(pickingRemoteKey(row)),Date.now());
     if(this.lancamentosWritesPending)return []; // Give existing operator writes priority.
     return this.runLancamentosWrite(async()=>{
       if(!this.caixasBaseStatus.ready)return [];
@@ -1749,10 +1853,16 @@ class Database {
       const limit=this.pickingIsolating>0?1:4;
       if(this.pickingIsolating>0)this.pickingIsolating--;
       const reserved=new Set<string>();
-      while(checked<Math.min(128,pending.length)&&replacements.length<limit){
-        const original=pending[this.pickingCursor%pending.length];
-        this.pickingCursor=(this.pickingCursor+1)%pending.length;checked++;
-        const result=this.pickingBaseIndex.resolve(this.getCaixasBase(),original);
+      const preferred=pending.filter(row=>remote.outcomes.get(pickingRemoteKey(row))?.kind==='confirmed');
+      const scanLimit=Math.min(128+preferred.length,pending.length+preferred.length);
+      const visited=new Set<string>();
+      while(checked<scanLimit&&replacements.length<limit){
+        const fromPreferred=preferred.length>0;
+        const original=preferred.shift()||pending[this.pickingCursor%pending.length];
+        if(!fromPreferred)this.pickingCursor=(this.pickingCursor+1)%pending.length;
+        checked++;
+        if(visited.has(original.id))continue;visited.add(original.id);
+        const result=this.pickingOutcome(original,remote);
         if(result.kind!=='confirmed')continue;
         const collision=reserved.has(result.pedido)||this.launchIndex.candidates(this.data.lancamentos,[original.caixa,result.pedido]).some(row=>row.id!==original.id);
         const next=planPickingCompletion(original,result,collision,now);

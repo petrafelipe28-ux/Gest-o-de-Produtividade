@@ -1018,6 +1018,11 @@ app.get('/api/admin/picking/status',(req:Request,res:Response)=>{
   if(!user||getHierarchyLevel(user.cargo,user.role,user.email)<3)return res.status(403).json({error:'Consulta restrita à gestão superior.'});
   try{return res.json(db.getPickingReconciliationStatus());}catch{return res.status(503).json({error:'Histórico indisponível para conferência.'});}
 });
+app.post('/api/admin/picking/check-base',async(req:Request,res:Response)=>{
+  const user=req.authenticatedUser;
+  if(!user||getHierarchyLevel(user.cargo,user.role,user.email)<3)return res.status(403).json({error:'Consulta restrita à gestão superior.'});
+  try{return res.json(await db.conferirBasePicking(req.body?.rows));}catch(error:any){return res.status(error.statusCode||503).json({error:error.statusCode?error.message:'Consulta da Base Geral indisponível; nenhum lançamento foi alterado.'});}
+});
 app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
   const user=req.authenticatedUser;
   if(!user||getHierarchyLevel(user.cargo,user.role,user.email)<3)return res.status(403).json({error:'Importação restrita à gestão superior.'});
@@ -1030,7 +1035,14 @@ app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
       for(const lancamento of result.atualizados||[])broadcastSSE('LANCAMENTO_UPDATED',{lancamento},user.name);
     }
     return res.status(201).json(result);
-  }catch(error:any){return res.status(error.statusCode||503).json({error:error.statusCode?error.message:'Importação não confirmada; repita a mesma lista para conferir.'});}
+  }catch(error:any){
+    const status=error.statusCode||503;
+    const message=error.statusCode?error.message:'Importação não confirmada; repita a mesma lista para conferir.';
+    const caixa=typeof message==='string'?message.match(/\b\d{10}\b/)?.[0]:undefined;
+    const reason=String(message).startsWith('Caixa sem correspondência')?'base-ausente':String(message).startsWith('Consulta à fonte')?'base-indisponivel':String(message).startsWith('Quantidade ou identificação')?'base-invalida':String(message).startsWith('Caixa/pedido divergente')?'base-divergente':String(message).startsWith('Lançamento existente divergente')?'historico-divergente':'outra-validacao';
+    console.warn('[Picking] Importação recusada:',JSON.stringify({status,reason,...(caixa?{caixa}:{})}));
+    return res.status(status).json({error:message});
+  }
 });
 
 app.put('/api/lancamentos/:id', async (req: Request, res: Response) => {
