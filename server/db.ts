@@ -1,6 +1,6 @@
 import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown,type RemoteOutcome} from './pickingBaseRemote';
 import type {Identification} from './pickingBaseReconciliation';
-import { PickingBaseIndex, planPickingCompletion } from './pickingBaseReconciliation';
+import { PickingBaseIndex, planPickingCompletion, pickingAllowedWithHistoryGap } from './pickingBaseReconciliation';
 import { requirePositiveMaterials } from '../src/utils/materialQuantity';
 import {isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
 import { parsePickingDate } from '../src/utils/parsePickingImport';
@@ -1767,6 +1767,8 @@ class Database {
     const today=getSaoPauloDateStr(Date.now());
     const day=typeof body.day==='string'?parsePickingDate(body.day):null;
     if(!day||day!==body.day||day>today)throw bad('Informe uma data operacional válida e não futura.');
+    const gaps=this.missingLaunchMonths.map(x=>x.month);
+    if(gaps.length && !pickingAllowedWithHistoryGap(gaps,day,day))throw bad('A data de produção está em mês indisponível ou anterior; selecione um período posterior ao histórico ausente.',503);
     const rows=body.rows.map((raw:any)=>{
       if(!raw||typeof raw.caixa!=='string'||typeof raw.pedido!=='string'||typeof raw.name!=='string'||(!/^\d{10}$/.test(raw.caixa)||/^0+$/.test(raw.caixa))||!((/^\d{9}$/.test(raw.pedido)&&!/^0+$/.test(raw.pedido))||raw.pedido==='0'||raw.pedido==='')||!raw.name.trim()||raw.name.length>120)throw bad('Caixa, pedido ou colaborador inválido.');
       const captureDay=raw.captureDay===undefined?undefined:typeof raw.captureDay==='string'?parsePickingDate(raw.captureDay):null;
@@ -1809,6 +1811,7 @@ class Database {
         const old=hits.length===1?hits[0]:undefined;
         const corrigirData=!!old&&body.captureMode===true&&body.correctProductionDate===true&&old.caixa===entry.caixa&&old.separador_id===sep.id&&old.pedido===input.pedido&&isPickingProductionDateCorrection(old,data,entry.captureDay);
         if(hits.length&&(!old||old.caixa!==entry.caixa||old.separador_id!==sep.id||(!corrigirData&&body.captureMode!==true&&getSaoPauloDateStr(Date.parse(old.data))!==day)||(old.pedido&&entry.pedido&&old.pedido!==entry.pedido)))throw bad('Lançamento existente divergente: '+entry.caixa,409);
+        if(old&&corrigirData&&gaps.length)throw bad('Correção retroativa de lançamento existente indisponível enquanto houver lacuna histórica: '+entry.caixa,503);
         if(old&&corrigirData){replacements.push({original:old,next:{...old,data,dataCaptacao:'2026-12-07',updatedAt:now}});continue;}
         if(old&&body.correctProductionDate===true&&getSaoPauloDateStr(Date.parse(old.data))!==day)throw bad('Caixa não elegível para correção automática da data: '+entry.caixa,409);
         if(old&&!old.pedidoPendente){existing++;continue;}
@@ -1819,6 +1822,10 @@ class Database {
         if(seen.some(code=>areCodesMatching(code,entry.caixa)||areCodesMatching(code,entry.pedido))||areCodesMatching(entry.caixa,entry.pedido))throw bad('Identificação repetida dentro do lote: '+entry.caixa,409);
         seen.push(entry.caixa);if(entry.pedido)seen.push(entry.pedido);
         const valid=resolved.kind==='confirmed';
+        if(gaps.length){
+          const box=this.getCaixasBase().find(box=>String(box.caixa).trim()===entry.caixa&&String(box.pedido).trim()===entry.pedido);
+          if(!valid||!pickingAllowedWithHistoryGap(gaps,day,box?.data_captacao))throw bad('Não foi possível confirmar captação posterior ao histórico indisponível e materiais na Base Geral Redis: '+entry.caixa+'. Confira a caixa e o pedido antes de repetir.',503);
+        }
         if(resolved.kind==='unavailable')throw bad('Consulta à fonte permanente indisponível ou base alterada durante a conferência: '+entry.caixa+'. Não é ausência confirmada; repita o lote.',503);
         if(!valid&&body.allowProvisional!==true)throw bad((resolved.kind==='invalid'?'Quantidade ou identificação inválida na Base Geral: ':'Caixa sem correspondência na fonte consultada: ')+entry.caixa+'. Autorize provisórios ou confira a base.',409);
         if(old&&old.pedido===entry.pedido&&!valid){existing++;continue;}

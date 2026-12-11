@@ -12,7 +12,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { writeSync } from 'node:fs';
 import * as xlsx from 'xlsx';
-import { runStartupStage, OperationalRecoveryGate } from './server/startup';
+import { runStartupStage, OperationalRecoveryGate, requireOperationalStartup } from './server/startup';
 import { db } from './server/db';
 import { biparProduto, salvarProdutosLote, listarProdutos, alterarProdutoFirestore } from './server/firebase';
 import { calculateRanking } from './server/ranking';
@@ -96,8 +96,7 @@ app.use('/api', (req, res, next) => {
   if(redisPrimary&&req.method==='GET'&&['/stats/firestore','/produtos','/network-storage/download','/network-storage/download-excel'].includes(req.path.toLowerCase().replace(/\/+$/, '')))return res.status(503).json({error:'Consulta ao Firebase ou exportação integral temporariamente suspensa.'});
   if ((redisPrimary||isFirestoreQuotaContingency()) && !['GET','HEAD','OPTIONS'].includes(req.method)) {
     const route=req.path.toLowerCase().replace(/\/+$/, '');
-    const allowed=new Set(['/auth/login','/auth/logout','/auth/activity','/auth/unlock-session','/auth/verify-admin-key','/lancamentos','/lancamentos/batch','/admin/picking/import','/caixas_base_check','/tempos-operacao/validar-exportacao']);
-    if(redisPrimary&&db.hasIncompleteHistory()&&route==='/admin/picking/import')return res.status(503).json({error:'Importação retroativa bloqueada enquanto houver meses indisponíveis.'});
+    const allowed=new Set(['/auth/login','/auth/logout','/auth/activity','/auth/unlock-session','/auth/verify-admin-key','/lancamentos','/lancamentos/batch','/admin/picking/import','/admin/picking/check-base','/caixas_base_check','/tempos-operacao/validar-exportacao']);
     if (req.method !== 'POST' || !allowed.has(route)) return res.status(503).json({error:'Operação indisponível enquanto o Firebase estiver sem cota. Lançamentos em contingência permanecem disponíveis.'});
   }
   next();
@@ -2545,8 +2544,8 @@ async function startServer() {
     if (!client || await client.ping() !== 'PONG') throw new Error('redis_unavailable');
   }, log);
   if(process.env.LANCAMENTOS_CONTINGENCIA_LOTE)console.warn('[Contingência] Lote de ambiente ignorado; use a importação administrativa autenticada.');
-  // Bind HTTP before recovery so Render does not restart on an incomplete
-  // database. Keep the gate closed until the same original checks pass.
+  // In Redis-primary mode, recover before binding TCP so Render cannot
+  // advertise a listening but unavailable application.
   let firstAttempt=true;
   const recover=()=>recoveryGate.attempt(async()=>{
     if(!redisPrimary&&!firstAttempt&&isFirestoreQuotaContingency()&&Date.now()>=Date.parse('2026-12-12T09:00:00Z'))await probeFirestoreQuotaRecovery();
@@ -2582,6 +2581,10 @@ async function startServer() {
     });
   }
 
+  if(redisPrimary){
+    await requireOperationalStartup(recover);
+    console.info('[Startup] Redis operacional validado antes da abertura HTTP.');
+  }
   app.listen(PORT, HOST, () => {
     let workersStarted=false;
     const recoverAndStart=async()=>{

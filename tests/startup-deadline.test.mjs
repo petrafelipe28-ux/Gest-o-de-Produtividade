@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const js = (await build({stdin:{contents:"export * from './server/startup'; export * from './server/firestoreIdentityDiagnostics';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node'})).outputFiles[0].text;
-const {runStartupStage,runFirebaseIdentityStep,OperationalRecoveryGate}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const {runStartupStage,runFirebaseIdentityStep,OperationalRecoveryGate,requireOperationalStartup}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 
 test('a hung dependency fails startup and reports a safe timeout', async () => {
   const events = [];
@@ -52,4 +52,16 @@ test('recovery cannot overlap an in-flight or stalled database attempt',async()=
  const b=gate.attempt(async()=>{calls++;return true});
  assert.equal(a,b);await Promise.resolve();assert.equal(calls,1);assert.equal(gate.ready(),false);
  finish(false);assert.equal(await b,false);assert.equal(gate.ready(),false);
+});
+
+test('Redis-primary listener waits until operational recovery succeeds',async()=>{
+ const events=[];const gate=new OperationalRecoveryGate();let finish;
+ const boot=requireOperationalStartup(()=>gate.attempt(()=>new Promise(resolve=>finish=resolve))).then(()=>events.push('listen'));
+ await Promise.resolve();assert.deepEqual(events,[]);assert.equal(gate.ready(),false);
+ finish(true);await boot;assert.equal(gate.ready(),true);assert.deepEqual(events,['listen']);
+});
+test('startup retries once without opening listener on persistent failure',async()=>{
+ let attempts=0,pauses=0,opened=false;
+ await assert.rejects(requireOperationalStartup(async()=>{attempts++;return false;},async()=>{pauses++;}).then(()=>{opened=true}),/recovery_incomplete/);
+ assert.equal(attempts,2);assert.equal(pauses,1);assert.equal(opened,false);
 });

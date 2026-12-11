@@ -51,3 +51,13 @@ export class OperationalRecoveryGate {
   return this.running;
  }
 }
+
+/** In Redis-primary mode TCP readiness must not precede data readiness. A
+ * single bounded retry handles a transient Redis error without overlapping
+ * attempts. No HTTP listener is opened after a failed recovery. */
+export async function requireOperationalStartup(recover:()=>Promise<boolean>, pause:()=>Promise<void> = ()=>new Promise(resolve=>setTimeout(resolve,5000))):Promise<void>{
+  if(await recover())return;
+  await pause();
+  if(await recover())return;
+  throw new Error('recovery_incomplete');
+}
