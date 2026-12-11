@@ -1,4 +1,6 @@
 /*
+From Uiverse.io by FazlahmadHotaki - https://uiverse.io/FazlahmadHotaki/foolish-cheetah-12
+MIT License, Copyright (c) FazlahmadHotaki (Fazlahmad)
 From Uiverse.io by vinodjangid07 - https://uiverse.io/vinodjangid07/popular-owl-27
 MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 */
@@ -26,17 +28,17 @@ MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 .petra-race__name-text strong{font-size:12px;overflow-wrap:anywhere}
 .petra-race__name-text small{font-size:10px;color:var(--petra-text-sub)}
 .petra-race__lane{height:74px;position:relative;overflow:hidden;background:linear-gradient(180deg,#444a55,#555b66 50%,#414752);border-radius:5px;box-shadow:inset 0 2px 4px #0004}
-.petra-race__lane::before,.petra-race__lane::after{content:"";height:2px;position:absolute;left:0;right:0;background:repeating-linear-gradient(90deg,#d1d5dbb3 0 20px,transparent 20px 42px);animation:petra-race-road 1.4s linear infinite}
+.petra-race__lane::before,.petra-race__lane::after{content:"";height:2px;position:absolute;left:0;right:0;background:repeating-linear-gradient(90deg,#d1d5dbb3 0 20px,transparent 20px 42px);animation:petra-race-road 1s linear infinite}
 .petra-race__lane::before{top:5px}.petra-race__lane::after{bottom:5px}
 .petra-race__car{width:clamp(96px,36%,170px);height:100%;display:flex;align-items:center;position:absolute;top:0;transition:left .75s cubic-bezier(.2,.7,.25,1),transform .75s cubic-bezier(.2,.7,.25,1)}
-.petra-race__car-art{width:100%;max-height:70px;animation:petra-race-motion 1s linear infinite}
+.petra-race__car-art{width:100%;max-height:70px;display:block;overflow:visible}
 .petra-race__metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .petra-race__metrics>div{padding:8px;overflow:hidden}
 .petra-race__metrics strong{display:block;font-size:clamp(16px,1.7vw,22px);font-weight:800;line-height:1.2;margin-top:4px;font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
 .petra-race__metrics>div:first-child strong{color:var(--petra-gold)}
 .petra-race__foot{padding:12px 16px}
 .petra-race__empty{padding:42px 16px;text-align:center;color:var(--petra-text-sub);font-size:13px}
-@keyframes petra-race-motion{0%,100%{transform:translateY(0)}50%{transform:translateY(3px)}}
+@keyframes petra-race-motion{0%,100%{transform:translate(0,0)}25%{transform:translate(1px,.65px)}50%{transform:translate(3px,0)}75%{transform:translate(1px,-.65px)}}
 @keyframes petra-race-road{from{background-position:0 0}to{background-position:-84px 0}}
 @media(max-width:700px){
  .petra-race__columns{display:none}
@@ -155,6 +157,19 @@ MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
 }
 
 /* GT supercar wheel animation, scoped to the race panel. */
-.petra-race__wheel-spokes{transform-box:fill-box;transform-origin:center;animation:petra-race-wheel-spin .65s linear infinite}
+.petra-race__wheel-spokes{transform-box:fill-box;transform-origin:center;animation:petra-race-wheel-spin .6s linear infinite}
 @keyframes petra-race-wheel-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.petra-race__wheel-spokes{animation:none}}
+
+/* Hybrid GT animation: original artwork and shared track scale remain unchanged.
+   The three tiers follow the current sorted ranking; no extra UI legend. */
+.petra-race__motion{position:relative;width:100%;animation:petra-race-motion 1.8s ease-in-out infinite}
+.petra-race__headlight{animation:petra-race-light 1.8s ease-in-out infinite}
+.petra-race__car[data-trail-tier="high"]{--trail-length:59%;--trail-stroke:2.2;--trail-speed:.36s;--trail-glow:3px;--trail-opacity:1}
+.petra-race__car[data-trail-tier="medium"]{--trail-length:40%;--trail-stroke:1.6;--trail-speed:.65s;--trail-glow:1px;--trail-opacity:.68}
+.petra-race__car[data-trail-tier="low"]{--trail-length:22%;--trail-stroke:1.05;--trail-speed:1s;--trail-glow:0px;--trail-opacity:.32}
+.petra-race__speed-trail{position:absolute;right:96%;top:33%;height:48%;width:var(--trail-length);overflow:visible;pointer-events:none;stroke:color-mix(in srgb,var(--race-car-color) 75%,white);stroke-width:var(--trail-stroke);stroke-linecap:round;stroke-dasharray:9 9;opacity:var(--trail-opacity);animation:petra-race-speed-trail var(--trail-speed) linear infinite;filter:drop-shadow(0 0 var(--trail-glow) var(--race-car-color))}
+.petra-race__car[data-trail-tier="medium"] .petra-race__trail-extra,.petra-race__car[data-trail-tier="low"] .petra-race__trail-extra,.petra-race__car[data-trail-tier="low"] .petra-race__trail-secondary{display:none}
+@keyframes petra-race-light{0%,100%{opacity:.8}50%{opacity:1}}
+@keyframes petra-race-speed-trail{from{stroke-dashoffset:0;opacity:calc(var(--trail-opacity)*.5)}to{stroke-dashoffset:36;opacity:var(--trail-opacity)}}
+@media(prefers-reduced-motion:reduce){.petra-race__motion,.petra-race__headlight,.petra-race__speed-trail{animation:none}}
