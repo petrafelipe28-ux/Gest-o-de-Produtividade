@@ -34,7 +34,7 @@ function monthOf(row: any): string {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : 'sem-data';
 }
 
-export async function loadLancamentosPartitions(client: any, recoverMonth: (month: string) => Promise<any[]>, forceCanonical = false): Promise<any[] | undefined> {
+export async function loadLancamentosPartitions(client: any, recoverMonth: (month: string) => Promise<any[]>, forceCanonical = false, journalRows?: () => Promise<any[]>): Promise<any[] | undefined> {
   const raw = await client.get(LANCAMENTOS_MANIFEST);
   baselines.set(client, raw);
   snapshots.delete(client);
@@ -56,6 +56,7 @@ export async function loadLancamentosPartitions(client: any, recoverMonth: (mont
   }
   await client.persist(LEGACY);
   let legacyRows: any[] | undefined;
+  let journal: any[] | undefined;
   const rows: any[] = [];
   for (const part of manifest.parts as Entry[]) {
     if (!part.key.startsWith('upstash:lancamentos:month:') || !/^(\d{4}-(0[1-9]|1[0-2])|sem-data)$/.test(part.month)) throw new Error('Partição inválida.');
@@ -72,10 +73,19 @@ export async function loadLancamentosPartitions(client: any, recoverMonth: (mont
         try { legacyRows = legacy === null ? [] : decode(legacy); }
         catch { legacyRows = []; }
       }
-      const candidate = legacyRows.filter(r => monthOf(r) === part.month).sort((a,b)=>a.id.localeCompare(b.id));
-      const payload = JSON.stringify(candidate);
-      const digest = createHash('sha256').update(payload).digest('hex');
-      if (candidate.length === part.count && part.key === `upstash:lancamentos:month:${part.month}:${digest}`) {
+      const matches = (source: any[]) => {
+        const candidate = source.filter(r => monthOf(r) === part.month).sort((a,b)=>a.id.localeCompare(b.id));
+        const payload = JSON.stringify(candidate);
+        const digest = createHash('sha256').update(payload).digest('hex');
+        return candidate.length === part.count && part.key === `upstash:lancamentos:month:${part.month}:${digest}` ? {candidate,payload} : undefined;
+      };
+      let recovered = matches(legacyRows);
+      if (!recovered && journalRows) {
+        if (journal === undefined) journal = await journalRows();
+        recovered = matches(journal) || matches([...new Map([...legacyRows,...journal].map(r=>[r.id,r])).values()]);
+      }
+      if (recovered) {
+        const {candidate,payload} = recovered;
         // CAS publication still guards against any concurrent manifest change.
         await client.set(part.key,payload,'NX');
         await client.persist(part.key);
@@ -84,8 +94,11 @@ export async function loadLancamentosPartitions(client: any, recoverMonth: (mont
       }
       if (part.month === 'sem-data') throw new Error('Histórico legado sem data indisponível.');
       // Failure propagates: never publish a partially recovered history as complete.
+      console.warn('[Recuperação] Partição ausente no Redis:', JSON.stringify({month:part.month,expected:part.count}));
       const items = await recoverMonth(part.month);
       if (!Array.isArray(items) || items.some(r => monthOf(r) !== part.month)) throw new Error('Recuperação mensal inválida.');
+      const exact = matches(items);
+      if (exact) { await client.set(part.key,exact.payload,'NX'); await client.persist(part.key); }
       rows.push(...items);
     }
   }
