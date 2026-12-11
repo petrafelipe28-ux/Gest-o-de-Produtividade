@@ -435,7 +435,11 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false, verifiedRe
         if (cacheOnly) throw new Error('Partição ausente; recuperação Firebase necessária.');
         const { recuperarLancamentosFirestore } = await import('./firebase');
         return recuperarLancamentosFirestore(month);
-      }, Boolean(lancamentosDirtyToken)).catch((error: any) => { lancamentosRecoveryError = error?.message || 'Falha na recuperação mensal'; return undefined; }),
+      }, Boolean(lancamentosDirtyToken), async () => {
+        const {loadContingencia} = await import('./lancamentosContingencia');
+        const receipts = await loadContingencia();
+        return [...new Map(receipts.flatMap(r=>r.rows).map(r=>[r.id,r])).values()];
+      }).catch((error: any) => { lancamentosRecoveryError = error?.message || 'Falha na recuperação mensal'; return undefined; }),
       client.get('upstash:tempos_ociosos'),
       client.get('upstash:tempos_operacao'),
       client.get('upstash:config_tempos_operacao'),
