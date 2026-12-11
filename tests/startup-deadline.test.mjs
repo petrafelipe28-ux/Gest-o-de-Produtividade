@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
 const js = (await build({stdin:{contents:"export * from './server/startup'; export * from './server/firestoreIdentityDiagnostics';",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',platform:'node'})).outputFiles[0].text;
-const {runStartupStage,runFirebaseIdentityStep}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+const {runStartupStage,runFirebaseIdentityStep,OperationalRecoveryGate}=await import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
 
 test('a hung dependency fails startup and reports a safe timeout', async () => {
   const events = [];
@@ -33,4 +33,23 @@ test('safe diagnostics distinguish SDK, persistence and API key failures', async
     assert.equal(events.at(-1).reason,reason);
     assert.doesNotMatch(JSON.stringify(events),/private path|192\.0\.2\.90/);
   }
+});
+
+test('recovery failure keeps access closed; later verified recovery opens once',async()=>{
+ const gate=new OperationalRecoveryGate();
+ assert.equal(gate.ready(),false);
+ assert.equal(await gate.attempt(async()=>false),false);
+ assert.equal(gate.ready(),false);
+ assert.equal(await gate.attempt(async()=>{throw Error('quota')}),false);
+ assert.equal(gate.ready(),false);
+ assert.equal(await gate.attempt(async()=>true),true);
+ assert.equal(gate.ready(),true);
+ assert.equal(await gate.attempt(async()=>{throw Error('must not rerun')}),true);
+});
+test('recovery cannot overlap an in-flight or stalled database attempt',async()=>{
+ const gate=new OperationalRecoveryGate();let finish,calls=0;
+ const a=gate.attempt(()=>{calls++;return new Promise(resolve=>finish=resolve)});
+ const b=gate.attempt(async()=>{calls++;return true});
+ assert.equal(a,b);await Promise.resolve();assert.equal(calls,1);assert.equal(gate.ready(),false);
+ finish(false);assert.equal(await b,false);assert.equal(gate.ready(),false);
 });
