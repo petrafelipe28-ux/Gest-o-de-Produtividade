@@ -1,6 +1,6 @@
 import {recordDbUsage} from './dbUsage';
 import { randomUUID as mutationUUID } from 'node:crypto';
-import { loadLancamentosPartitions, saveLancamentosPartitions } from './lancamentosCache';
+import { loadLancamentosPartitions, saveLancamentosPartitions, type MissingLaunchMonth } from './lancamentosCache';
 import { CAIXAS_CHANGES_KEY, InvalidConfirmedCaixas, mergeConfirmedCaixas, persistConfirmedCaixas } from './caixasConfirmedChanges';
 import 'dotenv/config';
 import Redis from 'ioredis';
@@ -416,6 +416,7 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false, verifiedRe
   exclusoes_metricas_antigas?: any[];
   last_sync?: string;
   lancamentosDirtyToken?: string;
+  missingLaunchMonths?: MissingLaunchMonth[];
   lancamentosRecoveryError?: string;
   reiniciosRecoveryError?: string;
 } | null> {
@@ -426,6 +427,7 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false, verifiedRe
     const lancamentosDirtyToken = await client.get('upstash:lancamentos:dirty:v1');
 
 
+    const missingLaunchMonths: MissingLaunchMonth[] = [];
     let lancamentosRecoveryError: string | undefined;
     let reiniciosRecoveryError: string | undefined;
     const [rawSups, rawSeps, rawLancs, rawTempos, rawOperacao, rawConfig, rawReinicios, rawSync, rawControle] = await Promise.all([
@@ -439,7 +441,7 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false, verifiedRe
         const {loadContingencia} = await import('./lancamentosContingencia');
         const receipts = await loadContingencia();
         return [...new Map(receipts.flatMap(r=>r.rows).map(r=>[r.id,r])).values()];
-      }).catch((error: any) => { lancamentosRecoveryError = error?.message || 'Falha na recuperação mensal'; return undefined; }),
+      }, cacheOnly && process.env.REDIS_PRIMARY_TEMPORARY==='true' ? missingLaunchMonths : undefined).catch((error: any) => { lancamentosRecoveryError = error?.message || 'Falha na recuperação mensal'; return undefined; }),
       client.get('upstash:tempos_ociosos'),
       client.get('upstash:tempos_operacao'),
       client.get('upstash:config_tempos_operacao'),
@@ -496,6 +498,7 @@ export async function loadDatabaseStateFromUpstash(cacheOnly = false, verifiedRe
       separadores,
       lancamentos,
       lancamentosDirtyToken: lancamentosDirtyToken || undefined,
+      missingLaunchMonths,
       lancamentosRecoveryError,
       reiniciosRecoveryError,
       tempos_ociosos,
