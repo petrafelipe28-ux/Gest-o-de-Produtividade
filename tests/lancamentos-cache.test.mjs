@@ -5,10 +5,10 @@ import { transformSync } from 'esbuild';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 const result = await build({ entryPoints:['server/lancamentosCache.ts'],bundle:true,platform:'node',format:'esm',write:false });
-const {loadLancamentosPartitions:load,saveLancamentosPartitions:save,LANCAMENTOS_MANIFEST:manifest,LANCAMENTOS_CACHE_TTL:ttl}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
+const {loadLancamentosPartitions:load,saveLancamentosPartitions:save,LANCAMENTOS_MANIFEST:manifest}=await import('data:text/javascript;base64,'+Buffer.from(result.outputFiles[0].text).toString('base64'));
 function fake(initial={}) {
   const data=new Map(Object.entries(initial)), deadlines=new Map(), calls=[];
-  const client={get:async k=>data.get(k)??null,exists:async k=>data.has(k)?1:0,set:async(k,v,...args)=>{
+  const client={persist:async k=>deadlines.delete(k)?1:0,get:async k=>data.get(k)??null,exists:async k=>data.has(k)?1:0,set:async(k,v,...args)=>{
     calls.push([k,...args]); if(args.includes('NX')&&data.has(k))return null;
     data.set(k,v); if(args.includes('EX'))deadlines.set(k,args[args.indexOf('EX')+1]); return 'OK';
   },eval:async(script,n,key,legacy,expected,next,seconds)=>{
@@ -16,29 +16,29 @@ function fake(initial={}) {
     if((data.get(key)??'')!==expected)return 0;
     const retained=new Set(JSON.parse(next).parts.map(p=>p.key));
     for(const p of JSON.parse(data.get(key)||'{"parts":[]}').parts)if(!retained.has(p.key))deadlines.set(p.key,60);
-    data.set(key,next); if(data.has(legacy)&&!deadlines.has(legacy))deadlines.set(legacy,seconds);return 1;
+    data.set(key,next); deadlines.delete(legacy);return 1;
   }};
   return {client,data,deadlines,calls};
 }
 const rows=[{id:'a',data:'2026-09-30T23:00:00Z'},{id:'b',data:'2026-10-30T10:00:00Z'}];
-test('migration publishes monthly parts before manifest, retains legacy for 48 hours',async()=>{
+test('migration publishes monthly parts before manifest, retains legacy durably',async()=>{
   const f=fake({'upstash:lancamentos':JSON.stringify(rows)});
   assert.deepEqual(await load(f.client,()=>{throw Error('unexpected Firebase read')}),rows);
-  await save(f.client,rows); const parts=JSON.parse(f.data.get(manifest)).parts;assert.equal(ttl,172800);
-  assert.equal(parts.length,2); for(const p of parts){assert.ok(f.data.has(p.key));assert.equal(f.deadlines.get(p.key),ttl);}
-  assert.equal(f.deadlines.get('upstash:lancamentos'),ttl);assert.equal(f.deadlines.has(manifest),false);
+  await save(f.client,rows); const parts=JSON.parse(f.data.get(manifest)).parts;
+  assert.equal(parts.length,2); for(const p of parts){assert.ok(f.data.has(p.key));assert.equal(f.deadlines.has(p.key),false);}
+  assert.equal(f.deadlines.has('upstash:lancamentos'),false);assert.equal(f.deadlines.has(manifest),false);
 });
-test('unchanged partitions keep their deadline; replaced generations live only 60 seconds',async()=>{
+test('unchanged partitions become durable; replaced generations live only 60 seconds',async()=>{
   const f=fake();await load(f.client,()=>[]);await save(f.client,rows);
   const old=JSON.parse(f.data.get(manifest)).parts;
   f.deadlines.set(old[0].key,100);await save(f.client,[rows[0],{...rows[1],itens:12}]);
-  assert.equal(f.deadlines.get(old[0].key),100);assert.equal(f.deadlines.get(old[1].key),60);
+  assert.equal(f.deadlines.has(old[0].key),false);assert.equal(f.deadlines.get(old[1].key),60);
 });
 test('only missing month is recovered, never whole history or boxes',async()=>{
   const f=fake();await load(f.client,()=>[]);await save(f.client,rows);
   const p=JSON.parse(f.data.get(manifest)).parts[0];f.data.delete(p.key);const calls=[];
   assert.deepEqual(await load(f.client,async month=>{calls.push(month);return [rows[0]]}),rows);
-  assert.deepEqual(calls,['2026-09']);await save(f.client,rows);assert.equal(f.deadlines.get(p.key),ttl);
+  assert.deepEqual(calls,['2026-09']);await save(f.client,rows);assert.equal(f.deadlines.has(p.key),false);
 });
 test('quota failure does not overwrite manifest or return partial history',async()=>{
   const f=fake();await load(f.client,()=>[]);await save(f.client,rows);const original=f.data.get(manifest);
@@ -77,12 +77,12 @@ test('Firebase pagination failure never returns the successful first page as com
   await assert.rejects(recoveryFixture(true).run('2026-12'),/quota/);
 });
 
-test('loading existing monthly keys caps old TTL without renewing shorter deadlines',async()=>{
+test('loading existing monthly keys removes old TTL',async()=>{
  const f=fake();await load(f.client,()=>[]);await save(f.client,rows);
  const parts=JSON.parse(f.data.get(manifest)).parts;
  f.deadlines.set(parts[0].key,604800);f.deadlines.set(parts[1].key,45);
  await load(f.client,()=>{throw Error('unexpected recovery')});
- assert.equal(f.deadlines.get(parts[0].key),172800);assert.equal(f.deadlines.get(parts[1].key),45);
+ assert.equal(f.deadlines.has(parts[0].key),false);assert.equal(f.deadlines.has(parts[1].key),false);
 });
 
 const resetStart=firebaseSource.indexOf('export async function recuperarReiniciosFirestore');
@@ -117,3 +117,5 @@ test('append-only publication skips unchanged old serialization and repairs miss
  const edited=history.map(row=>row.id==='old'?{...row,itens:9}:row);await save(f.client,edited,true);
  const next=JSON.parse(f.data.get(manifest)).parts.find(p=>p.month==='2026-09');assert.equal(JSON.parse(f.data.get(next.key))[0].itens,9);
 });
+
+test('missing part can be restored from exact legacy snapshot without Firebase',async()=>{const f=fake({'upstash:lancamentos':JSON.stringify(rows)});await load(f.client,()=>[]);await save(f.client,rows);const p=JSON.parse(f.data.get(manifest)).parts[0];f.data.delete(p.key);assert.deepEqual(await load(f.client,()=>{throw Error('unexpected remote read')}),rows);assert.ok(f.data.has(p.key));});
