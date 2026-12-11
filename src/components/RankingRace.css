@@ -165,11 +165,12 @@ MIT License, Copyright (c) vinodjangid07 (Vinod Jangid)
    The three tiers follow the current sorted ranking; no extra UI legend. */
 .petra-race__motion{position:relative;width:100%;animation:petra-race-motion 1.8s ease-in-out infinite}
 .petra-race__headlight{animation:petra-race-light 1.8s ease-in-out infinite}
-.petra-race__car[data-trail-tier="high"]{--trail-length:59%;--trail-stroke:2.2;--trail-speed:.36s;--trail-glow:3px;--trail-opacity:1}
-.petra-race__car[data-trail-tier="medium"]{--trail-length:40%;--trail-stroke:1.6;--trail-speed:.65s;--trail-glow:1px;--trail-opacity:.68}
-.petra-race__car[data-trail-tier="low"]{--trail-length:22%;--trail-stroke:1.05;--trail-speed:1s;--trail-glow:0px;--trail-opacity:.32}
-.petra-race__speed-trail{position:absolute;right:96%;top:33%;height:48%;width:var(--trail-length);overflow:visible;pointer-events:none;stroke:color-mix(in srgb,var(--race-car-color) 75%,white);stroke-width:var(--trail-stroke);stroke-linecap:round;stroke-dasharray:9 9;opacity:var(--trail-opacity);animation:petra-race-speed-trail var(--trail-speed) linear infinite;filter:drop-shadow(0 0 var(--trail-glow) var(--race-car-color))}
-.petra-race__car[data-trail-tier="medium"] .petra-race__trail-extra,.petra-race__car[data-trail-tier="low"] .petra-race__trail-extra,.petra-race__car[data-trail-tier="low"] .petra-race__trail-secondary{display:none}
+.petra-race__car[data-trail-tier="high"]{--trail-stroke:2.2;--trail-speed:.36s;--trail-glow:3px;--trail-opacity:1}
+.petra-race__car[data-trail-tier="medium"]{--trail-stroke:1.6;--trail-speed:.65s;--trail-glow:1px;--trail-opacity:.68}
+.petra-race__car[data-trail-tier="low"]{--trail-stroke:1.05;--trail-speed:1s;--trail-glow:0px;--trail-opacity:.32}
+.petra-race__speed-trail{pointer-events:none;stroke:color-mix(in srgb,var(--race-car-color) 75%,white);stroke-width:calc(var(--trail-stroke) * 2);stroke-linecap:round;stroke-dasharray:18 12;opacity:var(--trail-opacity);animation:petra-race-speed-trail var(--trail-speed) linear infinite;filter:drop-shadow(0 0 var(--trail-glow) var(--race-car-color))}
+.petra-race__trail-high,.petra-race__trail-medium,.petra-race__trail-low{display:none}
+.petra-race__car[data-trail-tier="high"] .petra-race__trail-high,.petra-race__car[data-trail-tier="medium"] .petra-race__trail-medium,.petra-race__car[data-trail-tier="low"] .petra-race__trail-low{display:inline}
 @keyframes petra-race-light{0%,100%{opacity:.8}50%{opacity:1}}
-@keyframes petra-race-speed-trail{from{stroke-dashoffset:0;opacity:calc(var(--trail-opacity)*.5)}to{stroke-dashoffset:36;opacity:var(--trail-opacity)}}
+@keyframes petra-race-speed-trail{from{stroke-dashoffset:0;opacity:calc(var(--trail-opacity)*.5)}to{stroke-dashoffset:60;opacity:var(--trail-opacity)}}
 @media(prefers-reduced-motion:reduce){.petra-race__motion,.petra-race__headlight,.petra-race__speed-trail{animation:none}}
