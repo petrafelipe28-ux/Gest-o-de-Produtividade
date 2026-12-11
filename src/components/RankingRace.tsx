@@ -64,6 +64,19 @@ function RaceCar({ color }: { color: string }) {
         <linearGradient id={id+'-led'}><stop stopColor="#98e7ff"/><stop offset=".52" stopColor="white"/><stop offset="1" stopColor="#a3dfff"/></linearGradient>
         <radialGradient id={id+'-beam'}><stop stopColor="#b2dfff" stopOpacity=".26"/><stop offset="1" stopColor="#b2dfff" stopOpacity="0"/></radialGradient>
       </defs>
+      {/* Same SVG coordinate space as the GT artwork, including on short TV rows.
+          All trails terminate at the rear bumper (x=8–16), not the CSS wrapper. */}
+      <g className="petra-race__speed-trail" fill="none">
+        <g className="petra-race__trail-high">
+          <path d="M-68 48H8M-100 58H13M-84 68H10M-112 78H9M-58 88H8"/>
+        </g>
+        <g className="petra-race__trail-medium">
+          <path d="M-46 58H13M-66 70H10M-40 82H8"/>
+        </g>
+        <g className="petra-race__trail-low">
+          <path d="M-34 70H10"/>
+        </g>
+      </g>
       <ellipse cx="150" cy="108" rx="145" ry="12" fill={ref('shadow')}/>
       <ellipse className="petra-race__headlight" cx="282" cy="81" rx="18" ry="14" fill={ref('beam')}/>
       <path d="M13 67L24 47 49 39 86 32 109 23Q143 9 170 21L205 44 249 56 282 68 291 82 284 97 260 102 29 102 8 91Z" fill={color} stroke="#090e15" strokeWidth="2"/>
@@ -211,11 +224,6 @@ export function RankingRace({ summary, loading, error, onSelect }: Props) {
                 <div className="petra-race__finish" style={{'--race-goal':goalProgress} as React.CSSProperties} aria-hidden="true"/>
                 <div className="petra-race__car" data-trail-tier={trailTier} style={{'--race-progress':progress,'--race-car-color':color} as React.CSSProperties}>
                   <div className="petra-race__motion">
-                    <svg className="petra-race__speed-trail" viewBox="0 0 65 40" fill="none" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-                      <path className="petra-race__trail-extra" d="M20 3H62M3 36H53"/>
-                      <path className="petra-race__trail-secondary" d="M10 11H65M22 29H65"/>
-                      <path d="M0 20H64"/>
-                    </svg>
                     <RaceCar color={color}/>
                   </div>
                 </div>
