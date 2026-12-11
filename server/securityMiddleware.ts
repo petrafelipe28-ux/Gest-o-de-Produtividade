@@ -7,7 +7,7 @@ export function routeLevel(method: string, path: string): number {
   if (/^\/(network-storage|firebase|sharepoint|admin|stats\/firestore)(\/|$)/.test(path) || path === '/cache/flush' || path === '/cache/status' || path === '/auth/verify-admin-key' || /reset-to-only-felipe|reset-password/.test(path)) return 3;
   if (method === 'DELETE' && path === '/caixas_base') return 3;
   if (method==='GET' || method==='HEAD') return 1;
-  if (method==='POST' && ['/auth/logout','/auth/activity','/auth/change-password','/tempos-operacao/validar-exportacao','/lancamentos','/lancamentos/lote','/lancamentos/batch','/bipar','/produtos/lote','/caixas_base_check'].includes(path)) return 1;
+  if (method==='POST' && ['/recovery/scan','/auth/logout','/auth/activity','/auth/change-password','/tempos-operacao/validar-exportacao','/lancamentos','/lancamentos/lote','/lancamentos/batch','/bipar','/produtos/lote','/caixas_base_check'].includes(path)) return 1;
   if (method==='PUT' && /^\/auth\/supervisores\/[^/]+$/.test(path)) return 1; // Existing self/hierarchy checks remain.
   if (/^\/auth\/supervisores\//.test(path)) return 3;
   if (/zerar|reiniciar|excluir-metricas|excluir-intervalos|reset/.test(path)) return 3;
