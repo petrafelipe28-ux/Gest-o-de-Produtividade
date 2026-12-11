@@ -12,7 +12,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { writeSync } from 'node:fs';
 import * as xlsx from 'xlsx';
-import { runStartupStage, OperationalRecoveryGate } from './server/startup';
+import { runStartupStage, OperationalRecoveryGate, requireOperationalStartup } from './server/startup';
 import { db } from './server/db';
 import { biparProduto, salvarProdutosLote, listarProdutos, alterarProdutoFirestore } from './server/firebase';
 import { calculateRanking } from './server/ranking';
@@ -2545,8 +2545,8 @@ async function startServer() {
     if (!client || await client.ping() !== 'PONG') throw new Error('redis_unavailable');
   }, log);
   if(process.env.LANCAMENTOS_CONTINGENCIA_LOTE)console.warn('[Contingência] Lote de ambiente ignorado; use a importação administrativa autenticada.');
-  // Bind HTTP before recovery so Render does not restart on an incomplete
-  // database. Keep the gate closed until the same original checks pass.
+  // In Redis-primary mode, recover before binding TCP so Render cannot
+  // advertise a listening but unavailable application.
   let firstAttempt=true;
   const recover=()=>recoveryGate.attempt(async()=>{
     if(!redisPrimary&&!firstAttempt&&isFirestoreQuotaContingency()&&Date.now()>=Date.parse('2026-12-12T09:00:00Z'))await probeFirestoreQuotaRecovery();
@@ -2582,6 +2582,10 @@ async function startServer() {
     });
   }
 
+  if(redisPrimary){
+    await requireOperationalStartup(recover);
+    console.info('[Startup] Redis operacional validado antes da abertura HTTP.');
+  }
   app.listen(PORT, HOST, () => {
     let workersStarted=false;
     const recoverAndStart=async()=>{
