@@ -321,7 +321,17 @@ class Database {
     this.data = generateInitialData();
   }
 
+  private recoveryAccessReady = false;
+  public hasRecoveryAccess(): boolean { return this.recoveryAccessReady; }
+  public recoveryOperators() { return this.recoveryAccessReady ? this.data.separadores.filter(s=>s.ativo).map(s=>({id:s.id,nome:s.nome})) : []; }
+  public recoveryBox(code:string) {
+    if(!this.recoveryAccessReady)return null;
+    const rows=this.data.caixas_base.filter(c=>String(c.caixa).trim().toUpperCase()===code);
+    if(rows.length!==1)return null;
+    const {caixa,pedido,itens}=rows[0];return {caixa,pedido,itens};
+  }
   public async initialize(quotaCacheBoot = false): Promise<boolean> {
+    this.recoveryAccessReady=false;
     this.lancamentosRecoveryBlocked = true;
     this.reiniciosRecoveryBlocked = true;
     this.lancamentosCacheRecoveryError=false;
@@ -355,6 +365,19 @@ class Database {
           if(!upstashState.last_sync||!Number.isFinite(Date.parse(upstashState.last_sync)))reasons.push('sincronizacao-sem-marcador');
         }
         console.warn('[Recuperação] Cache operacional bloqueado:',JSON.stringify({reasons}));
+        // Separate incident-only capability. Never clear the normal readiness
+        // gate or publish an incomplete launch history. No synthetic accounts.
+        if(upstashState && reasons.length && reasons.every(reason=>['particao-lancamentos-incompleta','historico-ausente'].includes(reason)) &&
+           Array.isArray(upstashState.caixas_base) && Array.isArray(upstashState.supervisores) && Array.isArray(upstashState.separadores) &&
+           upstashState.supervisores.every(s=>s&&typeof s.id==='string'&&typeof s.email==='string') &&
+           upstashState.separadores.every(s=>s&&typeof s.id==='string'&&typeof s.nome==='string')) {
+          this.data.supervisores=upstashState.supervisores;
+          this.data.separadores=upstashState.separadores.filter(s=>!['flavia','flávia'].includes(s.id.toLowerCase())&&!/flavia|flávia/i.test(s.nome));
+          this.data.caixas_base=upstashState.caixas_base;
+          this.recoveryAccessReady=true;
+          console.warn('[Recuperação] Portal isolado disponível; histórico e gravações oficiais continuam bloqueados.');
+          return false;
+        }
         throw new Error('Cache operacional incompleto; inicialização bloqueada.');
       }
       if (upstashState) {
