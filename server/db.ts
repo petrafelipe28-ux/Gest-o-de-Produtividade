@@ -2440,6 +2440,9 @@ class Database {
   // succeeds. A corrected receipt gets a new digest and is checked again.
   public async espelharDiarioNoFirebase() {
     this.requireLancamentosReady();
+    // Firestore daily quota resets at midnight Pacific time (05:00 in São
+    // Paulo on 12 Dec 2026). Keep the incident-day journal intact.
+    if(Date.now()<Date.parse('2026-12-12T09:00:00Z'))return;
     const redis=getRedisClient();
     if(!redis)throw new Error('Upstash indisponível para controlar espelhamento.');
     const key='upstash:lancamentos:firebase_mirror_ack:v1';
@@ -2469,6 +2472,13 @@ class Database {
         const retryKey='upstash:lancamentos:firebase_mirror_retry:'+id+':'+digest;
         if(await redis.get(retryKey))continue;
         try{
+          // Reserve worst-case document operations, including up to five
+          // transaction attempts. Never reset on process restart.
+          const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+          const cost=5*(1+receipt.rows.length+receipt.tempos.length*2);
+          const budget='upstash:firebase:mirror:budget:'+day;
+          const reserved=await redis.eval("local used=tonumber(redis.call('GET',KEYS[1]) or '0'); if used+tonumber(ARGV[1])>tonumber(ARGV[2]) then return 0 end redis.call('INCRBY',KEYS[1],ARGV[1]); redis.call('EXPIRE',KEYS[1],259200); return 1",1,budget,cost,5000);
+          if(Number(reserved)!==1){console.warn('[Contingência] Orçamento diário do espelhamento atingido.');break;}
           const result=await espelharContingenciaFirebase(id,receipt);
           await redis.hset(key,id,digest);
           await redis.persist(key);
