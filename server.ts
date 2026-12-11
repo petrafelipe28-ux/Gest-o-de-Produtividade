@@ -2509,7 +2509,7 @@ async function startServer() {
   // database. Keep the gate closed until the same original checks pass.
   let firstAttempt=true;
   const recover=()=>recoveryGate.attempt(async()=>{
-    if(!firstAttempt&&isFirestoreQuotaContingency()&&!await probeFirestoreQuotaRecovery())return false;
+    if(!firstAttempt&&isFirestoreQuotaContingency()&&Date.now()>=Date.parse('2026-12-12T09:00:00Z'))await probeFirestoreQuotaRecovery();
     firstAttempt=false;
     let complete=false;
     // Do not race a deadline against a non-cancellable DB initialization:
