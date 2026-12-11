@@ -71,6 +71,20 @@ let quotaContingency = false;
 let startupCaixasRevision: string | undefined;
 export function getStartupCaixasRevision() { return startupCaixasRevision; }
 export function isFirestoreQuotaContingency() { return quotaContingency; }
+/** Only a successful server read under the authenticated identity ends the
+ * quota incident. No reauthentication loops and no collection scan. */
+export async function probeFirestoreQuotaRecovery():Promise<boolean>{
+ if(!quotaContingency)return true;
+ if(!isFirestoreIdentityReady())return false;
+ try{
+  const revision=await getCaixasRevision();
+  if(typeof revision!=='string'||!revision)return false;
+  startupCaixasRevision=revision;
+  quotaContingency=false;
+  console.info('[Contingência] Leitura de revisão Firebase restabelecida.');
+  return true;
+ }catch{return false;}
+}
 export function activateFirestoreQuotaContingency(error:unknown) {
   if(process.env.LANCAMENTOS_CONTINGENCIA!=='true' || process.env.FIRESTORE_QUOTA_CACHE_BOOT!=='true' ||
      process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST ||

@@ -37,3 +37,17 @@ export function runStartupStage<T>(
     },
   ).finally(() => clearTimeout(timer));
 }
+
+/** One recovery at a time. A failed or timed-out attempt must never unlock
+ * operational routes or overlap another attempt. */
+export class OperationalRecoveryGate {
+ private opened=false;
+ private running:Promise<boolean>|undefined;
+ ready(){return this.opened;}
+ attempt(recover:()=>Promise<boolean>):Promise<boolean>{
+  if(this.opened)return Promise.resolve(true);
+  if(this.running)return this.running;
+  this.running=Promise.resolve().then(recover).then(ok=>{this.opened=ok===true;return this.opened;},()=>false).finally(()=>{this.running=undefined;});
+  return this.running;
+ }
+}

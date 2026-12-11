@@ -1,0 +1,10 @@
+# Incidente de disponibilidade — 11/12/2026
+Evidência: PR 26 live 10:11; RESOURCE_EXHAUSTED de leitura Firebase às 10:27; recuperação bloqueada às 10:57 e reinicializações repetidas. Redis recuperou 41.188 caixas, diário legado com 14.275 entradas (14.269 upserts e seis sem campo item); snapshot durável aceito como não verificado. O bloqueio seguinte é a condição estrita de cache operacional; logs antigos não identificavam a condição específica. Não comprova perda de dados.
+## Hotfix
+- Escuta HTTP após identidade e Redis válidos, mesmo se recuperação operacional não concluiu. Página de manutenção HTTP 503; API de prontidão 503; liveness 200. Todos os dados e autenticação ficam bloqueados até os mesmos critérios existentes; não publica dados parciais nem cadastros padrão.
+- Uma recuperação por vez, nova tentativa a cada 15 minutos. Durante cota esgotada consulta apenas revisão antes de tentar novamente. Nenhuma limpeza de Redis, descarte de diário ou relaxamento de integridade. Se recuperação não concluir, operação permanece bloqueada. Watchdog registra demora, não inicia tentativa paralela.
+- Diagnóstico por categoria: mutação pendente, partições, zeragens, base, cadastros, marcador. Não registra conteúdo ou credenciais.
+- Suspende consultas remotas automáticas de picking por padrão (opt-in PICKING_AUTO_REMOTE_LOOKUP=true); conciliação local e consulta explícita permanecem. Em contingência de cota não busca remotamente. Isso reduz consumo; não há prova quantitativa de qual rotina esgotou a cota.
+- Não altera ranking, bipagens, materiais, histórico, regras de acesso, configuração de SharePoint. Não modifica seis entradas antigas.
+## Limites
+Não reconstitui partições inexistentes ou mutações pendentes sem fonte confiável. O serviço pode responder em manutenção mesmo quando não é possível liberar a operação. Se o cache continuar inválido, é necessária recuperação autorizada da fonte ou backup íntegro. A recuperação efetiva deve ser verificada em logs e /api/ready.

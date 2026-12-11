@@ -324,6 +324,9 @@ class Database {
   public async initialize(quotaCacheBoot = false): Promise<boolean> {
     this.lancamentosRecoveryBlocked = true;
     this.reiniciosRecoveryBlocked = true;
+    this.lancamentosCacheRecoveryError=false;
+    this.reiniciosCacheRecoveryError=false;
+    this.launchIndex.invalidate();
     console.log('🔄 [Database] Inicializando banco com Upstash Redis Cloud e Google Firebase Firestore...');
     
     let caixasRecoveryRequired = false;
@@ -339,6 +342,19 @@ class Database {
           !Array.isArray(upstashState.supervisores) || !upstashState.supervisores.length ||
           !Array.isArray(upstashState.separadores) || !upstashState.separadores.length ||
           !upstashState.last_sync || !Number.isFinite(Date.parse(upstashState.last_sync)))) {
+        const reasons:string[]=[];
+        if(!upstashState)reasons.push('estado-ausente');
+        else{
+          if(upstashState.caixasRecoveryRequired||!Array.isArray(upstashState.caixas_base)||upstashState.caixas_base.length<10000)reasons.push('base-incompleta');
+          if(upstashState.lancamentosDirtyToken)reasons.push('mutacao-pendente');
+          if(upstashState.lancamentosRecoveryError)reasons.push('particao-lancamentos-incompleta');
+          if(!Array.isArray(upstashState.lancamentos)||!upstashState.lancamentos.length)reasons.push('historico-ausente');
+          if(upstashState.reiniciosRecoveryError||!Array.isArray(upstashState.reinicios_produtividade))reasons.push('zeragens-incompletas');
+          if(!Array.isArray(upstashState.supervisores)||!upstashState.supervisores.length)reasons.push('supervisores-ausentes');
+          if(!Array.isArray(upstashState.separadores)||!upstashState.separadores.length)reasons.push('separadores-ausentes');
+          if(!upstashState.last_sync||!Number.isFinite(Date.parse(upstashState.last_sync)))reasons.push('sincronizacao-sem-marcador');
+        }
+        console.warn('[Recuperação] Cache operacional bloqueado:',JSON.stringify({reasons}));
         throw new Error('Cache operacional incompleto; inicialização bloqueada.');
       }
       if (upstashState) {
@@ -767,7 +783,7 @@ class Database {
   private pickingBaseRecoveryAfter=0;
   /** Only the picking workflow attempts recovery from contingency. No full collection scan. */
   private async recoverPickingBaseVerification():Promise<void>{
-    if(this.caixasBaseStatus.validated===true)return;
+    if(isFirestoreQuotaContingency()||this.caixasBaseStatus.validated===true)return;
     if(this.pickingBaseRecovery)return this.pickingBaseRecovery;
     if(Date.now()<this.pickingBaseRecoveryAfter||Date.now()<this.firebaseLookupBlockedUntil)return;
     this.pickingBaseRecoveryAfter=Date.now()+15*60_000;
@@ -1659,10 +1675,11 @@ class Database {
     const unavailable=()=>new Map<string,RemoteOutcome>(missing.map(row=>[pickingRemoteKey(row),{kind:'unavailable'}]));
     let outcomes=new Map<string,RemoteOutcome>();
     if(!missing.length)return {snapshot,outcomes};
+    if(isFirestoreQuotaContingency())return {snapshot,outcomes:unavailable()};
     if(this.pickingRemoteJobs>=2||Date.now()<Math.max(this.pickingRemoteBlockedUntil,this.firebaseLookupBlockedUntil))return {snapshot,outcomes:unavailable()};
     this.pickingRemoteJobs++;
     const job=this.pickingRemoteTail.then(async()=>{
-      if(Date.now()<Math.max(this.pickingRemoteBlockedUntil,this.firebaseLookupBlockedUntil))return unavailable();
+      if(isFirestoreQuotaContingency()||Date.now()<Math.max(this.pickingRemoteBlockedUntil,this.firebaseLookupBlockedUntil))return unavailable();
       return resolvePickingMissing(missing,{
         revision:async()=>{try{return await getCaixasRevision();}catch(error){if(String((error as {code?:string})?.code||'').includes('resource-exhausted'))this.firebaseLookupBlockedUntil=Date.now()+30*60_000;throw error;}},
         lookup:async(field,value)=>{
@@ -1837,7 +1854,7 @@ class Database {
     // Advance a separate cursor through missing records; no more than four remote checks per cycle.
     const pendingRemote=this.data.lancamentos.filter(row=>row.pedidoPendente&&this.pickingBaseIndex.resolve(this.getCaixasBase(),row).kind==='missing');
     this.pickingAutomaticLookupCooldown.prune(pendingRemote);
-    const eligible=pendingRemote.filter(row=>this.pickingAutomaticLookupCooldown.eligible(row,Date.now()));
+    const eligible=process.env.PICKING_AUTO_REMOTE_LOOKUP==='true'&&!isFirestoreQuotaContingency()?pendingRemote.filter(row=>this.pickingAutomaticLookupCooldown.eligible(row,Date.now())):[];
     const remoteRows:Identification[]=[];
     for(let i=0;i<Math.min(4,eligible.length);i++){remoteRows.push(eligible[this.pickingRemoteCursor%eligible.length]);this.pickingRemoteCursor=(this.pickingRemoteCursor+1)%eligible.length;}
     const remote=await this.resolvePickingBaseMissing(remoteRows);

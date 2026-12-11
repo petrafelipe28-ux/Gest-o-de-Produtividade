@@ -1,6 +1,6 @@
 import { positiveMaterials } from './src/utils/materialQuantity';
 import {getDbUsage} from './server/dbUsage';
-import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency } from './server/firebase';
+import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency, probeFirestoreQuotaRecovery } from './server/firebase';
 import { readSessionCookie } from './server/sessionSecurity';
 import { createSecurity } from './server/securityMiddleware';
 import { getRedisClient } from './server/redis';
@@ -11,7 +11,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { writeSync } from 'node:fs';
 import * as xlsx from 'xlsx';
-import { runStartupStage } from './server/startup';
+import { runStartupStage, OperationalRecoveryGate } from './server/startup';
 import { db } from './server/db';
 import { biparProduto, salvarProdutosLote, listarProdutos, alterarProdutoFirestore } from './server/firebase';
 import { calculateRanking } from './server/ranking';
@@ -56,9 +56,24 @@ if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.en
   throw new Error('Configure PUBLIC_APP_ORIGIN, SESSION_SECRET e ADMIN_MASTER_KEY antes de publicar a versão protegida.');
 }
 const security = createSecurity({redis:getRedisClient,findUser:id=>db.getSupervisorById(id),secret:process.env.SESSION_SECRET,origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,production:process.env.NODE_ENV==='production'});
-function operationalDataReady() {
+const recoveryGate=new OperationalRecoveryGate();
+function recoveredDependencies(){
   return isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveredOperationalData();
 }
+function operationalDataReady() {
+  return recoveryGate.ready() && recoveredDependencies();
+}
+// Block ALL data/auth routes during startup, including GETs. Never serve default
+// accounts, partial data, exports or run workers from an incomplete database.
+app.use((req,res,next)=>{
+  if(recoveryGate.ready())return next();
+  if(req.method==='GET'&&req.path==='/api/health')return res.json({status:'ok'});
+  if(req.method==='GET'&&req.path==='/api/ready')return res.status(503).json({status:'recovering'});
+  res.setHeader('Cache-Control','no-store');
+  res.setHeader('Retry-After','900');
+  if(req.path.startsWith('/api/'))return res.status(503).json({error:'Recuperação segura dos dados em andamento. Nenhuma operação foi liberada.',status:'recovering'});
+  return res.status(503).type('html').send('<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gestão GB — Recuperação</title><body style="font:16px system-ui;background:#f6f1ea;color:#33252b;padding:40px"><h1>Gestão GB em recuperação segura</h1><p>O histórico operacional ainda não pôde ser validado. Os registros estão protegidos e nenhuma gravação está liberada.</p><p>Atualize a página para consultar a disponibilidade.</p></body></html>');
+});
 
 app.use('/api', (req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
@@ -2489,12 +2504,27 @@ async function startServer() {
     const client = getRedisClient();
     if (!client || await client.ping() !== 'PONG') throw new Error('redis_unavailable');
   }, log);
-  await runStartupStage('database_recovery', 120000, async () => {
-    if (!await db.initialize(isFirestoreQuotaContingency()) || !operationalDataReady()) throw new Error('recovery_incomplete');
-  }, log);
   if(process.env.LANCAMENTOS_CONTINGENCIA_LOTE)console.warn('[Contingência] Lote de ambiente ignorado; use a importação administrativa autenticada.');
-  const daily=summarizeLaunches(db.getLancamentos());
-  console.info('[Produção] recuperação:',JSON.stringify({data:daily.data,total:daily.total,pedidos:daily.totalPedidosHoje,itens:daily.totalItensHoje,rssMiB:Math.round(process.memoryUsage.rss()/1048576)}));
+  // Bind HTTP before recovery so Render does not restart on an incomplete
+  // database. Keep the gate closed until the same original checks pass.
+  let firstAttempt=true;
+  const recover=()=>recoveryGate.attempt(async()=>{
+    if(!firstAttempt&&isFirestoreQuotaContingency()&&!await probeFirestoreQuotaRecovery())return false;
+    firstAttempt=false;
+    let complete=false;
+    // Do not race a deadline against a non-cancellable DB initialization:
+    // the single-flight gate remains closed until the actual attempt settles.
+    const watchdog=setTimeout(()=>console.warn('[Recuperação] Consulta demorada; operação permanece bloqueada.'),120000);
+    watchdog.unref();
+    try{
+      complete=await db.initialize(isFirestoreQuotaContingency())&&recoveredDependencies();
+      if(!complete){console.warn('[Recuperação] Histórico ainda indisponível; serviço em manutenção segura.');return false;}
+      const daily=summarizeLaunches(db.getLancamentos());
+      console.info('[Produção] recuperação:',JSON.stringify({data:daily.data,total:daily.total,pedidos:daily.totalPedidosHoje,itens:daily.totalItensHoje,rssMiB:Math.round(process.memoryUsage.rss()/1048576)}));
+      return true;
+    }catch{console.warn('[Recuperação] Inicialização incompleta; nenhuma operação liberada.');return false;}
+    finally{clearTimeout(watchdog);}
+  });
   if (process.env.NODE_ENV !== 'production') {
     const { createServer } = await import('vite');
     const vite = await createServer({
@@ -2513,7 +2543,15 @@ async function startServer() {
   }
 
   app.listen(PORT, HOST, () => {
-    setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
+    let workersStarted=false;
+    const recoverAndStart=async()=>{
+      if(!await recover()||workersStarted)return;
+      workersStarted=true;
+      setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
+      console.info('[Recuperação] Operação liberada após validação integral.');
+    };
+    void recoverAndStart();
+    setInterval(()=>{if(!recoveryGate.ready())void recoverAndStart();},15*60_000).unref();
     // Small serial batches, outside the HTTP import path. No timers for real beeps.
     let reconcilingPicking=false;
     const reconcilePicking=async()=>{
