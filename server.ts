@@ -1,3 +1,4 @@
+import { RECOVERY_INBOX, normalizeRecoveryCode, recordRecoveryScan, recoveryPortalHtml } from './server/recoveryPortal';
 import { positiveMaterials } from './src/utils/materialQuantity';
 import {getDbUsage} from './server/dbUsage';
 import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency, probeFirestoreQuotaRecovery } from './server/firebase';
@@ -60,6 +61,8 @@ const recoveryGate=new OperationalRecoveryGate();
 function recoveredDependencies(){
   return isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveredOperationalData();
 }
+function recoveryPortalReady(){return !recoveryGate.ready() && isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveryAccess();}
+function recoveryRoute(method:string,p:string){return (method==='GET'&&['/api/auth/session','/api/recovery/operators','/api/recovery/lookup','/api/admin/recovery-queue'].includes(p))||(method==='POST'&&['/api/auth/login','/api/auth/logout','/api/recovery/scan'].includes(p));}
 function operationalDataReady() {
   return recoveryGate.ready() && recoveredDependencies();
 }
@@ -69,6 +72,13 @@ app.use((req,res,next)=>{
   if(recoveryGate.ready())return next();
   if(req.method==='GET'&&req.path==='/api/health')return res.json({status:'ok'});
   if(req.method==='GET'&&req.path==='/api/ready')return res.status(503).json({status:'recovering'});
+  if(recoveryPortalReady()){
+    if(recoveryRoute(req.method,req.path))return next();
+    if(req.method==='GET'&&!req.path.startsWith('/api/')){
+      res.setHeader('Cache-Control','no-store');
+      return res.status(200).type('html').send(recoveryPortalHtml());
+    }
+  }
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Retry-After','900');
   if(req.path.startsWith('/api/'))return res.status(503).json({error:'Recuperação segura dos dados em andamento. Nenhuma operação foi liberada.',status:'recovering'});
@@ -76,6 +86,7 @@ app.use((req,res,next)=>{
 });
 
 app.use('/api', (req, res, next) => {
+  if(recoveryPortalReady()&&recoveryRoute(req.method,'/api'+req.path))return next();
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
       req.path.toLowerCase().replace(/\/+$/, '') !== '/auth/logout' &&
       !operationalDataReady()) {
@@ -109,6 +120,31 @@ app.use('/api', security.middleware);
 app.post('/api/auth/logout', security.logout);
 app.post('/api/auth/activity', (_req,res)=>res.json({success:true}));
 app.get('/api/auth/session', (req,res)=>res.json(sanitizeSupervisor(req.authenticatedUser as Supervisor)));
+app.get('/api/recovery/operators', (_req,res)=>{
+  if(!recoveryPortalReady())return res.status(503).json({error:'Contingência indisponível; verifique a operação normal.'});
+  res.json(db.recoveryOperators());
+});
+app.get('/api/recovery/lookup', (req,res)=>{
+  if(!recoveryPortalReady())return res.status(503).json({error:'Contingência indisponível; verifique a operação normal.'});
+  const found=db.recoveryBox(normalizeRecoveryCode(req.query.code));
+  if(!found)return res.status(404).json({error:'Caixa não localizada de forma inequívoca na cópia Redis; isso não comprova ausência na base oficial.'});
+  res.json({...found,validated:false});
+});
+app.post('/api/recovery/scan', async(req,res)=>{
+  if(!recoveryPortalReady())return res.status(503).json({error:'Contingência indisponível; verifique a operação normal.'});
+  const operator=db.recoveryOperators().find(o=>o.id===req.body?.operatorId);
+  if(!operator)return res.status(400).json({error:'Selecione um separador ativo.'});
+  const actor=req.authenticatedUser;
+  if(!actor)return res.status(401).json({error:'Sessão inválida.'});
+  const result=await recordRecoveryScan(getRedisClient(),normalizeRecoveryCode(req.body?.code),operator,actor);
+  res.json(result);
+});
+app.get('/api/admin/recovery-queue',async(_req,res)=>{
+  const redis=getRedisClient();if(!redis)return res.status(503).json({error:'Fila indisponível.'});
+  const items=Object.values(await redis.hgetall(RECOVERY_INBOX)).map(raw=>JSON.parse(raw));
+  res.setHeader('Content-Disposition','attachment; filename="gestao-gb-bipagens-provisorias.json"');
+  res.json({status:'pending-verification',items});
+});
 
 // Set up SSE Clients registry
 interface SSEClient {
@@ -440,6 +476,7 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
 
   const inputPass = password.trim();
 
+  if(!recoveryGate.ready()&&(!recoveryPortalReady()||!supervisor.passwordHash||!supervisor.passwordSalt))return res.status(503).json({error:'Conta não disponível para autenticação provisória.'});
   // Tratamento da conta master do Felipe
   const isFelipe = supervisor.id === 'sup_admin_felipe' || cleanEmail === MASTER_ADMIN_EMAIL;
   if (isFelipe) {
