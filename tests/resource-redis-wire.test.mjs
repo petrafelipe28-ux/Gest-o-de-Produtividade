@@ -21,3 +21,24 @@ test('actual ioredis TCP, handshake and pipeline keep ordering with amortized re
   assert.equal(reads,3);assert.equal(reservations,1);
  }finally{client.disconnect();await new Promise(resolve=>server.close(resolve));}
 });
+
+for(const protocol of [2,3])test(`explicit production-style RESP${protocol} connect completes authenticated handshake before budget reservation`, {timeout:4000},async()=>{
+ const seen=[];const sockets=new Set();
+ const server=net.createServer(socket=>{sockets.add(socket);socket.on('close',()=>sockets.delete(socket));let pending=Buffer.alloc(0);socket.on('data',chunk=>{pending=Buffer.concat([pending,chunk]);let parsed;while(parsed=parse(pending)){pending=pending.subarray(parsed.offset);const [raw,...args]=parsed.args,command=raw.toLowerCase();seen.push(command==='client'?'client:'+String(args[0]).toLowerCase():command);
+  if(command==='hello')socket.write('%2\r\n+server\r\n+redis\r\n+proto\r\n:3\r\n');
+  else if(command==='info')socket.write(bulk('loading:0\r\n'));
+  else if(command==='ping')socket.write('+PONG\r\n');
+  else if(command==='eval'){const amount=Number(args[7]);socket.write('*3\r\n'+bulk('reserved')+bulk(String(amount))+bulk(String(amount)));}
+  else if(command==='get')socket.write(bulk('synthetic-value'));
+  else socket.write('+OK\r\n');
+ }});});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const client=new Redis({host:'127.0.0.1',port:server.address().port,protocol,password:'synthetic-local-password',connectionName:'synthetic-startup',lazyConnect:true,enableReadyCheck:true,retryStrategy:()=>null,connectTimeout:500});
+ try{
+  const manager=new ResourceBudgetManager({REDIS_USAGE_BASELINE_MONTH:'2026-12',REDIS_MONTHLY_COMMANDS_BASELINE:'397150'},()=>Date.parse('2026-12-14T12:00:00Z'));manager.attachRedis(client);
+  let timer;try{await Promise.race([client.connect(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('explicit connect stalled during handshake')),600);})]);}finally{clearTimeout(timer);}
+  assert.equal(client.status,'ready');assert.equal(await client.ping(),'PONG');assert.equal(await client.get('base:synthetic'),'synthetic-value');
+  assert.equal(seen[0],protocol===3?'hello':'auth');assert.ok(seen.includes('client:setinfo'));assert.ok(seen.includes('client:setname'));assert.ok(seen.indexOf('info')<seen.indexOf('eval'));
+  assert.equal(manager.snapshot().redis.estimatedCommands,4,'three CLIENT setup commands and one GET are accounted');
+ }finally{client.disconnect();for(const socket of sockets)socket.destroy();await new Promise(resolve=>server.close(resolve));}
+});

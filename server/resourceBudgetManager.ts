@@ -32,7 +32,7 @@ export class ResourceBudgetManager {
  private cleaners=new Set<(critical:boolean)=>void>();private memoryState='normal';
  private rows=new Map<string,Totals>();private cacheHits=0;private cacheMisses=0;
  private client:any;private rawEval?: (...args:any[])=>Promise<any>;
- private lease=0;private leasePeriod='';private lock:Promise<unknown>=Promise.resolve();
+ private lease=0;private leasePeriod='';private setupDebt=0;private lock:Promise<unknown>=Promise.resolve();
  private ledger={month:0,day:0,period:''};private redisFailures=0;private redisNextAttempt=0;
  private firebaseLedger={day:'',reads:0,writes:0};private firestoreOpenUntil=0;private firestoreFailures=0;private pending:number|null=null;
  private scripts=new Map<string,(args:any[])=>number>();private workers=0;private provider:any=null;private providerSample=0;private providerRead:Promise<void>|null=null;
@@ -66,17 +66,18 @@ export class ResourceBudgetManager {
   if(!this.rawEval){this.row().blocked++;throw budgetError('REDIS_UNAVAILABLE');}
   const work=this.lock.then(async()=>{
    const limits=this.limits(priority);
+   const setupDebt=this.setupDebt,needed=cost+setupDebt;
    // Never let a normal request consume capacity reserved by a critical lease.
    if(priority!=='critical'&&(limits.base.month+this.ledger.month>=limits.monthly||this.ledger.day+limits.base.day>=limits.daily))throw budgetError('REDIS_BUDGET');
-   if(this.lease>=cost){this.lease-=cost;return;}
+   if(this.lease>=needed){this.lease-=needed;this.setupDebt-=setupDebt;return;}
    if(this.clock()<this.redisNextAttempt)throw budgetError('REDIS_CIRCUIT_OPEN');
-   const amount=Math.max(256,cost+11),tag='{gb-resource}';
+   const amount=Math.max(256,needed+11),tag='{gb-resource}';
    let result:any;
    try{result=await this.context.run({feature:'resource-reservation',priority:'critical',bypass:true},()=>this.rawEval!(RESERVE_RESOURCE_BUDGET,2,tag+':month:'+p.month,tag+':day:'+p.day,'redis',String(limits.base.month),String(limits.base.day),String(amount),String(limits.monthly),String(limits.daily)));
     this.redisFailures=0;this.redisNextAttempt=0;
    }catch{this.redisFailures++;this.redisNextAttempt=this.clock()+Math.min(30000,1000*2**Math.min(this.redisFailures,5));throw budgetError('REDIS_UNAVAILABLE');}
    if(!Array.isArray(result)||result[0]!=='reserved'){this.lease=0;if(result?.[1])this.ledger={month:Number(result[1]),day:Number(result[2]),period:p.day};throw budgetError('REDIS_BUDGET');}
-   this.ledger={month:Number(result[1]),day:Number(result[2]),period:p.day};this.lease=amount-11-cost;this.row().redisReserved+=amount;
+   this.ledger={month:Number(result[1]),day:Number(result[2]),period:p.day};this.lease=amount-11-needed;this.setupDebt-=setupDebt;this.row().redisReserved+=amount;
   });this.lock=work.catch(()=>{});try{await work;}catch(error){this.row().blocked++;throw error;}
  }
  private cost(command:any){
@@ -109,6 +110,12 @@ export class ResourceBudgetManager {
   }
 
   client.sendCommand=function(command:any,...rest:any[]){
+   // ioredis 6 waits for CLIENT setup replies before becoming ready. These
+   // commands must not wait on a budget EVAL queued until that same readiness.
+   // Keep AUTH/ready checks intact; reserve billed setup debt on the next operation.
+   const setup=client.status==='connect'&&(
+    command.name==='client'&&['setinfo','setname'].includes(String(command.args?.[0]).toLowerCase())||command.name==='readonly');
+   if(setup){manager.setupDebt++;manager.row().redis++;return send(command,...rest);}
    const c=manager.context.getStore();if(c?.bypass)return send(command,...rest);
    const cost=manager.cost(command);if(!cost)return send(command,...rest);
    const keys=(command.args||[]).slice(0,3).map(String);
