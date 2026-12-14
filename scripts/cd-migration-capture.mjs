@@ -86,7 +86,7 @@ async function main() {
    const count=Number(await read('HLEN',key));
    let cursor='0';const fields=Object.create(null);
    do{
-    const page=await read('HSCAN',key,cursor,'COUNT',512);
+    const page=await read('HSCAN',key,cursor,'COUNT',key==='base:caixas:v2'?1024:512);
     if(!Array.isArray(page)||!Array.isArray(page[1])||page[1].length%2)throw Error('Página inválida');
     cursor=String(page[0]);
     for(let i=0;i<page[1].length;i+=2){
