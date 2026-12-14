@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firestoreBackendConfig, MissingFirestoreBackendApiKey } from '../server/firestoreBackendConfig.ts';
+import { firestoreBackendConfig, selectFirestoreProject, MissingFirestoreBackendApiKey } from '../server/firestoreBackendConfig.ts';
 
 const appConfig = Object.freeze({apiKey:'browser-fixture',projectId:'project-fixture',firestoreDatabaseId:'db-fixture'});
 
@@ -18,4 +18,14 @@ test('cloud startup never falls back to the browser key', () => {
 
 test('loopback emulator keeps its fixture key', () => {
   assert.equal(firestoreBackendConfig(appConfig,{NODE_ENV:'production',FIRESTORE_EMULATOR_HOST:'127.0.0.1:18082',FIRESTORE_BACKEND_API_KEY:'server-fixture'}),appConfig);
+});
+
+const newEnv={FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_ALLOW_CLOUD:'true',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_BACKEND_DATABASE_ID:'(default)',FIRESTORE_BACKEND_UID:'PLBc4nourMW6OsxipJWzVPop3Qg2',FIRESTORE_BACKEND_API_KEY:'synthetic-key'};
+test('new Firebase target is opt-in and separates old browser config',()=>{
+ assert.equal(selectFirestoreProject(appConfig,{}),appConfig);
+ const c=selectFirestoreProject(appConfig,newEnv);
+ assert.equal(c.projectId,'cd-produtividade');assert.equal(c.firestoreDatabaseId,'(default)');assert.equal(c.apiKey,'synthetic-key');assert.equal(appConfig.projectId,'project-fixture');
+});
+test('reject wrong project, DB, identity, emulator, missing key and unknown target',()=>{
+ for(const patch of [{FIRESTORE_BACKEND_PROJECT_ID:'wrong'},{FIRESTORE_BACKEND_DATABASE_ID:'wrong'},{FIRESTORE_BACKEND_UID:'wrong'},{FIRESTORE_EMULATOR_HOST:'localhost'},{FIRESTORE_BACKEND_API_KEY:''},{FIRESTORE_BACKEND_TARGET:'wrong'}])assert.throws(()=>selectFirestoreProject(appConfig,{...newEnv,...patch}));
 });
