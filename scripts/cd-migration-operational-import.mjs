@@ -39,15 +39,29 @@ async function main(){
  if(!auth.ok)throw Error('auth_failed');const a=await auth.json(),claims=JSON.parse(Buffer.from(a.idToken.split('.')[1],'base64url'));if(a.localId!==uid||claims.sub!==uid||claims.aud!==project||claims.iss!=='https://securetoken.google.com/'+project)throw Error('identity_mismatch');
  const headers={Authorization:'Bearer '+a.idToken,'Content-Type':'application/json'};let gets=0,writes=0;
  async function get(name,optional=false){gets++;const r=await req('https://firestore.googleapis.com/v1/'+name,{headers});if(optional&&r.status===404)return null;if(!r.ok)throw Error('get_http_'+r.status);return (await r.json()).fields;}
+ async function readArchive(){
+ const selectedArchive=e.CD_MIGRATION_OPERATIONAL_ARCHIVE||archive;
+ if(!/^[a-f0-9]{64}$/.test(selectedArchive))throw Error('archive_id_invalid');
+ const prefix=root+'/_migration_operational_archive/'+selectedArchive,meta=await get(prefix),n=Number(meta.parts?.integerValue);
+ if(meta.digest?.stringValue!==selectedArchive||meta.status?.stringValue!=='preliminary_not_canonical'||!Number.isSafeInteger(n)||n<1||n>180)throw Error('archive_manifest_invalid');
+ const parts=[];for(let i=0;i<n;i++){const p=await get(prefix+'-p'+i),s=p.payload?.stringValue;if(typeof s!=='string'||hash(s)!==p.checksum?.stringValue)throw Error('archive_part_invalid');parts.push(s);}
+ const payload=parts.join('');if(hash(payload)!==selectedArchive)throw Error('archive_digest_invalid');
+ const d=createDecipheriv('aes-256-gcm',scryptSync(e.CD_MIGRATION_ARCHIVE_PASSWORD,Buffer.from(meta.salt.stringValue,'hex'),32),Buffer.from(meta.iv.stringValue,'hex'));d.setAuthTag(Buffer.from(meta.tag.stringValue,'hex'));
+ return JSON.parse(gunzipSync(Buffer.concat([d.update(Buffer.from(payload,'base64')),d.final()]),{maxOutputLength:80_000_000}));
+ }
  if(compactOnly){
   const id='b0b6e270f584d2d3a564535ffe66bd792dc431ddd2c066dfeacfafab710bde06';
   const receipts=Number(e.CD_MIGRATION_COMPACT_OVERLAY_RECEIPTS);
   if(!e.CD_MIGRATION_COMPACT_OVERLAY_RECEIPTS||!Number.isSafeInteger(receipts)||receipts<0)throw Error('compact_source_metadata_required');
-  const {recoverCompactCaixas}=await import('../server/compactCaixasRecovery.ts');
+  const {recoverCompactCaixas,inspectLegacyBoxEnvelopes}=await import('../server/compactCaixasRecovery.ts');
   const prefix=root+'/_migration_compact_caixas/'+id,manifest=decode(await get(prefix));
   if(manifest.digest!==id)throw Error('compact_manifest_mismatch');
   const verified=await recoverCompactCaixas(manifest,async index=>decode(await get(prefix+'-p'+index)),receipts);
-  console.log(JSON.stringify({status:'compact_recovery_verified',boxes:verified.items.length,base:verified.baseCount,overlay:verified.overlayCount,digest:verified.digest,parts:manifest.parts,firestoreGets:gets,firestoreWrites:0,redisCommands:0,productionActivated:false,authorityReady:false}));
+  const archiveSnapshot=await readArchive();
+  const changes=archiveSnapshot.hashes?.['upstash:caixas_base:confirmed_changes:v1']?.entries;
+  if(!Array.isArray(changes))throw Error('legacy_box_journal_missing');
+  const legacyEnvelopes=inspectLegacyBoxEnvelopes(verified.items,changes);
+  console.log(JSON.stringify({status:'compact_recovery_verified',legacyEnvelopes,boxes:verified.items.length,base:verified.baseCount,overlay:verified.overlayCount,digest:verified.digest,parts:manifest.parts,firestoreGets:gets,firestoreWrites:0,redisCommands:0,productionActivated:false,authorityReady:false}));
   return;
  }
  let reservationDay;
@@ -66,14 +80,8 @@ async function main(){
   if(!response.ok||(await response.json()).writeResults?.length!==1)throw Error('budget_commit_uncertain');
  }
  if(importing)await reserve({reads:186,writes:0});
- const selectedArchive=e.CD_MIGRATION_OPERATIONAL_ARCHIVE||archive;
- if(!/^[a-f0-9]{64}$/.test(selectedArchive))throw Error('archive_id_invalid');
- const prefix=root+'/_migration_operational_archive/'+selectedArchive,meta=await get(prefix),n=Number(meta.parts?.integerValue);
- if(meta.digest?.stringValue!==selectedArchive||meta.status?.stringValue!=='preliminary_not_canonical'||!Number.isSafeInteger(n)||n<1||n>180)throw Error('archive_manifest_invalid');
- const parts=[];for(let i=0;i<n;i++){const p=await get(prefix+'-p'+i),s=p.payload?.stringValue;if(typeof s!=='string'||hash(s)!==p.checksum?.stringValue)throw Error('archive_part_invalid');parts.push(s);}
- const payload=parts.join('');if(hash(payload)!==selectedArchive)throw Error('archive_digest_invalid');
- const d=createDecipheriv('aes-256-gcm',scryptSync(e.CD_MIGRATION_ARCHIVE_PASSWORD,Buffer.from(meta.salt.stringValue,'hex'),32),Buffer.from(meta.iv.stringValue,'hex'));d.setAuthTag(Buffer.from(meta.tag.stringValue,'hex'));
- const snapshot=JSON.parse(gunzipSync(Buffer.concat([d.update(Buffer.from(payload,'base64')),d.final()]),{maxOutputLength:80_000_000}));
+ const snapshot=await readArchive();
+
  const result=reconcile(snapshot),{records,summary}=result;
  console.log(JSON.stringify({status:'reconciliation_report',...summary,sourceDigest:result.sourceDigest,sourceRevision:result.sourceRevision}));
  if(audit){console.log(JSON.stringify({status:'audit_only',firestoreGets:gets,firestoreWrites:0,redisCommands:0,productionActivated:false}));return;}

@@ -31,6 +31,17 @@ test('collision, malformed receipt and conflicting operation times block ALL bus
  setFixtureReceipts(snapshot,[{rows:[],tempos:[{...time,timestampConfirmacao:'2026-12-01T13:00:00Z'}]}]);
  assert.throws(()=>requireImportable(reconcile(snapshot)),/reconciliation_blocked/);
 });
+test('an operator correction never authorizes replacing the original author',()=>{
+ const {snapshot,rows}=migrationFixture();
+ rows[0].autor='Original';
+ const key=Object.keys(snapshot.partitions)[0],payload=JSON.stringify(rows);
+ // Replace the fixture partition and its content-addressed manifest consistently.
+ const {createHash}=process.getBuiltinModule('node:crypto');
+ const nextKey=key.slice(0,key.lastIndexOf(':')+1)+createHash('sha256').update(payload).digest('hex');
+ snapshot.partitions={[nextKey]:payload};snapshot.strings['upstash:lancamentos:months:v1']=JSON.stringify({version:1,parts:[{key:nextKey,count:1,month:'2026-12'}]});
+ setFixtureReceipts(snapshot,[{rows:[{...rows[0],autor:'Other',separador_id:'other'}],correctedIds:[rows[0].id],firebaseCorrection:{originals:[rows[0]]}}]);
+ assert.throws(()=>requireImportable(reconcile(snapshot)),/reconciliation_blocked/);
+});
 test('partition checksum, missing controls, changed scans and duplicate hash fields fail closed',()=>{
  const {snapshot}=migrationFixture();
  const broken=structuredClone(snapshot);broken.partitions[Object.keys(broken.partitions)[0]]+=' ';

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {recoverCompactCaixas} from '../server/compactCaixasRecovery.ts';
+import {recoverCompactCaixas,inspectLegacyBoxEnvelopes} from '../server/compactCaixasRecovery.ts';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 function fixture(){
  const rows=Array.from({length:1601},(_,i)=>({kind:i<1500?'base':'overlay',row:{id:'id_'+String(i).padStart(5,'0'),caixa:String(1600000000+i),pedido:String(530000000+i),itens:1,...(i?{data_captacao:'2026-12-14T00:00:00Z'}:{})}}));
@@ -32,4 +32,11 @@ test('failed read, wrong manifest counts, oversize part and wrong provenance fai
  for(const patch of [{count:1600},{parts:0},{status:'active'},{source:'other'}])await assert.rejects(recoverCompactCaixas({...f.manifest,...patch},async i=>f.parts[i],5),/incompleta/);
  const wrong=structuredClone(f.parts);wrong[0].index=3;
  await assert.rejects(recoverCompactCaixas(f.manifest,async i=>wrong[i],5),/incompleta/);
+});
+test('incomplete legacy envelopes are classified without inventing deletions or modifying rows',()=>{
+ const items=[{id:'a',caixa:'123',pedido:'987',itens:1,updatedAt:'2026-12-14T15:00:00Z'},{id:'b',caixa:'456',pedido:'986',itens:2}],before=structuredClone(items);
+ const entries=[['123',JSON.stringify({code:'123',at:'2026-12-13T15:00:00Z'})],['456',JSON.stringify({code:'456',at:'2026-12-13T15:00:00Z'})],['789',JSON.stringify({code:'789',at:'2026-12-13T15:00:00Z'})],['999',JSON.stringify({code:'999',at:'2026-12-13T15:00:00Z',item:null})]];
+ const result=inspectLegacyBoxEnvelopes(items,entries);
+ assert.deepEqual(result,{missingItem:3,foundInCompact:2,coveredByNewerUpsert:1,missingFromCompact:1,olderOrUndated:1,invalidEnvelope:0});
+ assert.deepEqual(items,before);assert.equal(items.length,2);
 });

@@ -22,7 +22,7 @@ jobs:
           node-version: '24'
       - name: Offline reconciliation and compact recovery failure tests
         run: node --test tests/cd-migration-reconciliation.test.mjs tests/compact-caixas-recovery.test.mjs
-      - name: Verify every existing compact box part; output counts only
+      - name: Verify compact root and classify incomplete legacy envelopes; counts only
         env:
           CD_MIGRATION_CAPTURE_AUTHORIZED: ${{ secrets.CD_MIGRATION_CAPTURE_AUTHORIZED }}
           CD_MIGRATION_ARCHIVE_PASSWORD: ${{ secrets.CD_MIGRATION_ARCHIVE_PASSWORD }}

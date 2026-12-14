@@ -10,6 +10,7 @@ export const digest = value => createHash('sha256').update(value).digest('hex');
 const core=r=>stable([r.id,r.caixa,r.pedido,r.separador_id,r.data,r.itens,!!r.pedidoPendente]);
 const validId=id=>typeof id==='string'&&!!id&&!id.includes('/')&&!['.','..'].includes(id)&&!/^__.*__$/.test(id)&&Buffer.byteLength(id)<=1500;
 export function authorizedCorrection(old,next,receipt){
+ if(attributionChanged(old,next))return false;
  const originals=[...(receipt.firebaseCorrection?.originals||[]),...(receipt.provisionalCompletion?.originals||[]),...(receipt.pickingCompletions||[]).flatMap(s=>s.originals||[])];
  if(originals.some(o=>core(o)===core(old)))return true;
  return !!receipt.correctedIds?.includes(next.id)&&!attributionChanged(old,next)&&old.caixa===next.caixa&&old.pedido===next.pedido&&old.data===next.data&&old.itens===next.itens&&!!old.pedidoPendente===!!next.pedidoPendente;

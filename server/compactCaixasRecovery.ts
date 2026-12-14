@@ -41,3 +41,23 @@ export async function recoverCompactCaixas(
  if(items.length!==manifest.count||base!==manifest.baseCount||overlay!==manifest.overlayCount||root!==manifest.digest)throw invalid();
  return {items,baseCount:base,overlayCount:overlay,digest:root,verified:true as const,authorityReady:false as const};
 }
+
+/** Counts only. Never interprets an absent item as a tombstone or updates data. */
+export function inspectLegacyBoxEnvelopes(items:readonly CaixaBase[],entries:readonly [string,string][]){
+ const byCode=new Map(items.map(row=>[row.caixa.trim().toUpperCase(),row]));
+ const counts={missingItem:0,foundInCompact:0,coveredByNewerUpsert:0,missingFromCompact:0,olderOrUndated:0,invalidEnvelope:0};
+ for(const [field,raw] of entries){
+  let record:any;try{record=JSON.parse(raw);}catch{counts.invalidEnvelope++;continue;}
+  if(!record||typeof record!=='object'||Array.isArray(record)){counts.invalidEnvelope++;continue;}
+  if(Object.hasOwn(record,'item'))continue;
+  counts.missingItem++;
+  const code=String(record.code||'').trim().toUpperCase();
+  if(!code||field.trim().toUpperCase()!==code||!Number.isFinite(Date.parse(record.at))){counts.invalidEnvelope++;continue;}
+  const row=byCode.get(code);
+  if(!row){counts.missingFromCompact++;continue;}
+  counts.foundInCompact++;
+  if(Number.isFinite(Date.parse(row.updatedAt||''))&&Date.parse(row.updatedAt!)>Date.parse(record.at))counts.coveredByNewerUpsert++;
+  else counts.olderOrUndated++;
+ }
+ return counts;
+}

@@ -71,3 +71,7 @@ server/compactCaixasRecovery.ts reconstrói a cópia preliminar com contagens, �
 O leitor não está conectado à liberação de gravações: sempre retorna authorityReady=false. A coleção preliminar ainda não é base canônica. O próximo passo remoto somente leitura verifica suas 57 partes sem repetir a decifragem do arquivo operacional, sem comandos Redis e sem alterações de produção.
 
 O usuário confirmou que as credenciais técnicas no Render já pertencem ao novo projeto, mas a operação continua ativa e o uso diário do novo Firebase não pôde ser visualizado. Nenhum baseline de consumo real foi inventado. A importação de negócio e a troca de autoridade não foram acionadas.
+
+[Verificação real da cópia compacta](https://github.com/petrafelipe28-ux/Gest-o-Gb/actions/runs/49370180139), job 151940577545, às 19:15:18 UTC de 14/12/2026: todas as 57 partes foram recuperadas; 42.143 caixas (41.687 base e 456 complemento), checksum integral da raiz conferido com os cinco recibos de origem. Foram 58 GETs, zero gravações e zero comandos Redis. A cópia permanece preliminar, sem promover revisão canônica. Commit edf825e1d0586bd92ea27c5cea12a36eeca80b82 na PR #40.
+
+A leitura seguinte reutiliza a cópia para comparar os seis envelopes sem item com as caixas compactadas, por código e updatedAt, além de reler o arquivo cifrado de alterações. Isso é uma investigação de dado inconsistente, não uma varredura da coleção nem uma autorização para inferir exclusões. Mesmo um registro encontrado sem updatedAt posterior não comprova qual era a alteração ausente.
