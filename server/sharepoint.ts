@@ -1,3 +1,4 @@
+import {RetryBackoff} from './retryBackoff';
 import {resourceBudget} from './resourceBudgetManager';
 import fs from 'fs';
 import path from 'path';
@@ -80,8 +81,9 @@ class SharePointService {
   public startQueue(getHistory:()=>Lancamento[]) {
     this.getHistory=getHistory;
     let reconciling=false;
+    const reconcileBackoff=new RetryBackoff(1200000,3600000);
     const reconcile=async()=>{
-      if(reconciling)return;
+      if(reconciling||!reconcileBackoff.ready())return;
       reconciling=true;
       try{
         await resourceBudget.run('sharepoint-history-reconcile','optional',async()=>{
@@ -90,7 +92,8 @@ class SharePointService {
         });
         this.queue=this.queue.filter(item=>item.tipo_evento!=='LANCAMENTO_EXPEDICAO');
         this.saveQueue();
-      }catch{console.warn('[SharePoint] Reconciliação da fila pendente; será repetida.');}
+        reconcileBackoff.success();
+      }catch{const retryMs=reconcileBackoff.failure();console.warn('[SharePoint] Reconciliação da fila pendente; será repetida.',{retryMs});}
       finally{reconciling=false;}
     };
     void reconcile();
