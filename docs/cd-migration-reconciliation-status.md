@@ -45,3 +45,29 @@ Sem recuperação compacta validada no runtime, reconciliação do delta final, 
 Antes do handoff: manter o deploy atual e seus diários. Após o handoff e qualquer nova gravação Firebase: usar um rollback autenticado que continue lendo o novo projeto e suas novas gravações. Não reativar a versão Redis como escritor nem restaurar um arquivo antigo sobre registros novos. Não excluir chaves Redis, arquivos de origem, documentos históricos ou filas para liberar um guard.
 
 Limites oficiais Firebase Spark consultados: 50.000 leituras, 20.000 gravações e 20.000 exclusões por dia, 1 GiB armazenado. O dia de cota reinicia aproximadamente à meia-noite no horário do Pacífico, não no horário de São Paulo: https://firebase.google.com/docs/firestore/quotas.
+
+## Evidências remotas obtidas nesta etapa
+
+- Commit de integração da preparação com main: fdf4906721b3774746bcc683e799e02327f2091a, na PR #40. Não mesclado em main.
+- [CI completa](https://github.com/petrafelipe28-ux/Gest-o-Gb/actions/runs/49368320154): instalação, testes Node, Lua, TypeScript e build aprovados. [Conciliação offline](https://github.com/petrafelipe28-ux/Gest-o-Gb/actions/runs/49368299952): aprovada.
+- [Auditoria real somente leitura](https://github.com/petrafelipe28-ux/Gest-o-Gb/actions/runs/49368300249), job 151933904358, às 19:06:11 UTC de 14/12/2026: login no novo projeto e decifragem do arquivo existente aprovados; oito GETs Firestore, zero gravações, zero comandos Redis.
+- Captura auditada: 5.458 linhas históricas, 3.924 linhas no diário; após conciliação, 5.339 confirmados e 578 provisórios. Quarenta exclusões preservadas; zero conflitos de IDs, quantidades, recibos ou tempos. Não somar partições com o diário: há sobreposição.
+- O plano completo possui 6.353 destinos: 27 cadastros (oito contas e 19 separadores), 5.339 lançamentos confirmados, 578 provisórios em config, 176 recibos, 40 tombstones, 174 tempos de operação, 17 reinícios e dois controles. Isto é um plano validado contra a captura, não documentos efetivamente importados nesta etapa.
+- O importador anterior selecionaria 3.500 dos 5.339 confirmados: faltariam 1.839 confirmados, além dos provisórios e controles não abrangidos por ele. Não foi executado para forçar uma carga parcial.
+- Diário de caixas na captura: 14.774 campos, 14.768 upserts válidos, seis envelopes sem item, zero exclusões explícitas. Os seis não foram apagados nem tratados como exclusões; continuam preservados no arquivo e na fonte. As 1.628 caixas pendentes e 15 exclusões de intervalos também foram contabilizadas. A fila SharePoint permanece no Redis como recurso auxiliar.
+- A captura possui revisão 227; o Redis consultado possui revisão 240. A leitura do novo processo Render recuperou 6.201 lançamentos após o diário, contra 5.917 na captura auditada. A diferença de 284 não foi descartada ou sobrescrita. Uma captura final precisa ocorrer após finalizar lotes e paralisar escritores de negócio.
+
+## Mitigação publicada, sem trocar o banco
+
+- Deploy dep-dcg3tdafngtc73cqdab0: live em 14/12/2026 às 19:10:42 UTC (16:10:42 de São Paulo), commit 8b8d7dd75da97d48707aa13ba28f87397e779739. É a otimização da PR #41, não a migração da PR #40.
+- Logs do novo processo confirmam SHA, Redis ping de 1.173 ms, recuperação de cadastros e histórico, zero meses ausentes, RSS de 176 MiB e escuta 0.0.0.0:10000 após a recuperação.
+- /api/ready observado no navegador: {"status":"ready","redisPrimary":true,"missingMonths":[]}. O Firebase não foi declarado como validado ou principal nesse deploy. Nenhuma variável ou regra foi alterada.
+- Não foi medida indisponibilidade de ponta a ponta; tempo de build/deploy não deve ser apresentado como downtime.
+
+## Recuperação compacta em validação
+
+server/compactCaixasRecovery.ts reconstrói a cópia preliminar com contagens, índices das partes, IDs/códigos únicos, proveniência e checksum da raiz, incluindo a quantidade original de recibos. Não basta confiar no checksum que acompanha cada parte. Os três testes novos rejeitam substituição de parte mesmo com checksum local recalculado, ausência, duplicidade e metadados divergentes; data de captação ausente continua ausente.
+
+O leitor não está conectado à liberação de gravações: sempre retorna authorityReady=false. A coleção preliminar ainda não é base canônica. O próximo passo remoto somente leitura verifica suas 57 partes sem repetir a decifragem do arquivo operacional, sem comandos Redis e sem alterações de produção.
+
+O usuário confirmou que as credenciais técnicas no Render já pertencem ao novo projeto, mas a operação continua ativa e o uso diário do novo Firebase não pôde ser visualizado. Nenhum baseline de consumo real foi inventado. A importação de negócio e a troca de autoridade não foram acionadas.

@@ -20,13 +20,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Offline reconciliation and execution failure tests
-        run: node --test tests/cd-migration-reconciliation.test.mjs
-      - name: Read and decrypt the existing archive; output counts only
+      - name: Offline reconciliation and compact recovery failure tests
+        run: node --test tests/cd-migration-reconciliation.test.mjs tests/compact-caixas-recovery.test.mjs
+      - name: Verify every existing compact box part; output counts only
         env:
           CD_MIGRATION_CAPTURE_AUTHORIZED: ${{ secrets.CD_MIGRATION_CAPTURE_AUTHORIZED }}
           CD_MIGRATION_ARCHIVE_PASSWORD: ${{ secrets.CD_MIGRATION_ARCHIVE_PASSWORD }}
           CD_MIGRATION_FIREBASE_API_KEY: ${{ secrets.CD_MIGRATION_FIREBASE_API_KEY }}
           CD_MIGRATION_FIREBASE_EMAIL: ${{ secrets.CD_MIGRATION_FIREBASE_EMAIL }}
           CD_MIGRATION_FIREBASE_PASSWORD: ${{ secrets.CD_MIGRATION_FIREBASE_PASSWORD }}
-        run: node scripts/cd-migration-operational-import.mjs --audit
+          CD_MIGRATION_COMPACT_OVERLAY_RECEIPTS: '5'
+        run: node scripts/cd-migration-operational-import.mjs --audit-compact

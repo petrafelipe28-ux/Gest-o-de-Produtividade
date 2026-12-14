@@ -12,7 +12,7 @@ const validId=id=>typeof id==='string'&&!!id&&!id.includes('/')&&!['.','..'].inc
 export function authorizedCorrection(old,next,receipt){
  const originals=[...(receipt.firebaseCorrection?.originals||[]),...(receipt.provisionalCompletion?.originals||[]),...(receipt.pickingCompletions||[]).flatMap(s=>s.originals||[])];
  if(originals.some(o=>core(o)===core(old)))return true;
- return !!receipt.correctedIds?.includes(next.id)&&old.caixa===next.caixa&&old.pedido===next.pedido&&old.data===next.data&&old.itens===next.itens&&!!old.pedidoPendente===!!next.pedidoPendente;
+ return !!receipt.correctedIds?.includes(next.id)&&!attributionChanged(old,next)&&old.caixa===next.caixa&&old.pedido===next.pedido&&old.data===next.data&&old.itens===next.itens&&!!old.pedidoPendente===!!next.pedidoPendente;
 }
 function attributionChanged(old,next){
  return ['autor','autor_id','autor_email','supervisor_id','supervisor_nome'].some(k=>old[k]!==undefined&&stable(old[k])!==stable(next[k]));

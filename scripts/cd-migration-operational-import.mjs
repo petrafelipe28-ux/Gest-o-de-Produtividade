@@ -27,7 +27,7 @@ async function main(){
   const {testMigrationReconciliation}=await import('./cd-migration-self-test.mjs');
   await testMigrationReconciliation();return;
  }
- const e=process.env,audit=process.argv.includes('--audit'),importing=process.argv.includes('--import');
+ const e=process.env,compactOnly=process.argv.includes('--audit-compact'),audit=compactOnly||process.argv.includes('--audit'),importing=process.argv.includes('--import');
  if((!audit&&!importing)||audit&&importing||e.CD_MIGRATION_CAPTURE_AUTHORIZED!=='yes')throw Error('authorization_required');
  // A live archive can be audited, but cannot authorize a cutover or import.
  if(importing&&e.CD_MIGRATION_PAUSED!=='yes')throw Error('source_pause_required');
@@ -39,6 +39,17 @@ async function main(){
  if(!auth.ok)throw Error('auth_failed');const a=await auth.json(),claims=JSON.parse(Buffer.from(a.idToken.split('.')[1],'base64url'));if(a.localId!==uid||claims.sub!==uid||claims.aud!==project||claims.iss!=='https://securetoken.google.com/'+project)throw Error('identity_mismatch');
  const headers={Authorization:'Bearer '+a.idToken,'Content-Type':'application/json'};let gets=0,writes=0;
  async function get(name,optional=false){gets++;const r=await req('https://firestore.googleapis.com/v1/'+name,{headers});if(optional&&r.status===404)return null;if(!r.ok)throw Error('get_http_'+r.status);return (await r.json()).fields;}
+ if(compactOnly){
+  const id='b0b6e270f584d2d3a564535ffe66bd792dc431ddd2c066dfeacfafab710bde06';
+  const receipts=Number(e.CD_MIGRATION_COMPACT_OVERLAY_RECEIPTS);
+  if(!e.CD_MIGRATION_COMPACT_OVERLAY_RECEIPTS||!Number.isSafeInteger(receipts)||receipts<0)throw Error('compact_source_metadata_required');
+  const {recoverCompactCaixas}=await import('../server/compactCaixasRecovery.ts');
+  const prefix=root+'/_migration_compact_caixas/'+id,manifest=decode(await get(prefix));
+  if(manifest.digest!==id)throw Error('compact_manifest_mismatch');
+  const verified=await recoverCompactCaixas(manifest,async index=>decode(await get(prefix+'-p'+index)),receipts);
+  console.log(JSON.stringify({status:'compact_recovery_verified',boxes:verified.items.length,base:verified.baseCount,overlay:verified.overlayCount,digest:verified.digest,parts:manifest.parts,firestoreGets:gets,firestoreWrites:0,redisCommands:0,productionActivated:false,authorityReady:false}));
+  return;
+ }
  let reservationDay;
  async function reserve({reads,writes}){
   const day=providerDay();if(reservationDay&&reservationDay!==day)throw Error('provider_day_changed');reservationDay=day;
