@@ -1,3 +1,4 @@
+import {RetryBackoff} from './server/retryBackoff';
 import {resourceBudget} from './server/resourceBudgetManager';
 import { RECOVERY_INBOX, normalizeRecoveryCode, recordRecoveryScan, recoveryPortalHtml } from './server/recoveryPortal';
 import { positiveMaterials } from './src/utils/materialQuantity';
@@ -2601,14 +2602,16 @@ async function startServer() {
     setInterval(()=>{if(!recoveryGate.ready())void recoverAndStart();},15*60_000).unref();
     // Small serial batches, outside the HTTP import path. No timers for real beeps.
     let reconcilingPicking=false;
+    const pickingBackoff=new RetryBackoff(redisPrimary?240_000:60_000,900_000);
     const reconcilePicking=async()=>{
-      if(reconcilingPicking||!operationalDataReady()||db.hasIncompleteHistory())return;
+      if(reconcilingPicking||!pickingBackoff.ready()||!operationalDataReady()||db.hasIncompleteHistory())return;
       reconcilingPicking=true;
       try{
         const updated=await resourceBudget.run('picking-auto','optional',()=>db.reconciliarPickingAutomatico());
+        pickingBackoff.success();
         if(updated.length){invalidateCache('Materiais conciliados automaticamente','launches');
           for(const lancamento of updated)broadcastSSE('LANCAMENTO_UPDATED',{lancamento},'Sistema');}
-      }catch(error:any){console.warn('[Picking] Base ou diário indisponível; próxima conferência automática preservada.',{code:error?.code||'unavailable'});}
+      }catch(error:any){const retryMs=pickingBackoff.failure();console.warn('[Picking] Base ou diário indisponível; próxima conferência automática preservada.',{code:error?.code||'unavailable',retryMs});}
       finally{reconcilingPicking=false;}
     };
     setTimeout(()=>void reconcilePicking(),90_000).unref();

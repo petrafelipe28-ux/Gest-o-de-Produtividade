@@ -1,0 +1,30 @@
+name: Redis pressure recovery checks
+on:
+  push:
+    branches: [fix/redis-pressure-backoff-1412]
+    paths:
+      - '.github/workflows/redis-pressure-backoff.yml'
+      - 'server/retryBackoff.ts'
+      - 'server/resourceBudgetManager.ts'
+      - 'tests/resource-budget.test.mjs'
+      - 'server.ts'
+      - 'server/sharepoint.ts'
+      - 'tests/redis-pressure-backoff.test.mjs'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-strip-types --test tests/redis-pressure-backoff.test.mjs
+      - run: npm ci --include=dev
+      - run: node --test tests/resource-budget.test.mjs
+      - run: npm run lint
+      - run: npm run build
