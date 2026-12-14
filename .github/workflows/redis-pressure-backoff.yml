@@ -4,6 +4,10 @@ on:
     branches: [fix/redis-pressure-backoff-1412]
     paths:
       - '.github/workflows/redis-pressure-backoff.yml'
+      - 'server/retryBackoff.ts'
+      - 'server.ts'
+      - 'server/sharepoint.ts'
+      - 'tests/redis-pressure-backoff.test.mjs'
 permissions:
   contents: read
 jobs:
