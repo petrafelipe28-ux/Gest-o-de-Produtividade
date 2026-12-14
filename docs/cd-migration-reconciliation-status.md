@@ -85,3 +85,31 @@ A leitura seguinte reutiliza a cópia para comparar os seis envelopes sem item c
 - tests/separadores-durability.test.mjs: três cenários aprovados localmente, cobrindo criação atrasada/falha, reativação/renomeação falha e importação incompleta. Importações com vários lotes Firestore ainda podem ter lotes já persistidos se um lote posterior falhar; não são apresentadas como transação global nem autorizam restauração sobre novos registros.
 
 Validação local final desta revisão: 337 testes Node aprovados, TypeScript e build de produção aprovados. Os 12 testes Lua já haviam passado na integração desta branch; as alterações posteriores não modificaram scripts Lua. A CI remota da revisão anterior também foi aprovada. A nova revisão ainda precisa ter seu resultado remoto conferido antes de ser declarada homologada.
+
+## Limitação de origem comprovada e correções finais
+
+- [Consulta final somente leitura](https://github.com/petrafelipe28-ux/Gest-o-Gb/actions/runs/49372464526), job 151948686904, às 19:26:18 UTC: 66 GETs no novo projeto e uma tentativa de GET no documento conhecido de exclusões do projeto antigo. O projeto antigo retornou HTTP 429. Não houve retry, chave alternativa, consulta a outro caminho antigo, importação ou gravação. A causa específica do 429 não foi inferida: o corpo do erro não foi registrado. A evidência de exclusão continua indisponível.
+- As quatro verificações remotas desta etapa somam 198 GETs no novo Firestore, além da única tentativa no projeto antigo. São contagens de chamadas explícitas, não uma medição da fatura ou da cota total. Nenhuma consulta varreu caixas_base.
+- No snapshot histórico já disponível, as seis caixas ausentes da cópia atual possuem ID e materiais positivos. Nenhum desses valores foi reaplicado à operação: reaplicar sem provar a exclusão poderia ressuscitar um registro legitimamente removido. A origem precisa esclarecer a remoção, ou uma política explícita deve preservar a ambiguidade sem aplicar a alteração.
+- Cadastro de separadores também passa a ter uma fila local de mutações, independente da fila de bipagens. Criação simultânea do mesmo nome não produz dois IDs. Falhas não bloqueiam permanentemente a fila. Exclusão aguarda o lote Firestore antes de alterar RAM/tombstones, e propaga erros. Novos testes verificam concorrência e exclusão recusada. A persistência dos tombstones e a recuperação estrita por autoridade ainda precisam integrar o handoff; esta correção não certifica a arquitetura inteira.
+- ResourceBudgetManager usava um único ledger Firestore para projetos distintos. O destino opt-in cd-produtividade passa a usar namespace separado, mantendo o ledger antigo intacto. O baseline do novo projeto exige dia e FIRESTORE_USAGE_BASELINE_PROJECT=cd-produtividade; valores antigos não são reutilizados. Baseline desconhecido aparece como desconhecido, sem inventar saldo. Dois testes aprovados para a separação.
+- O orçamento de importação e o orçamento de runtime ainda precisam de checkpoint compatível na troca, para não contabilizar a mesma franquia como duas reservas independentes. Não ativar a autoridade nova sem essa passagem de consumo.
+- Upstash após a mitigação: 437.062 comandos mensais, 62.938 restantes no limite de 500.000; 55.227 no dia; armazenamento informado 38.194.960 bytes; faturamento retornado zero. Antes: 435.086 mensais e 53.251 diários. A diferença de 1.976 inclui startup e operação ativa; não é prova de redução da taxa em cargas equivalentes.
+
+### O que ainda impede declarar a migração concluída
+
+1. Captura final conciliada após escritores de negócio pausados e lotes finalizados; o usuário informou que a operação continua ativa.
+2. Evidência dos marcadores antigos indisponíveis, ou tratamento explícito dos registros ambíguos, preservando rastreabilidade. Não interpretar item ausente como null.
+3. Importação canônica real e conferência independente dos destinos; nenhum dos 6.353 destinos do plano foi gravado nesta etapa.
+4. Conectar a recuperação compacta verificada e os provisórios/controles ao startup por autoridade, sem misturar caches antigos ou reexecutar diários obsoletos. O leitor foi implementado e testado; ainda não libera a operação.
+5. Adaptar assertPrimaryModeCompatible e contingenciaAtiva com prova de handoff e portar os caminhos administrativos que dependem do diário Redis. As proteções atuais continuam ativas; não basta mudar flags.
+6. Transferir a reserva consumida na migração para o orçamento operacional, concluir testes de recuperação/handoff com falhas e estabelecer rollback compatível com novas gravações no Firebase.
+7. Só então publicar a candidata final, verificar o Firebase recebendo novas gravações, login real, SharePoint, token, exportações e reinício controlado. Essas validações não foram alegadas como aprovadas.
+
+O deploy de mitigação está operacional. A primeira publicação de autoridade Firebase, a segurança final desse novo caminho e a liberação integral da arquitetura migrada ainda não estão comprovadas. Não pausar a operação por uma promessa de cutover enquanto os pré-requisitos de software não estiverem preparados. A limitação dos backups operacionais permanece: não foi comprovada restauração integral de todo o Firestore antigo.
+
+### Validação final da candidata
+
+Executados novamente após a separação de orçamento e a fila de cadastros: **341 testes Node, 12 testes Lua, TypeScript e build de produção aprovados localmente**, em Node v24.24.0. Isso inclui 30 mil caixas fictícias, cinco operadores, exportação Excel de seis abas em paralelo, falhas de dependências, retomada e duplicidade. A CI remota da revisão 4f10d95ba54be6361a4f84c659e80ad7838f512e também aprovou instalação, 337 testes Node, Lua, TypeScript e build; a última revisão precisa confirmar sua própria CI. Render executa Node v24.14.1; seu startup real foi observado somente para a mitigação em main, não para a troca de autoridade candidata.
+
+Nenhum novo serviço, banco, upgrade ou painel foi criado. As alterações novas desta etapa permanecem na PR #40. A autoridade de produção permanece Redis; o novo Firebase contém as cópias preliminares já existentes. Nenhuma regra, senha, chave de aplicação, URL de integração ou flag de autoridade foi alterada nesta etapa.

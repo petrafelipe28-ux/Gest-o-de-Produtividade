@@ -1161,7 +1161,17 @@ class Database {
     return this.data.separadores.find(s => s.nome.trim().toLowerCase() === clean);
   }
 
-  public async addSeparador(nome: string): Promise<Separador> {
+  private separadoresWriteTail:Promise<void>=Promise.resolve();
+  private runSeparadoresWrite<T>(operation:()=>Promise<T>):Promise<T>{
+    const result=this.separadoresWriteTail.then(operation);
+    this.separadoresWriteTail=result.then(()=>{},()=>{});return result;
+  }
+  public addSeparador(nome:string){return this.runSeparadoresWrite(()=>this.performAddSeparador(nome));}
+  public updateSeparador(id:string,updates:Partial<{nome:string;ativo:boolean}>){return this.runSeparadoresWrite(()=>this.performUpdateSeparador(id,updates));}
+  public bulkUpsertSeparadores(rows:{id?:string;nome:string;ativo?:boolean}[]){return this.runSeparadoresWrite(()=>this.performBulkUpsertSeparadores(rows));}
+  public deleteSeparador(id:string){return this.runSeparadoresWrite(()=>this.performDeleteSeparador(id));}
+
+  private async performAddSeparador(nome: string): Promise<Separador> {
     const cleanNome=nome.trim();
     if(!cleanNome)throw Object.assign(Error('Informe o nome do separador.'),{statusCode:400});
     const existing=this.data.separadores.find(s=>s.nome.toLowerCase()===cleanNome.toLowerCase());
@@ -1175,7 +1185,7 @@ class Database {
     return existing||candidate;
   }
 
-  public async updateSeparador(id: string, updates: Partial<{ nome: string; ativo: boolean }>): Promise<Separador | null> {
+  private async performUpdateSeparador(id: string, updates: Partial<{ nome: string; ativo: boolean }>): Promise<Separador | null> {
     const sep=this.data.separadores.find(s=>s.id===id);if(!sep)return null;
     if(updates.nome!==undefined&&!updates.nome.trim())throw Object.assign(Error('Informe o nome do separador.'),{statusCode:400});
     const candidate={...sep,...(updates.nome!==undefined?{nome:updates.nome.trim()}:{}),...(updates.ativo!==undefined?{ativo:updates.ativo}:{}),updatedAt:new Date().toISOString()};
@@ -1187,7 +1197,7 @@ class Database {
     return sep;
   }
 
-  public async bulkUpsertSeparadores(rows: { id?: string; nome: string; ativo?: boolean }[]): Promise<{ inserted: number; updated: number; total: number }> {
+  private async performBulkUpsertSeparadores(rows: { id?: string; nome: string; ativo?: boolean }[]): Promise<{ inserted: number; updated: number; total: number }> {
     const staged=this.data.separadores.map(row=>({...row}));
     let inserted = 0;
     let updated = 0;
@@ -1240,50 +1250,20 @@ class Database {
     return { inserted, updated, total: this.data.separadores.length };
   }
 
-  public async deleteSeparador(id: string): Promise<boolean> {
-    const cleanId = (id || '').trim();
-    if (!cleanId) return false;
-
-    if (!this.data.deleted_separadores) {
-      this.data.deleted_separadores = ['flavia', 'flávia'];
-    }
-
-    const removedList = this.data.separadores.filter(s => 
-      s.id === cleanId || 
-      s.id.toLowerCase() === cleanId.toLowerCase() || 
-      s.nome.trim().toLowerCase() === cleanId.toLowerCase()
-    );
-
-    // Registra tombstone para NUNCA recarregar do Firestore ou Upstash
-    for (const rem of removedList) {
-      if (rem.id && !this.data.deleted_separadores.includes(rem.id.toLowerCase())) {
-        this.data.deleted_separadores.push(rem.id.toLowerCase());
-      }
-      if (rem.nome && !this.data.deleted_separadores.includes(rem.nome.trim().toLowerCase())) {
-        this.data.deleted_separadores.push(rem.nome.trim().toLowerCase());
-      }
-    }
-
-    if (!this.data.deleted_separadores.includes(cleanId.toLowerCase())) {
-      this.data.deleted_separadores.push(cleanId.toLowerCase());
-    }
-
-    // Remove da lista em memória
-    this.data.separadores = this.data.separadores.filter(s => 
-      s.id !== cleanId && 
-      s.id.toLowerCase() !== cleanId.toLowerCase() && 
-      s.nome.trim().toLowerCase() !== cleanId.toLowerCase()
-    );
-
-    // Persiste imediatamente no Upstash Redis
-    await saveSeparadoresToUpstash(this.data.separadores).catch(console.warn);
-
-    // Exclui do Firestore
-    for (const rem of removedList) {
-      await deleteDocumentFromFirestore('separadores', rem.id).catch(console.warn);
-    }
-
-    this.persist();
+  private async performDeleteSeparador(id: string): Promise<boolean> {
+    const cleanId=(id||'').trim();if(!cleanId)return false;
+    const removed=this.data.separadores.filter(row=>row.id.toLowerCase()===cleanId.toLowerCase()||row.nome.trim().toLowerCase()===cleanId.toLowerCase());
+    if(!removed.length)return false;
+    // Delete the selected IDs durably before publishing local removal. Errors
+    // are propagated, never swallowed as a successful administrative action.
+    await batchDeleteFromFirestore('separadores',removed.map(row=>row.id));
+    const tombstones=new Set(this.data.deleted_separadores||['flavia','flávia']);
+    for(const row of removed){tombstones.add(row.id.toLowerCase());tombstones.add(row.nome.trim().toLowerCase());}
+    tombstones.add(cleanId.toLowerCase());
+    const ids=new Set(removed.map(row=>row.id));
+    this.data.separadores=this.data.separadores.filter(row=>!ids.has(row.id));
+    this.data.deleted_separadores=[...tombstones];this.persist();
+    void saveSeparadoresToUpstash(this.data.separadores).catch(()=>console.warn('Cache de separadores pendente; exclusão confirmada no Firestore.'));
     return true;
   }
 

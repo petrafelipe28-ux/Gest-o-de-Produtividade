@@ -109,3 +109,19 @@ test('Firestore leases expire at Pacific daily boundary; write credits are separ
  assert.equal(store.get('{gb-resource}:firebase:day:2026-12-15reads'),128);
  assert.equal(m.snapshot().firestore.writesReservedThisProcess,1);
 });
+test('new Firebase uses a separate durable quota ledger without erasing or spending the legacy project ledger',async()=>{
+ const store=new Map([['{gb-resource}:firebase:day:2026-12-14reads',45000]]),c=fake(store);
+ const config={...env,REDIS_PRIMARY_TEMPORARY:'false',FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_USAGE_BASELINE_DAY:'2026-12-14',FIRESTORE_DAILY_READS_BASELINE:'50000'};
+ const m=new ResourceBudgetManager(config,clock);m.attachRedis(c);let called=0;
+ await m.firestore('reads',1,async()=>called++);
+ assert.equal(called,1);assert.equal(store.get('{gb-resource}:firebase:day:2026-12-14reads'),45000);
+ assert.equal(store.get('{gb-resource}:firebase:cd-produtividade:day:2026-12-14reads'),128);
+ assert.equal(m.snapshot().firestore.dailyBaselineKnown,false);assert.equal(m.snapshot().firestore.readsRemaining,null);
+});
+test('new Firebase baselines require the matching project as well as the provider day',async()=>{
+ const config={...env,REDIS_PRIMARY_TEMPORARY:'false',FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_USAGE_BASELINE_PROJECT:'cd-produtividade',FIRESTORE_USAGE_BASELINE_DAY:'2026-12-14',FIRESTORE_DAILY_READS_BASELINE:'44999'};
+ const m=new ResourceBudgetManager(config,clock),c=fake();m.attachRedis(c);let called=0;
+ await m.firestore('reads',1,async()=>called++);
+ await assert.rejects(m.firestore('reads',1,async()=>called++),{code:'FIRESTORE_BUDGET'});
+ assert.equal(called,1);assert.equal(m.snapshot().firestore.dailyBaselineKnown,true);
+});

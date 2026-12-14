@@ -13,7 +13,7 @@ globalThis.__sepServices={};const {db}=await import(new URL('db.mjs',dir).href);
 function fixture(){const d=new db.constructor();d.persist=()=>{};d.data.separadores=[{id:'existing',nome:'Original',ativo:false}];d.data.lancamentos=[{id:'row',separador_id:'existing',separador_nome:'Original'}];return d;}
 test('failed or delayed creation never publishes a phantom operator',async()=>{
  const d=fixture();let release;globalThis.__sepServices={saveDocumentToFirestore:()=>new Promise(r=>{release=r;}),saveSeparadoresToUpstash:async()=>{}};
- const work=d.addSeparador('New');await Promise.resolve();assert.equal(d.getSeparadores().length,1);
+ const work=d.addSeparador('New');await Promise.resolve();await Promise.resolve();assert.equal(d.getSeparadores().length,1);
  release(true);const saved=await work;assert.equal(d.getSeparadores().length,2);assert.equal(saved.nome,'New');
  globalThis.__sepServices.saveDocumentToFirestore=async()=>{throw Error('unavailable');};
  await assert.rejects(d.addSeparador('Other'),/unavailable/);assert.equal(d.getSeparadores().length,2);
@@ -33,4 +33,21 @@ test('failed or incomplete bulk persistence preserves RAM; complete persistence 
  await assert.rejects(d.bulkUpsertSeparadores(rows),/não confirmada/);assert.deepEqual(d.data,before);
  globalThis.__sepServices.batchSaveToFirestore=async(_col,items)=>items.length;
  const saved=await d.bulkUpsertSeparadores(rows);assert.deepEqual(saved,{inserted:1,updated:1,total:2});assert.deepEqual(d.data.separadores.map(x=>x.id),['existing','new']);assert.equal(d.data.lancamentos[0].separador_nome,'Updated');
+});
+test('concurrent duplicate creation commits once and a failed operation does not poison the queue',async()=>{
+ const d=fixture();let writes=0;
+ globalThis.__sepServices={saveDocumentToFirestore:async()=>{writes++;await Promise.resolve();return true;},saveSeparadoresToUpstash:async()=>{}};
+ const [a,b]=await Promise.all([d.addSeparador('Concurrent'),d.addSeparador('Concurrent')]);
+ assert.equal(a.id,b.id);assert.equal(writes,1);assert.equal(d.data.separadores.length,2);
+ globalThis.__sepServices.saveDocumentToFirestore=async()=>{throw Error('offline');};
+ await assert.rejects(d.updateSeparador('existing',{nome:'Failed'}),/offline/);
+ globalThis.__sepServices.saveDocumentToFirestore=async()=>true;
+ await d.updateSeparador('existing',{nome:'Recovered'});assert.equal(d.data.separadores[0].nome,'Recovered');
+});
+test('failed deletion preserves the operator and all tombstones; confirmed deletion publishes once',async()=>{
+ const d=fixture(),before=structuredClone(d.data);globalThis.__sepServices={batchDeleteFromFirestore:async()=>{throw Error('offline');}};
+ await assert.rejects(d.deleteSeparador('existing'),/offline/);assert.deepEqual(d.data,before);
+ let deleted;globalThis.__sepServices={batchDeleteFromFirestore:async(_collection,ids)=>{deleted=ids;},saveSeparadoresToUpstash:async()=>{}};
+ assert.equal(await d.deleteSeparador('existing'),true);assert.deepEqual(deleted,['existing']);assert.equal(d.data.separadores.length,0);assert(d.data.deleted_separadores.includes('existing'));
+ assert.equal(await d.deleteSeparador('existing'),false);
 });
