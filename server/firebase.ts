@@ -1,4 +1,5 @@
 import {recordDbUsage} from './dbUsage';
+import {recoverFirestorePages} from './firestoreRecoveryPages';
 import { createFirestoreIdentityLease } from './firestoreIdentityLease';
 import { FirebaseIdentityStepError, runFirebaseIdentityStep, type IdentityLog } from './firestoreIdentityDiagnostics';
 import { initializeApp } from 'firebase/app';
@@ -596,36 +597,21 @@ export async function lerColecaoCompletaCaixasFirestore(): Promise<any[]> {
   return items;
 }
 
-export async function carregarTodosSupervisoresFirestore(): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const colRef = collection(db, 'supervisores');
-    const snap = await getDocs(colRef);
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-  } catch (err) {
-    console.error('🔥 [Firestore] Erro ao carregar supervisores:', err);
-    return [];
-  }
+// Full, bounded, server-confirmed recovery of small operational collections.
+async function recoverOperationalCollection(name:string,filters:any[]=[],ordering:any[]=[orderBy(documentId())],maximumRows?:number):Promise<any[]> {
+ const db=getFirestoreDb();
+ if(!db)throw Error('Firebase indisponível para recuperação operacional.');
+ const docs=await recoverFirestorePages<any>(async(after,pageSize)=>{
+  const page=await getDocsFromServer(query(collection(db,name),...filters,...ordering,...(after?[startAfter(after)]:[]),limit(pageSize)));
+  return page.docs;
+ },{pageSize:250,maxPages:maximumRows===undefined?40:Math.ceil(maximumRows/250),maximumRows});
+ return docs.filter(d=>!d.id.startsWith('_')).map(d=>({...d.data(),id:d.id}));
 }
-
+export async function carregarTodosSupervisoresFirestore(): Promise<any[]> {
+ return recoverOperationalCollection('supervisores');
+}
 export async function carregarTodosSeparadoresFirestore(): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const colRef = collection(db, 'separadores');
-    const snap = await getDocs(colRef);
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-  } catch (err) {
-    console.error('🔥 [Firestore] Erro ao carregar separadores:', err);
-    return [];
-  }
+ return recoverOperationalCollection('separadores');
 }
 
 /** Recuperação apenas de lançamentos; nunca consulta caixas_base. Falhas não viram lista vazia. */
@@ -652,60 +638,18 @@ export async function recuperarLancamentosFirestore(month?: string): Promise<any
   return rows;
 }
 
-export async function carregarTodosLancamentosFirestore(maxCount: number = 2000): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const colRef = collection(db, 'lancamentos');
-    let snap;
-    try {
-      const q = query(colRef, orderBy('data', 'desc'), limit(maxCount));
-      snap = await getDocs(q);
-    } catch {
-      const qFallback = query(colRef, limit(maxCount));
-      snap = await getDocs(qFallback);
-    }
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-  } catch (err) {
-    console.error('🔥 [Firestore] Erro ao carregar lançamentos:', err);
-    return [];
-  }
+export async function carregarTodosLancamentosFirestore(maxCount:number=2000):Promise<any[]> {
+ if(!Number.isSafeInteger(maxCount)||maxCount<1||maxCount>10000)throw Error('Limite de lançamentos inválido.');
+ return recoverOperationalCollection('lancamentos',[],[orderBy('data','desc'),orderBy(documentId())],maxCount);
 }
 
 export async function carregarTodosTemposOciososFirestore(): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const colRef = collection(db, 'tempos_ociosos');
-    const snap = await getDocs(colRef);
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-  } catch (err) {
-    console.error('🔥 [Firestore] Erro ao carregar tempos ociosos:', err);
-    return [];
-  }
+ return recoverOperationalCollection('tempos_ociosos');
 }
 
-export async function carregarTodosTemposOperacaoFirestore(maxRecords: number = 1000): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const colRef = collection(db, 'tempos_operacao');
-    const q = query(colRef, limit(maxRecords));
-    const snap = await getDocs(q);
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-  } catch (err) {
-    console.warn('🔥 [Firestore] Aviso ao carregar tempos de operação:', err);
-    return [];
-  }
+export async function carregarTodosTemposOperacaoFirestore(maxRecords:number=1000):Promise<any[]> {
+ if(!Number.isSafeInteger(maxRecords)||maxRecords<1||maxRecords>10000)throw Error('Limite de tempos inválido.');
+ return recoverOperationalCollection('tempos_operacao',[],[orderBy(documentId())],maxRecords);
 }
 
 export async function recuperarReiniciosFirestore(): Promise<any[]> {
@@ -769,9 +713,9 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
     // 3.5 Tempos de Operação (Intervalo entre lotes bipados)
     result['tempos_operacao'] = await carregarTodosTemposOperacaoFirestore(1000);
     // Deletion markers must survive the rolling 1000-record history window.
-    const deletedLots = await getDocsFromServer(query(collection(getFirestoreDb(), 'tempos_operacao'), where('loteExcluido', '==', true)));
+    const deletedLots = await recoverOperationalCollection('tempos_operacao',[where('loteExcluido','==',true)]);
     const operationMap = new Map(result['tempos_operacao'].map((t: any) => [t.id, t]));
-    deletedLots.docs.forEach(item => operationMap.set(item.id, {...item.data(), id:item.id}));
+    deletedLots.forEach(item => operationMap.set(item.id,item));
     result['tempos_operacao'] = Array.from(operationMap.values());
 
     // 3.8 Reinícios de Produtividade (Persistência permanente de zeragens)
