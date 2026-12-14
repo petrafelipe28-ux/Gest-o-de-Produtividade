@@ -18,14 +18,29 @@ function choose(rows){
  ranked.sort((a,b)=>(b.rank??-Infinity)-(a.rank??-Infinity)||(a.row.id<b.row.id?-1:a.row.id>b.row.id?1:0));
  return ranked.filter(x=>x.rank!==null).slice(0,limit);
 }
+function compactParts(rows){
+ const ordered=[...rows].sort((a,b)=>a.row.id<b.row.id?-1:a.row.id>b.row.id?1:0);
+ const parts=[];let pending=[];
+ const finish=()=>{if(pending.length){const raw=JSON.stringify(pending);parts.push({raw,count:pending.length,checksum:hash(raw)});pending=[];}};
+ for(const r of ordered){
+  if(Buffer.byteLength(JSON.stringify(r))>100000)throw Error('oversize_row');
+  if(pending.length>=750||Buffer.byteLength(JSON.stringify([...pending,r]))>350000)finish();
+  pending.push(r);
+ }
+ finish();return parts;
+}
 async function main(){
  if(process.argv.includes('--self-test')){
   const make=(id,updatedAt)=>({row:{id,caixa:id,pedido:'P',itens:1,updatedAt},kind:'base'});
   assert.deepEqual(choose([make('old','2026-11-01'),make('new','2026-12-01')]).map(x=>x.row.id),['new','old']);
   assert.throws(()=>choose([make('a','2026-11-01'),make('a','2026-11-01')]),/invalid_or_duplicate_box/);
-  console.log('Synthetic recency and duplicates tests passed.');return;
+  const parts=compactParts(Array.from({length:1601},(_,i)=>make('id'+i,'2026-12-01')));
+  assert.equal(parts.reduce((s,p)=>s+p.count,0),1601);
+  assert(parts.every(p=>p.count<=750&&Buffer.byteLength(p.raw)<=350000&&hash(p.raw)===p.checksum));
+  console.log('Synthetic recency, duplicate and compact partition tests passed.');return;
  }
- if(!process.argv.includes('--stage'))throw Error('explicit_stage_required');
+ const compact=process.argv.includes('--compact');
+ if(!compact&&!process.argv.includes('--stage'))throw Error('explicit_stage_required');
  const e=process.env;if(e.CD_MIGRATION_CAPTURE_AUTHORIZED!=='yes')throw Error('authorization_required');
  const token=e.CD_MIGRATION_READ_ONLY_TOKEN;
  if(!token||!e.CD_MIGRATION_FIREBASE_API_KEY||!e.CD_MIGRATION_FIREBASE_EMAIL||!e.CD_MIGRATION_FIREBASE_PASSWORD)throw Error('credentials_required');
@@ -62,6 +77,32 @@ async function main(){
  const before=await meta(),rows=[...await scan(base,before.bn,'base'),...await scan(overlay,before.on,'overlay')],after=await meta();
  if(JSON.stringify(before)!==JSON.stringify(after))throw Error('source_revision_changed');
  const picked=choose(rows);if(!picked.length)throw Error('no_dated_rows');
+ if(compact){
+  const parts=compactParts(rows),str=s=>({stringValue:s}),num=n=>({integerValue:String(n)});
+  if(parts.length>180)throw Error('compact_part_cap');
+  const digest=hash(JSON.stringify({base:before.b,overlay:before.o,parts:parts.map(p=>[p.count,p.checksum])}));
+  const prefix=root+'_migration_compact_caixas/'+digest;
+  async function getDoc(name){firestoreGets++;const r=await req(api+name,{headers});if(r.status===404)return null;if(!r.ok)throw Error('firestore_get_'+r.status);return (await r.json()).fields;}
+  async function put(name,fields){
+   if(++writeAttempts>181)throw Error('compact_write_cap');
+   const r=await req(api+root.slice(0,-1)+':commit',{method:'POST',headers,body:JSON.stringify({writes:[{update:{name,fields},currentDocument:{exists:false}}]})});
+   if(!r.ok)throw Error('compact_commit_http_'+r.status);
+   if((await r.json()).writeResults?.length!==1)throw Error('compact_commit_uncertain');confirmedWrites++;
+  }
+  for(let i=0;i<parts.length;i++){
+   const part=parts[i],name=prefix+'-p'+i,old=await getDoc(name);
+   if(old){if(old.checksum?.stringValue!==part.checksum||old.payload?.stringValue!==part.raw||Number(old.count?.integerValue)!==part.count)throw Error('compact_part_conflict');}
+   else await put(name,{payload:str(part.raw),checksum:str(part.checksum),count:num(part.count),index:num(i),snapshot:str(digest)});
+  }
+  // Independently read all parts back, verify exact bytes and total count before manifest.
+  let count=0;
+  for(let i=0;i<parts.length;i++){const saved=await getDoc(prefix+'-p'+i),p=parts[i];if(!saved||hash(saved.payload?.stringValue||'')!==p.checksum||saved.checksum?.stringValue!==p.checksum||Number(saved.count?.integerValue)!==p.count)throw Error('compact_verify_failed');count+=p.count;}
+  if(count!==rows.length)throw Error('compact_count_mismatch');
+  const previous=await getDoc(prefix);
+  if(previous){if(previous.digest?.stringValue!==digest||Number(previous.count?.integerValue)!==count||previous.status?.stringValue!=='preliminary_verified')throw Error('compact_manifest_conflict');}
+  else await put(prefix,{digest:str(digest),status:str('preliminary_verified'),count:num(count),parts:num(parts.length),baseRevision:str(before.b[0]),overlayRevision:str(before.o[0]),baseCount:num(before.bn),overlayCount:num(before.on),source:str('redis_durable_plus_additive_overlay'),capturedAt:str(new Date().toISOString())});
+  console.log(JSON.stringify({status:'compact_snapshot_verified',boxes:count,base:before.bn,overlay:before.on,parts:parts.length,redisCommands:reads,firestoreGetAttempts:firestoreGets,confirmedWrites,manifest:digest,productionActivated:false,otherSourcesReconciliationPending:true}));return;
+ }
  const p=plan(picked.map(x=>({collection:'caixas_base',id:x.row.id,data:x.row})));
  const kinds=new Map(picked.map(x=>[x.row.id,x.kind]));
  const stageWrites=p.batches.flatMap(b=>b.body.writes.slice(0,-1)).map(w=>{
