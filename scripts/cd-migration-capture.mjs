@@ -12,13 +12,14 @@ const strings = [
  'upstash:last_sync','upstash:lancamentos:dirty:v1',
  'upstash:lancamentos:months:v1','upstash:lancamentos',
  'upstash:caixas_base','upstash:caixas_base:backup_latest',
- 'cd:produtividade:intervalos-excluidos:v1','caixas:importacao:pendentes:20261203'
+ 'caixas:importacao:pendentes:20261203'
 ];
 const hashes = [
  'base:caixas:v2','base:caixas:redis_primary:v1',
  'upstash:caixas_base:confirmed_changes:v1',
  'upstash:lancamentos:contingencia:v1',
- 'upstash:recovery:unconfirmed-scans:v1'
+ 'upstash:recovery:unconfirmed-scans:v1','cd:produtividade:intervalos-excluidos:v1',
+ 'sharepoint:pedidos:outbox:v1','sharepoint:pedidos:ack:v1'
 ];
 const CAP=250; // teto de requisições explícitas, não estimativa da fatura.
 const MANIFEST='upstash:lancamentos:months:v1';
@@ -48,7 +49,7 @@ async function main() {
  if(!token||!password||password.length<24)throw Error('Token somente leitura e senha do arquivo >=24 caracteres necessários');
  let calls=0;
  async function read(...args){
-  if(!['GET','HSCAN','HLEN','TYPE'].includes(args[0]))throw Error('Comando fora da allowlist');
+  if(!['GET','HSCAN','HLEN','TYPE','HMGET'].includes(args[0]))throw Error('Comando fora da allowlist');
   if(calls>=CAP)throw Error('Teto de captura atingido; não repetir automaticamente');
   calls++;
   const response=await fetch(url,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(args),signal:AbortSignal.timeout(30000)});
@@ -74,10 +75,14 @@ async function main() {
    if(!Array.isArray(rows)||rows.length!==part.count||digest(raw)!==part.key.split(':').at(-1))throw Error('Partição divergente');
    snapshot.partitions[part.key]=raw;
   }
+  const revisions = new Map();
   for(const key of hashes){
    const type=await read('TYPE',key);
    if(type==='none'){snapshot.missing.push(key);continue;}
    if(type!=='hash')throw Error('Tipo inesperado: '+key);
+   const revisionFields=['__revision','__count','__source_revision','__receipts'];
+   const before=await read('HMGET',key,...revisionFields);
+   revisions.set(key,before);
    const count=Number(await read('HLEN',key));
    let cursor='0';const fields=Object.create(null);
    do{
@@ -91,7 +96,11 @@ async function main() {
     }
    }while(cursor!=='0');
    if(Object.keys(fields).length!==count||Number(await read('HLEN',key))!==count)throw Error('Hash mudou durante captura');
+   if(JSON.stringify(await read('HMGET',key,...revisionFields))!==JSON.stringify(before))throw Error('Revisão mudou durante captura');
    snapshot.hashes[key]=fields;
+  }
+  for(const [key,before] of revisions){
+   if(JSON.stringify(await read('HMGET',key,'__revision','__count','__source_revision','__receipts'))!==JSON.stringify(before))throw Error('Revisão final mudou');
   }
   if(await read('GET',MANIFEST)!==snapshot.strings[MANIFEST])throw Error('Manifesto mudou durante captura');
   snapshot.finishedAt=new Date().toISOString();
