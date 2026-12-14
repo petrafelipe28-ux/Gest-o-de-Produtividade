@@ -1,7 +1,7 @@
 import {isBorgesDateCorrection,isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
 import {recordDbUsage} from './dbUsage';
 import { createHash, randomUUID } from 'node:crypto';
-import { doc, getDocFromServer, runTransaction } from 'firebase/firestore';
+import { doc, getDocFromServer, runTransaction } from './firestoreBudget';
 import { getFirestoreDb } from './firebase';
 import type { Lancamento, TempoOperacao } from '../src/types';
 import type { Receipt } from './lancamentosContingencia';
@@ -211,3 +211,4 @@ export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
   recordDbUsage('Firebase / espelhamento de pedidos',{writes:result.documentWrites,skipped:result.replayed?1:0});
   return result;
 }
+

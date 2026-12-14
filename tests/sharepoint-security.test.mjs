@@ -9,7 +9,7 @@ test('webhook remains private, configuration survives blank input, errors omit u
   const originalFetch = globalThis.fetch, originalTimer = globalThis.setInterval;
   const temp = await mkdtemp(join(old, '.cd-sharepoint-'));
   try {
-    const bundle = await build({ entryPoints: ['server/sharepoint.ts'], bundle: true, platform:'node', format:'esm', write:false });
+    const bundle = await build({ entryPoints: ['server/sharepoint.ts'], bundle: true, platform:'node', format:'esm', write:false,plugins:[{name:'isolated-outbox',setup(b){b.onLoad({filter:/server\/sharepointOutbox\.ts$/},()=>({contents:'export const sharePointOutbox={};',loader:'js'}));}}] });
     process.chdir(temp);
     globalThis.setInterval = () => 0;
     const {sharePointService: service} = await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
@@ -38,3 +38,4 @@ test('webhook remains private, configuration survives blank input, errors omit u
     await rm(temp,{recursive:true,force:true});
   }
 });
+

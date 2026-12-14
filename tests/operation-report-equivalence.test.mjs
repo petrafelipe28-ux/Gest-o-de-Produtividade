@@ -5,7 +5,8 @@ import {readFileSync} from 'node:fs';
 import {performance} from 'node:perf_hooks';
 import {build} from 'esbuild';
 const baseline='e84dd256b257fb046a70c702ec5da74c2f3fb41b';
-const before=execFileSync('git',['show',baseline+':server/db.ts'],{encoding:'utf8',maxBuffer:5_000_000});
+// Offline runners may use the exact file fetched from this pinned historical commit.
+const before=process.env.PERFORMANCE_BASELINE_DB_FILE?readFileSync(process.env.PERFORMANCE_BASELINE_DB_FILE,'utf8'):execFileSync('git',['show',baseline+':server/db.ts'],{encoding:'utf8',maxBuffer:5_000_000});
 const after=readFileSync('server/db.ts','utf8');
 const slice=(s,a,b)=>{const start=s.indexOf(a),end=s.indexOf(b,start+1);assert.ok(start>=0&&end>start,a);return s.slice(start,end)};
 async function fixture(source){
@@ -76,3 +77,4 @@ test('benchmark de cenário sintético com 19 operadores e 4275 lançamentos, me
  assert.deepEqual(current,old);
  console.log('BENCHMARK_OPERACAO '+JSON.stringify({rows:data.lancamentos.length,operations:data.tempos_operacao.length,beforeMs:Math.round(oldMs*100)/100,afterMs:Math.round(newMs*100)/100}));
 });
+

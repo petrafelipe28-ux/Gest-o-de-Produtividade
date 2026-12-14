@@ -7,9 +7,10 @@ const safeReasons = new Map([
   ['Conexão de nuvem não habilitada.', 'firebase_cloud_disabled'],
   ['Firestore indisponível.', 'firestore_unavailable'],
   ['redis_unavailable', 'redis_unavailable'],
+  ['redis_primary_pending_changes', 'redis_primary_pending_changes'],
   ['recovery_incomplete', 'recovery_incomplete'],
 ]);
-type StartupStage = 'firebase_identity' | 'redis_ping' | 'database_recovery';
+type StartupStage = 'redis_primary_guard' | 'firebase_identity' | 'redis_ping' | 'database_recovery';
 
 export function runStartupStage<T>(
   stage: StartupStage,
@@ -61,3 +62,4 @@ export async function requireOperationalStartup(recover:()=>Promise<boolean>, pa
   if(await recover())return;
   throw new Error('recovery_incomplete');
 }
+

@@ -16,9 +16,17 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - run: npm ci --no-audit --no-fund
-      - run: node --test tests/launch-index.test.mjs tests/lancamentos-cache.test.mjs tests/caixa-lookup-index.test.mjs tests/caixas-freshness.test.mjs tests/operation-report-equivalence.test.mjs tests/caixas-read-economy.test.mjs tests/picking-import.test.mjs tests/picking-retroativo.test.mjs tests/daily-summary.test.mjs tests/sharepoint-contract.test.mjs tests/picking-report-0912.test.mjs tests/picking-report-diagnostic.test.mjs tests/picking-auto-reconciliation.test.mjs tests/caixas-import-plan.test.mjs tests/picking-base-remote.test.mjs tests/startup-deadline.test.mjs tests/recovery-portal.test.mjs tests/security-middleware.test.mjs
-      - run: npm run lint
-      - run: npm run build
+          node-version: '24'
+      - run: npm ci --include=dev --no-audit --no-fund
+      - run: NODE_ENV=production node --test tests/*.test.mjs
+      - name: Execute Lua invariants
+        run: |
+          python3 -c "import ctypes.util; assert ctypes.util.find_library('lua5.4'), 'Lua 5.4 runtime required for the Lua tests'"
+          python3 tests/lancamentos-cache-lua.test.py
+          python3 tests/redis-snapshot-lua.test.py
+          python3 tests/redis-primary-lua.test.py
+
+      - run: NODE_ENV=production npm run lint
+      - run: NODE_ENV=production npm run build
+
 

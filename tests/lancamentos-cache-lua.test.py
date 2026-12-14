@@ -24,6 +24,7 @@ redis = {call = function(cmd,key,value)
   if cmd == 'GET' then return data[key] end
   if cmd == 'SET' then data[key]=value; ttl[key]=nil; return 'OK' end
   if cmd == 'TTL' then return ttl[key] or (data[key] and -1 or -2) end
+  if cmd == 'PERSIST' then ttl[key]=nil;return 1 end
   if cmd == 'EXPIRE' then if data[key] then ttl[key]=tonumber(value);return 1 end return 0 end
   error(cmd)
 end}
@@ -37,10 +38,10 @@ end
 assert(publish('stale')==0)
 assert(data.manifest=='old' and ttl.obsolete==nil and ttl.legacy==nil)
 assert(publish('old')==1)
-assert(data.manifest=='next' and ttl.obsolete==60 and ttl.legacy==604800)
+assert(data.manifest=='next' and ttl.obsolete==60 and ttl.legacy==nil)
 assert(ttl.shared==42 and ttl.fresh==604800 and ttl.manifest==nil)
 ttl.legacy=100
-assert(publish('next')==1 and ttl.legacy==100 and ttl.shared==42)
+assert(publish('next')==1 and ttl.legacy==nil and ttl.shared==42)
 '''
         lua = ctypes.CDLL(library)
         lua.luaL_newstate.restype = ctypes.c_void_p
@@ -62,3 +63,4 @@ assert(publish('next')==1 and ttl.legacy==100 and ttl.shared==42)
 
 if __name__ == '__main__':
     unittest.main()
+

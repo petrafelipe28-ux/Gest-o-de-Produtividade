@@ -24,7 +24,7 @@ import {
   documentId,
   runTransaction,
   getCountFromServer 
-} from 'firebase/firestore';
+} from './firestoreBudget';
 import { randomUUID } from 'node:crypto';
 import { loadDurableCaixasFromUpstash, saveDurableCaixasToUpstash, patchDurableCaixasInUpstash } from './redis';
 import fs from 'fs';
@@ -75,6 +75,7 @@ export function isFirestoreQuotaContingency() { return process.env.REDIS_PRIMARY
 /** Only a successful server read under the authenticated identity ends the
  * quota incident. No reauthentication loops and no collection scan. */
 export async function probeFirestoreQuotaRecovery():Promise<boolean>{
+ if(process.env.REDIS_PRIMARY_TEMPORARY==='true')return false;
  if(!quotaContingency)return true;
  if(!isFirestoreIdentityReady())return false;
  try{
@@ -1155,3 +1156,4 @@ export async function excluirLancamentosConfirmados(ids: string[], lotes: {opera
   await batch.commit();
   return marks;
 }
+

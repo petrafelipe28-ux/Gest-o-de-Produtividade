@@ -1574,20 +1574,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const importCaixas = async (rows: any[]) => {
     if (!currentSupervisor) throw new Error('Supervisor não autenticado');
-    const data = await safeFetchJson<{ inserted: number; updated: number; total: number }>(
-      '/api/caixas_base/import',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          rows,
-          autor: currentSupervisor.name
-        })
-      },
-      'Erro ao importar caixas'
-    );
-    await fetchData();
-    return data;
+    const result={inserted:0,updated:0,skipped:0,total:totalCaixasBase};
+    let confirmed=0;
+    try {
+      // Keep bounded requests; previously confirmed chunks remain durable after a failed chunk.
+      for(let offset=0;offset<rows.length;offset+=500){
+        const data=await safeFetchJson<{inserted:number;updated:number;skipped?:number;total:number}>(
+          '/api/caixas_base/import',{
+            method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({rows:rows.slice(offset,offset+500),autor:currentSupervisor.name})
+          },'Importação não confirmada; confira a base antes de repetir a mesma lista.'
+        );
+        result.inserted+=data.inserted;result.updated+=data.updated;result.skipped+=data.skipped||0;result.total=data.total;
+        confirmed=Math.min(rows.length,offset+500);
+      }
+    } catch(error) {
+      await fetchData();
+      throw new Error(`${error instanceof Error?error.message:'Importação interrompida.'} ${confirmed} linhas tiveram resposta confirmada; confira a base antes de repetir a mesma lista. Nenhum lote anterior foi desfeito.`);
+    }
+    await fetchData();return result;
   };
 
   const deleteCaixa = async (id: string) => {
@@ -1965,3 +1970,4 @@ export const useApp = () => {
   }
   return context;
 };
+

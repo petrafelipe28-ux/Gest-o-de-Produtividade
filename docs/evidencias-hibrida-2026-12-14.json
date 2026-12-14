@@ -1,0 +1,46 @@
+{
+  "scope": "Local synthetic workload; remote commands mocked, memory and time measured on this executor; not a Render benchmark.",
+  "results": [
+    {
+      "variant": "before",
+      "boxes": 30000,
+      "operators": 5,
+      "requests": 5000,
+      "elapsedMs": 59,
+      "redisReads": 600,
+      "redisWrites": 600,
+      "firestoreCalls": 0,
+      "cacheKeys": 600,
+      "rssBytes": 100954112,
+      "heapUsedBytes": 28227312,
+      "heapDeltaBytes": 1248656,
+      "peakRssBytes": 100954112
+    },
+    {
+      "variant": "after",
+      "boxes": 30000,
+      "operators": 5,
+      "requests": 5000,
+      "elapsedMs": 283,
+      "redisReads": 0,
+      "redisWrites": 0,
+      "firestoreCalls": 0,
+      "cacheKeys": 256,
+      "rssBytes": 107470848,
+      "heapUsedBytes": 28107864,
+      "heapDeltaBytes": 1133504,
+      "peakRssBytes": 110129152
+    }
+  ],
+  "validation": {
+    "nodeTests": 301,
+    "nodePassed": 301,
+    "luaTests": 12,
+    "luaPassed": 12,
+    "typescript": "passed",
+    "productionBuild": "passed",
+    "runtime": "Node v24.24.0",
+    "officialFirebaseEmulator": "not executed; SDK and dependencies simulated locally",
+    "npmStartWithoutRedis": "safely exited status 1 before opening the operational listener"
+  }
+}

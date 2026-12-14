@@ -1,13 +1,15 @@
+import {resourceBudget} from './resourceBudgetManager';
 import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown,type RemoteOutcome} from './pickingBaseRemote';
 import type {Identification} from './pickingBaseReconciliation';
 import { PickingBaseIndex, planPickingCompletion, pickingAllowedWithHistoryGap } from './pickingBaseReconciliation';
+import {redisPrimaryEnabled,loadPrimaryCaixas,primaryMetadata,mergePrimaryCaixas,commitPrimaryCaixas,sameCaixa} from './redisPrimaryCaixas';
 import { requirePositiveMaterials } from '../src/utils/materialQuantity';
 import {isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
 import { parsePickingDate } from '../src/utils/parsePickingImport';
 import { picking0712Rows, picking0712PreviousRows, picking0712AdditionalRows, picking0712Day, normalizePickingName } from '../src/utils/picking0712';
 import {recordDbUsage} from './dbUsage';
 import {planCaixasImport} from './caixasImportPlan';
-import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from 'firebase/firestore';
+import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from './firestoreBudget';
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import { LaunchIndex, BoxStatsIndex } from './launchIndex';
 import {sharePointOutbox} from './sharepointOutbox';
@@ -462,7 +464,9 @@ class Database {
     }
     if (quotaCacheBoot) {
       if (caixasRecoveryRequired || !this.caixasBaseStatus.ready || this.lancamentosRecoveryBlocked || this.reiniciosRecoveryBlocked) return false;
-      await this.refreshCaixasPendentes();
+      try {
+      await this.refreshCaixasPendentes(true);
+      if(redisPrimaryEnabled())await this.refreshPrimaryCaixas(true);
       await this.recuperarContingencia();
       const estados = await Promise.all(this.data.separadores.filter(s=>s.ativo).map(s=>getOperadorEstadoAtividade(s.id)));
       this.data.estados_atividade = estados.filter((estado): estado is NonNullable<typeof estado>=>!!estado);
@@ -472,6 +476,11 @@ class Database {
       this.firebaseLookupBlockedUntil=Date.now()+30*60_000;
       console.warn('[Contingência] recuperação operacional pelo Upstash concluída; Firebase não validado.', JSON.stringify({missingMonths:this.missingLaunchMonths,availableLaunches:this.data.lancamentos.length}));
       return true;
+      }catch(error){
+        this.lancamentosRecoveryBlocked=true;this.reiniciosRecoveryBlocked=true;
+        this.caixasBaseStatus={...this.caixasBaseStatus,ready:false,error:'Recuperação Redis incompleta; operação bloqueada.'};
+        throw error;
+      }
     }
     const synced = await this.initFirestoreSync(caixasRecoveryRequired || (!verifiedCaixasRevision && this.caixasBaseStatus.mode !== 'unverified-cache'));
     // A single successful revision read does not guarantee remaining daily quota.
@@ -759,6 +768,34 @@ class Database {
   });
 
   private pendingCaixas: CaixaBase[] = [];
+  private primaryCaixas:CaixaBase[]=[];
+  private primaryCaixasRevision='';
+  private primaryBaseRevision='';
+  private primaryCheckedUntil=0;
+  private primaryRead:Promise<void>|null=null;
+  private async refreshPrimaryCaixas(force=false):Promise<void>{
+    if(!redisPrimaryEnabled())return;
+    if(this.primaryRead)return this.primaryRead;
+    if(!force&&Date.now()<this.primaryCheckedUntil)return;
+    this.primaryRead=(async()=>{
+      const redis=getRedisClient();
+      if(!redis)throw Object.assign(Error('Base Redis indisponível; operação não confirmada.'),{statusCode:503});
+      const metadata=await getDurableCaixasMetadata();
+      if(!metadata||metadata.count!==this.data.caixas_base.length)throw Object.assign(Error('Snapshot Redis incompleto ou alterado; recuperação necessária.'),{statusCode:503});
+      if(this.primaryBaseRevision&&this.primaryBaseRevision!==metadata.revision)throw Object.assign(Error('Revisão de origem mudou; conciliação Redis necessária.'),{statusCode:503});
+      const current=await primaryMetadata(redis);
+      if(current.sourceRevision&&current.sourceRevision!==metadata.revision)throw Object.assign(Error('Complemento Redis pertence a outra revisão; dados preservados.'),{statusCode:503});
+      if(current.revision!==this.primaryCaixasRevision){
+        const snapshot=await loadPrimaryCaixas(redis);
+        mergePrimaryCaixas(combinarCaixasPendentes(this.data.caixas_base,this.pendingCaixas),snapshot.items);
+        this.primaryCaixas=snapshot.items;this.primaryCaixasRevision=snapshot.revision;this.caixasCacheRevision++;
+      }
+      this.primaryBaseRevision=metadata.revision;
+      this.primaryCheckedUntil=Date.now()+15_000;
+      resourceBudget.setPending(this.getCaixasBase().length-this.data.caixas_base.length);
+    })();
+    try{await this.primaryRead;}finally{this.primaryRead=null;}
+  }
   private pendingRaw: string | null = null;
   private pendingCheckedUntil = 0;
   private pendingRead: Promise<void> | null = null;
@@ -767,23 +804,25 @@ class Database {
   private combinedPending: CaixaBase[] | null = null;
   private combinedRevision = -1;
 
-  private async refreshCaixasPendentes(): Promise<void> {
-    if (this.pendingRead) return this.pendingRead;
-    if (Date.now() < this.pendingCheckedUntil) return;
+  private async refreshCaixasPendentes(strict=false): Promise<void> {
+    if (this.pendingRead) { await this.pendingRead; if(!strict)return; }
+    if (!strict&&Date.now() < this.pendingCheckedUntil) return;
     this.pendingRead = (async () => {
       try {
         const redis = getRedisClient();
-        if (!redis) return;
+        if (!redis) {if(strict)throw Error('Redis indisponível.');return;}
         const raw = await redis.get(CAIXAS_IMPORTACAO_PENDENTE_KEY);
+        if(raw===null&&(this.pendingRaw!==null||(strict&&redisPrimaryEnabled())))throw Error('Complemento operacional desapareceu; cópia anterior preservada.');
         if (raw !== this.pendingRaw) {
           const items = parseCaixasPendentes(raw);
           this.pendingCaixas = items;
           this.pendingRaw = raw;
           this.caixasCacheRevision++;
         }
-      } catch {
+      } catch(error) {
         // Do not replace official data or accept a partially parsed import.
         console.warn('[Caixas pendentes] Leitura inválida ou indisponível; mantendo última cópia operacional válida.');
+        if(strict)throw error;
       } finally {
         this.pendingCheckedUntil = Date.now() + 60_000;
       }
@@ -793,6 +832,12 @@ class Database {
   }
 
   public async ensureCaixasAtualizadas(force = false): Promise<void> {
+    if(redisPrimaryEnabled()){
+      if(!this.caixasBaseStatus.ready)throw Object.assign(Error('Base Redis em recuperação.'),{statusCode:503});
+      await this.refreshCaixasPendentes(force);
+      await this.refreshPrimaryCaixas(force);
+      return;
+    }
     // Keep the already recovered snapshot operational when a verification fails
     // solely because the quota ran out. Never certify an incomplete snapshot.
     if (this.caixasBaseStatus.mode !== 'unverified-cache') {
@@ -919,7 +964,9 @@ class Database {
   public getFirebaseStatus() {
     const config = getFirebaseConfigDetails();
     return {
-      connected: this.isCloudReady && !this.firebaseMirrorQuotaBlocked,
+      connected: !redisPrimaryEnabled()&&this.isCloudReady && !this.firebaseMirrorQuotaBlocked,
+      primary:redisPrimaryEnabled()?'Redis':'Firestore',
+      firestoreSuspended:redisPrimaryEnabled(),
       projectId: config?.projectId || 'giga-wharf-3xfhk',
       firestoreDatabaseId: config?.firestoreDatabaseId || 'ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099',
       lastSync: this.lastFirebaseSync,
@@ -960,7 +1007,8 @@ class Database {
       const networkTarget = this.getSavedNetworkPath();
       const targets = [LOCAL_EXCEL_PATH];
       if (this.canWriteNetworkTarget(networkTarget)) targets.push(path.join(path.dirname(networkTarget), 'EXPEDICAO_BASE_COMPLETA.xlsx'));
-      const { lancamentos, separadores, supervisores, caixas_base, tempos_ociosos } = this.data;
+      const { lancamentos, separadores, supervisores, tempos_ociosos } = this.data;
+      const caixas_base=this.getCaixasBase();
       void writeWorkbookIsolated({ lancamentos, separadores, supervisores, caixas_base, tempos_ociosos }, targets)
         .catch(error => console.warn('Exportação automática Excel pendente:', error.message))
         .finally(() => {
@@ -980,19 +1028,20 @@ class Database {
 
   public generateExcelDownload(): Promise<Buffer> {
     this.requireLancamentosReady();
-    if (this.reiniciosRecoveryBlocked || !this.caixasBaseStatus.ready) {
-      throw new Error('Dados ainda não estão prontos para exportação completa.');
+    if (this.reiniciosRecoveryBlocked || !this.caixasBaseStatus.ready || this.hasIncompleteHistory()) {
+      throw new Error('Dados ainda não estão completos para exportação integral.');
     }
     // Concurrent downloads share one snapshot and one worker; no completed result is cached.
     if (this.manualExcelPromise) return this.manualExcelPromise;
-    const { lancamentos, separadores, supervisores, caixas_base, tempos_ociosos } = this.data;
+    const { lancamentos, separadores, supervisores, tempos_ociosos } = this.data;
+      const caixas_base=this.getCaixasBase();
     this.manualExcelPromise = generateWorkbookIsolated({ lancamentos, separadores, supervisores, caixas_base, tempos_ociosos })
       .finally(() => { this.manualExcelPromise = null; });
     return this.manualExcelPromise;
   }
 
   public generateExcelBuffer(customData?: DatabaseSchema): Buffer {
-    return buildWorkbook(customData || this.data, XLSX);
+    return buildWorkbook(customData || {...this.data,caixas_base:this.getCaixasBase()}, XLSX);
   }
 
   // --- Supervisores ---
@@ -1287,12 +1336,13 @@ class Database {
   }
 
   public getCaixasBase(): CaixaBase[] {
-    if (!this.caixasBaseStatus.ready || !this.pendingCaixas.length) return this.data.caixas_base;
+    if (!this.caixasBaseStatus.ready || (!this.pendingCaixas.length&&!this.primaryCaixas.length)) return this.data.caixas_base;
     if (this.combinedOfficial !== this.data.caixas_base || this.combinedPending !== this.pendingCaixas || this.combinedRevision !== this.caixasCacheRevision) {
       this.combinedRevision = this.caixasCacheRevision;
       this.combinedOfficial = this.data.caixas_base;
       this.combinedPending = this.pendingCaixas;
-      this.combinedCaixas = combinarCaixasPendentes(this.data.caixas_base, this.pendingCaixas);
+      const combined=combinarCaixasPendentes(this.data.caixas_base, this.pendingCaixas);
+      this.combinedCaixas = this.primaryCaixas.length?mergePrimaryCaixas(combined,this.primaryCaixas):combined;
     }
     return this.combinedCaixas;
   }
@@ -1571,12 +1621,12 @@ class Database {
     return result;
   }
 
-  public upsertCaixa(data: Omit<CaixaBase, 'id' | 'updatedAt'>): Promise<{ caixa: CaixaBase; isNew: boolean }> {
-    return this.runCaixasWrite(() => this.performUpsertCaixa(data));
+  public upsertCaixa(data: Omit<CaixaBase, 'id' | 'updatedAt'>,actorId='system'): Promise<{ caixa: CaixaBase; isNew: boolean }> {
+    return this.runCaixasWrite(() => this.performUpsertCaixa(data,actorId));
   }
 
-  public bulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number; skipped:number; changedCaixas:CaixaBase[] }> {
-    return this.runCaixasWrite(() => this.performBulkUpsertCaixas(rows));
+  public bulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[],actorId='system'): Promise<{ inserted: number; updated: number; total: number; skipped:number; changedCaixas:CaixaBase[] }> {
+    return this.runCaixasWrite(() => this.performBulkUpsertCaixas(rows,actorId));
   }
 
   public deleteCaixa(id: string): Promise<boolean> {
@@ -1591,7 +1641,33 @@ class Database {
     return this.runCaixasWrite(() => this.performRestoreFullDatabase(imported));
   }
 
-  private async performUpsertCaixa(caixaData: Omit<CaixaBase, 'id' | 'updatedAt'>): Promise<{ caixa: CaixaBase; isNew: boolean }> {
+  private async persistPrimaryCaixas(rows:Parameters<typeof planCaixasImport>[1],actorId:string){
+    await this.ensureCaixasAtualizadas(true);
+    const current=this.getCaixasBase();
+    const {toSave,inserted,updated,skipped}=planCaixasImport(current,rows,new Date().toISOString());
+    const byCode=new Map(current.map(row=>[row.caixa.trim().toUpperCase(),row]));
+    if(updated||toSave.some(row=>byCode.has(row.caixa)&&!sameCaixa(byCode.get(row.caixa)!,row)))throw Object.assign(Error('Caixas existentes com dados divergentes. Nenhum registro foi sobrescrito.'),{statusCode:409});
+    // Validate codes and IDs against the complete operational view; one order may contain multiple boxes.
+    mergePrimaryCaixas(current,toSave);
+    const saved=await commitPrimaryCaixas(getRedisClient(),this.primaryBaseRevision,this.primaryCaixasRevision,toSave,actorId);
+    if(saved){
+      this.primaryCaixas=mergePrimaryCaixas(this.primaryCaixas,saved.items);
+      this.primaryCaixasRevision=saved.revision;this.caixasCacheRevision++;
+      this.primaryCheckedUntil=0;
+      recordDbUsage('Redis principal / importação durável',{writes:toSave.length,skipped});
+      this.scheduleExcelWorkbookUpdate();
+      resourceBudget.setPending(this.getCaixasBase().length-this.data.caixas_base.length);
+    }
+    return {inserted,updated:0,total:this.getCaixasBase().length,skipped,changedCaixas:toSave};
+  }
+
+  private async performUpsertCaixa(caixaData: Omit<CaixaBase, 'id' | 'updatedAt'>,actorId='system'): Promise<{ caixa: CaixaBase; isNew: boolean }> {
+    if(redisPrimaryEnabled()){
+      const result=await this.persistPrimaryCaixas([caixaData],actorId);
+      const caixa=this.getCaixasBase().find(row=>row.caixa===caixaData.caixa.trim().toUpperCase());
+      if(!caixa)throw Error('Recuperação da caixa após confirmação Redis necessária.');
+      return {caixa,isNew:result.inserted>0};
+    }
     await this.ensureCaixasAtualizadas();
     const cleanCode = caixaData.caixa.trim().toUpperCase();
     const existing = this.data.caixas_base.find(c => c.caixa.trim().toUpperCase() === cleanCode);
@@ -1616,7 +1692,8 @@ class Database {
     return { caixa: savedCaixa, isNew: !existing };
   }
 
-  private async performBulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[]): Promise<{ inserted: number; updated: number; total: number; skipped:number; changedCaixas:CaixaBase[] }> {
+  private async performBulkUpsertCaixas(rows: { caixa: string; pedido: string; itens: number; data_captacao?: string; cep_entrega?: string; rota?: string }[],actorId='system'): Promise<{ inserted: number; updated: number; total: number; skipped:number; changedCaixas:CaixaBase[] }> {
+    if(redisPrimaryEnabled())return this.persistPrimaryCaixas(rows,actorId);
     await this.ensureCaixasAtualizadas();
     const {toSave,inserted,updated,skipped}=planCaixasImport(this.data.caixas_base,rows,new Date().toISOString());
     recordDbUsage('Firebase / importação da Base Geral',{skipped});
@@ -1639,6 +1716,7 @@ class Database {
   }
 
   private async performDeleteCaixa(id: string): Promise<boolean> {
+    if(redisPrimaryEnabled())throw Object.assign(Error('Operação destrutiva suspensa na contingência Redis.'),{statusCode:503});
     await this.ensureCaixasAtualizadas();
     if (this.pendingCaixas.length) throw new Error('Concilie a importação pendente antes de excluir caixas.');
     const cleanId = (id || '').trim();
@@ -1657,6 +1735,7 @@ class Database {
   }
 
   private async performClearAllCaixas(): Promise<void> {
+    if(redisPrimaryEnabled())throw Object.assign(Error('Operação destrutiva suspensa na contingência Redis.'),{statusCode:503});
     await this.ensureCaixasAtualizadas();
     if (this.pendingCaixas.length) throw new Error('Concilie a importação pendente antes de limpar a base.');
     const ids = this.data.caixas_base.map(c => c.id);
@@ -1705,6 +1784,9 @@ class Database {
     const unavailable=()=>new Map<string,RemoteOutcome>(missing.map(row=>[pickingRemoteKey(row),{kind:'unavailable'}]));
     let outcomes=new Map<string,RemoteOutcome>();
     if(!missing.length)return {snapshot,outcomes};
+    // A healthy Redis snapshot and its complements are the operational source
+    // during contingency. Absence here must never trigger a Firebase lookup.
+    if(redisPrimaryEnabled())return {snapshot,outcomes:new Map<string,RemoteOutcome>(missing.map(row=>[pickingRemoteKey(row),{kind:'missing'}]))};
     if(isFirestoreQuotaContingency())return {snapshot,outcomes:unavailable()};
     if(this.pickingRemoteJobs>=2||Date.now()<Math.max(this.pickingRemoteBlockedUntil,this.firebaseLookupBlockedUntil))return {snapshot,outcomes:unavailable()};
     this.pickingRemoteJobs++;
@@ -1739,7 +1821,7 @@ class Database {
     await this.ensureCaixasAtualizadas();await this.recoverPickingBaseVerification();
     if(!this.caixasBaseStatus.ready)throw Object.assign(Error('Base Geral indisponível.'),{statusCode:503});
     const remote=await this.resolvePickingBaseMissing(rows);
-    return {resultados:rows.map(row=>{const local=this.pickingBaseIndex.resolve(this.getCaixasBase(),row);const result=this.pickingOutcome(row,remote);return {...row,...result,origem:local.kind==='missing'?'consulta-remota':'copia-local'};})};
+    return {resultados:rows.map(row=>{const local=this.pickingBaseIndex.resolve(this.getCaixasBase(),row);const result=this.pickingOutcome(row,remote);return {...row,...result,origem:redisPrimaryEnabled()?'redis-operacional':local.kind==='missing'?'consulta-remota':'copia-local'};})};
   }
   private pickingCursor=0;
   private pickingIsolating=0;
@@ -2477,7 +2559,7 @@ class Database {
   // succeeds. A corrected receipt gets a new digest and is checked again.
   public async espelharDiarioNoFirebase() {
     this.requireLancamentosReady();
-    if(this.hasIncompleteHistory()||process.env.REDIS_PRIMARY_TEMPORARY==='true')return;
+    if(this.hasIncompleteHistory()||process.env.REDIS_PRIMARY_TEMPORARY==='true'||process.env.FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED!=='true')return;
     // Firestore daily quota resets at midnight Pacific time (05:00 in São
     // Paulo on 12 Dec 2026). Keep the incident-day journal intact.
     if(Date.now()<Date.parse('2026-12-12T09:00:00Z'))return;
@@ -2639,8 +2721,8 @@ class Database {
     // a failed confirmation or invite the operator to submit it as a new lot.
     await Promise.allSettled([
       sharePointOutbox.stage(lancamentos).catch(()=>console.warn('[SharePoint] Bipes serão recuperados pela reconciliação.')),
-      ...(this.hasIncompleteHistory()?[]:[saveLancamentosToUpstash(this.data.lancamentos,true)]),
-      ...(novosTempos.length ? [saveTemposOperacaoToUpstash(this.data.tempos_operacao.slice(0, 1000))] : []),
+      ...((emergency||this.hasIncompleteHistory())?[]:[saveLancamentosToUpstash(this.data.lancamentos,true)]),
+      ...(!emergency&&novosTempos.length ? [saveTemposOperacaoToUpstash(this.data.tempos_operacao)] : []),
       ...novosTempos.map(async tempo => {
         const timestamp = Date.parse(tempo.timestampConfirmacao);
         if (this.data.tempos_operacao.some(t => t.operadorId === tempo.operadorId && Date.parse(t.timestampConfirmacao) > timestamp)) return;
@@ -4463,6 +4545,7 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
   }
 
   private async performRestoreFullDatabase(imported: Partial<DatabaseSchema>): Promise<{ success: boolean; restoredCounts: Record<string, number> }> {
+    if(redisPrimaryEnabled())throw Object.assign(Error('Operação destrutiva suspensa na contingência Redis.'),{statusCode:503});
     if (!imported || typeof imported !== 'object') {
       throw new Error('Conteúdo inválido para restauração de banco de dados');
     }
@@ -4580,3 +4663,4 @@ mediaGeralMinutos = somaMsValidosGeral / totalIntervalosValidosGeral / 60000;
 }
 
 export const db = new Database();
+

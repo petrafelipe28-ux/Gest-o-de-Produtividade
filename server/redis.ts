@@ -1,3 +1,4 @@
+import {resourceBudget} from './resourceBudgetManager';
 import {recordDbUsage} from './dbUsage';
 import { randomUUID as mutationUUID } from 'node:crypto';
 import { loadLancamentosPartitions, saveLancamentosPartitions, type MissingLaunchMonth } from './lancamentosCache';
@@ -53,6 +54,8 @@ export function getRedisClient(): Redis | null {
       }
     });
 
+    resourceBudget.attachRedis(redisClient);
+
     redisClient.on('connect', () => {
       isRedisConnected = true;
       console.log('⚡ [Upstash Redis Cloud] Conectado com sucesso ao cluster oficial Upstash!');
@@ -60,6 +63,7 @@ export function getRedisClient(): Redis | null {
 
     redisClient.on('ready', () => {
       isRedisConnected = true;
+      void resourceBudget.refreshProvider();
       void redisClient!.eval("for _, key in ipairs(KEYS) do redis.call('PERSIST', key) end return 1", 3, 'metricas:reinicios', 'upstash:reinicios_produtividade', 'upstash:config_tempos_operacao').catch(err => console.warn('Persistência dos controles pendente:', err.message));
       void applyLegacyCaixaExpiry(redisClient!).catch((err) =>
         console.warn('⚠️ [Upstash Redis] Prazo das cópias antigas pendente:', err.message));
@@ -202,7 +206,7 @@ export async function saveDatabaseStateToUpstash(state: {
       await client.set('upstash:tempos_ociosos', JSON.stringify(state.tempos_ociosos));
     }
     if (Array.isArray(state.tempos_operacao)) {
-      await client.set('upstash:tempos_operacao', JSON.stringify(state.tempos_operacao.slice(0, 1000)));
+      await client.set('upstash:tempos_operacao', JSON.stringify(state.tempos_operacao));
     }
     if (Array.isArray(state.reinicios_produtividade)) {
       await client.set('upstash:reinicios_produtividade', JSON.stringify(state.reinicios_produtividade));
@@ -890,3 +894,4 @@ export async function publicarMutacaoLancamentos(rows: any[], token: string, tem
   await client.set("upstash:tempos_operacao", JSON.stringify(tempos));
   await client.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", 1, 'upstash:lancamentos:dirty:v1', token);
 }
+
