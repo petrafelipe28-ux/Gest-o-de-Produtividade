@@ -2605,14 +2605,14 @@ async function startServer() {
       if(reconcilingPicking||!operationalDataReady()||db.hasIncompleteHistory())return;
       reconcilingPicking=true;
       try{
-        const updated=await db.reconciliarPickingAutomatico();
+        const updated=await resourceBudget.run('picking-auto','optional',()=>db.reconciliarPickingAutomatico());
         if(updated.length){invalidateCache('Materiais conciliados automaticamente','launches');
           for(const lancamento of updated)broadcastSSE('LANCAMENTO_UPDATED',{lancamento},'Sistema');}
-      }catch{console.warn('[Picking] Base ou diário indisponível; próxima conferência automática preservada.');}
+      }catch(error:any){console.warn('[Picking] Base ou diário indisponível; próxima conferência automática preservada.',{code:error?.code||'unavailable'});}
       finally{reconcilingPicking=false;}
     };
     setTimeout(()=>void reconcilePicking(),90_000).unref();
-    setInterval(()=>void reconcilePicking(),30_000).unref();
+    setInterval(()=>void reconcilePicking(),redisPrimary?120_000:30_000).unref();
     setInterval(()=>resourceBudget.memorySnapshot(true),15_000).unref();
     setInterval(()=>void resourceBudget.refreshProvider(),300_000).unref();
     setInterval(()=>console.info('[Consumo] rotinas:',JSON.stringify(getDbUsage())),15*60_000).unref();

@@ -11,8 +11,9 @@ const usage=rss=>({rss,heapUsed:10,heapTotal:20,external:30,arrayBuffers:0});
 function fake(store=new Map()){
  const calls=[];let offline=false;
  const client={calls,setOffline:x=>offline=x,sendCommand(c){calls.push(c.name);if(offline)c.reject(Error('offline'));else if(c.name==='eval'){
-  const [, ,m,d,f,b,db,n,limit,dlimit]=c.args;const mk=m+f,dk=d+f;const used=store.get(mk)||0,day=store.get(dk)||0;
-  if(used+Number(b)+Number(n)>Number(limit)||day+Number(db)+Number(n)>Number(dlimit))c.resolve(['blocked',String(used),String(day)]);
+  const [, ,m,d,f,b,db,n,limit,dlimit,mc=0,dc=0]=c.args;const mk=m+f,dk=d+f;const used=store.get(mk)||0,day=store.get(dk)||0;
+  if(used<Number(mc)||day<Number(dc))c.resolve(['invalid',String(used),String(day)]);
+  else if(used+Number(b)+Number(n)>Number(limit)||day+Number(db)+Number(n)>Number(dlimit))c.resolve(['blocked',String(used),String(day)]);
   else{store.set(mk,used+Number(n));store.set(dk,day+Number(n));c.resolve(['reserved',String(used+Number(n)),String(day+Number(n))]);}
  }else c.resolve(c.name==='get'?'value':'OK');return c.promise;},command(name,args=[]){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});const c={name,args,resolve,reject,promise};this.sendCommand(c);return promise;},eval(...args){return this.command('eval',args);},get(key){return this.command('get',[key]);},pipeline(){const queue=[];const p={_queue:queue,get(key){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});queue.push({name:'get',args:[key],resolve,reject,promise});return p;},exec:()=>{for(const c of queue)client.sendCommand(c,{isPipeline:true});return Promise.all(queue.map(c=>c.promise));}};return p;}};
  return client;
@@ -81,3 +82,5 @@ test('denied noncritical reservation does not open the Redis circuit for essenti
  await assert.rejects(client.get('cache:x'),{code:'REDIS_BUDGET'});
  assert.equal(await client.get('base:essential'),'value');
 });
+
+test('measured checkpoint preserves durable reservation history and refuses a lost ledger',async()=>{const store=new Map([['{gb-resource}:month:2026-12redis',102620],['{gb-resource}:day:2026-12-14redis',102620]]);const configured={...env,REDIS_MONTHLY_COMMANDS_BASELINE:'432521',REDIS_DAILY_COMMANDS_BASELINE:'50686',REDIS_USAGE_BASELINE_DAY:'2026-12-14',REDIS_MONTHLY_RESERVED_CHECKPOINT:'102620',REDIS_DAILY_RESERVED_CHECKPOINT:'102620'};const c=fake(store),manager=new ResourceBudgetManager(configured,clock);manager.attachRedis(c);assert.equal(await c.get('cd:session:synthetic'),'value');assert.ok(store.get('{gb-resource}:month:2026-12redis')>102620);const missing=fake(),m=new ResourceBudgetManager(configured,clock);m.attachRedis(missing);await assert.rejects(missing.get('cd:session:synthetic'),{code:'REDIS_LEDGER_INVALID'});});
