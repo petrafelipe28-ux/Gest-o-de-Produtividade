@@ -1,3 +1,4 @@
+import {resourceBudget} from './resourceBudgetManager';
 import {positiveMaterials} from '../src/utils/materialQuantity';
 import {createHash,randomUUID} from 'node:crypto';
 import {getRedisClient} from './redis';
@@ -10,6 +11,8 @@ const LOCK='sharepoint:pedidos:worker:v1';
 const STAGE="local n=0 for i=1,#ARGV,3 do local p=redis.call('HGET',KEYS[1],ARGV[i]) if p~=ARGV[i+1] and (p or redis.call('HGET',KEYS[2],ARGV[i])~=ARGV[i+2]) then redis.call('HSET',KEYS[1],ARGV[i],ARGV[i+1]) n=n+1 end end return n";
 const CONFIRM="redis.call('HSET',KEYS[2],ARGV[1],ARGV[3]) if redis.call('HGET',KEYS[1],ARGV[1])==ARGV[2] then redis.call('HDEL',KEYS[1],ARGV[1]) end return 1";
 const UNLOCK="if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0";
+// STAGE has at most three Redis calls per event (one argument triple), not per argument.
+resourceBudget.registerScript(STAGE,args=>1+3*Math.ceil(Math.max(0,args.length-4)/3));
 type Event={tipo_evento:'LANCAMENTO_EXPEDICAO'|'LANCAMENTO_EXCLUIDO';operacao:'UPSERT'|'DELETE';pedido:string;caixa:string;colaborador:string;itens:number;data:string;hora:string;timestamp:string;supervisor:string;observacao:string;chave_evento:string};
 type Order=Pick<Lancamento,'pedido'|'caixa'|'separador_nome'|'itens'|'data'|'autor'|'observacoes'|'pedidoPendente'>;
 function client(){const c=getRedisClient();if(!c)throw new Error('Redis indisponível para fila SharePoint.');return c;}

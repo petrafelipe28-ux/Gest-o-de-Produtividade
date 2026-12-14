@@ -79,7 +79,8 @@ export class ResourceBudgetManager {
    if(priority!=='critical'&&(limits.base.month+this.ledger.month>=limits.monthly||this.ledger.day+limits.base.day>=limits.daily))throw budgetError('REDIS_BUDGET');
    if(this.lease>=needed){this.lease-=needed;this.setupDebt-=setupDebt;return;}
    if(this.clock()<this.redisNextAttempt)throw budgetError('REDIS_CIRCUIT_OPEN');
-   const amount=Math.max(256,needed+11),tag='{gb-resource}';
+   // Optional maintenance must not reserve an entire 256-command lease for a small request.
+   const amount=Math.max(priority==='optional'?32:256,needed+11),tag='{gb-resource}';
    let result:any;
    try{result=await this.context.run({feature:'resource-reservation',priority:'critical',bypass:true},()=>this.rawEval!(RESERVE_RESOURCE_BUDGET,2,tag+':month:'+p.month,tag+':day:'+p.day,'redis',String(limits.base.month),String(limits.base.day),String(amount),String(limits.monthly),String(limits.daily),String(limits.base.monthCheckpoint),String(limits.base.dayCheckpoint)));
     this.redisFailures=0;this.redisNextAttempt=0;
