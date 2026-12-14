@@ -1,0 +1,26 @@
+name: CD Produtividade - backend target verification
+on:
+  push:
+    branches: [migration/cd-produtividade-preflight]
+    paths:
+      - '.github/workflows/cd-migration-backend-target.yml'
+      - 'server/firestoreBackendConfig.ts'
+      - 'server/firebase.ts'
+      - 'tests/firestore-backend-config.test.mjs'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --experimental-strip-types --test tests/firestore-backend-config.test.mjs
+      - run: npm ci --include=dev
+      - run: npm run lint
+      - run: npm run build
