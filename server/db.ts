@@ -1162,68 +1162,33 @@ class Database {
   }
 
   public async addSeparador(nome: string): Promise<Separador> {
-    const cleanNome = nome.trim();
-    const existing = this.data.separadores.find(s => s.nome.toLowerCase() === cleanNome.toLowerCase());
-    if (existing) {
-      if (!existing.ativo) {
-        existing.ativo = true;
-        existing.updatedAt = new Date().toISOString();
-        await saveDocumentToFirestore('separadores', existing.id, existing);
-        this.persist();
-      }
-      return existing;
-    }
-
-    const now = new Date().toISOString();
-    const newSep: Separador = {
-      id: `sep_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      nome: cleanNome,
-      ativo: true,
-      createdAt: now,
-      updatedAt: now
-    };
-    
-    // Atualiza imediatamente na memória local
-    this.data.separadores.push(newSep);
-    
-    // Grava de forma assíncrona/concorrente no Firestore e Upstash sem travar o usuário
-    Promise.all([
-      saveDocumentToFirestore('separadores', newSep.id, newSep),
-      saveSeparadoresToUpstash(this.data.separadores)
-    ]).catch(err => console.warn('Aviso ao sincronizar separador:', err));
-
+    const cleanNome=nome.trim();
+    if(!cleanNome)throw Object.assign(Error('Informe o nome do separador.'),{statusCode:400});
+    const existing=this.data.separadores.find(s=>s.nome.toLowerCase()===cleanNome.toLowerCase());
+    if(existing?.ativo)return existing;
+    const now=new Date().toISOString();
+    const candidate:Separador=existing?{...existing,ativo:true,updatedAt:now}:{id:`sep_${Date.now()}_${randomUUID()}`,nome:cleanNome,ativo:true,createdAt:now,updatedAt:now};
+    if(await saveDocumentToFirestore('separadores',candidate.id,candidate)!==true)throw Error('Cadastro não confirmado no Firestore.');
+    if(existing)Object.assign(existing,candidate);else this.data.separadores.push(candidate);
     this.persist();
-    return newSep;
+    void saveSeparadoresToUpstash(this.data.separadores).catch(()=>console.warn('Cache de separadores pendente; cadastro persistido no Firestore.'));
+    return existing||candidate;
   }
 
   public async updateSeparador(id: string, updates: Partial<{ nome: string; ativo: boolean }>): Promise<Separador | null> {
-    const sep = this.data.separadores.find(s => s.id === id);
-    if (!sep) return null;
-    const oldNome = sep.nome;
-    if (updates.nome !== undefined) {
-      sep.nome = updates.nome.trim();
-      if (oldNome !== sep.nome) {
-        for (const l of this.data.lancamentos) {
-          if (l.separador_id === id) {
-            l.separador_nome = sep.nome;
-          }
-        }
-      }
-    }
-    if (updates.ativo !== undefined) sep.ativo = updates.ativo;
-    sep.updatedAt = new Date().toISOString();
-
-    // Grava de forma rápida no Firestore e Upstash
-    Promise.all([
-      saveDocumentToFirestore('separadores', sep.id, sep),
-      saveSeparadoresToUpstash(this.data.separadores)
-    ]).catch(err => console.warn('Aviso ao atualizar separador:', err));
-
+    const sep=this.data.separadores.find(s=>s.id===id);if(!sep)return null;
+    if(updates.nome!==undefined&&!updates.nome.trim())throw Object.assign(Error('Informe o nome do separador.'),{statusCode:400});
+    const candidate={...sep,...(updates.nome!==undefined?{nome:updates.nome.trim()}:{}),...(updates.ativo!==undefined?{ativo:updates.ativo}:{}),updatedAt:new Date().toISOString()};
+    if(await saveDocumentToFirestore('separadores',id,candidate)!==true)throw Error('Alteração de separador não confirmada no Firestore.');
+    const renamed=sep.nome!==candidate.nome;Object.assign(sep,candidate);
+    if(renamed)for(const row of this.data.lancamentos)if(row.separador_id===id)row.separador_nome=candidate.nome;
     this.persist();
+    void saveSeparadoresToUpstash(this.data.separadores).catch(()=>console.warn('Cache de separadores pendente; alteração persistida no Firestore.'));
     return sep;
   }
 
   public async bulkUpsertSeparadores(rows: { id?: string; nome: string; ativo?: boolean }[]): Promise<{ inserted: number; updated: number; total: number }> {
+    const staged=this.data.separadores.map(row=>({...row}));
     let inserted = 0;
     let updated = 0;
     const now = new Date().toISOString();
@@ -1235,30 +1200,21 @@ class Database {
       const cleanId = row.id ? String(row.id).trim() : '';
       const isActive = row.ativo !== undefined ? Boolean(row.ativo) : true;
 
-      let existing = cleanId ? this.data.separadores.find(s => s.id.toLowerCase() === cleanId.toLowerCase()) : undefined;
+      let existing = cleanId ? staged.find(s => s.id.toLowerCase() === cleanId.toLowerCase()) : undefined;
       if (!existing) {
-        existing = this.data.separadores.find(s => s.nome.toLowerCase() === cleanName.toLowerCase());
+        existing = staged.find(s => s.nome.toLowerCase() === cleanName.toLowerCase());
       }
 
       if (existing) {
-        const oldNome = existing.nome;
         existing.nome = cleanName;
         existing.ativo = isActive;
         existing.updatedAt = now;
-
-        if (oldNome !== cleanName) {
-          for (const l of this.data.lancamentos) {
-            if (l.separador_id === existing.id) {
-              l.separador_nome = cleanName;
-            }
-          }
-        }
         toSave.push(existing);
         updated++;
       } else {
-        const newId = cleanId && !this.data.separadores.some(s => s.id === cleanId) 
+        const newId = cleanId && !staged.some(s => s.id === cleanId) 
           ? cleanId 
-          : `sep_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+          : `sep_${Date.now()}_${randomUUID()}`;
 
         const newSep: Separador = {
           id: newId,
@@ -1267,15 +1223,19 @@ class Database {
           createdAt: now,
           updatedAt: now
         };
-        this.data.separadores.push(newSep);
+        staged.push(newSep);
         toSave.push(newSep);
         inserted++;
       }
     }
 
     if (toSave.length > 0) {
-      await batchSaveToFirestore('separadores', toSave);
+      const unique=[...new Map(toSave.map(row=>[row.id,row])).values()];
+      if(await batchSaveToFirestore('separadores',unique)!==unique.length)throw Error('Importação de separadores não confirmada no Firestore.');
     }
+    const names=new Map(staged.map(row=>[row.id,row.nome]));
+    this.data.separadores=staged;
+    for(const row of this.data.lancamentos)if(names.has(row.separador_id))row.separador_nome=names.get(row.separador_id)!;
     this.persist();
     return { inserted, updated, total: this.data.separadores.length };
   }

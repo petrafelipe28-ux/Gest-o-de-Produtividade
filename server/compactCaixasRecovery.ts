@@ -61,3 +61,13 @@ export function inspectLegacyBoxEnvelopes(items:readonly CaixaBase[],entries:rea
  }
  return counts;
 }
+
+export function compareLegacyDeletionProof(codes:readonly string[],historical:readonly CaixaBase[],deletedIds:readonly string[]){
+ const removed=new Set(deletedIds),byCode=new Map(historical.map(row=>[row.caixa.trim().toUpperCase(),row]));
+ let foundHistorically=0,provedRemoved=0;
+ for(const code of codes){
+  const row=byCode.get(code.trim().toUpperCase());if(row)foundHistorically++;
+  if(removed.has(code)||row&&removed.has(row.id))provedRemoved++;
+ }
+ return {checked:codes.length,foundHistorically,provedRemoved,unresolved:codes.length-provedRemoved};
+}

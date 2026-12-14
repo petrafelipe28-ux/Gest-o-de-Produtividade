@@ -53,7 +53,7 @@ async function main(){
   const id='b0b6e270f584d2d3a564535ffe66bd792dc431ddd2c066dfeacfafab710bde06';
   const receipts=Number(e.CD_MIGRATION_COMPACT_OVERLAY_RECEIPTS);
   if(!e.CD_MIGRATION_COMPACT_OVERLAY_RECEIPTS||!Number.isSafeInteger(receipts)||receipts<0)throw Error('compact_source_metadata_required');
-  const {recoverCompactCaixas,inspectLegacyBoxEnvelopes}=await import('../server/compactCaixasRecovery.ts');
+  const {recoverCompactCaixas,inspectLegacyBoxEnvelopes,compareLegacyDeletionProof}=await import('../server/compactCaixasRecovery.ts');
   const prefix=root+'/_migration_compact_caixas/'+id,manifest=decode(await get(prefix));
   if(manifest.digest!==id)throw Error('compact_manifest_mismatch');
   const verified=await recoverCompactCaixas(manifest,async index=>decode(await get(prefix+'-p'+index)),receipts);
@@ -61,7 +61,24 @@ async function main(){
   const changes=archiveSnapshot.hashes?.['upstash:caixas_base:confirmed_changes:v1']?.entries;
   if(!Array.isArray(changes))throw Error('legacy_box_journal_missing');
   const legacyEnvelopes=inspectLegacyBoxEnvelopes(verified.items,changes);
-  console.log(JSON.stringify({status:'compact_recovery_verified',legacyEnvelopes,boxes:verified.items.length,base:verified.baseCount,overlay:verified.overlayCount,digest:verified.digest,parts:manifest.parts,firestoreGets:gets,firestoreWrites:0,redisCommands:0,productionActivated:false,authorityReady:false}));
+  let oldDeletionProof={requests:0,status:'not_requested'};
+  if(process.argv.includes('--probe-old-deletions')){
+   // Exactly one read of known control metadata, without a token or API key.
+   // Denial is reported; never attempt alternate credentials or bypass rules.
+   const oldProject='giga-wharf-3xfhk',oldDb='ai-studio-gestodeprodutivi-f82e1769-4593-4d66-9c93-c678cbafc099';
+   const old=await req('https://firestore.googleapis.com/v1/projects/'+oldProject+'/databases/'+oldDb+'/documents/_cache_snapshots/deleted_caixas',{method:'GET'});
+   oldDeletionProof={requests:1,status:'http_'+old.status};
+   if(old.ok){
+    const metadata=(await old.json()).fields,deleted=metadata?.ids?.arrayValue?.values?.map(v=>v.stringValue);
+    if(!Array.isArray(deleted)||deleted.some(x=>typeof x!=='string'))throw Error('legacy_deletion_metadata_invalid');
+    const {readFile}=await import('node:fs/promises');
+    const historical=JSON.parse(await readFile(new URL('../data/snapshot_caixas_base.json',import.meta.url),'utf8'));
+    if(!Array.isArray(historical))throw Error('historical_box_snapshot_invalid');
+    const codes=changes.flatMap(([field,raw])=>{const record=JSON.parse(raw);return record&&!Object.hasOwn(record,'item')?[field]:[];});
+    oldDeletionProof={...oldDeletionProof,...compareLegacyDeletionProof(codes,historical,deleted),metadataDigest:hash(JSON.stringify(metadata))};
+   }
+  }
+  console.log(JSON.stringify({status:'compact_recovery_verified',legacyEnvelopes,oldDeletionProof,boxes:verified.items.length,base:verified.baseCount,overlay:verified.overlayCount,digest:verified.digest,parts:manifest.parts,firestoreGets:gets,firestoreWrites:0,redisCommands:0,productionActivated:false,authorityReady:false}));
   return;
  }
  let reservationDay;

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {recoverCompactCaixas,inspectLegacyBoxEnvelopes} from '../server/compactCaixasRecovery.ts';
+import {recoverCompactCaixas,inspectLegacyBoxEnvelopes,compareLegacyDeletionProof} from '../server/compactCaixasRecovery.ts';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 function fixture(){
  const rows=Array.from({length:1601},(_,i)=>({kind:i<1500?'base':'overlay',row:{id:'id_'+String(i).padStart(5,'0'),caixa:String(1600000000+i),pedido:String(530000000+i),itens:1,...(i?{data_captacao:'2026-12-14T00:00:00Z'}:{})}}));
@@ -39,4 +39,9 @@ test('incomplete legacy envelopes are classified without inventing deletions or 
  const result=inspectLegacyBoxEnvelopes(items,entries);
  assert.deepEqual(result,{missingItem:3,foundInCompact:2,coveredByNewerUpsert:1,missingFromCompact:1,olderOrUndated:1,invalidEnvelope:0});
  assert.deepEqual(items,before);assert.equal(items.length,2);
+});
+test('only an explicit historical ID/code tombstone proves removal; mere absence never does',()=>{
+ const rows=[{id:'historic-id',caixa:'123'},{id:'other-id',caixa:'456'}];
+ assert.deepEqual(compareLegacyDeletionProof(['123','456','789'],rows,['historic-id','789']),{checked:3,foundHistorically:2,provedRemoved:2,unresolved:1});
+ assert.equal(compareLegacyDeletionProof(['123'],rows,[]).unresolved,1);
 });
