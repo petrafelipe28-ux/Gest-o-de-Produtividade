@@ -86,3 +86,26 @@ test('denied noncritical reservation does not open the Redis circuit for essenti
 test('measured checkpoint preserves durable reservation history and refuses a lost ledger',async()=>{const store=new Map([['{gb-resource}:month:2026-12redis',102620],['{gb-resource}:day:2026-12-14redis',102620]]);const configured={...env,REDIS_MONTHLY_COMMANDS_BASELINE:'432521',REDIS_DAILY_COMMANDS_BASELINE:'50686',REDIS_USAGE_BASELINE_DAY:'2026-12-14',REDIS_MONTHLY_RESERVED_CHECKPOINT:'102620',REDIS_DAILY_RESERVED_CHECKPOINT:'102620'};const c=fake(store),manager=new ResourceBudgetManager(configured,clock);manager.attachRedis(c);assert.equal(await c.get('cd:session:synthetic'),'value');assert.ok(store.get('{gb-resource}:month:2026-12redis')>102620);const missing=fake(),m=new ResourceBudgetManager(configured,clock);m.attachRedis(missing);await assert.rejects(missing.get('cd:session:synthetic'),{code:'REDIS_LEDGER_INVALID'});});
 
 test('registered script estimate uses event count rather than multiplying every argument by every call',async()=>{const c=fake(),manager=new ResourceBudgetManager(env,clock);manager.attachRedis(c);const script='for i=1,#ARGV,3 do redis.call(\'HGET\',KEYS[1],ARGV[i]); redis.call(\'HGET\',KEYS[2],ARGV[i]); redis.call(\'HSET\',KEYS[1],ARGV[i],ARGV[i+1]); end';manager.registerScript(script,args=>1+3*Math.ceil(Math.max(0,args.length-4)/3));const args=[script,2,'sharepoint:a','sharepoint:b',...Array(96).fill('x')];assert.equal(manager.cost({name:'eval',args}),97);});
+
+test('Firestore concurrent reads share durable credits; restart cannot reuse previous credits',async()=>{
+ const store=new Map(),config={...env,REDIS_PRIMARY_TEMPORARY:'false',FIRESTORE_DAILY_READ_LIMIT:'300'};
+ const c=fake(store),manager=new ResourceBudgetManager(config,clock);manager.attachRedis(c);let calls=0;
+ await Promise.all(Array.from({length:200},()=>manager.firestore('reads',1,async()=>++calls)));
+ assert.equal(calls,200);assert.equal(store.get('{gb-resource}:firebase:day:2026-12-14reads'),256);
+ assert.ok(c.calls.filter(x=>x==='eval').length<=4);
+ const c2=fake(store),m2=new ResourceBudgetManager(config,clock);m2.attachRedis(c2);
+ await m2.firestore('reads',14,async()=>++calls);
+ await assert.rejects(m2.firestore('reads',1,async()=>++calls),{code:'FIRESTORE_BUDGET'});
+ assert.equal(store.get('{gb-resource}:firebase:day:2026-12-14reads'),270);
+ assert.equal(calls,214);
+});
+test('Firestore leases expire at Pacific daily boundary; write credits are separate',async()=>{
+ let now=Date.parse('2026-12-14T23:59:59-08:00');const store=new Map(),c=fake(store);
+ const m=new ResourceBudgetManager({...env,REDIS_PRIMARY_TEMPORARY:'false'},()=>now);m.attachRedis(c);
+ await m.firestore('reads',1,async()=>true);await m.firestore('writes',1,async()=>true);
+ assert.equal(store.get('{gb-resource}:firebase:day:2026-12-14reads'),128);
+ assert.equal(store.get('{gb-resource}:firebase:day:2026-12-14writes'),32);
+ now+=1000;await m.firestore('reads',1,async()=>true);
+ assert.equal(store.get('{gb-resource}:firebase:day:2026-12-15reads'),128);
+ assert.equal(m.snapshot().firestore.writesReservedThisProcess,1);
+});
