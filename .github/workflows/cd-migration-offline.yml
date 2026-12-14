@@ -40,3 +40,6 @@ jobs:
 
       - name: Deterministic create-only batch planning
         run: node scripts/cd-migration-batch-plan.mjs --self-test
+
+      - name: Synthetic reconciliation checks (no credentials or network)
+        run: node scripts/cd-migration-operational-import.mjs --self-test
