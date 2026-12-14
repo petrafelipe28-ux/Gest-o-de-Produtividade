@@ -10,8 +10,8 @@ export function normalizeColumnKey(key: string): string {
     .replace(/[^a-z0-9]/g, ''); // remove symbols and spaces
 }
 
-export function parseDateTimeFlexible(raw: any): string {
-  if (!raw) return new Date().toISOString();
+export function parseDateTimeFlexible(raw: any): string | undefined {
+  if (raw == null || String(raw).trim()==='') return undefined;
 
   // If already a Date object
   if (raw instanceof Date && !isNaN(raw.getTime())) {
@@ -19,7 +19,7 @@ export function parseDateTimeFlexible(raw: any): string {
   }
 
   const str = String(raw).trim();
-  if (!str) return new Date().toISOString();
+  if (!str) return undefined;
 
   // Excel serial number (e.g. 45520.5)
   if (/^\d{5}(\.\d+)?$/.test(str)) {
@@ -49,7 +49,7 @@ export function parseDateTimeFlexible(raw: any): string {
     return parsed.toISOString();
   }
 
-  return new Date().toISOString();
+  return undefined;
 }
 
 export function detectColumnMapping(headers: string[]): {
@@ -181,8 +181,9 @@ export async function parseBaseFile(file: File, existingCaixas: Set<string>): Pr
     const itensVal=quantity??0;
 
     const dataISO = parseDateTimeFlexible(dataRaw);
+    const invalidDate = dataRaw != null && String(dataRaw).trim() !== '' && !dataISO;
 
-    if (!caixaVal || !pedidoVal || quantity===null) {
+    if (!caixaVal || !pedidoVal || quantity===null || invalidDate) {
       invalidas++;
       rows.push({
         caixa: caixaVal || `(Linha ${i + 2} sem Caixa)`,
@@ -192,7 +193,7 @@ export async function parseBaseFile(file: File, existingCaixas: Set<string>): Pr
         cep_entrega: cepVal,
         rota: rotaVal,
         status: 'invalido',
-        erro: !caixaVal ? 'Caixa ausente' : !pedidoVal ? 'Pedido ausente' : 'Materiais ausentes ou inválidos'
+        erro: !caixaVal ? 'Caixa ausente' : !pedidoVal ? 'Pedido ausente' : quantity===null ? 'Materiais ausentes ou inválidos' : 'Data de captação inválida'
       });
       continue;
     }

@@ -27,7 +27,7 @@ export interface CaixaBase {
   caixa: string; // Unique key / Barcode
   pedido: string;
   itens: number;
-  data_captacao: string; // ISO date string (SP Timezone)
+  data_captacao?: string; // ISO date string (SP Timezone)
   cep_entrega?: string; // CEP de entrega (ex: 04571-010)
   rota?: string; // Logistics Route
   updatedAt: string;
@@ -117,7 +117,7 @@ export interface ImportPreviewRow {
   caixa: string;
   pedido: string;
   itens: number;
-  data_captacao: string;
+  data_captacao?: string;
   cep_entrega?: string;
   rota?: string;
   status: 'novo' | 'atualizar' | 'invalido';

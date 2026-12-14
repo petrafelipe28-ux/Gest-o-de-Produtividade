@@ -14,11 +14,13 @@ export function redisPrimaryWriteAllowed(method:string,path:string){
 const fail=(code:string,message:string,statusCode=503)=>Object.assign(new Error(message),{code,statusCode});
 function canonical(row:CaixaBase){
  const {caixa,pedido,id,itens,data_captacao}=row;
- if(typeof caixa!=='string'||!caixa.trim()||typeof pedido!=='string'||!pedido.trim()||typeof id!=='string'||!id.trim()||positiveMaterials(itens)===null||!Number.isFinite(Date.parse(data_captacao)))throw fail('INVALID_CAIXA','Caixa, pedido, materiais ou data inválidos.',400);
- return {...row,caixa:caixa.trim().toUpperCase(),pedido:pedido.trim()};
+ if(typeof caixa!=='string'||!caixa.trim()||typeof pedido!=='string'||!pedido.trim()||typeof id!=='string'||!id.trim()||positiveMaterials(itens)===null||(data_captacao!=null&&(typeof data_captacao!=='string'||!Number.isFinite(Date.parse(data_captacao)))))throw fail('INVALID_CAIXA','Caixa, pedido, materiais ou data inválidos.',400);
+ const normalized={...row,caixa:caixa.trim().toUpperCase(),pedido:pedido.trim()};
+ if(data_captacao==null)delete normalized.data_captacao;
+ return normalized;
 }
 export function sameCaixa(a:CaixaBase,b:CaixaBase){
- return a.caixa.trim().toUpperCase()===b.caixa.trim().toUpperCase()&&a.pedido.trim()===b.pedido.trim()&&a.itens===b.itens&&Date.parse(a.data_captacao)===Date.parse(b.data_captacao)&&String(a.cep_entrega||'')===String(b.cep_entrega||'')&&String(a.rota||'')===String(b.rota||'');
+ return a.caixa.trim().toUpperCase()===b.caixa.trim().toUpperCase()&&a.pedido.trim()===b.pedido.trim()&&a.itens===b.itens&&(a.data_captacao==null&&b.data_captacao==null||a.data_captacao!=null&&b.data_captacao!=null&&Date.parse(a.data_captacao)===Date.parse(b.data_captacao))&&String(a.cep_entrega||'')===String(b.cep_entrega||'')&&String(a.rota||'')===String(b.rota||'');
 }
 /** Dedicated additive overlay. Never edits an official Firestore revision,
  * legacy journal, pending import or canonical baseline. All validation precedes writes. */

@@ -204,12 +204,11 @@ export const BaseGeralView: React.FC = () => {
         caixa: string;
         pedido: string;
         itens: number;
-        data_captacao: string;
+        data_captacao?: string;
         cep_entrega?: string;
         rota?: string;
       }[] = [];
 
-      const nowIso = new Date().toISOString();
       const rotas = [
         batchGenRota || 'SP-CAPITAL-ZONA-SUL',
         'SP-INTERIOR-CAMPINAS',
@@ -239,7 +238,6 @@ export const BaseGeralView: React.FC = () => {
           caixa: boxCode,
           pedido: orderCode,
           itens: itemCount,
-          data_captacao: nowIso,
           cep_entrega: '04571-010',
           rota: rotas[i % rotas.length]
         });
@@ -284,7 +282,7 @@ export const BaseGeralView: React.FC = () => {
         caixa: formCaixa.trim().toUpperCase(),
         pedido: formPedido.trim(),
         itens: formItens,
-        data_captacao: editingCaixa ? editingCaixa.data_captacao : new Date().toISOString(),
+        data_captacao: editingCaixa?.data_captacao,
         cep_entrega: formCepEntrega.trim() || undefined,
         rota: formRota.trim() || undefined
       });

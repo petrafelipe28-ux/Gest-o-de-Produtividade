@@ -1105,7 +1105,7 @@ app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
     const caixa=typeof message==='string'?message.match(/\b\d{10}\b/)?.[0]:undefined;
     const reason=String(message).startsWith('Caixa sem correspondência')?'base-ausente':String(message).startsWith('Consulta à fonte')?'base-indisponivel':String(message).startsWith('Quantidade ou identificação')?'base-invalida':String(message).startsWith('Caixa/pedido divergente')?'base-divergente':String(message).startsWith('Lançamento existente divergente')?'historico-divergente':'outra-validacao';
     console.warn('[Picking] Importação recusada:',JSON.stringify({status,reason,...(caixa?{caixa}:{})}));
-    return res.status(status).json({error:message});
+    return res.status(status).json({error:message,...(Array.isArray(error.pendencias)?{pendencias:error.pendencias}:{})});
   }
 });
 
@@ -1381,7 +1381,7 @@ app.post('/api/caixas_base', async (req: Request, res: Response) => {
       caixa,
       pedido,
       itens: quantidade,
-      data_captacao: data_captacao || new Date().toISOString(),
+      data_captacao: data_captacao == null || data_captacao === '' ? undefined : data_captacao,
       cep_entrega: cep_entrega || undefined,
       rota: rota || undefined
     },req.authenticatedUser!.id);

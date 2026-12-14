@@ -16,14 +16,14 @@ export function parseCaixasPendentes(raw: string | null): CaixaBase[] {
     if (typeof caixa !== 'string' || !/^\d+$/.test(caixa.trim()) ||
         typeof pedido !== 'string' || !/^\d+$/.test(pedido.trim()) ||
         !Number.isSafeInteger(itens) || itens < 1 ||
-        typeof data_captacao !== 'string' || !Number.isFinite(Date.parse(data_captacao))) {
+        (data_captacao != null && (typeof data_captacao !== 'string' || !Number.isFinite(Date.parse(data_captacao))))) {
       throw new Error('Campos da caixa pendente inválidos');
     }
     const code = caixa.trim();
-    const date = new Date(data_captacao).toISOString();
+    const date = data_captacao == null ? undefined : new Date(data_captacao).toISOString();
     const item: CaixaBase = {
       id: 'cx_' + code, caixa: code, pedido: pedido.trim(), itens,
-      data_captacao: date, updatedAt: date
+      ...(date ? {data_captacao: date} : {}), updatedAt: typeof row.updatedAt==='string' ? row.updatedAt : date || ''
     };
     const old = byCode.get(code);
     if (old && JSON.stringify(old) !== JSON.stringify(item)) throw new Error('Caixa pendente com dados conflitantes');
