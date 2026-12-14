@@ -29,3 +29,6 @@ test('December picking remains eligible with November missing only when Redis ca
  assert.equal(pickingAllowedWithHistoryGap(gaps,'2026-12-11','2026-12-00'),false);
  assert.equal(pickingAllowedWithHistoryGap([],'2026-12-11',undefined),true);
 });
+
+test('all ambiguous variants including first occurrence are quarantined; unrelated boxes remain eligible',()=>{const r=parsePickingImport('1668187647;545657847;CONDE\n1668187647;545657848;BRUNO\n1668187892;545657848;BRUNO\n1668187893;545657849;BRUNO\n1668187647;545657847;LUCAS CONDE','2026-12-14','2026-12-14');assert.deepEqual(r.eligibleRows.map(x=>x.caixa),['1668187893']);assert.equal(r.conflicts.length,3);assert.deepEqual(r.conflicts[0].lines,[1,5]);assert.equal(r.duplicates,1);assert.deepEqual(r.blockingErrors,[]);});
+test('different explicitly supplied capture data is not silently ignored',()=>{const r=parsePickingImport('1668187647;545657847;CONDE\n1668187647;545657847;CONDE;14/12/2026','2026-12-14','2026-12-14');assert.equal(r.eligibleRows.length,0);assert.equal(r.conflicts.length,2);assert.equal(r.duplicates,0);assert.equal(parsePickingImport('123;456;CONDE').blockingErrors.length,1);});
