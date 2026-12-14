@@ -7,6 +7,19 @@ const project='cd-produtividade',uid='PLBc4nourMW6OsxipJWzVPop3Qg2',root='projec
 const archive='aa8d392efb613825dd6b8135bd8c60cd76607768ead5aa95b6218fc33bb74ab7',hash=s=>createHash('sha256').update(s).digest('hex');
 const core=r=>JSON.stringify([r.id,r.caixa,r.pedido,r.separador_id,r.data,r.itens,!!r.pedidoPendente]);
 const month=r=>String(r.data||'').slice(0,7);
+// Correction IDs alone prove reassignment of the operator, not a quantity or date change.
+// For other changes require the exact audited prior state.
+const authorizedCorrection=(old,next,receipt)=>{
+ const originals=[...(receipt.firebaseCorrection?.originals||[]),...(receipt.provisionalCompletion?.originals||[]),...(receipt.pickingCompletions||[]).flatMap(s=>s.originals||[])];
+ if(originals.some(o=>core(o)===core(old)))return true;
+ return !!receipt.correctedIds?.includes(next.id)&&old.caixa===next.caixa&&old.pedido===next.pedido&&old.data===next.data&&old.itens===next.itens&&!!old.pedidoPendente===!!next.pedidoPendente;
+};
+const aliasesFor=value=>{
+ const raw=String(value||'').trim().toUpperCase(),clean=raw.replace(/[\x00-\x1F\x7F]/g,'').trim();
+ if(!clean||clean==='PED-000'||clean==='PED-')return [];
+ const stripped=clean.replace(/^(CX|PED|BOX|CAIXA|PEDIDO)[-_:\s]*/i,''),digits=stripped.replace(/\D/g,'');
+ return [...new Set(['raw:'+raw,'clean:'+clean,...(stripped?['prefix:'+stripped]:[]),...(digits?['digits:'+digits.replace(/^0+/,'')]:[])])];
+};
 function reconcile(snapshot){
  if(snapshot.format!=='operational-preliminary-v1'||snapshot.issues.length||snapshot.summary.changed.length||snapshot.strings['upstash:lancamentos:dirty:v1'])throw Error('source_not_stable');
  const m=JSON.parse(snapshot.strings['upstash:lancamentos:months:v1']),rows=new Map(),blocked=new Set(),removed=new Set(),journalIds=new Set();
@@ -22,16 +35,14 @@ function reconcile(snapshot){
   if(removed.has(x.id)){blocked.add(x.id);continue;}
   const old=rows.get(x.id);
   if(old&&core(old)!==core(x)){
-   const originals=[...(r.firebaseCorrection?.originals||[]),...(r.provisionalCompletion?.originals||[]),...(r.pickingCompletions||[]).flatMap(s=>s.originals||[])];
-   const audited=originals.some(o=>core(o)===core(old))||r.correctedIds?.includes(x.id)&&old.caixa===x.caixa&&old.pedido===x.pedido;
-   if(!audited){blocked.add(x.id);continue;}
+   if(!authorizedCorrection(old,x,r)){blocked.add(x.id);continue;}
   }
   rows.set(x.id,x);
  }
  for(const id of removed)rows.delete(id);
  const aliases=new Map();
  for(const r of rows.values()){
-  for(const val of [r.caixa,r.pedido]){const v=String(val||'').trim().toUpperCase();if(!v||v==='PED-000'||v==='PED-')continue;const other=aliases.get(v);if(other&&other!==r.id){blocked.add(other);blocked.add(r.id);}else aliases.set(v,r.id);}
+  for(const v of new Set([...aliasesFor(r.caixa),...aliasesFor(r.pedido)])){const other=aliases.get(v);if(other&&other!==r.id){blocked.add(other);blocked.add(r.id);}else aliases.set(v,r.id);}
  }
  let provisional=0,invalid=0;
  const confirmed=[];
@@ -58,7 +69,12 @@ async function main(){
   const s={format:'operational-preliminary-v1',issues:[],summary:{changed:[]},strings:{'upstash:lancamentos:months:v1':JSON.stringify({version:1,parts:[{key,count:1,month:'2026-12'}]}),'upstash:supervisores':JSON.stringify([{id:'s',name:'S',email:'synthetic@example.invalid'}]),'upstash:separadores':JSON.stringify([{id:'sep',nome:'S',ativo:true}])},partitions:{[key]:raw},hashes:{'upstash:lancamentos:contingencia:v1':{pre:['1',null],post:['1',null],revisionPresent:true,countBefore:1,countAfter:1,entries:[['r:fixture',JSON.stringify({rows:[],removedRows:[row]})]]}}};
   const a=reconcile(s);assert.equal(a.summary.removed,1);assert.equal(a.summary.selectedLaunches,0);assert.equal(a.records.length,2);
   s.hashes['upstash:lancamentos:contingencia:v1'].entries=[['r:fixture',JSON.stringify({rows:[{...row,itens:2}]})]];assert.equal(reconcile(s).summary.conflictIds,1);
-  s.hashes['upstash:lancamentos:contingencia:v1'].entries=[['r:fixture',JSON.stringify({rows:[{...row,itens:2}],correctedIds:['id1']})]];assert.equal(reconcile(s).summary.selectedLaunches,1);
+  s.hashes['upstash:lancamentos:contingencia:v1'].entries=[['r:fixture',JSON.stringify({rows:[{...row,itens:2}],correctedIds:['id1']})]];assert.equal(reconcile(s).summary.conflictIds,1);
+  s.hashes['upstash:lancamentos:contingencia:v1'].entries=[['r:fixture',JSON.stringify({rows:[{...row,separador_id:'other'}],correctedIds:['id1']})]];assert.equal(reconcile(s).summary.selectedLaunches,1);
+  assert.equal(authorizedCorrection(row,{...row,itens:2},{firebaseCorrection:{originals:[row]}}),true);
+  assert(aliasesFor('CX-000123').some(a=>aliasesFor('123').includes(a)));
+  assert.deepEqual(aliasesFor('PED-000'),[]);
+  assert.equal(authorizedCorrection(row,{...row,data:'2026-12-02T00:00:00Z'},{correctedIds:['id1']}),false);
   console.log('Synthetic tombstone, conflict and audited correction checks passed.');return;
  }
  const e=process.env;if(!process.argv.includes('--import')||e.CD_MIGRATION_CAPTURE_AUTHORIZED!=='yes')throw Error('authorization_required');
