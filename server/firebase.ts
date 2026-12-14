@@ -2,7 +2,7 @@ import {recordDbUsage} from './dbUsage';
 import { createFirestoreIdentityLease } from './firestoreIdentityLease';
 import { FirebaseIdentityStepError, runFirebaseIdentityStep, type IdentityLog } from './firestoreIdentityDiagnostics';
 import { initializeApp } from 'firebase/app';
-import { firestoreBackendConfig, MissingFirestoreBackendApiKey } from './firestoreBackendConfig';
+import { firestoreBackendConfig, selectFirestoreProject, MissingFirestoreBackendApiKey } from './firestoreBackendConfig';
 import { getAuth, connectAuthEmulator, inMemoryPersistence, setPersistence, signInWithEmailAndPassword } from 'firebase/auth';
 import { 
   getFirestore,
@@ -45,7 +45,7 @@ export function getFirestoreDb() {
     }
 
     const rawConfig = fs.readFileSync(configPath, 'utf-8');
-    const config = JSON.parse(rawConfig);
+    const config = selectFirestoreProject(JSON.parse(rawConfig),process.env);
 
     const emulator = process.env.FIRESTORE_EMULATOR_HOST;
     if (emulator && (config.projectId !== 'demo-cd-validation' || emulator !== '127.0.0.1:18082')) {
@@ -970,7 +970,7 @@ export function getFirebaseConfigDetails() {
     const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
     if (!fs.existsSync(configPath)) return null;
     const rawConfig = fs.readFileSync(configPath, 'utf-8');
-    const config = JSON.parse(rawConfig);
+    const config = selectFirestoreProject(JSON.parse(rawConfig),process.env);
     return {
       projectId: config.projectId,
       firestoreDatabaseId: config.firestoreDatabaseId || '(default)',
