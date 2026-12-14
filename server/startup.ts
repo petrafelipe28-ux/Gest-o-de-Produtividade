@@ -10,7 +10,7 @@ const safeReasons = new Map([
   ['redis_primary_pending_changes', 'redis_primary_pending_changes'],
   ['recovery_incomplete', 'recovery_incomplete'],
 ]);
-type StartupStage = 'redis_primary_guard' | 'firebase_identity' | 'redis_ping' | 'database_recovery';
+type StartupStage = 'firebase_writer' | 'redis_primary_guard' | 'firebase_identity' | 'redis_ping' | 'database_recovery';
 
 export function runStartupStage<T>(
   stage: StartupStage,

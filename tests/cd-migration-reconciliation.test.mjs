@@ -13,7 +13,7 @@ test('provisional scans remain explicitly pending with the original receipt, zer
  setFixtureReceipts(snapshot,[{rows:[pending]}]);
  const result=requireImportable(reconcile(snapshot));
  assert.equal(result.summary.selectedLaunches,1);assert.equal(result.summary.provisional,1);assert.equal(result.summary.provisionalPreserved,1);
- assert.deepEqual(result.records.find(x=>x.id==='migration_provisional_pending').data.row,pending);
+ assert.deepEqual(result.records.find(x=>x.collection==='lancamentos'&&x.id==='pending').data,pending);
  const receipt=result.records.find(x=>x.id==='confirmacao_lancamento_synthetic_receipt_0').data;
  assert.equal(receipt.migrationReceipt.rows[0].itens,0);assert.equal(receipt.fingerprint,'synthetic-fingerprint-0');
  pending.itens=5;setFixtureReceipts(snapshot,[{rows:[pending]}]);

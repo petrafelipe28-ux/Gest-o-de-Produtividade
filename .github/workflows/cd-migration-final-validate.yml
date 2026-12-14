@@ -1,0 +1,38 @@
+name: CD Produtividade - final authority validation
+on:
+  push:
+    branches: [migration/cd-produtividade-preflight]
+    paths:
+      - '.github/workflows/cd-migration-final-validate.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cd-migration-final-validate
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_ENV: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.1'
+      - run: npm ci --include=dev
+      - run: npm run lint
+      - run: node --test tests/*.test.mjs
+        env:
+          PERFORMANCE_BASELINE_DB_FILE: verification/performance-baseline-db.txt
+      - run: python3 tests/lancamentos-cache-lua.test.py && python3 tests/redis-snapshot-lua.test.py && python3 tests/redis-primary-lua.test.py
+      - run: npm run build
+      - name: Actual native SDK and restricted canonical paths (synthetic only)
+        env:
+          CD_MIGRATION_CAPTURE_AUTHORIZED: ${{ secrets.CD_MIGRATION_CAPTURE_AUTHORIZED }}
+          CD_MIGRATION_FIREBASE_API_KEY: ${{ secrets.CD_MIGRATION_FIREBASE_API_KEY }}
+          CD_MIGRATION_FIREBASE_EMAIL: ${{ secrets.CD_MIGRATION_FIREBASE_EMAIL }}
+          CD_MIGRATION_FIREBASE_PASSWORD: ${{ secrets.CD_MIGRATION_FIREBASE_PASSWORD }}
+        run: timeout 90s node scripts/cd-migration-native-probe.mjs --canary

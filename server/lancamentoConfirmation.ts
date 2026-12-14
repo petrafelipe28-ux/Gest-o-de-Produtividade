@@ -1,5 +1,7 @@
 import {isBorgesDateCorrection,isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
 import {recordDbUsage} from './dbUsage';
+import {firebasePrimaryTarget} from './migrationAuthority';
+import {prepareLaunchJournal,applyLaunchJournal} from './firestoreLaunchJournal';
 import { createHash, randomUUID } from 'node:crypto';
 import { doc, getDocFromServer, runTransaction } from './firestoreBudget';
 import { getFirestoreDb } from './firebase';
@@ -34,15 +36,17 @@ export async function getLancamentoConfirmation(identity: { id: string; fingerpr
   const receipt = readReceipt(snapshot, identity.fingerprint);
   if (!receipt) return null;
   // A retry must not resurrect launches or intervals explicitly deleted later.
-  const rows: Lancamento[] = receipt.response.lancamentos || [receipt.response.lancamento].filter(Boolean);
+  const rows: Lancamento[] = receipt.rows || receipt.response.lancamentos || [receipt.response.lancamento].filter(Boolean);
   const existingRows: Lancamento[] = [];
   for (const row of rows) {
     const current = await getDocFromServer(doc(requireDb(), 'lancamentos', row.id));
     if (!current.exists()) throw Object.assign(new Error('Esta confirmação já foi processada, mas um lançamento foi removido depois. Atualize a tela.'), { statusCode: 409 });
     existingRows.push(current.data() as Lancamento);
   }
-  if (receipt.response.lancamentos) receipt.response.lancamentos = existingRows;
-  else if (existingRows[0]) receipt.response.lancamento = existingRows[0];
+  receipt.rows=existingRows;
+  if (receipt.response.lancamentos) receipt.response.lancamentos = receipt.response.lancamentos.map((old:any)=>existingRows.find(row=>row.id===old.id)||old);
+  else if(receipt.response.lancamento&&existingRows[0])receipt.response.lancamento=existingRows[0];
+  if(receipt.response.atualizados)receipt.response.atualizados=receipt.response.atualizados.map((old:any)=>existingRows.find(row=>row.id===old.id)||old);
   const tempos: TempoOperacao[] = [];
   for (const tempo of receipt.tempos || []) {
     const current = await getDocFromServer(doc(requireDb(), 'tempos_operacao', tempo.id));
@@ -76,6 +80,8 @@ export async function commitLancamentoConfirmation<T>(
       if (snapshot.exists()) previous.set(operadores[i], snapshot.data().tempo);
     }
     const tempos = await buildTempos(previous);
+    const journal=await prepareLaunchJournal(transaction,db,lancamentos);
+    if(journal&&lancamentos.some(row=>journal.prior.has(row.id)))throw Object.assign(Error('ID de lançamento já existente.'),{statusCode:409});
     const receipt = JSON.parse(JSON.stringify({ fingerprint: identity.fingerprint, response, tempos }));
     if (Buffer.byteLength(JSON.stringify(receipt)) > 750_000) {
       throw Object.assign(new Error('Conteúdo do lote muito grande. Divida em lotes menores.'), { statusCode: 400 });
@@ -89,6 +95,7 @@ export async function commitLancamentoConfirmation<T>(
       transaction.set(cursors[index], { tempo });
     }
     transaction.set(receiptRef, receipt);
+    applyLaunchJournal(transaction,db,journal,lancamentos.length+tempos.length*2+1);
     return { response, tempos, replayed: false };
   });
   recordDbUsage('Firebase / confirmação de pedidos',{writes:result.replayed?0:lancamentos.length+result.tempos.length*2+1,skipped:result.replayed?1:0});
@@ -99,6 +106,7 @@ export async function commitLancamentoConfirmation<T>(
 // Mirror the durable journal with original document IDs and timestamps. A canonical
 // receipt commits atomically with the rows; replays never rewrite confirmed records.
 export async function espelharContingenciaFirebase(id:string, receipt:Receipt) {
+  if(firebasePrimaryTarget())throw Error('Espelhamento do diário histórico desativado no novo banco principal.');
   if(!/^[a-zA-Z0-9_-]{16,100}$/.test(id)) throw new Error('Identificador de diário inválido.');
   const db=requireDb();
   // Provisional scans are backed up in the canonical config receipt only.

@@ -1,10 +1,12 @@
+import {claimFirestoreWriter,hasFirestoreWriterLease} from './server/firestoreBudget';
 import {RetryBackoff} from './server/retryBackoff';
+import {firebasePrimaryTarget} from './server/migrationAuthority';
 import {resourceBudget} from './server/resourceBudgetManager';
 import { RECOVERY_INBOX, normalizeRecoveryCode, recordRecoveryScan, recoveryPortalHtml } from './server/recoveryPortal';
 import { positiveMaterials } from './src/utils/materialQuantity';
 import {redisPrimaryWriteAllowed,assertPrimaryModeCompatible} from './server/redisPrimaryCaixas';
 import {getDbUsage} from './server/dbUsage';
-import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency, probeFirestoreQuotaRecovery } from './server/firebase';
+import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency, probeFirestoreQuotaRecovery, verifyMigrationHandoff } from './server/firebase';
 import { readSessionCookie } from './server/sessionSecurity';
 import { createSecurity } from './server/securityMiddleware';
 import { getRedisClient } from './server/redis';
@@ -70,8 +72,9 @@ if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.en
 const security = createSecurity({redis:getRedisClient,findUser:id=>db.getSupervisorById(id),secret:process.env.SESSION_SECRET,origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,production:process.env.NODE_ENV==='production'});
 const recoveryGate=new OperationalRecoveryGate();
 const redisPrimary=process.env.REDIS_PRIMARY_TEMPORARY==='true';
+const migrationMaintenance=process.env.CD_MIGRATION_MAINTENANCE==='true';
 function recoveredDependencies(){
-  return isRedisAvailable() && (redisPrimary||isFirestoreIdentityReady()) && db.hasRecoveredOperationalData();
+  return isRedisAvailable() && (redisPrimary||isFirestoreIdentityReady()) && hasFirestoreWriterLease() && db.hasRecoveredOperationalData();
 }
 function recoveryPortalReady(){return !redisPrimary && !recoveryGate.ready() && isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveryAccess();}
 function recoveryRoute(method:string,p:string){return (method==='GET'&&['/api/auth/session','/api/recovery/operators','/api/recovery/lookup','/api/admin/recovery-queue'].includes(p))||(method==='POST'&&['/api/auth/login','/api/auth/logout','/api/recovery/scan'].includes(p));}
@@ -98,6 +101,9 @@ app.use((req,res,next)=>{
 });
 
 app.use('/api', (req, res, next) => {
+  if(migrationMaintenance&&!['GET','HEAD','OPTIONS'].includes(req.method)&&!['/auth/login','/auth/logout','/auth/activity','/auth/unlock-session','/auth/verify-admin-key','/admin/picking/check-base','/caixas_base_check'].includes(req.path.toLowerCase().replace(/\/+$/,''))){
+    res.setHeader('Retry-After','60');return res.status(503).json({error:'Manutenção de migração em andamento. Sua fila não foi confirmada; mantenha a lista para tentar novamente após a liberação.',code:'MIGRATION_MAINTENANCE'});
+  }
   if(recoveryPortalReady()&&recoveryRoute(req.method,'/api'+req.path))return next();
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
       req.path.toLowerCase().replace(/\/+$/, '') !== '/auth/logout' &&
@@ -210,7 +216,7 @@ setInterval(() => {
 app.get('/api/ready', (_req: Request, res: Response) => {
   const ready = operationalDataReady();
   res.setHeader('Cache-Control', 'no-store');
-  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering', redisPrimary, missingMonths:ready?db.getMissingLaunchMonths():[] });
+  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering', redisPrimary, firebasePrimary:firebasePrimaryTarget(),maintenance:migrationMaintenance,commit:process.env.RENDER_GIT_COMMIT||null, missingMonths:ready?db.getMissingLaunchMonths():[] });
 });
 
 // Liveness only; readiness is exposed separately without operational details.
@@ -2541,8 +2547,9 @@ async function startServer() {
     if (event.result === 'failed' || event.result === 'timeout') writeSync(2, line + '\n');
     else console.info(line);
   };
-  if(!redisPrimary)await runStartupStage('redis_primary_guard',20000,()=>assertPrimaryModeCompatible(getRedisClient()),log);
   if(!redisPrimary)await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
+  if(!redisPrimary)await runStartupStage('redis_primary_guard',30000,()=>assertPrimaryModeCompatible(getRedisClient(),process.env,()=>verifyMigrationHandoff(getRedisClient())),log);
+  if(firebasePrimaryTarget())await runStartupStage('firebase_writer',30000,async()=>{const {getFirestoreDb}=await import('./server/firebase');await claimFirestoreWriter(getFirestoreDb());},log);
   console.info(redisPrimary?'Modo Redis principal; Firebase suspenso.':isFirestoreQuotaContingency() ? 'Identidade técnica Firebase autenticada; leitura indisponível por cota.' : 'Identidade técnica Firebase validada; acesso de leitura confirmado.');
   await runStartupStage('redis_ping', 20000, async () => {
     const client = getRedisClient();
@@ -2586,7 +2593,7 @@ async function startServer() {
     });
   }
 
-  if(redisPrimary){
+  if(redisPrimary||firebasePrimaryTarget()){
     await requireOperationalStartup(recover);
     console.info('[Startup] Redis operacional validado antes da abertura HTTP.');
   }
@@ -2595,7 +2602,7 @@ async function startServer() {
     const recoverAndStart=async()=>{
       if(!await recover()||workersStarted)return;
       workersStarted=true;
-      if(!db.hasIncompleteHistory())setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
+      if(!migrationMaintenance&&!db.hasIncompleteHistory())setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
       console.info('[Recuperação] Interface original liberada:',JSON.stringify({redisPrimary,missingMonths:db.getMissingLaunchMonths()}));
     };
     void recoverAndStart();
@@ -2604,7 +2611,7 @@ async function startServer() {
     let reconcilingPicking=false;
     const pickingBackoff=new RetryBackoff(redisPrimary?240_000:60_000,900_000);
     const reconcilePicking=async()=>{
-      if(reconcilingPicking||!pickingBackoff.ready()||!operationalDataReady()||db.hasIncompleteHistory())return;
+      if(migrationMaintenance||reconcilingPicking||!pickingBackoff.ready()||!operationalDataReady()||db.hasIncompleteHistory())return;
       reconcilingPicking=true;
       try{
         const updated=await resourceBudget.run('picking-auto','optional',()=>db.reconciliarPickingAutomatico());
@@ -2616,10 +2623,17 @@ async function startServer() {
     };
     setTimeout(()=>void reconcilePicking(),90_000).unref();
     setInterval(()=>void reconcilePicking(),redisPrimary?120_000:30_000).unref();
+    if(firebasePrimaryTarget()&&!migrationMaintenance){
+      const compactBackoff=new RetryBackoff(300000,3600000);let compactRunning=false;
+      setInterval(()=>{if(compactRunning||!compactBackoff.ready()||!operationalDataReady())return;compactRunning=true;
+        void resourceBudget.run('firestore-checkpoint','optional',async()=>{const {compactMigratedLaunches}=await import('./server/firebase');await compactMigratedLaunches();})
+        .then(()=>compactBackoff.success()).catch(()=>{compactBackoff.failure();console.warn('[Checkpoint] Compactação adiada; diário durável preservado.');}).finally(()=>{compactRunning=false;});
+      },300000).unref();
+    }
     setInterval(()=>resourceBudget.memorySnapshot(true),15_000).unref();
     setInterval(()=>void resourceBudget.refreshProvider(),300_000).unref();
     setInterval(()=>console.info('[Consumo] rotinas:',JSON.stringify(getDbUsage())),15*60_000).unref();
-    if(!redisPrimary&&process.env.FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED==='true'&&process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
+    if(!migrationMaintenance&&!firebasePrimaryTarget()&&!redisPrimary&&process.env.FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED==='true'&&process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
       let running=false;
       const mirror=async()=>{
         if(running||!operationalDataReady())return;

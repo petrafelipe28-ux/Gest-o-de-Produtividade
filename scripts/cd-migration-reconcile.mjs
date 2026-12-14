@@ -103,11 +103,11 @@ export function reconcile(snapshot){
  for(const r of confirmed)add('lancamentos',r.id,r);
  // Zero-material provisional rows must not be fabricated as confirmed launches.
  // Preserve them explicitly, with the original receipts, for the recovery adapter.
- for(const r of provisional)add('config','migration_provisional_'+r.id,{row:r,status:'pending_not_confirmed'});
+ for(const r of provisional)add('lancamentos',r.id,r);
  for(const {id,r} of receipts){
   if(!r?.response||!Array.isArray(r.tempos))continue;
   add('config','confirmacao_lancamento_'+id,{
-   fingerprint:r.fingerprint,response:r.response,tempos:r.tempos,
+   fingerprint:r.fingerprint,response:r.response,tempos:r.tempos,rows:r.rows,
    contingenciaMirrorDigest:digest(JSON.stringify([r.fingerprint,r.rows,r.tempos,r.response])),
    migrationReceipt:r
   });

@@ -1,4 +1,5 @@
 import {resourceBudget} from './resourceBudgetManager';
+import {firebasePrimaryTarget,currentMigrationCertificate} from './migrationAuthority';
 import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown,type RemoteOutcome} from './pickingBaseRemote';
 import type {Identification} from './pickingBaseReconciliation';
 import { PickingBaseIndex, planPickingCompletion, pickingAllowedWithHistoryGap } from './pickingBaseReconciliation';
@@ -64,6 +65,8 @@ import {
 import { hashPassword, FELIPE_DEFAULT_PASSWORD, ADMIN_MASTER_KEY } from './authSecurity';
 import { 
   syncFromFirestore,
+  carregarEstadoMigradoFirestore,
+  resetMigratedMetrics,
   getStartupCaixasRevision,
   isFirestoreQuotaContingency,
   salvarEstadoAtividadeFirestore,
@@ -336,6 +339,7 @@ class Database {
     const {caixa,pedido,itens}=rows[0];return {caixa,pedido,itens};
   }
   public async initialize(quotaCacheBoot = false): Promise<boolean> {
+    if(firebasePrimaryTarget())return this.initializeMigratedFirestore();
     this.recoveryAccessReady=false;
     this.missingLaunchMonths=[];
     this.lancamentosRecoveryBlocked = true;
@@ -497,11 +501,30 @@ class Database {
       await this.recuperarContingencia();
       await saveDatabaseStateToUpstash(this.data, Boolean(verifiedCaixasRevision));
       if (this.lancamentosDirtyToken) {
-        await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
+        if(!firebasePrimaryTarget())await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
         this.lancamentosDirtyToken = undefined;
       }
     }
     return ready;
+  }
+
+  private async initializeMigratedFirestore():Promise<boolean>{
+    this.lancamentosRecoveryBlocked=true;this.reiniciosRecoveryBlocked=true;this.recoveryAccessReady=false;
+    this.caixasBaseStatus={ready:false};currentMigrationCertificate();
+    const recovered=await carregarEstadoMigradoFirestore();
+    this.data={...recovered.data,deleted_separadores:[],corte_metricas_data:recovered.data.corte_metricas_data||'',exclusoes_metricas_antigas:recovered.data.exclusoes_metricas_antigas||[]} as DatabaseSchema;
+    this.pendingCaixas=[];this.primaryCaixas=[];this.pendingRaw=recovered.pendingRaw;
+    this.pendingLancamentosCount=0;this.firebaseMirrorConfirmedCount=0;this.missingLaunchMonths=[];
+    this.lancamentosDirtyToken=undefined;this.lancamentosCacheRecoveryError=false;this.reiniciosCacheRecoveryError=false;
+    this.intervalosExcluidos=new Set(recovered.exclusoes.map((r:any)=>JSON.stringify([r.operadorId,r.intervaloId])));
+    this.cloudCaixasTotal=this.data.caixas_base.length;this.caixasCloudRevision=recovered.revision;
+    this.caixasCacheRevision++;this.launchIndex.invalidate();this.caixasFreshness.seedValidated(recovered.revision);
+    this.caixasSnapshotProof={rows:this.data.caixas_base,revision:recovered.revision,auditedAt:Date.now()};
+    this.activityStatesLoaded=true;this.isCloudReady=true;this.lastFirebaseSync=new Date().toISOString();
+    this.caixasBaseStatus={ready:true,validated:true,snapshotCount:this.data.caixas_base.length};
+    this.lancamentosRecoveryBlocked=false;this.reiniciosRecoveryBlocked=false;
+    console.info('[Migração] Fonte Firebase recuperada; cache Redis não foi usado como autoridade.',JSON.stringify({caixas:this.data.caixas_base.length,lancamentos:this.data.lancamentos.length,supervisores:this.data.supervisores.length,separadores:this.data.separadores.length}));
+    return true;
   }
 
   private pendingLancamentosCount = 0;
@@ -509,7 +532,7 @@ class Database {
   private firebaseMirrorQuotaBlocked = false;
   private mirrorBlockedUntil=0;
   private mirrorSnapshot?:{revision:string;loadedAt:number;receipts:Array<{id:string;receipt:Receipt;digest:string}>;ack:Record<string,string>};
-  private contingenciaAtiva() { return process.env.REDIS_PRIMARY_TEMPORARY==='true' || modoContingencia() || this.pendingLancamentosCount > 0; }
+  private contingenciaAtiva() { return !firebasePrimaryTarget()&&(process.env.REDIS_PRIMARY_TEMPORARY==='true' || modoContingencia() || this.pendingLancamentosCount > 0); }
   private async recuperarContingencia() {
     const receipts = await loadContingencia();
     this.pendingLancamentosCount = receipts.reduce((n, r) => n + r.rows.length, 0);
@@ -752,7 +775,7 @@ class Database {
       await this.recuperarContingencia();
       await saveDatabaseStateToUpstash(this.data);
       if (this.lancamentosDirtyToken) {
-        await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
+        if(!firebasePrimaryTarget())await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
         this.lancamentosDirtyToken = undefined;
       }
     }
@@ -805,6 +828,7 @@ class Database {
   private combinedRevision = -1;
 
   private async refreshCaixasPendentes(strict=false): Promise<void> {
+    if(firebasePrimaryTarget())return; // The reconciled supplement is part of the canonical snapshot.
     if (this.pendingRead) { await this.pendingRead; if(!strict)return; }
     if (!strict&&Date.now() < this.pendingCheckedUntil) return;
     this.pendingRead = (async () => {
@@ -1785,7 +1809,7 @@ class Database {
    * inventing item quantities or beep times. This is a level-3 admin operation. */
   public async importarPickingAdministrativo(input: unknown, actor: {name:string;email:string}) {
     const bad=(message:string,statusCode=400)=>Object.assign(new Error(message),{statusCode});
-    if(!this.contingenciaAtiva())throw bad('Importação administrativa exige o diário durável de contingência.',503);
+    if(!this.contingenciaAtiva()&&!firebasePrimaryTarget())throw bad('Importação administrativa exige um diário durável confirmado.',503);
     const body=input as {rows?:unknown;allowProvisional?:unknown;day?:unknown;allowInactiveHistorical?:unknown;captureMode?:unknown;correctProductionDate?:unknown};
     if(!body||!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>32)throw bad('Informe de 1 a 32 pedidos por lote.');
     const today=getSaoPauloDateStr(Date.now());
@@ -1912,7 +1936,7 @@ class Database {
   /** Bounded, durable completion of existing provisional rows. No new launch,
    * no changed date/operator, and no fabricated scan time. */
   public async reconciliarPickingAutomatico(){
-    if(this.lancamentosWritesPending||!this.contingenciaAtiva()||!this.caixasBaseStatus.ready||!this.data.lancamentos.some(row=>row.pedidoPendente))return [];
+    if(this.lancamentosWritesPending||(!this.contingenciaAtiva()&&!firebasePrimaryTarget())||!this.caixasBaseStatus.ready||!this.data.lancamentos.some(row=>row.pedidoPendente))return [];
     await this.ensureCaixasAtualizadas();
     await this.recoverPickingBaseVerification();
     if(this.lancamentosWritesPending)return [];
@@ -2960,7 +2984,7 @@ class Database {
     if (this.contingenciaAtiva()) throw Object.assign(new Error('Edição bloqueada enquanto houver lançamentos pendentes de conciliação.'), {statusCode:503});
     // One Firestore batch: prevent a reported failure after only part of the edit commits.
     if (items.length > 400) throw Object.assign(new Error('Edite até 400 lançamentos por vez.'), { status: 400 });
-    this.lancamentosDirtyToken = await marcarMutacaoLancamentos();
+    this.lancamentosDirtyToken = firebasePrimaryTarget()?undefined:await marcarMutacaoLancamentos();
     try {
       const saved = await batchSaveToFirestore('lancamentos', items);
       if (saved !== items.length) throw new Error('A edição não foi confirmada pelo Firestore.');
@@ -2975,7 +2999,7 @@ class Database {
     await sharePointOutbox.stage(previousOrders.filter(row=>!this.data.lancamentos.some(l=>l.pedido===row.pedido)),'DELETE').catch(()=>console.error('[SharePoint] Retirada de pedido anterior pendente de auditoria.'));
     await sharePointOutbox.stage(items).catch(()=>console.warn('[SharePoint] Atualização será recuperada pela reconciliação.'));
     try {
-      await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
+      if(!firebasePrimaryTarget())await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
       this.lancamentosDirtyToken = undefined;
     } catch {
       this.lancamentosRecoveryBlocked = true;
@@ -2998,7 +3022,7 @@ class Database {
       const lotes = [...new Map(removed.filter(l => l.loteConfirmacaoId).map(l => [
         JSON.stringify([l.separador_id, l.loteConfirmacaoId]), {operadorId:l.separador_id,loteId:l.loteConfirmacaoId!,timestampConfirmacao:l.loteConfirmadoEm || l.data}
       ])).values()].filter(lote => !remaining.some(l => l.separador_id === lote.operadorId && l.loteConfirmacaoId === lote.loteId));
-      this.lancamentosDirtyToken = await marcarMutacaoLancamentos();
+      this.lancamentosDirtyToken = firebasePrimaryTarget()?undefined:await marcarMutacaoLancamentos();
       let marks: TempoOperacao[];
       try {
         marks = await excluirLancamentosConfirmados(removed.map(l => l.id), lotes);
@@ -3013,7 +3037,7 @@ class Database {
       for (const t of marks || []) if (!this.data.tempos_operacao.some(x => x.id === t.id)) this.data.tempos_operacao.push(t);
       this.persist();
       try {
-        await publicarMutacaoLancamentos(remaining, this.lancamentosDirtyToken, this.data.tempos_operacao);
+        if(!firebasePrimaryTarget())await publicarMutacaoLancamentos(remaining, this.lancamentosDirtyToken, this.data.tempos_operacao);
         this.lancamentosDirtyToken = undefined;
       } catch (error) {
         this.lancamentosRecoveryBlocked = true;
@@ -3279,20 +3303,12 @@ class Database {
     return this.data.config_tempos_operacao;
   }
 
-  public async updateConfigTemposOperacao(updates: Partial<ConfigTemposOperacao>, autor?: string): Promise<ConfigTemposOperacao> {
-    if (!this.data.config_tempos_operacao) {
-      this.data.config_tempos_operacao = { limiarPausaProlongadaMinutos: 60 };
-    }
-    if (typeof updates.limiarPausaProlongadaMinutos === 'number' && updates.limiarPausaProlongadaMinutos >= 5) {
-      this.data.config_tempos_operacao.limiarPausaProlongadaMinutos = updates.limiarPausaProlongadaMinutos;
-    }
-    this.data.config_tempos_operacao.updatedAt = new Date().toISOString();
-    this.data.config_tempos_operacao.updatedBy = autor || 'Admin';
-
-    saveConfigTemposOperacaoToUpstash(this.data.config_tempos_operacao).catch(console.warn);
-    saveDocumentToFirestore('config', 'tempos_operacao', this.data.config_tempos_operacao).catch(console.warn);
-
-    return this.data.config_tempos_operacao;
+  public async updateConfigTemposOperacao(updates:Partial<ConfigTemposOperacao>,autor?:string):Promise<ConfigTemposOperacao>{
+    const candidate={...(this.data.config_tempos_operacao||{limiarPausaProlongadaMinutos:60}),updatedAt:new Date().toISOString(),updatedBy:autor||'Admin'};
+    if(typeof updates.limiarPausaProlongadaMinutos==='number'&&updates.limiarPausaProlongadaMinutos>=5)candidate.limiarPausaProlongadaMinutos=updates.limiarPausaProlongadaMinutos;
+    await saveDocumentToFirestore('config','tempos_operacao',candidate);
+    this.data.config_tempos_operacao=candidate;
+    void saveConfigTemposOperacaoToUpstash(candidate).catch(console.warn);return candidate;
   }
 
   public async registrarConfirmacaoLote(params: {
@@ -3648,7 +3664,10 @@ class Database {
     return matching.sort((a, b) => b.timestampReinicioMs - a.timestampReinicioMs)[0];
   }
 
-  public async reiniciarMetricasProdutividade(params: {
+  public reiniciarMetricasProdutividade(params: Parameters<Database['performReiniciarMetricasProdutividade']>[0]) {
+    return this.runLancamentosWrite(()=>this.performReiniciarMetricasProdutividade(params));
+  }
+  private async performReiniciarMetricasProdutividade(params: {
     colaboradorId: string; // 'todos' ou ID específico
     periodo: 'hoje' | 'esta_semana';
     adminEmail: string;
@@ -3696,6 +3715,15 @@ class Database {
       criadoEm: nowIso
     };
 
+    const affected=new Set(colaboradoresAfetados.map(c=>c.id));
+    if(firebasePrimaryTarget()){
+      const ids=(this.data.tempos_operacao||[]).filter(record=>{
+        const timestamp=Date.parse(record.timestampConfirmacao),day=getBrazilLocalTime(new Date(timestamp)).date;
+        return timestamp<=nowMs&&day>=dataInicio&&day<=dataFim&&affected.has(record.operadorId);
+      }).map(record=>record.id);
+      const states=(this.data.estados_atividade||[]).filter(e=>affected.has(e.operadorId)).map(e=>({...e,status:'ativo',encerradoEm:null,encerradoPor:null,ociosidadeAdicionalConsolidadaMinutos:0,updatedAt:nowIso}));
+      await resetMigratedMetrics(reinicioRecord,ids,states,[...affected]);
+    }else{
     // O marcador preserva o corte dos relatórios derivados de lançamentos operacionais.
     // Os tempos originais são removidos fisicamente, antes de confirmar sucesso.
     await excluirTemposOperacaoFirestore({
@@ -3704,6 +3732,7 @@ class Database {
       operadorId: params.colaboradorId === 'todos' ? undefined : params.colaboradorId
     });
     await saveDocumentToFirestore('reinicios_produtividade', reinicioRecord.id, reinicioRecord);
+    }
     this.data.tempos_operacao = (this.data.tempos_operacao || []).filter(record => {
       const timestamp = Date.parse(record.timestampConfirmacao);
       const day = getBrazilLocalTime(new Date(timestamp)).date;
@@ -3714,7 +3743,7 @@ class Database {
 
     // 2. Limpa cache de último bipe e encerramento para os colaboradores afetados
     for (const c of colaboradoresAfetados) {
-      await clearOperadorUltimoBip(c.id);
+      try{await clearOperadorUltimoBip(c.id);}catch{console.warn('[Métricas] Limpeza do cache auxiliar adiada; reinício durável preservado.');}
 
       if (this.data.estados_atividade) {
         const est = this.data.estados_atividade.find(e => e.operadorId === c.id);
