@@ -1,3 +1,4 @@
+import {resourceBudget} from './resourceBudgetManager';
 import fs from 'fs';
 import path from 'path';
 import {sharePointOutbox} from './sharepointOutbox';
@@ -83,8 +84,10 @@ class SharePointService {
       if(reconciling)return;
       reconciling=true;
       try{
-        await sharePointOutbox.stage(getHistory(),'UPSERT',false,true);
-        await sharePointOutbox.refresh();
+        await resourceBudget.run('sharepoint-history-reconcile','optional',async()=>{
+          await sharePointOutbox.stage(getHistory(),'UPSERT',false,true);
+          await sharePointOutbox.refresh();
+        });
         this.queue=this.queue.filter(item=>item.tipo_evento!=='LANCAMENTO_EXPEDICAO');
         this.saveQueue();
       }catch{console.warn('[SharePoint] Reconciliação da fila pendente; será repetida.');}
@@ -252,7 +255,7 @@ class SharePointService {
   }
 
   public async processQueue() {
-    if(this.getHistory&&this.config.enabled&&this.config.syncLancamentos&&allowedWebhook(this.config.webhookUrl))void sharePointOutbox.dispatch(this.config.webhookUrl,this.getHistory);
+    if(this.getHistory&&this.config.enabled&&this.config.syncLancamentos&&allowedWebhook(this.config.webhookUrl))void resourceBudget.run('sharepoint-dispatch','optional',()=>sharePointOutbox.dispatch(this.config.webhookUrl,this.getHistory!));
     if (this.isProcessing || this.queue.length === 0 || !this.config.enabled || !allowedWebhook(this.config.webhookUrl)) {
       return;
     }

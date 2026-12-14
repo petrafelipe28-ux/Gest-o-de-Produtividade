@@ -1,3 +1,4 @@
+import {resourceBudget} from './resourceBudgetManager';
 import {isBorgesDateCorrection,isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
 import { createHash } from 'node:crypto';
 import type { Lancamento, TempoOperacao } from '../src/types';
@@ -54,6 +55,8 @@ redis.call('HSET', KEYS[1], unpack(fields))
 redis.call('HINCRBY', KEYS[1], '__revision', 1)
 redis.call('PERSIST', KEYS[1])
 return ARGV[2]`;
+// COMMIT checks one alias at a time, followed by a single HSET and metadata writes.
+resourceBudget.registerScript(COMMIT,args=>{try{return 5+JSON.parse(String(args[5])).length;}catch{return 3505;}});
 export async function commitContingencia(identity: Identity, rows: Lancamento[], response: any, tempos: TempoOperacao[]) {
   const aliases = [...new Set(rows.flatMap(row => [...caixaAliases(row.caixa), ...caixaAliases(row.pedido || '')]).map(k => 'a:' + k))];
   if (aliases.length > 3500) throw fail('Divida o lote de contingência em lotes menores.');
@@ -243,6 +246,8 @@ redis.call('HSET',KEYS[1],ARGV[3],ARGV[4])
 redis.call('HINCRBY',KEYS[1],'__revision',1)
 redis.call('PERSIST',KEYS[1])
 return 1`;
+// RECONCILE_673 reads and writes each affected receipt and alias exactly once.
+resourceBudget.registerScript(RECONCILE_673,args=>{try{return 6+2*(JSON.parse(String(args[3])).length+JSON.parse(String(args[4])).length);}catch{return 12006;}});
 export async function reconciliarDiario673(identity:Identity, additions:Lancamento[], replacements:Array<{original:Lancamento;next:Lancamento}>){
   const c=client(),fields=await c.hgetall(JOURNAL),auditKey='c:'+identity.id,newField='r:'+identity.id;
   if(fields[auditKey]){
