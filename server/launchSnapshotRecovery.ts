@@ -15,7 +15,7 @@ export async function recoverPartitionedSnapshot(manifest:any,read:(index:number
   }
   proofs.push([p.count,p.checksum]);
  }
- if(manifest.kind!==kind||rows.length!==manifest.count||hash(JSON.stringify({version:1,kind,parts:proofs}))!==manifest.digest)throw Error('Checksum integral de recuperação divergente.');
+ if(manifest.kind!==kind||rows.length!==manifest.count||hash(JSON.stringify({version:1,kind,sequence:manifest.sequence,revision:manifest.revision,parts:proofs}))!==manifest.digest)throw Error('Checksum integral de recuperação divergente.');
  if(kind==='boxes'&&new Set(rows.map(row=>row.caixa.trim().toUpperCase())).size!==rows.length)throw Error('Caixas duplicadas na cópia canônica.');
  return rows;
 }
@@ -48,7 +48,7 @@ export function buildPartitionedSnapshot(rows:readonly any[],kind:'launches'|'bo
  }
  if(pending.length||!groups.length)groups.push(pending);
  const raw=groups.map(g=>({payload:JSON.stringify(g),count:g.length}));
- const proofs=raw.map(p=>[p.count,hash(p.payload)]),digest=hash(JSON.stringify({version:1,kind,parts:proofs}));
+ const proofs=raw.map(p=>[p.count,hash(p.payload)]),digest=hash(JSON.stringify({version:1,kind,sequence,revision,parts:proofs}));
  const manifest={version:1,status:'canonical_verified',kind,digest,count:rows.length,parts:raw.length,sequence,revision};
  const parts=raw.map((p,index)=>({...p,index,snapshot:digest,checksum:hash(p.payload)}));return {manifest,parts};
 }

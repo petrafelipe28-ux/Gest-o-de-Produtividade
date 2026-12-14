@@ -2,7 +2,7 @@
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 const root='projects/cd-produtividade/databases/(default)/documents/';
-const allowed=new Set(['caixas_base','lancamentos','supervisores','separadores','tempos_ociosos','tempos_operacao','reinicios_produtividade','produtos','zeragens_metricas','exclusoes_metricas_antigas','caixas_base_changes','config']);
+const allowed=new Set(['caixas_base','lancamentos','supervisores','separadores','tempos_ociosos','tempos_operacao','reinicios_produtividade','produtos','zeragens_metricas','exclusoes_metricas_antigas','caixas_base_changes','config','_launch_snapshots','_canonical_caixas_snapshots']);
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const bytes=o=>Buffer.byteLength(JSON.stringify(o));
 function field(v,depth=0){
@@ -36,7 +36,7 @@ function plan(records){
  const seen=new Set(),writes=[];
  for(const r of records){
   if(!allowed.has(r.collection)||typeof r.id!=='string'||!r.id||r.id.includes('/')||['.','..'].includes(r.id)||/^__.*__$/.test(r.id)||Buffer.byteLength(r.id)>1500)throw Error('invalid_destination');
-  if(r.collection!=='config'&&r.data?.id!==r.id)throw Error('id_mismatch');
+  if(!['config','_launch_snapshots','_canonical_caixas_snapshots'].includes(r.collection)&&r.data?.id!==r.id)throw Error('id_mismatch');
   const name=root+r.collection+'/'+r.id;
   if(seen.has(name))throw Error('duplicate_destination');seen.add(name);
   const write={update:{name,fields:fields(r.data)},currentDocument:{exists:false}};

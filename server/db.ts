@@ -84,6 +84,7 @@ import {
   carregarTodasCaixasFirestore,
   carregarSnapshotCaixas,
   getCaixasRevision,
+  getOperationalCaixasRevision,
   excluirTemposOperacaoFirestore,
   checkpointCaixasRestauradas,
   carregarNovasCaixasFirestore,
@@ -786,7 +787,7 @@ class Database {
   private caixasCloudRevision: string | null = null;
   private caixasSnapshotProof: {rows:CaixaBase[];revision:string;auditedAt:number}|null=null;
   private readonly caixasFreshness = new CaixasFreshness({
-    probe: () => getDurableCaixasRevision(),
+    probe: () => firebasePrimaryTarget()?getOperationalCaixasRevision():getDurableCaixasRevision(),
     reload: validate => this.reloadCaixasSnapshot(validate)
   });
 
@@ -908,6 +909,12 @@ class Database {
   private async reloadCaixasSnapshot(validate: boolean): Promise<{ revision: string; validated: boolean }> {
     if (this.caixasReloadPromise) return this.caixasReloadPromise;
     this.caixasReloadPromise = (async () => {
+      if(firebasePrimaryTarget()){
+        const snapshot=await carregarSnapshotCaixas();
+        if(snapshot.revision!==this.caixasCloudRevision){this.data.caixas_base=snapshot.items;this.cloudCaixasTotal=snapshot.items.length;this.caixasCacheRevision++;}
+        this.caixasCloudRevision=snapshot.revision;this.caixasBaseStatus={ready:true,validated:true,snapshotCount:snapshot.items.length};
+        this.caixasSnapshotProof={rows:this.data.caixas_base,revision:snapshot.revision,auditedAt:Date.now()};return {revision:snapshot.revision,validated:true};
+      }
       const proof=this.caixasSnapshotProof;
       // Verify against the authoritative revision and atomic Redis count. A full
       // scan is still mandatory on changes, uncertain state or hourly integrity audit.
@@ -1070,6 +1077,7 @@ class Database {
 
   // --- Supervisores ---
   public getSupervisores(): Supervisor[] {
+    if(firebasePrimaryTarget()){if(!this.data.supervisores.length)throw Error('Contas canônicas indisponíveis. Nenhuma conta padrão foi criada.');return this.data.supervisores;}
     if (!this.data.supervisores || this.data.supervisores.length === 0) {
       this.data.supervisores = [...INITIAL_SUPERVISORES];
     } else {
@@ -1423,6 +1431,8 @@ class Database {
   }
 
   private async findCaixaByCodeRemote(clean:string):Promise<CaixaBase|undefined>{
+    if(firebasePrimaryTarget())return this.findCaixaByCodeSync(clean); // Complete canonical RAM snapshot: never resurrect a stale Redis alias.
+
 
     // 1. Busca síncrona na memória local
     const inMem = this.findCaixaByCodeSync(clean);

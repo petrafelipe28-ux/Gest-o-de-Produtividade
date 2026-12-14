@@ -27,7 +27,7 @@ async function main(){
   const {testMigrationReconciliation}=await import('./cd-migration-self-test.mjs');
   await testMigrationReconciliation();return;
  }
- const e=process.env,compactOnly=process.argv.includes('--audit-compact'),audit=compactOnly||process.argv.includes('--audit'),importing=process.argv.includes('--import');
+ const e=process.env,compactOnly=process.argv.includes('--audit-compact')||process.argv.includes('--audit-handoff'),audit=compactOnly||process.argv.includes('--audit'),importing=process.argv.includes('--import');
  if((!audit&&!importing)||audit&&importing||e.CD_MIGRATION_CAPTURE_AUTHORIZED!=='yes')throw Error('authorization_required');
  // A live archive can be audited, but cannot authorize a cutover or import.
  if(importing&&e.CD_MIGRATION_PAUSED!=='yes')throw Error('source_pause_required');
@@ -56,11 +56,18 @@ async function main(){
   const {recoverCompactCaixas,inspectLegacyBoxEnvelopes,compareLegacyDeletionProof}=await import('../server/compactCaixasRecovery.ts');
   const prefix=root+'/_migration_compact_caixas/'+id,manifest=decode(await get(prefix));
   if(manifest.digest!==id)throw Error('compact_manifest_mismatch');
-  const verified=await recoverCompactCaixas(manifest,async index=>decode(await get(prefix+'-p'+index)),receipts);
+  const kinds=new Map();
+  const verified=await recoverCompactCaixas(manifest,async index=>{const part=decode(await get(prefix+'-p'+index));for(const r of JSON.parse(part.payload))kinds.set(r.row.id,r.kind);return part;},receipts);
   const archiveSnapshot=await readArchive();
   const changes=archiveSnapshot.hashes?.['upstash:caixas_base:confirmed_changes:v1']?.entries;
   if(!Array.isArray(changes))throw Error('legacy_box_journal_missing');
   const legacyEnvelopes=inspectLegacyBoxEnvelopes(verified.items,changes);
+  if(process.argv.includes('--audit-handoff')){
+   const {compileHandoff}=await import('./cd-migration-handoff-plan.mjs');
+   const compiled=compileHandoff(archiveSnapshot,verified.items.filter(r=>kinds.get(r.id)==='base'),verified.items.filter(r=>kinds.get(r.id)==='overlay'),{baseRevision:manifest.baseRevision,baseCount:manifest.baseCount,overlayRevision:manifest.overlayRevision,overlayCount:manifest.overlayCount,overlayReceipts:receipts,frozenAt:archiveSnapshot.finished});
+   const p=plan(compiled.records),counts={};for(const r of compiled.records)counts[r.collection]=(counts[r.collection]||0)+1;
+   console.log(JSON.stringify({status:'historical_handoff_plan_readonly_verified',summary:compiled.summary,counts,plannedWrites:p.totalWrites,planId:p.planId,firestoreGets:gets,firestoreWrites:0,redisCommands:0,authorityReady:false}));return;
+  }
   let oldDeletionProof={requests:0,status:'not_requested'};
   if(process.argv.includes('--probe-old-deletions')){
    // Exactly one read of known control metadata, without a token or API key.

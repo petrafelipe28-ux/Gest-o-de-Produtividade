@@ -327,6 +327,8 @@ export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void
  * nenhum snapshot anterior a ressuscite após um restart ou recarregamento.
  */
 export async function markCaixaDeletedInFirestore(id: string, caixaCode?: string): Promise<void> {
+  if(firebasePrimaryTarget())return; // The atomic canonical change journal already preserves the deletion/reinsertion.
+
   const db = getFirestoreDb();
   if (!db) return;
   try {
@@ -352,6 +354,8 @@ export async function markCaixaDeletedInFirestore(id: string, caixaCode?: string
  * Remove uma caixa da lista de exclusões se ela for recriada / adicionada novamente.
  */
 export async function unmarkCaixaDeletedInFirestore(id: string, caixaCode?: string): Promise<void> {
+  if(firebasePrimaryTarget())return; // The atomic canonical change journal already preserves the deletion/reinsertion.
+
   const db = getFirestoreDb();
   if (!db) return;
   try {
@@ -434,6 +438,13 @@ export async function getCaixasRevision(): Promise<string> {
   return snapshot.exists() ? snapshot.data().revision : CAIXAS_INITIAL_REVISION;
 }
 
+let operationalRevision:{value:string;until:number}|undefined;
+let revisionFlight:Promise<string>|undefined;
+export function getOperationalCaixasRevision(){
+ if(operationalRevision&&Date.now()<operationalRevision.until)return Promise.resolve(operationalRevision.value);
+ if(revisionFlight)return revisionFlight;
+ revisionFlight=getCaixasRevision().then(value=>{operationalRevision={value,until:Date.now()+30000};return value;}).finally(()=>{revisionFlight=undefined;});return revisionFlight;
+}
 let caixasRecovery: Promise<import('./caixasUpstashCache').CaixasSnapshot> | null = null;
 let caixasRecoveryBlockedUntil = 0;
 let caixasRecoveryError: any = null;
@@ -587,6 +598,7 @@ async function mutateCaixas(items: any[], deletedIds: string[] = []): Promise<vo
     transaction.set(doc(db, 'caixas_base_changes', after), { sequence, revision: after, items, deletedIds });
     return { before, after };
   });
+  if(firebasePrimaryTarget())operationalRevision={value:after,until:Date.now()+30000};
   recordDbUsage('Firebase / alteração da Base Geral',{writes:items.length+2});
   if(!firebasePrimaryTarget())await patchDurableCaixasInUpstash(before, after, items, deletedIds);
   else if(migratedCaixasCache?.revision===before){
@@ -1285,5 +1297,27 @@ export async function resetMigratedMetrics(marker:any,timeIds:string[],states:an
   for(const id of timeIds)tx.delete(doc(database,'tempos_operacao',id));
   for(const id of operatorIds)tx.delete(doc(database,'config','ultimo_lote_'+createHash('sha256').update(id).digest('hex')));
   tx.set(ref,cleanForFirestore(marker));tx.set(activityRef,{estados});
+ });
+}
+
+export async function compactMigratedBoxes(){
+ if(!firebasePrimaryTarget())return;const database=getFirestoreDb();if(!database)throw Error('Firestore indisponível.');
+ const pointerRef=doc(database,'config','caixas_recovery_snapshot'),pointer=await getDocFromServer(pointerRef);
+ if(!pointer.exists())throw Error('Checkpoint de caixas ausente.');
+ const prefix=pointer.data().snapshot,manifest=await getDocFromServer(doc(database,'_canonical_caixas_snapshots',prefix));
+ if(!manifest.exists())throw Error('Manifesto de caixas ausente.');
+ const revision=await getCaixasRevision(),start=manifest.data().revision;
+ if(revisionSequence(revision)-revisionSequence(start)<128)return;
+ const rows=await recoverBoxesSnapshot(manifest.data(),async i=>{
+  const p=await getDocFromServer(doc(database,'_canonical_caixas_snapshots',prefix+'-p'+i));if(!p.exists())throw Error('Parte de caixas ausente.');return p.data();
+ });
+ const current=await recuperarMudancasCaixas(rows,start,revision);
+ const {buildPartitionedSnapshot}=await import('./launchSnapshotRecovery');
+ const checkpoint=buildPartitionedSnapshot(current,'boxes',revisionSequence(revision),revision);
+ for(let i=0;i<checkpoint.parts.length;i++)await setDoc(doc(database,'_canonical_caixas_snapshots',checkpoint.manifest.digest+'-p'+i),checkpoint.parts[i]);
+ await setDoc(doc(database,'_canonical_caixas_snapshots',checkpoint.manifest.digest),checkpoint.manifest);
+ await runTransaction(database,async tx=>{
+  const saved=await tx.get(pointerRef);if(!saved.exists()||saved.data().snapshot!==prefix)return;
+  tx.set(pointerRef,{snapshot:checkpoint.manifest.digest});
  });
 }

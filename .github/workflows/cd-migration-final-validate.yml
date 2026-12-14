@@ -19,14 +19,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '24.14.1'
       - run: npm ci --include=dev
       - run: npm run lint
       - run: node --test tests/*.test.mjs
-        env:
-          PERFORMANCE_BASELINE_DB_FILE: verification/performance-baseline-db.txt
       - run: python3 tests/lancamentos-cache-lua.test.py && python3 tests/redis-snapshot-lua.test.py && python3 tests/redis-primary-lua.test.py
       - run: npm run build
       - name: Actual native SDK and restricted canonical paths (synthetic only)
@@ -36,3 +35,12 @@ jobs:
           CD_MIGRATION_FIREBASE_EMAIL: ${{ secrets.CD_MIGRATION_FIREBASE_EMAIL }}
           CD_MIGRATION_FIREBASE_PASSWORD: ${{ secrets.CD_MIGRATION_FIREBASE_PASSWORD }}
         run: timeout 90s node scripts/cd-migration-native-probe.mjs --canary
+      - name: Real historical source handoff compiler, read-only
+        env:
+          CD_MIGRATION_CAPTURE_AUTHORIZED: ${{ secrets.CD_MIGRATION_CAPTURE_AUTHORIZED }}
+          CD_MIGRATION_ARCHIVE_PASSWORD: ${{ secrets.CD_MIGRATION_ARCHIVE_PASSWORD }}
+          CD_MIGRATION_FIREBASE_API_KEY: ${{ secrets.CD_MIGRATION_FIREBASE_API_KEY }}
+          CD_MIGRATION_FIREBASE_EMAIL: ${{ secrets.CD_MIGRATION_FIREBASE_EMAIL }}
+          CD_MIGRATION_FIREBASE_PASSWORD: ${{ secrets.CD_MIGRATION_FIREBASE_PASSWORD }}
+          CD_MIGRATION_COMPACT_OVERLAY_RECEIPTS: '5'
+        run: node scripts/cd-migration-operational-import.mjs --audit-handoff

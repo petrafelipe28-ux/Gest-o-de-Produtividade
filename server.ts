@@ -2626,7 +2626,7 @@ async function startServer() {
     if(firebasePrimaryTarget()&&!migrationMaintenance){
       const compactBackoff=new RetryBackoff(300000,3600000);let compactRunning=false;
       setInterval(()=>{if(compactRunning||!compactBackoff.ready()||!operationalDataReady())return;compactRunning=true;
-        void resourceBudget.run('firestore-checkpoint','optional',async()=>{const {compactMigratedLaunches}=await import('./server/firebase');await compactMigratedLaunches();})
+        void resourceBudget.run('firestore-checkpoint','optional',async()=>{const {compactMigratedLaunches,compactMigratedBoxes}=await import('./server/firebase');await compactMigratedLaunches();await compactMigratedBoxes();})
         .then(()=>compactBackoff.success()).catch(()=>{compactBackoff.failure();console.warn('[Checkpoint] Compactação adiada; diário durável preservado.');}).finally(()=>{compactRunning=false;});
       },300000).unref();
     }

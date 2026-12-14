@@ -2,13 +2,8 @@ import {createHash,randomUUID} from 'node:crypto';
 import {doc} from './firestoreBudget';
 import {firebasePrimaryTarget,currentMigrationCertificate} from './migrationAuthority';
 
-export function launchIdentity(value:unknown){
- const clean=String(value||'').trim().toUpperCase().replace(/[\x00-\x1F\x7F]/g,'').trim();
- if(!clean||clean==='PED-000'||clean==='PED-')return '';
- const stripped=clean.replace(/^(CX|PED|BOX|CAIXA|PEDIDO)[-_:\s]*/i,''),digits=stripped.replace(/\D/g,'');
- return digits?'digits:'+digits.replace(/^0+/,''):'prefix:'+stripped;
-}
-export function launchAliasKeys(row:any){return [...new Set([row.caixa,row.pedido].map(launchIdentity).filter(Boolean).map(v=>createHash('sha256').update(v).digest('hex')))];}
+export {launchIdentity,launchAliasKeys} from './launchIdentity';
+import {launchAliasKeys} from './launchIdentity';
 const clean=(v:any)=>JSON.parse(JSON.stringify(v));
 const failure=(message:string,statusCode=503)=>Object.assign(Error(message),{statusCode});
 /** Read stage only. All callbacks must finish their reads before applying writes. */
