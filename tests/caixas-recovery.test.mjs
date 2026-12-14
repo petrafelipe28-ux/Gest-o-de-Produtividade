@@ -8,11 +8,12 @@ import { pathToFileURL } from 'node:url';
 const tempDir = new URL('./.caixas-test-build/', import.meta.url);
 await mkdir(tempDir, { recursive: true });
 after(() => rm(tempDir, { recursive: true, force: true }));
-globalThis.__caixasMocks = {};
+globalThis.__caixasMocks = { getRedisClient:()=>({hget:async()=>null,hscan:async()=>['0',[]]}),};
 const result = await build({
   entryPoints: ['server/db.ts'], bundle: true, platform: 'node', format: 'esm',
   packages: 'external', write: false,
   plugins: [{ name: 'cloud-mocks', setup(b) {
+    b.onLoad({filter:/server\/firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
     b.onLoad({ filter: /server\/(firebase|redis)\.ts$/ }, async ({ path }) => {
       const source = await readFile(path, 'utf8');
       const names = [...source.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g)].map(m => m[1]);
@@ -30,7 +31,7 @@ const { db: instance } = await import(pathToFileURL(compiled.pathname).href);
 const box = (code, pedido = code) => ({ id: `cx_${code}`, caixa: code, pedido, itens: 7, data_captacao: '2026-10-22', updatedAt: '2026-10-23T00:00:00Z' });
 const fresh = () => {
   process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE = 'false';
-  globalThis.__caixasMocks = {};
+  globalThis.__caixasMocks = { getRedisClient:()=>({hget:async()=>null,hscan:async()=>['0',[]]}),};
   const db = new instance.constructor();
   db.scheduleExcelWorkbookUpdate = () => {};
   db.ensureCaixasAtualizadas = async () => {};
@@ -264,7 +265,7 @@ test('expired reset cache failure never reactivates pre-reset productivity',asyn
 
 test('complete caches skip redundant history reads during boot', async()=>{
  const db=fresh();let options;
- globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({lancamentos:[{id:'kept'}],reinicios_produtividade:[],separadores:[{id:'s',nome:'S',ativo:true}]});
+ globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({lancamentos:[{id:'kept',caixa:'kept',pedido:'p-kept',separador_id:'s',data:'2026-12-01T12:00:00Z'}],reinicios_produtividade:[],separadores:[{id:'s',nome:'S',ativo:true}]});
  globalThis.__caixasMocks.syncFromFirestore=async opts=>{options=opts;return {separadores:[]};};
  globalThis.__caixasMocks.saveDatabaseStateToUpstash=async()=>{};
  assert.equal(await db.initialize(),true);
@@ -330,7 +331,7 @@ test('damaged legacy box journal forces authoritative recovery even if unverifie
  process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE='true';
  try {
   globalThis.__caixasMocks.loadDatabaseStateFromUpstash=async()=>({
-    caixasRecoveryRequired:true,caixas_base:[box('DELETED')],lancamentos:[{id:'kept'}],reinicios_produtividade:[]
+    caixasRecoveryRequired:true,caixas_base:[box('DELETED')],lancamentos:[{id:'kept',caixa:'kept',pedido:'p-kept',separador_id:'s',data:'2026-12-01T12:00:00Z'}],reinicios_produtividade:[]
   });
   globalThis.__caixasMocks.syncFromFirestore=async opts=>{
     assert.equal(opts.skipCaixasBaseIfHasLocal,false);
@@ -343,3 +344,4 @@ test('damaged legacy box journal forces authoritative recovery even if unverifie
   assert.equal(db.getLancamentos()[0].id,'kept');
  } finally { delete process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE; }
 });
+

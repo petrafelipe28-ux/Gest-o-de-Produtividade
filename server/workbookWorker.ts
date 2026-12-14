@@ -1,3 +1,4 @@
+import {resourceBudget} from './resourceBudgetManager';
 import { Worker } from 'node:worker_threads';
 import { buildWorkbook, type WorkbookData } from './workbook';
 
@@ -26,12 +27,15 @@ export function writeWorkbookIsolated(data: WorkbookData, targets: string[]): Pr
       parentPort.postMessage({ok:true});
     })().catch(error => parentPort.postMessage({ok:false,error:error.message}));
   `;
-  return new Promise((resolve, reject) => {
+  const release=resourceBudget.acquireWorker();
+  return new Promise<void>((resolve, reject) => {
     const worker = new Worker(code, { eval: true, workerData: { data, targets }, resourceLimits: { maxOldGenerationSizeMb: 128 } });
     let settled = false;
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
+      release();
+      void worker.terminate();
       clearTimeout(timer);
       if (error) reject(error); else resolve();
     };
@@ -43,12 +47,13 @@ export function writeWorkbookIsolated(data: WorkbookData, targets: string[]): Pr
     worker.once('message', result => finish(result.ok ? undefined : new Error(result.error)));
     worker.once('error', finish);
     worker.once('exit', code => { if (!settled) finish(new Error('Exportação Excel terminou sem confirmação: ' + code)); });
-  });
+  }).finally(release);
 }
 
 /** Manual downloads use the same six-sheet builder, outside the HTTP event loop. */
 export function generateWorkbookIsolated(data: WorkbookData): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
+  const release=resourceBudget.acquireWorker();
+  return new Promise<Buffer>((resolve, reject) => {
     const worker = new Worker(`
       const { parentPort, workerData } = require('node:worker_threads');
       const build = ${buildWorkbook.toString()};
@@ -62,6 +67,8 @@ export function generateWorkbookIsolated(data: WorkbookData): Promise<Buffer> {
     const finish = (error?: Error, buffer?: Buffer) => {
       if (settled) return;
       settled = true;
+      release();
+      void worker.terminate();
       clearTimeout(timer);
       if (error) reject(error); else resolve(buffer!);
     };
@@ -73,5 +80,6 @@ export function generateWorkbookIsolated(data: WorkbookData): Promise<Buffer> {
     worker.once('message', result => finish(result.ok ? undefined : new Error('Não foi possível gerar a planilha.'), result.ok ? Buffer.from(result.bytes) : undefined));
     worker.once('error', () => finish(new Error('Falha no processamento da planilha.')));
     worker.once('exit', () => { if (!settled) finish(new Error('Exportação interrompida antes de concluir.')); });
-  });
+  }).finally(release);
 }
+

@@ -3,12 +3,17 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 
+// SDK is fully mocked: production-mode configuration still needs a non-secret synthetic backend key.
+const priorBackendKey=process.env.FIRESTORE_BACKEND_API_KEY;process.env.FIRESTORE_BACKEND_API_KEY='synthetic-test-backend-key';
+after(()=>{if(priorBackendKey===undefined)delete process.env.FIRESTORE_BACKEND_API_KEY;else process.env.FIRESTORE_BACKEND_API_KEY=priorBackendKey;});
+
 const tempDir = new URL('./.firestore-test-build/', import.meta.url);
 await mkdir(tempDir, { recursive: true });
 after(() => rm(tempDir, { recursive: true, force: true }));
 const result = await build({
   entryPoints: ['server/firebase.ts'], bundle: true, platform: 'node', format: 'esm',
   write: false, plugins: [{ name: 'sdk-mock', setup(b) {
+    b.onLoad({filter:/server\/firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
     b.onLoad({ filter: /server\/redis\.ts$/ }, () => ({ loader: 'js', contents: `
       export const loadDurableCaixasFromUpstash=()=>globalThis.__cache?.load?.() ?? null;
       export const saveDurableCaixasToUpstash=(...args)=>globalThis.__cache?.save?.(...args) ?? true;
@@ -246,4 +251,5 @@ test('exclusão física consulta só tempos no período e propaga falha de confi
  await assert.rejects(excluirTemposOperacaoFirestore(filtro),/permission-denied/);
  globalThis.__deleteFails=false;
 });
+
 

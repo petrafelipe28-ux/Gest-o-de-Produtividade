@@ -1,0 +1,83 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+const bundle=await build({entryPoints:['server/resourceBudgetManager.ts','server/boundedCache.ts'],bundle:true,outdir:'unused',platform:'node',format:'esm',write:false});
+const load=async name=>import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles.find(x=>x.path.endsWith(name+'.js')).text).toString('base64'));
+const {ResourceBudgetManager,detectMemoryLimit}=await load('resourceBudgetManager');
+const {BoundedCache}=await load('boundedCache');
+const env={RESOURCE_MEMORY_LIMIT_MB:'512',REDIS_USAGE_BASELINE_MONTH:'2026-12',REDIS_MONTHLY_COMMANDS_BASELINE:'381835',REDIS_PRIMARY_TEMPORARY:'true'};
+const clock=()=>Date.parse('2026-12-14T15:00:00Z');
+const usage=rss=>({rss,heapUsed:10,heapTotal:20,external:30,arrayBuffers:0});
+function fake(store=new Map()){
+ const calls=[];let offline=false;
+ const client={calls,setOffline:x=>offline=x,sendCommand(c){calls.push(c.name);if(offline)c.reject(Error('offline'));else if(c.name==='eval'){
+  const [, ,m,d,f,b,db,n,limit,dlimit]=c.args;const mk=m+f,dk=d+f;const used=store.get(mk)||0,day=store.get(dk)||0;
+  if(used+Number(b)+Number(n)>Number(limit)||day+Number(db)+Number(n)>Number(dlimit))c.resolve(['blocked',String(used),String(day)]);
+  else{store.set(mk,used+Number(n));store.set(dk,day+Number(n));c.resolve(['reserved',String(used+Number(n)),String(day+Number(n))]);}
+ }else c.resolve(c.name==='get'?'value':'OK');return c.promise;},command(name,args=[]){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});const c={name,args,resolve,reject,promise};this.sendCommand(c);return promise;},eval(...args){return this.command('eval',args);},get(key){return this.command('get',[key]);},pipeline(){const queue=[];const p={_queue:queue,get(key){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});queue.push({name:'get',args:[key],resolve,reject,promise});return p;},exec:()=>{for(const c of queue)client.sendCommand(c,{isPipeline:true});return Promise.all(queue.map(c=>c.promise));}};return p;}};
+ return client;
+}
+test('memory limit uses the smallest real/configured limit; max and huge cgroup sentinel ignored',()=>{
+ assert.deepEqual(detectMemoryLimit({},()=> 'max',()=>0),{bytes:512*1024**2,source:'estimativa conservadora de 512 MiB'});
+ assert.equal(detectMemoryLimit({RESOURCE_MEMORY_LIMIT_MB:'512'},p=>p.endsWith('memory.max')?'268435456':'9223372036854771712',()=>1024**3).bytes,256*1024**2);
+});
+test('70% purges only registered disposable caches; 80% refuses heavy work',()=>{
+ let rss=512*1024**2*.71;const manager=new ResourceBudgetManager(env,clock,()=>usage(rss));const cleaned=[];manager.registerCleaner(critical=>cleaned.push(critical));
+ assert.equal(manager.memorySnapshot(true).level,'warning');assert.deepEqual(cleaned,[false]);rss=512*1024**2*.81;
+ assert.equal(manager.memorySnapshot(true).level,'critical');assert.throws(()=>manager.assertHeavy(),{code:'MEMORY_CRITICAL'});assert.equal(cleaned.at(-1),true);
+});
+test('LRU, expiration, byte and key ceilings; values are shared references',()=>{
+ let now=1;const cache=new BoundedCache(2,1024,()=>now),a={value:1};assert.equal(cache.set('a',a,1),true);cache.set('b',2);assert.equal(cache.get('a'),a);cache.set('c',3);assert.equal(cache.get('b'),undefined);now=1001;assert.equal(cache.get('a'),undefined);
+ assert.equal(cache.set('huge','x'.repeat(2000)),false);assert.ok(cache.getStats().vsize<=1024);cache.reduce(true);assert.equal(cache.keys().length,0);
+});
+test('500 concurrent reads share leases, preserve feature context and do not reserve per request',async()=>{
+ const client=fake(),manager=new ResourceBudgetManager(env,clock);manager.attachRedis(client);
+ await Promise.all(Array.from({length:500},()=>manager.run('GET /ranking','critical',()=>client.get('base:caixas:v2'))));
+ assert.equal(client.calls.filter(x=>x==='get').length,500);assert.ok(client.calls.filter(x=>x==='eval').length<=3);
+ assert.equal(manager.snapshot().features.find(x=>x.feature==='GET /ranking').redis,500);
+});
+test('leases survive restart and share the critical reserve across instances',async()=>{
+ const store=new Map();const configured={...env,REDIS_MONTHLY_COMMANDS_BASELINE:'499700'};const a=fake(store),b=fake(store);const ma=new ResourceBudgetManager(configured,clock),mb=new ResourceBudgetManager(configured,clock);ma.attachRedis(a);mb.attachRedis(b);
+ await ma.run('POST /lancamentos','critical',()=>a.get('base:x'));
+ await assert.rejects(mb.run('POST /lancamentos','critical',()=>b.get('base:x')),{code:'REDIS_BUDGET'});
+ await assert.rejects(ma.run('GET /cache','normal',()=>a.get('cache:x')),{code:'REDIS_BUDGET'});
+ assert.equal(b.calls.includes('get'),false);
+});
+test('unknown previous usage disables optional traffic, panel never performs Redis I/O',async()=>{
+ const client=fake(),manager=new ResourceBudgetManager({},clock);manager.attachRedis(client);
+ await assert.rejects(manager.run('optional','optional',()=>client.get('cache:x')),{code:'REDIS_USAGE_UNKNOWN'});
+ await assert.rejects(manager.run('optional','optional',()=>client.pipeline().get('cache:x').exec()),{code:'REDIS_USAGE_UNKNOWN'});
+ for(let n=0;n<100;n++)manager.snapshot();assert.equal(client.calls.length,0);assert.equal(manager.snapshot().redis.remaining,null);
+});
+test('pipeline is reserved as a whole and cannot hang or enqueue a partial denied batch',async()=>{
+ const client=fake(),manager=new ResourceBudgetManager(env,clock);manager.attachRedis(client);assert.deepEqual(await client.pipeline().get('a').get('b').exec(),['value','value']);
+ const denied=fake(),m=new ResourceBudgetManager({...env,REDIS_MONTHLY_COMMANDS_BASELINE:'499999'},clock);m.attachRedis(denied);
+ await assert.rejects(denied.pipeline().get('a').get('b').exec(),{code:'REDIS_BUDGET'});assert.equal(denied.calls.includes('get'),false);
+});
+test('dependency outage opens backoff and never substitutes Firestore',async()=>{
+ const client=fake(),manager=new ResourceBudgetManager(env,clock);client.setOffline(true);manager.attachRedis(client);
+ await assert.rejects(client.get('base:x'),{code:'REDIS_UNAVAILABLE'});const calls=client.calls.length;
+ await assert.rejects(client.get('base:x'),{code:'REDIS_CIRCUIT_OPEN'});assert.equal(client.calls.length,calls);
+ let invoked=0;await assert.rejects(manager.firestore('reads',1,async()=>{invoked++;}),{code:'FIRESTORE_SUSPENDED'});assert.equal(invoked,0);
+});
+test('Firestore quotas reserve before calling SDK, circuit breaker prevents repetition',async()=>{
+ const client=fake(),manager=new ResourceBudgetManager({...env,REDIS_PRIMARY_TEMPORARY:'false',FIRESTORE_DAILY_READ_LIMIT:'10'},clock);manager.attachRedis(client);let calls=0;
+ await assert.rejects(manager.firestore('reads',10,async()=>calls++),{code:'FIRESTORE_BUDGET'});assert.equal(calls,0);
+ const manager2=new ResourceBudgetManager({...env,REDIS_PRIMARY_TEMPORARY:'false'},clock),client2=fake();manager2.attachRedis(client2);
+ await assert.rejects(manager2.firestore('reads',1,async()=>{calls++;throw Object.assign(Error('quota'),{code:'resource-exhausted'});}),{code:'resource-exhausted'});
+ await assert.rejects(manager2.firestore('reads',1,async()=>calls++),{code:'FIRESTORE_CIRCUIT_OPEN'});assert.equal(calls,1);
+});
+test('Excel concurrency is bounded independently of process-local download coalescing',()=>{
+ const manager=new ResourceBudgetManager(env,clock,()=>usage(80*1024**2));const release=manager.acquireWorker();assert.throws(()=>manager.acquireWorker(),{code:'EXPORT_BUSY'});release();release();manager.acquireWorker()();
+});
+
+test('daily discretionary limit never blocks the durable box complement',async()=>{
+ const client=fake(),manager=new ResourceBudgetManager({...env,REDIS_USAGE_BASELINE_DAY:'2026-12-14',REDIS_DAILY_COMMANDS_BASELINE:'15274'},clock);manager.attachRedis(client);
+ assert.equal(await manager.run('GET /caixas_base','normal',()=>client.get('caixas:importacao:pendentes:synthetic')),'value');
+ await assert.rejects(manager.run('GET /cache','normal',()=>client.get('cache:x')),{code:'REDIS_BUDGET'});
+});
+test('denied noncritical reservation does not open the Redis circuit for essential work',async()=>{
+ const client=fake(),manager=new ResourceBudgetManager({...env,REDIS_MONTHLY_COMMANDS_BASELINE:'474750'},clock);manager.attachRedis(client);
+ await assert.rejects(client.get('cache:x'),{code:'REDIS_BUDGET'});
+ assert.equal(await client.get('base:essential'),'value');
+});

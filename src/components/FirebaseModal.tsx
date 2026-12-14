@@ -1,3 +1,5 @@
+import {ResourceCenter} from './ResourceCenter';
+import {isMasterOrAdmin} from '../utils/hierarchy';
 import React, { useState, useEffect } from 'react';
 import {
   Cloud,
@@ -20,6 +22,8 @@ import { useApp } from '../context/AppContext';
 
 interface FirebaseStatusData {
   connected: boolean;
+  primary?:string;
+  firestoreSuspended?:boolean;
   projectId: string;
   firestoreDatabaseId: string;
   lastSync: string;
@@ -47,13 +51,13 @@ interface FirebaseModalProps {
 }
 
 export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose }) => {
-  const { refreshAll, totalCaixasBase } = useApp();
+  const { refreshAll, totalCaixasBase,isCaixasBaseReady,currentSupervisor } = useApp();
   const [status, setStatus] = useState<FirebaseStatusData | null>(null);
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState(false);
-  const [activeTab, setActiveTab] = useState<'dados' | 'arquitetura'>('dados');
+  const [activeTab, setActiveTab] = useState<'dados' | 'arquitetura' | 'recursos'>('dados');
 
   const fetchStatus = async () => {
     setLoading(true);
@@ -106,7 +110,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
 
   if (!isOpen) return null;
 
-  const caixasCount = Math.max(status?.counts.caixas_base || 0, totalCaixasBase || 0, 18104);
+  const caixasCount = status?.counts.caixas_base ?? (isCaixasBaseReady?totalCaixasBase:null);
 
   return (
     <div 
@@ -125,15 +129,15 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base sm:text-lg font-black tracking-tight text-[#140C14] dark:text-[#F7EFE5]">
-                  Banco de Dados Oficial: Google Firebase Firestore
+                  {status?.firestoreSuspended?'Persistência operacional: Upstash Redis':'Banco de Dados Oficial: Google Firebase Firestore'}
                 </h2>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border border-emerald-500/40 flex items-center gap-1.5 shadow-xs">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  Conectado na Nuvem
+                  {status?.firestoreSuspended?'Firestore suspenso':status?.connected?'Conectado na Nuvem':'Verificando conexão'}
                 </span>
               </div>
               <p className="text-xs font-medium text-[#23121E]/80 dark:text-[#D4C3B3] mt-0.5">
-                Operações de estoque, bipagens e colaboradores sincronizados em tempo real com alta disponibilidade
+                {status?.firestoreSuspended?'Leituras em memória e persistência no Redis. Retomada do Firebase exige autorização.':'Status das integrações e dos registros recuperados pelo servidor.'}
               </p>
             </div>
           </div>
@@ -175,11 +179,13 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
             <Zap className="w-4 h-4 text-[#E08B2B]" />
             <span>Como Funcionam as Leituras & Upstash Redis</span>
           </button>
+          {currentSupervisor&&isMasterOrAdmin(currentSupervisor.cargo,currentSupervisor.role,currentSupervisor.email)&&<button type="button" onClick={()=>setActiveTab('recursos')} className={`px-4 py-2.5 text-xs font-bold rounded-t-xl cursor-pointer ${activeTab==='recursos'?'bg-[#FAF6F0] dark:bg-[#1A0E1A] text-[#6B1D2F] dark:text-[#E08B2B]':'text-[#23121E]/70 dark:text-[#D4C3B3]/70'}`}>Central de Recursos</button>}
         </div>
 
         {/* Content Body */}
         <div className="p-5 sm:p-7 space-y-6 overflow-y-auto flex-1">
           
+          {activeTab==='recursos'&&currentSupervisor&&isMasterOrAdmin(currentSupervisor.cargo,currentSupervisor.role,currentSupervisor.email)&&<ResourceCenter/>}
           {activeTab === 'dados' && (
             <>
               {/* Alerta de Localização do Banco no Console com Letras Muito Legíveis */}
@@ -241,7 +247,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                       Lançamentos / Bipagens
                     </span>
                     <span className="text-2xl sm:text-3xl font-black font-mono text-[#E08B2B] mt-1.5">
-                      {status?.counts.lancamentos !== undefined ? status.counts.lancamentos.toLocaleString('pt-BR') : '0'}
+                      {status?.counts.lancamentos !== undefined ? status.counts.lancamentos.toLocaleString('pt-BR') : '—'}
                     </span>
                     <span className="text-[11px] font-mono text-[#23121E]/60 dark:text-[#D4C3B3]/60 mt-1">
                       coleção: <strong className="text-[#140C14] dark:text-[#F7EFE5]">lancamentos</strong>
@@ -254,14 +260,14 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                       Separadores Ativos
                     </span>
                     <span className="text-2xl sm:text-3xl font-black font-mono text-emerald-600 dark:text-emerald-400 mt-1.5">
-                      {status?.counts.separadores !== undefined ? status.counts.separadores.toLocaleString('pt-BR') : '17'}
+                      {status?.counts.separadores !== undefined ? status.counts.separadores.toLocaleString('pt-BR') : '—'}
                     </span>
                     <span className="text-[11px] font-mono text-[#23121E]/60 dark:text-[#D4C3B3]/60 mt-1">
                       coleção: <strong className="text-[#140C14] dark:text-[#F7EFE5]">separadores</strong>
                     </span>
                   </div>
 
-                  {/* Card 3: Caixas Base com Total Real de 18.104 */}
+                  {/* Card 3: Caixas recuperadas */}
                   <div className="p-4 rounded-2xl bg-white dark:bg-[#140C14] border-2 border-sky-500/40 flex flex-col shadow-sm">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-[#23121E] dark:text-[#D4C3B3]">
@@ -272,7 +278,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                       </span>
                     </div>
                     <span className="text-2xl sm:text-3xl font-black font-mono text-sky-600 dark:text-sky-400 mt-1.5">
-                      {caixasCount.toLocaleString('pt-BR')}
+                      {caixasCount===null?'—':caixasCount.toLocaleString('pt-BR')}
                     </span>
                     <span className="text-[11px] font-mono text-[#23121E]/60 dark:text-[#D4C3B3]/60 mt-1">
                       coleção: <strong className="text-[#140C14] dark:text-[#F7EFE5]">caixas_base</strong>
@@ -285,7 +291,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                       Supervisores Cadastrados
                     </span>
                     <span className="text-2xl sm:text-3xl font-black font-mono text-purple-700 dark:text-purple-400 mt-1.5">
-                      {status?.counts.supervisores !== undefined ? status.counts.supervisores.toLocaleString('pt-BR') : '1'}
+                      {status?.counts.supervisores !== undefined ? status.counts.supervisores.toLocaleString('pt-BR') : '—'}
                     </span>
                     <span className="text-[11px] font-mono text-[#23121E]/60 dark:text-[#D4C3B3]/60 mt-1">
                       coleção: <strong className="text-[#140C14] dark:text-[#F7EFE5]">supervisores</strong>
@@ -298,7 +304,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                       Tempos Ociosos / Pausas
                     </span>
                     <span className="text-2xl sm:text-3xl font-black font-mono text-rose-600 dark:text-rose-400 mt-1.5">
-                      {status?.counts.tempos_ociosos !== undefined ? status.counts.tempos_ociosos.toLocaleString('pt-BR') : '0'}
+                      {status?.counts.tempos_ociosos !== undefined ? status.counts.tempos_ociosos.toLocaleString('pt-BR') : '—'}
                     </span>
                     <span className="text-[11px] font-mono text-[#23121E]/60 dark:text-[#D4C3B3]/60 mt-1">
                       coleção: <strong className="text-[#140C14] dark:text-[#F7EFE5]">tempos_ociosos</strong>
@@ -320,10 +326,10 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                   </div>
                   <div>
                     <h3 className="text-sm font-black uppercase tracking-wide text-[#140C14] dark:text-[#F7EFE5]">
-                      1. Como o Firebase Gerencia as Leituras (Economia de 99.9%)
+                      1. Como as Leituras São Protegidas
                     </h3>
                     <p className="text-xs text-[#23121E]/70 dark:text-[#D4C3B3]">
-                      Entenda como carregamos 18.104 caixas sem esgotar as cotas diárias
+                      RAM para consultas e orçamento preventivo para serviços externos
                     </p>
                   </div>
                 </div>
@@ -336,7 +342,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                     <div>
                       <strong className="text-[#140C14] dark:text-white">O Risco Tradicional do Firestore:</strong>
                       <p className="mt-0.5">
-                        O Firebase cobra por quantidade de documentos lidos. Se o sistema lesse cada uma das <strong>18.104 caixas</strong> como um documento individual, você gastaria 18.104 leituras logo ao ligar o sistema. Em 3 carregamentos, o limite diário gratuito (50.000 leituras) estouraria.
+                        Leituras de documentos consomem a cota do projeto. A aplicação reaproveita os dados recuperados em memória e bloqueia consultas integrais automáticas. Os limites efetivos devem ser conferidos no provedor.
                       </p>
                     </div>
                   </div>
@@ -348,10 +354,10 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
                     <div>
                       <strong className="text-emerald-900 dark:text-emerald-300">A Arquitetura Otimizada por Partições:</strong>
                       <p className="mt-0.5">
-                        Para proteger seu bolso e sua cota, as caixas são compactadas na nuvem em <strong>partições em lote de 1.500 caixas</strong>.
+                        A recuperação reutiliza as cópias duráveis e as revisões existentes. As alterações confirmadas ficam registradas no diário; páginas de consulta permanecem em cache limitado na RAM.
                       </p>
                       <p className="mt-1 font-bold text-emerald-800 dark:text-emerald-400">
-                        ⚡ Resultado: As 18.104 caixas são carregadas em apenas ~13 a 15 leituras de documentos! Você economiza mais de 99,9% da sua cota diária.
+                        Durante a contingência Redis, o Firestore permanece suspenso. A retomada exige autorização e conciliação dos registros pendentes.
                       </p>
                     </div>
                   </div>
@@ -458,7 +464,7 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
             <button
               type="button"
               onClick={handleForceSync}
-              disabled={syncing}
+              disabled={syncing||status?.firestoreSuspended}
               className="px-5 py-2.5 rounded-xl bg-[#E08B2B] hover:bg-[#C87A24] active:scale-[0.99] text-[#140C14] text-xs font-bold flex items-center gap-2 shadow-md disabled:opacity-50 transition-all cursor-pointer ml-auto"
             >
               <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
@@ -471,3 +477,4 @@ export const FirebaseModal: React.FC<FirebaseModalProps> = ({ isOpen, onClose })
     </div>
   );
 };
+

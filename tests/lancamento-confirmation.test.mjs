@@ -11,6 +11,7 @@ globalThis.__confirmationApi = {};
 const compiled = await build({ entryPoints: ['server/db.ts'], bundle: true,
   platform: 'node', format: 'esm', packages: 'external', write: false,
   plugins: [{ name: 'fake-cloud', setup(b) {
+    b.onLoad({filter:/server\/firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
     b.onLoad({ filter: /server\/(firebase|redis)\.ts$/ }, async ({path}) => {
       const source = await readFile(path, 'utf8');
       const names = [...source.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g)].map(m => m[1]);
@@ -50,7 +51,7 @@ function setup() {
     }
   };
   globalThis.__confirmationMocks = {
-    getFirestoreDb: () => ({}), getOperadorUltimoBip: async () => null,
+    getRedisClient:()=>({hget:async()=>null}), getFirestoreDb: () => ({}), getOperadorUltimoBip: async () => null,
     saveLancamentosToUpstash: async () => { if (state.cacheFailed) throw Error('Redis offline'); },
     saveTemposOperacaoToUpstash: async () => {}, setOperadorUltimoBip: async () => {}
   };
@@ -199,3 +200,4 @@ test('replaying an old confirmation does not reopen activity or rewind Redis bee
   await db.addLancamento(row(),request(19));
   assert.equal(reopened,0); assert.equal(advanced,0);
 });
+

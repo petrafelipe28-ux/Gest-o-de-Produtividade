@@ -1,17 +1,15 @@
-import NodeCache from 'node-cache';
+import {BoundedCache} from './boundedCache';
+import {resourceBudget} from './resourceBudgetManager';
 import { invalidateRedisCaixas } from './redis.js';
 
 /**
- * Cache Inteligente em Memória com TTL (node-cache)
+ * Cache derivado em RAM com TTL e LRU
  * - TTL padrão de 1200 segundos (20 minutos)
- * - Checagem periódica a cada 120 segundos
+ * - Limites de 256 chaves e 8 MiB estimados; descarte sob pressão de RAM
  * - useClones: false para alta performance e menor consumo de RAM
  */
-export const myCache = new NodeCache({
-  stdTTL: 1200,
-  checkperiod: 120,
-  useClones: false
-});
+export const myCache = new BoundedCache();
+resourceBudget.registerCleaner(critical=>myCache.reduce(critical));
 
 /**
  * Invalidação Seletiva e Cirúrgica do Cache
@@ -38,9 +36,10 @@ export function invalidateCache(motivo?: string, scope: 'all'|'launches' = 'all'
   }
 
   // Base page totals are refreshed on read; launch writes don't change box rows.
-  if(scope==='launches')return;
+  if(scope==='launches'||process.env.REDIS_PRIMARY_TEMPORARY==='true')return;
   invalidateRedisCaixas(motivo).catch(err => {
     console.warn('⚠️ [Redis] Falha ao renovar TTL no Redis:', err?.message);
   });
 }
+
 

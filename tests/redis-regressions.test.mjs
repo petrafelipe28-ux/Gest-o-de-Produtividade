@@ -52,10 +52,10 @@ test('persistência mantém TTL ausente, todos os reinícios e cache anterior v�
   assert.equal(data.get('upstash:caixas_base'), previous);
   assert.equal(JSON.parse(data.get('upstash:reinicios_produtividade')).length,105);
   assert.equal(JSON.parse(data.get('upstash:metricas_controle')).corte_metricas_data,'2026-10-23');
-  assert.deepEqual(writes.find(args=>args[0]==='upstash:reinicios_produtividade').slice(2),['EX',172800]);
+  assert.deepEqual(writes.find(args=>args[0]==='upstash:reinicios_produtividade').slice(2),[]);
   assert.equal(writes.find(args=>args[0]==='upstash:metricas_controle').length,2);
   await redis.saveReiniciosToUpstash(reinicios);
-  assert.deepEqual(writes.at(-1).slice(2),['EX',172800]);
+  assert.deepEqual(writes.at(-1).slice(2),[]);
 });
 test('exclusão exige confirmação do Redis e propaga indisponibilidade', async () => {
   fake();
@@ -66,11 +66,11 @@ test('exclusão exige confirmação do Redis e propaga indisponibilidade', async
 });
 
 
-test('expired resets recover completely and receive 48-hour TTL',async()=>{
+test('missing resets recover completely without expiration',async()=>{
  const f=fake();f.data.delete('upstash:reinicios_produtividade');
  globalThis.__recoverResets=async()=>Array.from({length:600},(_,i)=>({id:String(i)}));
  const state=await redis.loadDatabaseStateFromUpstash();assert.equal(state.reinicios_produtividade.length,600);
- assert.deepEqual(f.writes.find(w=>w[0]==='upstash:reinicios_produtividade').slice(2),['EX',172800,'NX']);
+ assert.deepEqual(f.writes.find(w=>w[0]==='upstash:reinicios_produtividade').slice(2),['NX']);
 });
 test('reset recovery error preserves cadastros and never caches an empty successful result',async()=>{
  const f=fake({'upstash:separadores':'[{"id":"s"}]'});f.data.delete('upstash:reinicios_produtividade');
@@ -79,12 +79,20 @@ test('reset recovery error preserves cadastros and never caches an empty success
  assert.equal(state.reinicios_produtividade,undefined);assert.equal(state.separadores[0].id,'s');assert.equal(f.writes.length,0);
 });
 test('a damaged box journal blocks only the legacy box copy and does not rewrite the journal', async()=>{
- const {writes}=fake({'upstash:supervisores':'[{"id":"keep"}]','upstash:lancamentos':'[{"id":"L"}]','upstash:caixas_base':'[{"id":"old","caixa":"123"}]'});
- globalThis.__redisRegressionClient.hgetall=async()=>({123:JSON.stringify({code:"WRONG",at:"2026-10-26T11:00:00Z",item:null})});
+ const {writes,data}=fake({'upstash:supervisores':'[{"id":"keep"}]','upstash:lancamentos':'[{"id":"L"}]','upstash:caixas_base':'[{"id":"old","caixa":"123"}]'});
+ globalThis.__redisRegressionClient.hgetall=async(key)=>key==='upstash:caixas_base:confirmed_changes:v1'?({123:JSON.stringify({code:"WRONG",at:"2026-10-26T11:00:00Z",item:null})}):{};
  const state=await redis.loadDatabaseStateFromUpstash();
  assert.equal(state.caixasRecoveryRequired,true);
  assert.equal(state.caixas_base,undefined);
  assert.equal(state.supervisores[0].id,'keep');
- assert.equal(state.lancamentos[0].id,'L');
+ assert.equal(data.get('upstash:lancamentos'),'[{"id":"L"}]');
+ assert.equal(state.lancamentosRecoveryError!==undefined,true);
  assert.equal(writes.length,0);
+});
+
+
+test('full state never truncates operational intervals at 1,000 records',async()=>{
+ const {data}=fake();const tempos=Array.from({length:1501},(_,i)=>({id:'interval-'+i}));
+ await redis.saveDatabaseStateToUpstash({caixas_base:[],supervisores:[],separadores:[],tempos_ociosos:[],tempos_operacao:tempos});
+ assert.equal(JSON.parse(data.get('upstash:tempos_operacao')).length,1501);
 });

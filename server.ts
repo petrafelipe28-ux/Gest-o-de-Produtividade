@@ -1,5 +1,7 @@
+import {resourceBudget} from './server/resourceBudgetManager';
 import { RECOVERY_INBOX, normalizeRecoveryCode, recordRecoveryScan, recoveryPortalHtml } from './server/recoveryPortal';
 import { positiveMaterials } from './src/utils/materialQuantity';
+import {redisPrimaryWriteAllowed,assertPrimaryModeCompatible} from './server/redisPrimaryCaixas';
 import {getDbUsage} from './server/dbUsage';
 import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency, probeFirestoreQuotaRecovery } from './server/firebase';
 import { readSessionCookie } from './server/sessionSecurity';
@@ -50,8 +52,16 @@ for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
 
 
 
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+// Canonical records are never purged by memory protection. Refuse heavy new work before parsing.
+app.use('/api',(req,res,next)=>{
+ const root=req.path.split('/').filter(Boolean).slice(0,2).map(x=>/^[a-z_-]{1,32}$/i.test(x)?x:':id').join('/');
+ resourceBudget.run(req.method+' /'+root,/auth|lancamentos/.test(root)?'critical':'normal',()=>{
+  try{if(!['GET','HEAD','OPTIONS'].includes(req.method)&&/import|caixas_base/.test(root))resourceBudget.assertHeavy();next();}
+  catch{return res.status(503).json({error:'Memória sob proteção. Aguarde antes de importar; dados e filas preservados.'});}
+ });
+});
+app.use(express.json({ limit: '8mb' }));
+app.use(express.urlencoded({ extended: true, limit: '8mb' }));
 
 if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.env.ADMIN_MASTER_KEY) {
   throw new Error('Configure PUBLIC_APP_ORIGIN, SESSION_SECRET e ADMIN_MASTER_KEY antes de publicar a versão protegida.');
@@ -93,11 +103,11 @@ app.use('/api', (req, res, next) => {
       !operationalDataReady()) {
     return res.status(503).json({ error: 'Aguarde a recuperação dos dados e da conexão antes de continuar.' });
   }
-  if(redisPrimary&&req.method==='GET'&&['/stats/firestore','/produtos','/network-storage/download','/network-storage/download-excel'].includes(req.path.toLowerCase().replace(/\/+$/, '')))return res.status(503).json({error:'Consulta ao Firebase ou exportação integral temporariamente suspensa.'});
+  if(redisPrimary&&req.method==='GET'&&['/stats/firestore','/produtos','/network-storage/download'].includes(req.path.toLowerCase().replace(/\/+$/, '')))return res.status(503).json({error:'Consulta ao Firebase ou exportação integral temporariamente suspensa.'});
   if ((redisPrimary||isFirestoreQuotaContingency()) && !['GET','HEAD','OPTIONS'].includes(req.method)) {
     const route=req.path.toLowerCase().replace(/\/+$/, '');
     const allowed=new Set(['/auth/login','/auth/logout','/auth/activity','/auth/unlock-session','/auth/verify-admin-key','/lancamentos','/lancamentos/batch','/admin/picking/import','/admin/picking/check-base','/caixas_base_check','/tempos-operacao/validar-exportacao']);
-    if (req.method !== 'POST' || !allowed.has(route)) return res.status(503).json({error:'Operação indisponível enquanto o Firebase estiver sem cota. Lançamentos em contingência permanecem disponíveis.'});
+    if ((req.method !== 'POST' || !allowed.has(route))&&!(redisPrimary&&redisPrimaryWriteAllowed(req.method,route))) return res.status(503).json({error:'Operação indisponível nesta contingência. Gravações duráveis autorizadas no Redis permanecem disponíveis.'});
   }
   next();
 });
@@ -1193,7 +1203,6 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
 
     // O middleware já sincronizou a base; refresh também ignora o cache da página.
     const cacheVersion = db.getCaixasBaseCacheVersion();
-    const redisKey = `caixas:lista:${cacheVersion}:p${currPage}:l${lim}:o${off}:all${all || 'false'}:s${search || 'none'}`;
     const cacheKey = `${cacheVersion}:` + (all === 'true'
       ? `caixas_base_all_search_${search || 'none'}`
       : `caixas_base_page_${currPage}_limit_${lim}_offset_${off}_search_${search || 'none'}`);
@@ -1201,12 +1210,6 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
     // A versão já foi conferida pelo middleware; reaproveita a memória antes da rede.
     if (!isRefresh && all !== 'true') {
       let cachedPayload: any = myCache.get(cacheKey);
-      if (!cachedPayload) {
-        cachedPayload = await redisGet(redisKey);
-        if (cachedPayload && cacheVersion === db.getCaixasBaseCacheVersion()) {
-          myCache.set(cacheKey, cachedPayload, DEFAULT_REDIS_TTL);
-        }
-      }
       if (cachedPayload && cacheVersion === db.getCaixasBaseCacheVersion()) {
         // Sincroniza sempre os totais com o banco de dados autoritativo em tempo real
         const currentStats = db.getCaixasBaseStats();
@@ -1257,9 +1260,7 @@ app.get('/api/caixas_base', async (req: Request, res: Response) => {
       offset: off
     });
 
-    // 2. Salva no Redis com TTL padrão de 40 minutos (2400s)
-    // Apenas cache derivado de consulta: a resposta não aguarda sua cópia no Redis.
-      void redisSet(redisKey, result, DEFAULT_REDIS_TTL).catch(error => console.warn('Cache da página não atualizado:', error));
+    // Derived pages stay bounded in RAM; canonical Redis data is already durable.
     myCache.set(cacheKey, result, DEFAULT_REDIS_TTL);
     res.json(result);
   } catch (err: any) {
@@ -1383,16 +1384,16 @@ app.post('/api/caixas_base', async (req: Request, res: Response) => {
       data_captacao: data_captacao || new Date().toISOString(),
       cep_entrega: cep_entrega || undefined,
       rota: rota || undefined
-    });
+    },req.authenticatedUser!.id);
 
     // Atualização cirúrgica no Redis sem apagar caixas:lista
-    await updateRedisCaixa(result.caixa);
+    if(!redisPrimary)await updateRedisCaixa(result.caixa);
     broadcastSSE('CAIXA_UPDATED', result.caixa, 'Supervisor');
     invalidateCache(`Caixa base ${caixa} gravada`);
     res.status(201).json(result);
   } catch (err: any) {
-    console.error('Falha ao persistir caixa:', err);
-    res.status(503).json({ error: 'A gravação da caixa não foi confirmada pelo Firestore. Tente novamente.' });
+    console.error('Falha ao persistir caixa:',{code:err?.code||'unavailable'});
+    res.status([400,409,413].includes(err?.statusCode)?err.statusCode:503).json({ error: err?.statusCode?err.message:'A gravação durável da caixa não foi confirmada. Confira antes de repetir.' });
   }
 });
 
@@ -1404,16 +1405,16 @@ const handleImportCaixas = async (req: Request, res: Response) => {
 
   if(rows.some(row=>!row||positiveMaterials(row.itens)===null))return res.status(400).json({error:'Existem caixas sem quantidade válida de materiais. Corrija a planilha antes de importar.'});
   try {
-    const {changedCaixas,...stats} = await db.bulkUpsertCaixas(rows);
+    const {changedCaixas,...stats} = await db.bulkUpsertCaixas(rows,req.authenticatedUser!.id);
     if(changedCaixas.length){
-      await updateRedisCaixasLote(changedCaixas);
+      if(!redisPrimary)await updateRedisCaixasLote(changedCaixas);
       invalidateCache(`Importação de planilhas concluída: ${changedCaixas.length} registros alterados`);
       broadcastSSE('BASE_IMPORTED', { stats, count: changedCaixas.length }, autor || 'Supervisor');
     }
     res.json({ success: true, ...stats });
   } catch (err: any) {
-    console.error('Erro na importação e persistência de caixas:', err);
-    res.status(500).json({ error: 'Erro ao persistir caixas no Firestore', details: err?.message });
+    console.error('Erro na importação e persistência de caixas:',{code:err?.code||'unavailable'});
+    res.status([400,409,413].includes(err?.statusCode)?err.statusCode:503).json({ error: err?.statusCode?err.message:'Importação não confirmada pela fonte durável. Confira a base antes de repetir.' });
   }
 };
 
@@ -1447,6 +1448,8 @@ app.delete('/api/caixas_base', async (req: Request, res: Response) => {
 });
 
 // Endpoint de Diagnóstico e Monitoramento de Cache (Redis + Local)
+app.get('/api/admin/resources', (_req,res)=>res.json(resourceBudget.snapshot()));
+
 app.get('/api/cache/status', async (req: Request, res: Response) => {
   const isRedisUp = isRedisAvailable();
   let redisHasLista = false;
@@ -2537,6 +2540,7 @@ async function startServer() {
     if (event.result === 'failed' || event.result === 'timeout') writeSync(2, line + '\n');
     else console.info(line);
   };
+  if(!redisPrimary)await runStartupStage('redis_primary_guard',20000,()=>assertPrimaryModeCompatible(getRedisClient()),log);
   if(!redisPrimary)await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
   console.info(redisPrimary?'Modo Redis principal; Firebase suspenso.':isFirestoreQuotaContingency() ? 'Identidade técnica Firebase autenticada; leitura indisponível por cota.' : 'Identidade técnica Firebase validada; acesso de leitura confirmado.');
   await runStartupStage('redis_ping', 20000, async () => {
@@ -2556,7 +2560,7 @@ async function startServer() {
     const watchdog=setTimeout(()=>console.warn('[Recuperação] Consulta demorada; operação permanece bloqueada.'),120000);
     watchdog.unref();
     try{
-      complete=await db.initialize(redisPrimary||isFirestoreQuotaContingency())&&recoveredDependencies();
+      complete=await resourceBudget.run('startup-recovery','critical',()=>db.initialize(redisPrimary||isFirestoreQuotaContingency()))&&recoveredDependencies();
       if(!complete){console.warn('[Recuperação] Histórico ainda indisponível; serviço em manutenção segura.');return false;}
       const daily=summarizeLaunches(db.getLancamentos());
       console.info('[Produção] recuperação:',JSON.stringify({data:daily.data,total:daily.total,pedidos:daily.totalPedidosHoje,itens:daily.totalItensHoje,rssMiB:Math.round(process.memoryUsage.rss()/1048576)}));
@@ -2609,8 +2613,10 @@ async function startServer() {
     };
     setTimeout(()=>void reconcilePicking(),90_000).unref();
     setInterval(()=>void reconcilePicking(),30_000).unref();
+    setInterval(()=>resourceBudget.memorySnapshot(true),15_000).unref();
+    setInterval(()=>void resourceBudget.refreshProvider(),300_000).unref();
     setInterval(()=>console.info('[Consumo] rotinas:',JSON.stringify(getDbUsage())),15*60_000).unref();
-    if(!redisPrimary&&process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
+    if(!redisPrimary&&process.env.FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED==='true'&&process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
       let running=false;
       const mirror=async()=>{
         if(running||!operationalDataReady())return;
@@ -2634,3 +2640,4 @@ void startServer().catch(() => {
   console.error('Inicialização interrompida antes de liberar a operação. Confira a última etapa de startup.');
   process.exit(1);
 });
+
