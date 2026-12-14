@@ -1,0 +1,31 @@
+name: CD Produtividade - synthetic write canary
+on:
+  push:
+    branches: [migration/cd-produtividade-preflight]
+    paths:
+      - '.github/workflows/cd-migration-write-probe.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cd-migration-write-probe
+  cancel-in-progress: false
+jobs:
+  canary:
+    if: github.ref == 'refs/heads/migration/cd-produtividade-preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax check
+        run: node --check scripts/cd-migration-write-probe.mjs
+      - name: Create, verify and remove one synthetic document
+        env:
+          CD_MIGRATION_FIREBASE_API_KEY: ${{ secrets.CD_MIGRATION_FIREBASE_API_KEY }}
+          CD_MIGRATION_FIREBASE_EMAIL: ${{ secrets.CD_MIGRATION_FIREBASE_EMAIL }}
+          CD_MIGRATION_FIREBASE_PASSWORD: ${{ secrets.CD_MIGRATION_FIREBASE_PASSWORD }}
+        run: node scripts/cd-migration-write-probe.mjs --canary
