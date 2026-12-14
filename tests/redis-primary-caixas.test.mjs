@@ -44,3 +44,5 @@ test('pending primary journal prevents an implicit switch to Firestore before an
  await assert.rejects(api.assertPrimaryModeCompatible({hget:async()=> 'revision'},{REDIS_PRIMARY_TEMPORARY:'false'}),{code:'REDIS_PRIMARY_PENDING_CHANGES'});
  await api.assertPrimaryModeCompatible({hget:async()=>null},{REDIS_PRIMARY_TEMPORARY:'false'});
 });
+
+test('undated durable box recovers and merges idempotently',async()=>{const row=box('1672211751','546759123',{itens:10,data_captacao:undefined});const recovered=(await api.loadPrimaryCaixas(reader([row]))).items[0];assert.equal(recovered.data_captacao,undefined);assert.equal(recovered.itens,10);assert.equal(api.mergePrimaryCaixas([recovered],[row]).length,1);assert.equal(api.sameCaixa(recovered,{...row,data_captacao:'2026-12-01'}),false);});

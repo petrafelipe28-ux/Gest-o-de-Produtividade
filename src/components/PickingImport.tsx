@@ -19,9 +19,11 @@ export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
     try{
       for(let i=0;i<parsed.rows.length;i+=32){
         const rows=parsed.rows.slice(i,i+32).map(({caixa,pedido})=>({caixa,pedido}));
+        try{
         const res=await fetch('/api/admin/picking/check-base',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows})});
         const result=await res.json();if(!res.ok||!Array.isArray(result.resultados))throw Error(result.error||'Conferência indisponível.');
         for(const row of result.resultados){if(row.kind==='confirmed'){confirmed++;if(row.origem==='consulta-remota')remoteConfirmed++;}else issues.push(row);}
+        }catch{for(const row of rows)issues.push({...row,kind:'unavailable'});}
         checked+=rows.length;setBaseCheck({checked,confirmed,remoteConfirmed,issues:[...issues]});
         setStatus('Conferidos '+checked+'/'+parsed.rows.length+' na base. Nenhum lançamento gravado.');
       }
@@ -34,16 +36,21 @@ export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
     let checked=0,inserted=0,updated=0,existing=0,provisional=0,uncertain=false;
     try{
       const batches=Array.from({length:Math.ceil(parsed.rows.length/32)},(_,i)=>({day:referenceDay,rows:parsed.rows.slice(i*32,i*32+32).map(({day:_,...row})=>row)}));
+      const failures:string[]=[];
       for(const [index,{day,rows}] of batches.entries()){
         const res=await fetch('/api/admin/picking/import',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({day,rows,allowProvisional:allow,allowInactiveHistorical:allowInactive,captureMode:true,correctProductionDate:correctDate})});
         const result=await res.json().catch(()=>null);
-        if(!res.ok||!result)throw Error(result?.error||'Conexão interrompida; o último lote ainda precisa ser conferido.');
+        if(!res.ok||!result){
+          if(Array.isArray(result?.pendencias)&&result.pendencias.length){failures.push(...result.pendencias.map((p:{motivo:string})=>p.motivo));checked+=rows.length;continue;}
+          throw Error(result?.error||'Conexão interrompida; o último lote ainda precisa ser conferido.');
+        }
         checked+=rows.length;
         if(result.replayed){existing+=rows.length;}else{inserted+=Number(result.totalInserted)||0;existing+=Number(result.duplicatesCount)||0;provisional+=Number(result.provisorios)||0;updated+=Number(result.totalUpdated)||0;}
         setStatus('Conferidos '+checked+'/'+parsed.rows.length+' · '+inserted+' registrados no lote · '+updated+' complementados · '+existing+' já existentes · '+provisional+' provisórios');
         if(index+1<batches.length)await new Promise(resolve=>window.setTimeout(resolve,2000));
       }
-      setStatus('Concluído: '+checked+' pedidos conferidos · '+inserted+' registrados nos lotes · '+updated+' complementados · '+existing+' já existentes · '+provisional+' provisórios.');
+      if(failures.length)setError(failures.length+' pendência(s); lotes com pendências não foram gravados. '+failures.join(' · '));
+      setStatus((failures.length?'Conferência com pendências: ':'Concluído: ')+checked+' pedidos conferidos · '+inserted+' registrados nos lotes · '+updated+' complementados · '+existing+' já existentes · '+provisional+' provisórios.');
     }catch(e){uncertain=true;setError('Interrompido após '+checked+' pedidos conferidos. '+(e instanceof Error?e.message:'Falha de conexão.')+' Corrija o problema e repita a mesma lista; não serão duplicados.');}
     finally{setBusy(false);onDone(inserted>0||updated>0||uncertain);}
   };

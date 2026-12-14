@@ -6,3 +6,5 @@ const now='2026-12-04T00:00:00.000Z';
 test('identical row and missing optional fields do not change date or write',()=>{const r=plan([box],[{caixa:'1',pedido:'123',itens:4}],now);assert.equal(r.skipped,1);assert.equal(r.toSave.length,0);});
 test('changed quantity preserves existing date and id',()=>{const r=plan([box],[{caixa:'1',pedido:'123',itens:5}],now);assert.equal(r.updated,1);assert.equal(r.toSave[0].data_captacao,box.data_captacao);assert.equal(r.toSave[0].id,box.id);});
 test('repeated new rows are written once',()=>{const row={caixa:'2',pedido:'456',itens:5};const r=plan([box],[row,row],now);assert.equal(r.inserted,1);assert.equal(r.skipped,1);});
+
+test('new box without capture date stays undated and repeat is idempotent',()=>{const row={caixa:'1672211751',pedido:'546759123',itens:10};const r=plan([], [row],now);assert.equal(r.toSave[0].data_captacao,undefined);assert.equal(r.toSave[0].updatedAt,now);assert.equal(plan(r.toSave,[row],now).skipped,1);assert.throws(()=>plan([], [{...row,data_captacao:'invalid'}],now),/Data de captação inválida/);});

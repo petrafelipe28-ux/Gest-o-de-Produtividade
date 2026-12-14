@@ -1420,7 +1420,7 @@ class Database {
     const sorted = [...this.getCaixasBase()].sort((a, b) => {
       const valA = (a as any).validade || a.data_captacao || '';
       const valB = (b as any).validade || b.data_captacao || '';
-      return String(valA).localeCompare(String(valB));
+      return (!valA ? 1 : 0)-(!valB ? 1 : 0)||String(valA).localeCompare(String(valB))||a.id.localeCompare(b.id);
     });
 
     let startIndex = 0;
@@ -1467,13 +1467,13 @@ class Database {
     // 2. Consulta no cluster Upstash Redis (Cache de altíssima velocidade)
     try {
       const fromRedis = await lookupRedisCaixa(clean);
-      if (fromRedis?.data_captacao && fromRedis.caixa && fromRedis.pedido) {
+      if (fromRedis?.caixa && fromRedis.pedido) {
         const rBox: CaixaBase = {
           id: fromRedis.id || `cx_${clean}`,
           caixa: fromRedis.caixa ? String(fromRedis.caixa).trim().toUpperCase() : clean,
           pedido: fromRedis.pedido ? String(fromRedis.pedido).trim() : '',
           itens: requirePositiveMaterials(fromRedis.itens),
-          data_captacao: fromRedis.data_captacao || new Date().toISOString(),
+          data_captacao: fromRedis.data_captacao || undefined,
           cep_entrega: fromRedis.cep_entrega,
           rota: fromRedis.rota,
           updatedAt: fromRedis.updatedAt || new Date().toISOString()
@@ -1509,7 +1509,7 @@ class Database {
             caixa: data.caixa ? String(data.caixa).trim().toUpperCase() : clean,
             pedido: data.pedido ? String(data.pedido).trim() : '',
             itens: requirePositiveMaterials(data.itens),
-            data_captacao: data.data_captacao || new Date().toISOString(),
+            data_captacao: data.data_captacao || undefined,
             cep_entrega: data.cep_entrega,
             rota: data.rota,
             updatedAt: data.updatedAt || new Date().toISOString()
@@ -1532,7 +1532,7 @@ class Database {
             caixa: data.caixa ? String(data.caixa).trim().toUpperCase() : clean,
             pedido: data.pedido ? String(data.pedido).trim() : '',
             itens: requirePositiveMaterials(data.itens),
-            data_captacao: data.data_captacao || new Date().toISOString(),
+            data_captacao: data.data_captacao || undefined,
             cep_entrega: data.cep_entrega,
             rota: data.rota,
             updatedAt: data.updatedAt || new Date().toISOString()
@@ -1557,7 +1557,7 @@ class Database {
             caixa: data.caixa ? String(data.caixa).trim().toUpperCase() : clean,
             pedido: data.pedido ? String(data.pedido).trim() : '',
             itens: requirePositiveMaterials(data.itens),
-            data_captacao: data.data_captacao || new Date().toISOString(),
+            data_captacao: data.data_captacao || undefined,
             cep_entrega: data.cep_entrega,
             rota: data.rota,
             updatedAt: data.updatedAt || new Date().toISOString()
@@ -1582,7 +1582,7 @@ class Database {
             caixa: data.caixa ? String(data.caixa).trim().toUpperCase() : clean,
             pedido: data.pedido ? String(data.pedido).trim() : '',
             itens: requirePositiveMaterials(data.itens),
-            data_captacao: data.data_captacao || new Date().toISOString(),
+            data_captacao: data.data_captacao || undefined,
             cep_entrega: data.cep_entrega,
             rota: data.rota,
             updatedAt: data.updatedAt || new Date().toISOString()
@@ -1669,11 +1669,13 @@ class Database {
       return {caixa,isNew:result.inserted>0};
     }
     await this.ensureCaixasAtualizadas();
+    if(caixaData.data_captacao!=null&&(typeof caixaData.data_captacao!=='string'||!Number.isFinite(Date.parse(caixaData.data_captacao))))throw Object.assign(Error('Data de captação inválida.'),{statusCode:400});
     const cleanCode = caixaData.caixa.trim().toUpperCase();
     const existing = this.data.caixas_base.find(c => c.caixa.trim().toUpperCase() === cleanCode);
     const savedCaixa: CaixaBase = {
       ...existing,
       ...caixaData,
+      data_captacao: caixaData.data_captacao || existing?.data_captacao,
       id: existing?.id || `cx_${cleanCode.replace(/[^A-Za-z0-9_-]/g, '_')}`,
       caixa: cleanCode,
       pedido: caixaData.pedido.trim(),
@@ -1882,7 +1884,9 @@ class Database {
       // Midnight is a date anchor only, never counted as a real scan.
       const data=new Date(day+'T00:00:00-03:00').toISOString();
       const seen:string[]=[];
+      const pendencias:Array<{caixa:string;pedido:string;motivo:string;status:number}>=[];
       for(const input of rows){
+        try{
         const resolved=this.pickingOutcome(input,remote);
         if(resolved.kind==='conflict')throw bad('Caixa/pedido divergente ou não único na Base Geral: '+input.caixa,409);
         const entry={...input,pedido:resolved.kind==='confirmed'?resolved.pedido:input.pedido};
@@ -1905,7 +1909,7 @@ class Database {
         seen.push(entry.caixa);if(entry.pedido)seen.push(entry.pedido);
         const valid=resolved.kind==='confirmed';
         if(gaps.length){
-          const box=this.getCaixasBase().find(box=>String(box.caixa).trim()===entry.caixa&&String(box.pedido).trim()===entry.pedido);
+          const box=this.findCaixaByCodeSync(entry.caixa);
           if(!valid||!pickingAllowedWithHistoryGap(gaps,day,box?.data_captacao))throw bad('Não foi possível confirmar captação posterior ao histórico indisponível e materiais na Base Geral Redis: '+entry.caixa+'. Confira a caixa e o pedido antes de repetir.',503);
         }
         if(resolved.kind==='unavailable')throw bad('Consulta à fonte permanente indisponível ou base alterada durante a conferência: '+entry.caixa+'. Não é ausência confirmada; repita o lote.',503);
@@ -1914,7 +1918,9 @@ class Database {
         const values={pedido:entry.pedido,itens:resolved.kind==='confirmed'?resolved.itens:0,pedidoPendente:!valid,observacoes:valid?'Importação administrativa de picking; horário não informado.':'Provisório de picking; pedido ou materiais aguardando confirmação; horário não informado.'};
         if(old){replacements.push({original:old,next:{...old,...values,updatedAt:now}});continue;}
         additions.push({id:'lanc_'+randomUUID(),data,separador_id:sep.id,separador_nome:sep.nome,caixa:entry.caixa,...values,pickingSemHorario:true,...(entry.captureDay?{dataCaptacao:entry.captureDay}:{}),autor:actor.name,autor_email:actor.email,createdAt:now});
+        }catch(error:any){if(!error?.statusCode)throw error;pendencias.push({caixa:input.caixa,pedido:input.pedido,motivo:error.message,status:error.statusCode});}
       }
+      if(pendencias.length)throw Object.assign(bad(pendencias.length+' pendência(s) no lote; nenhum registro deste lote foi alterado. '+pendencias.map(p=>p.motivo).join(' · '),pendencias.some(p=>p.status===503)?503:409),{pendencias});
       const updated=replacements.map(p=>p.next);
       const response={lancamentos:additions,atualizados:updated,totalInserted:additions.length,totalUpdated:updated.length,duplicatesCount:existing,provisorios:[...additions,...updated].filter(row=>row.pedidoPendente).length,itens:additions.reduce((n,row)=>n+row.itens,0)+updated.reduce((n,row)=>n+row.itens,0)};
       if(!additions.length&&!updated.length)return response;

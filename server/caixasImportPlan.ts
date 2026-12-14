@@ -11,7 +11,10 @@ export function planCaixasImport(current:CaixaBase[],rows:Input[],now:string){
     const code=String(row.caixa).trim().toUpperCase();
     const old=planned.get(code)||original.get(code);
     const pedido=String(row.pedido).trim(),itens=requirePositiveMaterials(row.itens);
-    const data_captacao=row.data_captacao?new Date(row.data_captacao).toISOString():old?.data_captacao||now;
+    const raw=row.data_captacao;
+    const missing=raw==null||(typeof raw==='string'&&!raw.trim());
+    if(!missing&&(typeof raw!=='string'||!Number.isFinite(Date.parse(raw))))throw Object.assign(Error('Data de captação inválida: '+code),{statusCode:400});
+    const data_captacao=missing?old?.data_captacao:new Date(raw!).toISOString();
     const cep=String(row.cep_entrega||'').trim(),rota=String(row.rota||'').trim();
     const next:CaixaBase={...old,id:old?.id||'cx_'+code.replace(/[^A-Za-z0-9_-]/g,'_'),caixa:code,pedido,itens,data_captacao,cep_entrega:cep||old?.cep_entrega,rota:rota||old?.rota,updatedAt:now};
     const same=(a:CaixaBase,b:CaixaBase)=>a.pedido===b.pedido&&Number(a.itens)===Number(b.itens)&&dateKey(a.data_captacao)===dateKey(b.data_captacao)&&String(a.cep_entrega||'')===String(b.cep_entrega||'')&&String(a.rota||'')===String(b.rota||'');
