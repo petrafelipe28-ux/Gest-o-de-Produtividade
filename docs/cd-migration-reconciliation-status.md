@@ -1,0 +1,47 @@
+# Conciliação da migração para cd-produtividade
+
+## Estado verificável antes desta alteração
+
+- PR #40: branch de preparação; não é uma migração concluída.
+- PR #41 foi mesclada em main, commit 8b8d7dd75da97d48707aa13ba28f87397e779739. As mudanças de backoff e créditos agrupados de orçamento são preservadas nesta integração.
+- Último deploy consultado no Render: dep-dcg19fa9lscs73ag34o0, live, bdbbea5b3499451760742d02a3967a454e8c8500. Auto-Deploy desativado. Nenhuma publicação ou alteração de configuração foi feita nesta etapa.
+- Consulta de quatro comandos Redis, somente leitura: 41.687 caixas canônicas; complemento com 456 caixas e cinco recibos; mesma revisão de origem; diário de lançamentos com revisão 240; outbox SharePoint com 5.534 campos. Campos de fila não equivalem a pedidos distintos.
+- A captura histórica registrava 5.330 campos na outbox. Ela não prova o estado atual nem uma pausa global de todos os escritores.
+- Estatística retornada pelo Upstash: 435.086 comandos mensais, 64.914 restantes no limite informado de 500.000; 53.251 comandos diários. Os números do provedor têm atraso de aproximadamente dois minutos. Não constituem medição antes/depois de uma migração, pois a autoridade não mudou.
+
+## Problemas corrigidos no importador
+
+1. O corte silencioso em 3.500 lançamentos foi removido. O plano inclui todos os lançamentos confirmados; o orçamento interrompe a execução com retomada por recibo, sem declarar o restante concluído.
+2. Conflitos, quantidades inválidas, recibos malformados e divergências de tempos bloqueiam todas as gravações de negócio. O relatório de auditoria continua disponível com contagens.
+3. Provisórios mantêm zero materiais e são preservados separadamente em config, com seus recibos originais. Isso não os transforma em lançamentos confirmados nem comprova que o runtime já os recupera.
+4. Exclusões e comprovantes de correção são preservados. IDs, hashes, salts e autoria não são substituídos por valores novos.
+5. Recibos determinísticos e precondições create-only impedem sobrescrita de documentos existentes. Resposta perdida exige localizar o recibo original; ausência ou divergência não gera confirmação.
+6. Todo conteúdo de destino é relido e comparado após os commits; recibos sozinhos não são apresentados como validação integral do conteúdo.
+7. Orçamento persistente em _migration_budgets, compartilhado entre execuções por dia do provedor, exige baselines explícitos de consumo. Reservas são feitas antes dos commits e não são devolvidas após falha incerta. Há margem operacional; o limite interno não substitui a medição real do Firebase nem contabiliza clientes externos que não participem do protocolo.
+8. Importação exige declaração de pausa e digest exato da fonte auditada. A auditoria --audit não usa Redis, não grava documentos, não muda autoridade nem imprime linhas ou credenciais.
+
+## Arquivos
+
+Validação local executada com Node v24.24.0: 328 testes Node aprovados, 12 invariantes Lua aprovadas, TypeScript e build com NODE_ENV=production aprovados. A suíte usa o baseline histórico fixado pelo teste de equivalência; a primeira execução sem o checkout Git foi repetida com o arquivo histórico permitido pelo próprio teste. Os dez testes novos cobrem corte de registros, provisórios, tombstones, conflitos, reserva recusada, timeout, retomada, conteúdo corrompido e controles da CLI. Isto não equivale a testes reais de produção ou do novo Firebase.
+
+- scripts/cd-migration-operational-import.mjs: CLI de auditoria e adaptador REST create-only.
+- scripts/cd-migration-reconcile.mjs: conciliação pura, destinos explícitos, inventário agregado de pendências.
+- scripts/cd-migration-executor.mjs: retomada, confirmação incerta, verificação integral e orçamento.
+- scripts/cd-migration-self-test.mjs e tests/cd-migration-reconciliation.test.mjs: fixtures exclusivamente sintéticas.
+- .github/workflows/cd-migration-reconciliation-audit.yml: somente leitura do arquivo cifrado já existente; secrets restritos ao passo de auditoria; sem token Redis e sem acesso de escrita a GitHub/Render.
+
+## Uso e limites
+
+O modo --audit usa os secrets de migração já existentes no runner e imprime apenas contagens, digest e revisão. O arquivo de referência continua preliminar. A autenticação e a decifragem reais precisam ter uma execução aprovada para serem afirmadas.
+
+O modo --import não está acionado automaticamente. Além dos secrets existentes, exige CD_MIGRATION_PAUSED=yes, CD_MIGRATION_EXPECTED_SOURCE_DIGEST e baselines inteiros CD_MIGRATION_FIRESTORE_READS_BASELINE / CD_MIGRATION_FIRESTORE_WRITES_BASELINE, medidos antes do primeiro import do dia; devem permanecer iguais nas retomadas daquele dia. CD_MIGRATION_OPERATIONAL_ARCHIVE seleciona uma captura nova; ausência seleciona o arquivo histórico para auditoria. A declaração de pausa não paralisa o aplicativo: os escritores reais precisam estar parados antes da captura final. Não executar importação enquanto essa condição não puder ser comprovada.
+
+Os documentos de caixas compactas, complementos de importação, diário histórico de caixas, estados de atividade, eventuais dados exclusivos do Firebase anterior e filas auxiliares ainda exigem conciliação e um adaptador de recuperação antes de qualquer handoff. Configurar REDIS_PRIMARY_TEMPORARY=false agora continuaria sendo incorreto. assertPrimaryModeCompatible e contingenciaAtiva não foram removidos ou contornados.
+
+## Critério de ativação e rollback
+
+Sem recuperação compacta validada no runtime, reconciliação do delta final, adaptação das funções administrativas que dependem do diário Redis, credenciais do novo projeto no Render e certificado verificável de transferência de autoridade, não publicar como migração concluída.
+
+Antes do handoff: manter o deploy atual e seus diários. Após o handoff e qualquer nova gravação Firebase: usar um rollback autenticado que continue lendo o novo projeto e suas novas gravações. Não reativar a versão Redis como escritor nem restaurar um arquivo antigo sobre registros novos. Não excluir chaves Redis, arquivos de origem, documentos históricos ou filas para liberar um guard.
+
+Limites oficiais Firebase Spark consultados: 50.000 leituras, 20.000 gravações e 20.000 exclusões por dia, 1 GiB armazenado. O dia de cota reinicia aproximadamente à meia-noite no horário do Pacífico, não no horário de São Paulo: https://firebase.google.com/docs/firestore/quotas.

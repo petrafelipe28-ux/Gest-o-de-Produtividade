@@ -1,0 +1,101 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {reconcile,requireImportable,stable} from '../scripts/cd-migration-reconcile.mjs';
+import {plan} from '../scripts/cd-migration-batch-plan.mjs';
+import {executePlan,nextReservation,providerDay} from '../scripts/cd-migration-executor.mjs';
+import {migrationFixture,setFixtureReceipts,testMigrationReconciliation} from '../scripts/cd-migration-self-test.mjs';
+import {spawnSync} from 'node:child_process';
+
+test('all confirmed launches, original credentials, corrections and tombstones are preserved',testMigrationReconciliation);
+test('provisional scans remain explicitly pending with the original receipt, zero fabricated items',()=>{
+ const {snapshot,rows}=migrationFixture();
+ const pending={...rows[0],id:'pending',caixa:'1699999999',pedido:'',pedidoPendente:true,itens:0};
+ setFixtureReceipts(snapshot,[{rows:[pending]}]);
+ const result=requireImportable(reconcile(snapshot));
+ assert.equal(result.summary.selectedLaunches,1);assert.equal(result.summary.provisional,1);assert.equal(result.summary.provisionalPreserved,1);
+ assert.deepEqual(result.records.find(x=>x.id==='migration_provisional_pending').data.row,pending);
+ const receipt=result.records.find(x=>x.id==='confirmacao_lancamento_synthetic_receipt_0').data;
+ assert.equal(receipt.migrationReceipt.rows[0].itens,0);assert.equal(receipt.fingerprint,'synthetic-fingerprint-0');
+ pending.itens=5;setFixtureReceipts(snapshot,[{rows:[pending]}]);
+ assert.throws(()=>requireImportable(reconcile(snapshot)),/reconciliation_blocked/);
+});
+test('collision, malformed receipt and conflicting operation times block ALL business writes',()=>{
+ const {snapshot,rows}=migrationFixture();
+ setFixtureReceipts(snapshot,[{rows:[{...rows[0],id:'collision'}]}]);
+ assert.equal(reconcile(snapshot).summary.conflictIds,2);
+ assert.throws(()=>requireImportable(reconcile(snapshot)),/reconciliation_blocked/);
+ setFixtureReceipts(snapshot,[{rows:[],fingerprint:''}]);
+ assert.throws(()=>requireImportable(reconcile(snapshot)),/reconciliation_blocked/);
+ const time={id:'time',operadorId:'sep',timestampConfirmacao:'2026-12-01T12:00:00Z'};
+ snapshot.strings['upstash:tempos_operacao']=JSON.stringify([time]);
+ setFixtureReceipts(snapshot,[{rows:[],tempos:[{...time,timestampConfirmacao:'2026-12-01T13:00:00Z'}]}]);
+ assert.throws(()=>requireImportable(reconcile(snapshot)),/reconciliation_blocked/);
+});
+test('partition checksum, missing controls, changed scans and duplicate hash fields fail closed',()=>{
+ const {snapshot}=migrationFixture();
+ const broken=structuredClone(snapshot);broken.partitions[Object.keys(broken.partitions)[0]]+=' ';
+ assert.throws(()=>reconcile(broken),/month_missing_or_invalid/);
+ const missing=structuredClone(snapshot);delete missing.strings['upstash:metricas_controle'];
+ assert.throws(()=>reconcile(missing),/control_missing/);
+ const changed=structuredClone(snapshot);changed.hashes['upstash:lancamentos:contingencia:v1'].post[0]='2';
+ assert.throws(()=>reconcile(changed),/source_hash_changed/);
+ const duplicate=structuredClone(snapshot),j=duplicate.hashes['upstash:lancamentos:contingencia:v1'];
+ j.entries=[['x','1'],['x','1']];j.countBefore=j.countAfter=2;
+ assert.throws(()=>reconcile(duplicate),/source_hash_invalid/);
+});
+test('complete plans are deterministic, create-only and report every destination',()=>{
+ const {snapshot}=migrationFixture(4001),a=requireImportable(reconcile(snapshot)),p=plan(a.records);
+ assert.equal(p.documents,a.summary.documents);assert.equal(p.planId,plan([...a.records].reverse()).planId);
+ assert(p.batches.every(b=>b.body.writes.every(w=>w.currentDocument.exists===false)));
+ assert.equal(stable({b:1,a:2}),stable({a:2,b:1}));
+});
+test('persistent reservations keep Pacific day, independent execution limits and operational reserve',()=>{
+ assert.equal(providerDay(new Date('2026-12-15T07:59:59Z')),'2026-12-14');
+ assert.equal(providerDay(new Date('2026-12-15T08:00:00Z')),'2026-12-15');
+ const request={reads:500,writes:300,readsBaseline:5000,writesBaseline:5500};
+ const first=nextReservation(null,request,'2026-12-14'),second=nextReservation(first,request,'2026-12-14');
+ assert.equal(second.writes,600);assert.equal(second.reads,1000);
+ assert.throws(()=>nextReservation(first,{...request,writesBaseline:0},'2026-12-14'),/budget_baseline_conflict/);
+ assert.throws(()=>nextReservation(first,request,'2026-12-15'),/budget_baseline_conflict/);
+ assert.throws(()=>nextReservation(first,{...request,writes:10000},'2026-12-14'),/migration_budget_exhausted/);
+ assert.throws(()=>nextReservation(null,{...request,writesBaseline:14900},'2026-12-14'),/migration_budget_exhausted/);
+});
+function executorFixture(){
+ const {snapshot}=migrationFixture(502),p=plan(requireImportable(reconcile(snapshot)).records),docs=new Map();
+ let commits=0,loseAck=true,badRead=false;const reservations=[];
+ const decode=fields=>fields; // executor compares the injectable transport decoder
+ const io={decode,reserve:async units=>reservations.push(units),getReceipt:async name=>{
+  const f=docs.get(name)?.fields;if(!f)return null;
+  return {planId:f.planId.stringValue,index:Number(f.index.integerValue),checksum:f.checksum.stringValue,count:Number(f.count.integerValue)};
+ },commit:async body=>{
+  for(const w of body.writes)if(docs.has(w.update.name))throw Error('exists');
+  commits++;for(const w of body.writes)docs.set(w.update.name,structuredClone(w.update));
+  if(loseAck){loseAck=false;throw Error('response_lost');}
+  return {writeResults:body.writes.map(()=>({}))};
+ },getDocuments:async names=>names.map(name=>badRead?{name,fields:{corrupted:{stringValue:'x'}}}:docs.get(name))};
+ return {p,io,docs,reservations,get commits(){return commits;},corrupt(){badRead=true;}};
+}
+test('lost response, rerun and full readback produce no duplicates or overwrites',async()=>{
+ const f=executorFixture(),first=await executePlan(f.p,f.io),commits=f.commits;
+ assert.equal(first.verified,f.p.documents);assert.equal(first.authorityReady,false);
+ const second=await executePlan(f.p,f.io);assert.equal(second.resumed,f.p.documents);assert.equal(f.commits,commits);
+ assert.equal(f.docs.size,f.p.totalWrites);assert(f.reservations.every(x=>x.reads>=4));
+ f.corrupt();await assert.rejects(executePlan(f.p,f.io),/destination_content_mismatch/);
+});
+test('failed durable reservation prevents the first business commit',async()=>{
+ const f=executorFixture();f.io.reserve=async()=>{throw Error('quota');};
+ await assert.rejects(executePlan(f.p,f.io),/quota/);assert.equal(f.commits,0);assert.equal(f.docs.size,0);
+});
+test('unresolved commit and foreign receipt stop without declaring success',async()=>{
+ const f=executorFixture();f.io.commit=async()=>{throw Error('offline');};
+ await assert.rejects(executePlan(f.p,f.io),/commit_uncertain/);
+ const g=executorFixture();g.io.getReceipt=async()=>({planId:'other'});
+ await assert.rejects(executePlan(g.p,g.io),/receipt_conflict/);assert.equal(g.commits,0);
+});
+test('CLI refuses missing authorization, pause and provider baselines before credentials or network',()=>{
+ const run=(args,env)=>spawnSync(process.execPath,['scripts/cd-migration-operational-import.mjs',...args],{env,encoding:'utf8'});
+ const absent=run(['--import'],{});assert.equal(absent.status,1);assert.match(absent.stderr,/authorization_required/);
+ const active=run(['--import'],{CD_MIGRATION_CAPTURE_AUTHORIZED:'yes'});assert.equal(active.status,1);assert.match(active.stderr,/source_pause_required/);
+ const noBudget=run(['--import'],{CD_MIGRATION_CAPTURE_AUTHORIZED:'yes',CD_MIGRATION_PAUSED:'yes'});assert.equal(noBudget.status,1);assert.match(noBudget.stderr,/provider_baseline_required/);
+ const readonly=run(['--audit'],{CD_MIGRATION_CAPTURE_AUTHORIZED:'yes'});assert.equal(readonly.status,1);assert.match(readonly.stderr,/credentials_missing/);
+});
