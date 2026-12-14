@@ -69,7 +69,13 @@ export function createSecurity(options: { redis:()=>any; findUser:(id:string)=>S
       }
       if(mutable)res.once('finish',()=>console.info(JSON.stringify({event:'security_action',userId:user.id,method:req.method,route:req.route?.path || p,status:res.statusCode,at:new Date().toISOString()})));
       next();
-    } catch {res.status(503).json({error:'Não foi possível validar a sessão. Tente novamente.'});}
+    } catch(error:any) {
+      const code=String(error?.code||'');
+      const reason=['REDIS_BUDGET','REDIS_CIRCUIT_OPEN','REDIS_UNAVAILABLE','REDIS_USAGE_UNKNOWN'].includes(code)?code:'SESSION_STORE_UNAVAILABLE';
+      console.warn(JSON.stringify({event:'session_validation_unavailable',reason,method:req.method,path:req.path.split('/').slice(0,4).join('/')}));
+      res.setHeader('Retry-After',reason==='REDIS_BUDGET'?'60':'3');
+      res.status(503).json({error:reason==='REDIS_BUDGET'?'Orçamento preventivo do Redis indisponível; nenhuma operação deste lote foi iniciada.':'Não foi possível validar a sessão no Redis; nenhuma operação deste lote foi iniciada.',code:reason,sessionValidationUnavailable:true});
+    }
   };
   const logout=async(req:Request,res:Response)=>{await sessions.revoke(readSessionCookie(req.headers.cookie));res.setHeader('Set-Cookie',clearSessionCookie(options.production));res.json({success:true});};
   return {middleware,issue,logout,sessions};

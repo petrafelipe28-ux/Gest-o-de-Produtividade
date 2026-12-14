@@ -19,6 +19,8 @@ for i=1,2 do local t=redis.call('TYPE',KEYS[i]); if type(t)=='table' then t=t.ok
 local used=tonumber(redis.call('HGET',KEYS[1],ARGV[1]) or '0')
 local daily=tonumber(redis.call('HGET',KEYS[2],ARGV[1]) or '0')
 local base=tonumber(ARGV[2]); local daybase=tonumber(ARGV[3]);local amount=tonumber(ARGV[4])
+-- A measured checkpoint is valid only while its original durable ledger survives.
+if used<tonumber(ARGV[7] or '0') or daily<tonumber(ARGV[8] or '0') then return {'invalid',tostring(used),tostring(daily)} end
 if used+base+amount>tonumber(ARGV[5]) or daily+daybase+amount>tonumber(ARGV[6]) then return {'blocked',tostring(used),tostring(daily)} end
 redis.call('HINCRBY',KEYS[1],ARGV[1],amount);redis.call('HINCRBY',KEYS[2],ARGV[1],amount)
 redis.call('EXPIRE',KEYS[1],8640000);redis.call('EXPIRE',KEYS[2],8640000)
@@ -55,7 +57,13 @@ export class ResourceBudgetManager {
  acquireWorker(){this.assertHeavy();if(this.memorySnapshot().rss+128*1024**2>this.memoryLimit.bytes*.8)throw budgetError('EXPORT_MEMORY_HEADROOM');if(this.workers)throw budgetError('EXPORT_BUSY');this.workers++;let done=false;return()=>{if(!done){done=true;this.workers--;}};}
  private firebaseDay(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(this.clock()));}
  private periods(){const date=new Date(this.clock());return {month:date.toISOString().slice(0,7),day:date.toISOString().slice(0,10),daysLeft:new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate()-date.getUTCDate()+1};}
- private baseline(){const p=this.periods();const known=this.env.REDIS_USAGE_BASELINE_MONTH===p.month&&/^\d+$/.test(this.env.REDIS_MONTHLY_COMMANDS_BASELINE||'');return {known,month:known?integer(this.env.REDIS_MONTHLY_COMMANDS_BASELINE,0):0,day:this.env.REDIS_USAGE_BASELINE_DAY===p.day?integer(this.env.REDIS_DAILY_COMMANDS_BASELINE,0):0};}
+ private baseline(){const p=this.periods();const known=this.env.REDIS_USAGE_BASELINE_MONTH===p.month&&/^\d+$/.test(this.env.REDIS_MONTHLY_COMMANDS_BASELINE||'');const dayKnown=this.env.REDIS_USAGE_BASELINE_DAY===p.day;
+  const month=known?integer(this.env.REDIS_MONTHLY_COMMANDS_BASELINE,0):0,day=dayKnown?integer(this.env.REDIS_DAILY_COMMANDS_BASELINE,0):0;
+  const monthCheckpoint=known?integer(this.env.REDIS_MONTHLY_RESERVED_CHECKPOINT,0,0,month):0;
+  const dayCheckpoint=dayKnown?integer(this.env.REDIS_DAILY_RESERVED_CHECKPOINT,0,0,500000):0;
+  // New baseline is measured usage plus headroom; offset only reservations already covered by that measurement.
+  // Daily effective baseline can be negative because preventive reservations can exceed actual daily use.
+  return {known,month:month-monthCheckpoint,day:day-dayCheckpoint,monthCheckpoint,dayCheckpoint};}
  private limits(priority:Priority){const p=this.periods(),base=this.baseline();const monthly=integer(this.env.REDIS_MONTHLY_COMMAND_LIMIT,500000,1000,500000);const reserve=integer(this.env.REDIS_CRITICAL_RESERVE,25000,1000,monthly);const remaining=Math.max(0,monthly-base.month-this.ledger.month);
   const daily=Math.max(512,Math.floor(remaining/p.daysLeft));return {monthly:priority==='critical'?monthly:monthly-reserve,daily:priority==='critical'?monthly:daily,base};}
  /** Global leases amortize budget accounting; Lua's own calls are included (11). */
@@ -73,10 +81,10 @@ export class ResourceBudgetManager {
    if(this.clock()<this.redisNextAttempt)throw budgetError('REDIS_CIRCUIT_OPEN');
    const amount=Math.max(256,needed+11),tag='{gb-resource}';
    let result:any;
-   try{result=await this.context.run({feature:'resource-reservation',priority:'critical',bypass:true},()=>this.rawEval!(RESERVE_RESOURCE_BUDGET,2,tag+':month:'+p.month,tag+':day:'+p.day,'redis',String(limits.base.month),String(limits.base.day),String(amount),String(limits.monthly),String(limits.daily)));
+   try{result=await this.context.run({feature:'resource-reservation',priority:'critical',bypass:true},()=>this.rawEval!(RESERVE_RESOURCE_BUDGET,2,tag+':month:'+p.month,tag+':day:'+p.day,'redis',String(limits.base.month),String(limits.base.day),String(amount),String(limits.monthly),String(limits.daily),String(limits.base.monthCheckpoint),String(limits.base.dayCheckpoint)));
     this.redisFailures=0;this.redisNextAttempt=0;
    }catch{this.redisFailures++;this.redisNextAttempt=this.clock()+Math.min(30000,1000*2**Math.min(this.redisFailures,5));throw budgetError('REDIS_UNAVAILABLE');}
-   if(!Array.isArray(result)||result[0]!=='reserved'){this.lease=0;if(result?.[1])this.ledger={month:Number(result[1]),day:Number(result[2]),period:p.day};throw budgetError('REDIS_BUDGET');}
+   if(!Array.isArray(result)||result[0]!=='reserved'){this.lease=0;if(result?.[1])this.ledger={month:Number(result[1]),day:Number(result[2]),period:p.day};throw budgetError(result?.[0]==='invalid'?'REDIS_LEDGER_INVALID':'REDIS_BUDGET');}
    this.ledger={month:Number(result[1]),day:Number(result[2]),period:p.day};this.lease=amount-11-needed;this.setupDebt-=setupDebt;this.row().redisReserved+=amount;
   });this.lock=work.catch(()=>{});try{await work;}catch(error){this.row().blocked++;throw error;}
  }

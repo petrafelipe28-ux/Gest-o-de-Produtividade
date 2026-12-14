@@ -3,12 +3,23 @@ import {Upload,X} from 'lucide-react';
 import {parsePickingImport} from '../utils/parsePickingImport';
 const todaySP=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const style='px-3 py-2 rounded-md border border-[#D4C3B3]/40 text-sm font-semibold';
+// Only retry a server-confirmed pre-handler session failure. Unknown acknowledgements
+// are never automatically treated as unsuccessful or successful writes.
+async function postPicking(path:string,payload:unknown,onRetry?:()=>void){
+ const body=JSON.stringify(payload);
+ for(let attempt=0;;attempt++){
+  const res=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body});
+  const result=await res.json().catch(()=>null);
+  if(res.status===503&&result?.sessionValidationUnavailable===true&&result.code!=='REDIS_BUDGET'&&attempt<2){onRetry?.();await new Promise(resolve=>window.setTimeout(resolve,attempt===0?3000:8000));continue;}
+  return {res,result};
+ }
+}
 export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
   const [open,setOpen]=useState(false),[raw,setRaw]=useState(''),[allow,setAllow]=useState(false),[busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState('');
   const [referenceDay,setReferenceDay]=useState(todaySP),[allowInactive,setAllowInactive]=useState(false),[correctDate,setCorrectDate]=useState(false);
   const [baseCheck,setBaseCheck]=useState<{checked:number;confirmed:number;remoteConfirmed:number;issues:{caixa:string;pedido:string;kind:string;origem?:string}[]}|null>(null);
   const [audit,setAudit]=useState<{baseOficial?:number;baseComplementar?:number;baseOperacional?:number;ultimaConsultaRemota?:{consultados:number;encontrados:number;ausentes:number;divergentes:number;invalidos:number;indisponiveis:number};pendentes:number;conciliaveis:number;semBase:number;divergentes:number;invalidos:number;basePronta:boolean;baseValidada:boolean;divergenciasConfirmados?:{pedidos:number;itensLancados:number;itensBase:number;semCorrespondencia:number};ultimaExecucao?:{conferidos:number;confirmados:number;falhas:number;atualizadoEm:string}}|null>(null);
-  useEffect(()=>{if(!open)return;let active=true;const refresh=async()=>{try{const res=await fetch('/api/admin/picking/status',{credentials:'same-origin',cache:'no-store'});if(!res.ok)throw Error();const data=await res.json();if(active)setAudit(data);}catch{if(active)setAudit(null);}};void refresh();const interval=window.setInterval(refresh,15000);return()=>{active=false;window.clearInterval(interval);};},[open,busy]);
+  useEffect(()=>{if(!open||busy)return;let active=true;const refresh=async()=>{try{const res=await fetch('/api/admin/picking/status',{credentials:'same-origin',cache:'no-store'});if(!res.ok)throw Error();const data=await res.json();if(active)setAudit(data);}catch{if(active)setAudit(null);}};void refresh();const interval=window.setInterval(refresh,15000);return()=>{active=false;window.clearInterval(interval);};},[open,busy]);
   const parsed=useMemo(()=>parsePickingImport(raw,referenceDay,todaySP()),[raw,referenceDay]);
   const pending=parsed.rows.filter(row=>!row.pedido).length;
   const days=[...new Set(parsed.rows.map(row=>row.day))].sort();
@@ -20,8 +31,8 @@ export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
       for(let i=0;i<parsed.rows.length;i+=32){
         const rows=parsed.rows.slice(i,i+32).map(({caixa,pedido})=>({caixa,pedido}));
         try{
-        const res=await fetch('/api/admin/picking/check-base',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({rows})});
-        const result=await res.json();if(!res.ok||!Array.isArray(result.resultados))throw Error(result.error||'Conferência indisponível.');
+        const {res,result}=await postPicking('/api/admin/picking/check-base',{rows});
+        if(!res.ok||!Array.isArray(result?.resultados))throw Error(result?.error||'Conferência indisponível.');
         for(const row of result.resultados){if(row.kind==='confirmed'){confirmed++;if(row.origem==='consulta-remota')remoteConfirmed++;}else issues.push(row);}
         }catch{for(const row of rows)issues.push({...row,kind:'unavailable'});}
         checked+=rows.length;setBaseCheck({checked,confirmed,remoteConfirmed,issues:[...issues]});
@@ -34,14 +45,14 @@ export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
     if(!window.confirm('Conferir '+parsed.rows.length+' caixas para produção de '+referenceDay+'? '+pending+' sem pedido; '+parsed.skipped+' linhas sem identificação ignoradas. '+(correctDate?'Corrigir a data dos registros administrativos elegíveis de 07/12 para 09/12, preservando o ID.':'As caixas existentes serão preservadas ou complementadas.')))return;
     setBusy(true);setError('');setStatus('Iniciando conferência…');
     let checked=0,inserted=0,updated=0,existing=0,provisional=0,uncertain=false;
+    const failures:string[]=[];
+    let rejected=0;
     try{
       const batches=Array.from({length:Math.ceil(parsed.rows.length/32)},(_,i)=>({day:referenceDay,rows:parsed.rows.slice(i*32,i*32+32).map(({day:_,...row})=>row)}));
-      const failures:string[]=[];
       for(const [index,{day,rows}] of batches.entries()){
-        const res=await fetch('/api/admin/picking/import',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({day,rows,allowProvisional:allow,allowInactiveHistorical:allowInactive,captureMode:true,correctProductionDate:correctDate})});
-        const result=await res.json().catch(()=>null);
+        const {res,result}=await postPicking('/api/admin/picking/import',{day,rows,allowProvisional:allow,allowInactiveHistorical:allowInactive,captureMode:true,correctProductionDate:correctDate},()=>setStatus('Redis temporariamente indisponível; repetindo a validação segura do lote…'));
         if(!res.ok||!result){
-          if(Array.isArray(result?.pendencias)&&result.pendencias.length){failures.push(...result.pendencias.map((p:{motivo:string})=>p.motivo));checked+=rows.length;continue;}
+          if(Array.isArray(result?.pendencias)&&result.pendencias.length){failures.push(...result.pendencias.map((p:{motivo:string})=>p.motivo));rejected+=rows.length;checked+=rows.length;setStatus('Conferidos '+checked+'/'+parsed.rows.length+' · '+rejected+' em lotes recusados · '+inserted+' registrados');continue;}
           throw Error(result?.error||'Conexão interrompida; o último lote ainda precisa ser conferido.');
         }
         checked+=rows.length;
@@ -50,8 +61,8 @@ export function PickingImport({onDone}:{onDone:(changed:boolean)=>void}){
         if(index+1<batches.length)await new Promise(resolve=>window.setTimeout(resolve,2000));
       }
       if(failures.length)setError(failures.length+' pendência(s); lotes com pendências não foram gravados. '+failures.join(' · '));
-      setStatus((failures.length?'Conferência com pendências: ':'Concluído: ')+checked+' pedidos conferidos · '+inserted+' registrados nos lotes · '+updated+' complementados · '+existing+' já existentes · '+provisional+' provisórios.');
-    }catch(e){uncertain=true;setError('Interrompido após '+checked+' pedidos conferidos. '+(e instanceof Error?e.message:'Falha de conexão.')+' Corrija o problema e repita a mesma lista; não serão duplicados.');}
+      setStatus((failures.length?'Conferência com pendências: ':'Concluído: ')+checked+' pedidos conferidos · '+rejected+' em lotes recusados · '+inserted+' registrados nos lotes · '+updated+' complementados · '+existing+' já existentes · '+provisional+' provisórios.');
+    }catch(e){uncertain=true;setError('Interrompido após '+checked+' pedidos conferidos. '+(e instanceof Error?e.message:'Falha de conexão.')+' '+(parsed.rows.length-checked)+' ainda sem conferência concluída. '+(failures.length?failures.length+' pendência(s) já encontradas: '+failures.join(' · ')+'. ':'')+' Repita a mesma lista; os registros confirmados não serão duplicados.');}
     finally{setBusy(false);onDone(inserted>0||updated>0||uncertain);}
   };
   return <>

@@ -65,7 +65,9 @@ export function getRedisClient(): Redis | null {
       isRedisConnected = true;
       void resourceBudget.refreshProvider();
       void redisClient!.eval("for _, key in ipairs(KEYS) do redis.call('PERSIST', key) end return 1", 3, 'metricas:reinicios', 'upstash:reinicios_produtividade', 'upstash:config_tempos_operacao').catch(err => console.warn('Persistência dos controles pendente:', err.message));
-      void applyLegacyCaixaExpiry(redisClient!).catch((err) =>
+      // Legacy alias migration scans the whole keyspace; the primary snapshot already has its RAM index.
+      // Leave the migration marker and all keys intact, and resume only outside Redis primary mode.
+      if(process.env.REDIS_PRIMARY_TEMPORARY!=='true')void applyLegacyCaixaExpiry(redisClient!).catch((err) =>
         console.warn('⚠️ [Upstash Redis] Prazo das cópias antigas pendente:', err.message));
     });
 
