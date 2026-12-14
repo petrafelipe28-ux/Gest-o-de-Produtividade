@@ -94,7 +94,7 @@ test('Firestore concurrent reads share durable credits; restart cannot reuse pre
  assert.equal(calls,200);assert.equal(store.get('{gb-resource}:firebase:day:2026-12-14reads'),256);
  assert.ok(c.calls.filter(x=>x==='eval').length<=4);
  const c2=fake(store),m2=new ResourceBudgetManager(config,clock);m2.attachRedis(c2);
- await m2.firestore('reads',14,async()=>++calls);
+ await m2.firestore('reads',14,async()=>{calls+=14;return calls;});
  await assert.rejects(m2.firestore('reads',1,async()=>++calls),{code:'FIRESTORE_BUDGET'});
  assert.equal(store.get('{gb-resource}:firebase:day:2026-12-14reads'),270);
  assert.equal(calls,214);
