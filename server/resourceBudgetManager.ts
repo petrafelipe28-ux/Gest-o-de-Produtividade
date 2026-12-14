@@ -36,7 +36,7 @@ export class ResourceBudgetManager {
  private client:any;private rawEval?: (...args:any[])=>Promise<any>;
  private lease=0;private leasePeriod='';private setupDebt=0;private lock:Promise<unknown>=Promise.resolve();
  private ledger={month:0,day:0,period:''};private redisFailures=0;private redisNextAttempt=0;
- private firebaseLedger={day:'',reads:0,writes:0};private firestoreOpenUntil=0;private firestoreFailures=0;private pending:number|null=null;
+ private firebaseLedger={day:'',reads:0,writes:0};private firebaseLease={day:'',reads:0,writes:0};private firebaseLock:Promise<unknown>=Promise.resolve();private firestoreOpenUntil=0;private firestoreFailures=0;private pending:number|null=null;
  private scripts=new Map<string,(args:any[])=>number>();private workers=0;private provider:any=null;private providerSample=0;private providerRead:Promise<void>|null=null;
  constructor(readonly env:NodeJS.ProcessEnv=process.env,private clock=()=>Date.now(),private memory=()=>process.memoryUsage()){this.memoryLimit=detectMemoryLimit(env);}
  run<T>(feature:string,priority:Priority,fn:()=>T):T{return this.context.run({feature:feature.slice(0,80),priority},fn);}
@@ -151,15 +151,31 @@ export class ResourceBudgetManager {
   if(this.env.REDIS_PRIMARY_TEMPORARY==='true')throw budgetError('FIRESTORE_SUSPENDED');
   if(this.clock()<this.firestoreOpenUntil)throw budgetError('FIRESTORE_CIRCUIT_OPEN');
   if(!Number.isSafeInteger(count)||count<1)throw budgetError('FIRESTORE_UNBOUNDED');
-  const p=this.periods();const day=this.firebaseDay();
-  const cap=kind==='reads'?integer(this.env.FIRESTORE_DAILY_READ_LIMIT,50000,1,50000):integer(this.env.FIRESTORE_DAILY_WRITE_LIMIT,20000,1,20000);
-  if(!this.rawEval)throw budgetError('RESOURCE_LEDGER_UNAVAILABLE');
-  const baseline=integer(this.env[ kind==='reads'?'FIRESTORE_DAILY_READS_BASELINE':'FIRESTORE_DAILY_WRITES_BASELINE'],0);
-  // Reserve Redis accounting first as well; no hidden unlimited monitoring traffic.
-  await this.take(11,'critical');
-  const result=await this.context.run({feature:'resource-reservation',priority:'critical',bypass:true},()=>this.rawEval!(RESERVE_RESOURCE_BUDGET,2,'{gb-resource}:firebase:month:'+p.month,'{gb-resource}:firebase:day:'+day,kind,'0',this.env.FIRESTORE_USAGE_BASELINE_DAY===day?String(baseline):'0',String(count),String(Number.MAX_SAFE_INTEGER),String(Math.floor(cap*.9))));
-  if(result?.[0]!=='reserved'){this.row().blocked++;throw budgetError('FIRESTORE_BUDGET');}
-  this.firebaseLedger.day=day;this.firebaseLedger[kind]=Number(result[2]);
+  // Reserve bounded daily credits in the durable ledger, amortizing Redis overhead.
+  // Credits are not refunded on restart or uncertain SDK results; day rollover
+  // discards them. A serialized lock prevents concurrent calls spending twice.
+  const work=this.firebaseLock.then(async()=>{
+   const p=this.periods(),day=this.firebaseDay();
+   if(this.firebaseLease.day!==day){this.firebaseLease={day,reads:0,writes:0};this.firebaseLedger={day,reads:0,writes:0};}
+   if(this.clock()<this.firestoreOpenUntil)throw budgetError('FIRESTORE_CIRCUIT_OPEN');
+   if(this.firebaseLease[kind]>=count){this.firebaseLease[kind]-=count;return;}
+   if(!this.rawEval)throw budgetError('RESOURCE_LEDGER_UNAVAILABLE');
+   const cap=kind==='reads'?integer(this.env.FIRESTORE_DAILY_READ_LIMIT,50000,1,50000):integer(this.env.FIRESTORE_DAILY_WRITE_LIMIT,20000,1,20000);
+   const baseline=integer(this.env[kind==='reads'?'FIRESTORE_DAILY_READS_BASELINE':'FIRESTORE_DAILY_WRITES_BASELINE'],0);
+   const reserve=async(amount:number)=>{
+    await this.take(11,'critical');
+    return this.context.run({feature:'resource-reservation',priority:'critical',bypass:true},()=>this.rawEval!(RESERVE_RESOURCE_BUDGET,2,'{gb-resource}:firebase:month:'+p.month,'{gb-resource}:firebase:day:'+day,kind,'0',this.env.FIRESTORE_USAGE_BASELINE_DAY===day?String(baseline):'0',String(amount),String(Number.MAX_SAFE_INTEGER),String(Math.floor(cap*.9))));
+   };
+   const needed=count-this.firebaseLease[kind];
+   let amount=Math.max(needed,kind==='reads'?128:32);
+   if(amount>Math.floor(cap*.9))amount=needed;
+   let result=await reserve(amount);
+   if(result?.[0]==='blocked'&&amount!==needed){amount=needed;result=await reserve(amount);}
+   if(result?.[0]!=='reserved'){this.row().blocked++;throw budgetError('FIRESTORE_BUDGET');}
+   if(this.firebaseDay()!==day)throw budgetError('FIRESTORE_DAY_CHANGED');
+   this.firebaseLedger[kind]=Number(result[2]);this.firebaseLease[kind]+=amount-count;
+  });
+  this.firebaseLock=work.catch(()=>{});await work;
   const row=this.row();if(kind==='reads')row.firestoreReads+=count;else row.firestoreWrites+=count;
   try{const value=await fn();this.firestoreFailures=0;return value;}catch(error:any){const code=String(error?.code||'');this.firestoreFailures++;this.firestoreOpenUntil=this.clock()+(code.includes('resource-exhausted')?6*3600000:Math.min(60000,1000*2**Math.min(this.firestoreFailures,6)));throw error;}
  }
