@@ -55,7 +55,6 @@ test('legacy records without dates remain durable; duplicate IDs are rejected',a
   const p=JSON.parse(f.data.get(manifest)).parts[0];assert.equal(p.month,'sem-data');assert.equal(f.deadlines.has(p.key),false);
   await assert.rejects(save(f.client,[rows[0],rows[0]]),/duplicados/);
 });
-
 const firebaseSource=readFileSync('server/firebase.ts','utf8');
 const recoveryStart=firebaseSource.indexOf('export async function recuperarLancamentosFirestore');
 const recoveryEnd=firebaseSource.indexOf('export async function carregarTodosLancamentosFirestore',recoveryStart);

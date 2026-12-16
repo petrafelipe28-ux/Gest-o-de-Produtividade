@@ -74,6 +74,14 @@ O usuário confirmou que as credenciais técnicas no Render já pertencem ao nov
 
 [Verificação real da cópia compacta](https://github.com/petrafelipe28-ux/Gest-o-Gb/actions/runs/49370180139), job 151940577545, às 19:15:18 UTC de 14/12/2026: todas as 57 partes foram recuperadas; 42.143 caixas (41.687 base e 456 complemento), checksum integral da raiz conferido com os cinco recibos de origem. Foram 58 GETs, zero gravações e zero comandos Redis. A cópia permanece preliminar, sem promover revisão canônica. Commit edf825e1d0586bd92ea27c5cea12a36eeca80b82 na PR #40.
 
+## Verificacao de continuidade - 16/12/2026
+
+- HEAD remoto da branch `migration/cd-produtividade-preflight`: `89dbc492544b41a66ab49505dced1ef08774780c`. PR #40 permanece aberta e em rascunho; a CI `49384683172` terminou com sucesso. A branch de producao `main` permanece em `8b8d7dd75da97d48707aa13ba28f87397e779739`.
+- Render: servico `gestao-produtividade-cd`, auto-deploy desligado, deploy live `dep-dcg3tdafngtc73cqdab0` no SHA `8b8d7dd75da97d48707aa13ba28f87397e779739`. `/api/health` e `/api/ready` responderam HTTP 200; a prontidao declarou `redisPrimary=true` e `missingMonths=[]`.
+- A lista segura de nomes de variaveis diretas do Render inclui as credenciais Firebase de backend e `FIRESTORE_BACKEND_PROJECT_ID`, mas nao inclui `FIRESTORE_BACKEND_TARGET`. Variaveis vindas de grupos vinculados nao aparecem nessa lista; os valores nao foram consultados. Portanto, nao foi comprovada autenticacao no projeto novo a partir do processo atual, nem selecao de `cd-produtividade` pelo runtime.
+- Logs consultados sem valores de ambiente incluem erros recentes de consulta a Base Geral, tratados pela aplicacao como indisponibilidade temporaria e sem classificar a caixa como avulsa. Isso nao e evidencia de perda ou de migracao.
+- A operacao continua com Redis como autoridade. Nenhuma carga, escrita de negocio, mudanca de variaveis, cutover, merge ou deploy da PR #40 foi realizado nesta verificacao. Os bloqueios de pausa global, delta final, carga canonica e certificado de handoff permanecem.
+
 A leitura seguinte reutiliza a cópia para comparar os seis envelopes sem item com as caixas compactadas, por código e updatedAt, além de reler o arquivo cifrado de alterações. Isso é uma investigação de dado inconsistente, não uma varredura da coleção nem uma autorização para inferir exclusões. Mesmo um registro encontrado sem updatedAt posterior não comprova qual era a alteração ausente.
 
 ## Resultado do cruzamento e persistência de cadastros

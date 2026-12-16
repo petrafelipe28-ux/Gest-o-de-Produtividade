@@ -1254,7 +1254,7 @@ class Database {
         toSave.push(existing);
         updated++;
       } else {
-        const newId = cleanId && !staged.some(s => s.id === cleanId) 
+        const newId = cleanId && !staged.some(s => s.id === cleanId)
           ? cleanId 
           : `sep_${Date.now()}_${randomUUID()}`;
 
