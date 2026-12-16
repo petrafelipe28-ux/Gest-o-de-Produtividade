@@ -4,6 +4,7 @@ on:
     branches: [migration/cd-produtividade-preflight]
     paths:
       - '.github/workflows/cd-migration-write-probe.yml'
+      - 'scripts/cd-migration-write-probe.mjs'
 permissions:
   contents: read
 concurrency:

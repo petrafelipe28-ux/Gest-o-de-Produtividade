@@ -1,4 +1,4 @@
-// Synthetic canary only: exactly one create, one read, one conditional delete.
+// Synthetic canary only: one create, read, conditional update, reread, delete.
 import {randomUUID} from 'node:crypto';
 const project='cd-produtividade', uid='PLBc4nourMW6OsxipJWzVPop3Qg2';
 const root='projects/'+project+'/databases/(default)/documents';
@@ -25,10 +25,19 @@ async function check(env,request=fetch){
   if(!get.ok)throw Error('read_failed');
   const doc=await get.json();
   if(doc.name!==name||doc.updateTime!==time||doc.fields?.nonce?.stringValue!==id||doc.fields?.kind?.stringValue!==fields.kind.stringValue)throw Error('read_mismatch');
+  const updatedFields={...fields,status:{stringValue:'updated'}};
+  const u=await commit({update:{name,fields:updatedFields},currentDocument:{updateTime:time}});
+  if(!u.ok)throw Error('update_not_confirmed');
+  time=(await u.json()).writeResults?.[0]?.updateTime;
+  if(!time)throw Error('update_not_confirmed');
+  const verify=await send(base+'/_migration_checks/'+id,{headers});
+  if(!verify.ok)throw Error('updated_read_failed');
+  const updated=await verify.json();
+  if(updated.name!==name||updated.updateTime!==time||updated.fields?.nonce?.stringValue!==id||updated.fields?.status?.stringValue!=='updated')throw Error('updated_read_mismatch');
   const d=await commit({delete:name,currentDocument:{updateTime:time}});
   if(!d.ok)throw Error('cleanup_not_confirmed');
-  console.log(JSON.stringify({project,uidVerified:true,createConfirmed:true,readVerified:true,deleteConfirmed:true,createAttempts:1,readAttempts:1,deleteAttempts:1,redisCommands:0}));
- }catch(e){console.error(JSON.stringify({status:'not_verified',syntheticDocument:'_migration_checks/'+id,cleanupMayBeRequired:true,reason:['create_not_confirmed','read_failed','read_mismatch','cleanup_not_confirmed'].includes(e.message)?e.message:'request_uncertain'}));throw Error('canary_failed');}
+  console.log(JSON.stringify({project,uidVerified:true,createConfirmed:true,readVerified:true,updateConfirmed:true,updatedReadVerified:true,deleteConfirmed:true,createAttempts:1,readAttempts:2,updateAttempts:1,deleteAttempts:1,redisCommands:0}));
+ }catch(e){console.error(JSON.stringify({status:'not_verified',syntheticDocument:'_migration_checks/'+id,cleanupMayBeRequired:true,reason:['create_not_confirmed','read_failed','read_mismatch','update_not_confirmed','updated_read_failed','updated_read_mismatch','cleanup_not_confirmed'].includes(e.message)?e.message:'request_uncertain'}));throw Error('canary_failed');}
 }
 if(process.argv.includes('--canary')){
  check(process.env).catch(()=>{console.error('Canary failed; no automatic retries.');process.exitCode=1;});
