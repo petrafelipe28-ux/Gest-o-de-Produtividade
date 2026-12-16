@@ -130,3 +130,27 @@ Nenhum novo serviço, banco, upgrade ou painel foi criado. As alterações novas
 - A copia compacta de caixas foi verificada historicamente com 42.143 registros em 57 partes e checksum de raiz, por 58 leituras e sem escritas naquela verificacao. Ela continua sendo snapshot preliminar; nao prova reconciliacao total do Firestore antigo ou carga canonica.
 - Nao foi feita nova leitura de conteudo do Firestore nem do Redis nesta revalidacao. A captura operacional auditada e historica, nao uma captura final; os registros anteriores mostram revisao 227 na captura contra revisao 240 no Redis consultado, e diferenca de 284 lancamentos entre recuperacoes. Os seis envelopes sem prova de exclusao continuam em quarentena. A tentativa anterior no documento antigo de exclusoes retornou HTTP 429 e nao foi repetida.
 - A restauracao integral do backup em ambiente isolado, a captura congelada atual, a reconciliacao por documento, a importacao canonica e a persistencia apos reinicio continuam sem evidencia. Nenhuma escrita de negocio, mudanca de autoridade, alteracao de regra, deploy ou merge foi executado nesta revalidacao.
+
+## Diagnostico controlado - 16/12/2026
+
+Esta verificacao foi somente leitura. Nenhuma captura de conteudo, comando Redis de negocio, escrita Firestore, alteracao de configuracao ou deploy foi iniciado.
+
+- PR #40 continua aberta, em rascunho e mergeable. Base `main` SHA `8b8d7dd75da97d48707aa13ba28f87397e779739`; head `15fd4d4d184fc2724b558ac5e38028d7dc3c57c6`. A CI associada ao head terminou com sucesso; isso valida o commit, nao a migracao de dados.
+- Render continua na branch `main`, auto-deploy desligado, deploy live `dep-dcg3tdafngtc73cqdab0` no SHA `8b8d7dd75da97d48707aa13ba28f87397e779739`. `/api/ready` respondeu HTTP 200: `redisPrimary=true`, `missingMonths=[]`. Nenhum valor de variavel de ambiente foi consultado.
+- Upstash identifica a instancia `CD Produtividade` como free, regiao primaria `sa-east-1`, com eviction habilitado e sem consistencia forte. O recurso anuncia limiar de memoria de 67.108.864 bytes; a estatistica de armazenamento mais recente foi 38.143.529 bytes (~57% desse limiar). Esse comparativo e indicativo do recurso e nao demonstra sozinho quanto dos dados de negocio esta sob risco de eviction.
+- Estatisticas agregadas retornaram 2.282 comandos no periodo diario (2.136 leituras e 146 escritas) e 458.757 requisicoes mensais (393.423 leituras e 65.334 escritas), contra o limite configurado de 500.000 requisicoes mensais na base. O contador mensal esta em ~91,8% do limite; a janela de medicao do provedor tem atraso e os totais nao identificam quais dados ou rotas geraram cada comando. Nao foi possivel obter latencia/anomalias pelo endpoint de Insights, que respondeu `INVALID_ARGUMENT`; a serie de keyspace tambem apresentou descontinuidade e nao foi usada como contagem confiavel de chaves.
+- Os metadados do Render mostram as variaveis por nome, incluindo `REDIS_PRIMARY_TEMPORARY`, `FIRESTORE_BACKEND_*`, `FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED` e `LANCAMENTOS_ESPELHAR_FIREBASE`; valores nao foram lidos. O readiness confirma Redis primario. No codigo desta revisao, o espelhamento diario retorna sem gravar quando Redis e primario, quando ha historico incompleto ou quando a autorizacao incremental nao esta explicitamente habilitada. Nao se deve remover esses bloqueios sem provar cobertura e conciliacao do outbox.
+- Nao ha conector Firestore/Firebase disponivel nesta sessao. Por isso, projeto/database, regras implantadas, indices, colecoes atuais, erros recentes e colisao/conteudo de documentos nao puderam ser consultados novamente. As observacoes anteriores sobre o destino permanecem historicas, nao verificacao atual.
+- O anexo desta instrução termina truncado em `Registros inv...`; as fases posteriores e eventuais critérios adicionais nao estavam presentes no arquivo recebido.
+
+### Decisao operacional
+
+Nao executar captura, importacao, escrita de teste ou cutover. A aplicacao esta ativa e ainda grava no Redis; nao ha pausa global demonstrada. Tambem faltam backup independente restaurado em ambiente isolado, inventario/conferencia atual do Firestore e resolucao das seis exclusoes ambiguas ja registradas. Os dados mensais do Upstash justificam acompanhamento e mitigacao de carga, mas nao autorizam trocar a autoridade. Preservar as protecoes, evitar leituras amplas ou retries no documento antigo que retornou 429, e preparar plano de contencao reversivel e medido antes do handoff.
+
+### Resultado das fases observaveis
+
+- Diagnostico de aplicacao, Render e estatisticas agregadas do Redis: parcial; sem latencia confiavel, perfil de comandos conclusivo ou inspeccao atual do Firestore.
+- Backup independente e restauracao isolada: pendente.
+- Reconciliacao atual por identificador entre Redis e Firestore: pendente.
+- Escrita/importacao e validacao funcional do destino: nao executadas com seguranca.
+- Handoff, persistencia apos reinicio e rollback com gravacoes novas: pendentes.
