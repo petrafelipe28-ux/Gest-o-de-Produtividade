@@ -402,3 +402,19 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - Nenhuma chave Redis foi alterada, nenhum documento de negocio foi criado/removido e nenhuma importacao foi executada.
 - Baseline informada permanece sujeita a confirmacao no painel; consumo atual nao foi consultado.
 - PR #40 continua aberta, nao mesclada e em rascunho, head `09b2dd90acc8189167321da0144a8264520a8262`.
+
+### Implementacao Redis ACL somente leitura — 17/12/2026
+
+- Adicionado [scripts/cd-migration-redis-acl.mjs](../scripts/cd-migration-redis-acl.mjs) para configurar e validar o usuario `migracao_ro`.
+- Comandos permitidos explicitamente: `GET`, `TYPE`, `SCAN`, `HSCAN`, `HLEN`, `HMGET`, `HGETALL`, `PING` e `SELECT`.
+- A configuracao usa `reset`, `resetkeys` e `resetcommands`; nao concede categorias administrativas nem scripting.
+- Padrões de chave limitados aos namespaces do projeto: `upstash:*`, `base:*`, `caixas:*`, `cd:*`, `sharepoint:*`, `operador:*` e `metricas:*`.
+- Adicionados scripts npm `migration:redis-acl:setup` e `migration:redis-acl:validate`.
+- Teste focado adicionado para impedir comandos mutaveis e categorias administrativas.
+- Testes focados da implementacao: 20 aprovados, 0 falhos.
+- `npm run lint`: PASS.
+- `npm run build`: PASS.
+- Nenhuma senha fornecida pelo responsavel foi escrita no repositorio ou em logs.
+- Nenhum `ACL SETUSER`, senha administrativa ou comando Redis real foi executado nesta maquina.
+- A configuracao real exige variables separadas de host, porta, TLS, credenciais administrativas temporarias e senha exclusiva de `migracao_ro`.
+- A persistencia gerenciada pelo Upstash nao foi presumida: `ACL SAVE` e a disponibilidade do usuario devem ser comprovados no provedor antes da captura.

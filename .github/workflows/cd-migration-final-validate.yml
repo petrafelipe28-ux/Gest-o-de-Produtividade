@@ -6,6 +6,8 @@ on:
       - '.github/workflows/cd-migration-final-validate.yml'
       - 'scripts/cd-migration-*.mjs'
       - 'tests/cd-migration-*.test.mjs'
+      - 'tests/firestore-backend-config.test.mjs'
+      - 'package.json'
       - 'server.ts'
       - 'server/migrationAuthority.ts'
       - 'server/compactCaixasRecovery.ts'

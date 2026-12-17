@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { firestoreBackendConfig, selectFirestoreProject, MissingFirestoreBackendApiKey } from '../server/firestoreBackendConfig.ts';
 import { migrationFlag, migrationPauseState } from '../server/migrationAuthority.ts';
+import { MIGRATION_ACL_USER, MIGRATION_KEY_PATTERNS, MIGRATION_READ_COMMANDS, buildMigrationAclArgs } from '../scripts/cd-migration-redis-acl.mjs';
 
 const appConfig = Object.freeze({apiKey:'browser-fixture',projectId:'project-fixture',firestoreDatabaseId:'db-fixture'});
 
@@ -40,4 +41,19 @@ test('Render maintenance and paused flags both activate migration pause',()=>{
  assert.equal(migrationFlag('','true'),false);
  assert.equal(migrationFlag('enabled'),false);
  assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'invalid',CD_MIGRATION_PAUSED:'invalid'}),{maintenance:false,paused:false,effective:false,maintenancePresent:true,pausedPresent:true,maintenanceValid:false,pausedValid:false});
+});
+
+test('migration ACL uses only explicit read commands and project key patterns',()=>{
+ const password='synthetic-only-migration-password';
+ const args=buildMigrationAclArgs(password);
+ assert.equal(args[0],'SETUSER');
+ assert.equal(args[1],MIGRATION_ACL_USER);
+ assert(args.includes('reset'));
+ assert(args.includes('resetkeys'));
+ assert(args.includes('resetcommands'));
+ assert(MIGRATION_KEY_PATTERNS.includes('~upstash:*'));
+ assert(MIGRATION_READ_COMMANDS.every(command=>args.includes('+'+command)));
+ assert.deepEqual(MIGRATION_READ_COMMANDS.sort(),['get','hgetall','hlen','hmget','hscan','ping','scan','select','type'].sort());
+ for(const forbidden of ['set','del','hset','hdel','eval','flushdb','flushall','acl','config','client','shutdown','psync','sync','replicaof'])assert.equal(args.includes('+'+forbidden),false);
+ assert.throws(()=>buildMigrationAclArgs('short'),/migration_acl_password_required/);
 });
