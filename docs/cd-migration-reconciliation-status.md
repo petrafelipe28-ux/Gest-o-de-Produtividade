@@ -289,3 +289,15 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - Testes offline direcionados: 25 aprovados, 0 falhos, incluindo reconcilicao sintetica, handoff, snapshots compactos, reservas e diagnosticos seguros de documento.
 - Nenhuma credencial local de Render, Redis somente leitura, Firestore ou janela de migracao estava presente nesta sessao. Nenhum escritor foi pausado, nenhuma chave foi alterada e nenhuma captura/bulk import foi iniciado.
 - Restricao atual: Etapa B bloqueada ate que a pausa real no Render possa ser confirmada ou executada por credencial externa autorizada.
+
+### Continuacao operacional — verificacao da pausa — 17/12/2026
+
+- O responsavel informou que `CD_MIGRATION_MAINTENANCE=true` aparece no painel do Render.
+- `/api/ready` continua respondendo `status=ready` e `redisPrimary=true`.
+- Uma requisicao POST controlada para uma rota inexistente foi repetida apos a declaracao. Nao recebeu `MIGRATION_MAINTENANCE`; recebeu a contingencia generica do modo Redis.
+- Portanto nao existe prova remota de que o processo publicado carregou a manutencao. Pode haver diferenca entre painel, servico publicado, instancia antiga ou deploy ainda nao aplicado.
+- Nenhum escritor foi confirmado como pausado por evidencia externa.
+- Nenhum Redis, Firestore ou Render foi alterado por esta sessao.
+- Nenhuma captura final, backup, reconciliacao, importacao ou cutover foi iniciado.
+- `CD_MIGRATION_PAUSED=yes` e as credenciais Redis somente leitura ainda nao estao presentes nesta maquina. GitHub Actions tambem nao pode ser acionado com autorizacao verificada sem secrets disponiveis.
+- Decisao: manter Etapa B e captura bloqueadas ate que a manutencao publicada seja comprovada pelo codigo `MIGRATION_MAINTENANCE` ou por outra evidencia inequívoca do deploy.
