@@ -32,12 +32,12 @@ test('reject wrong project, DB, identity, emulator, missing key and unknown targ
 });
 
 test('Render maintenance and paused flags both activate migration pause',()=>{
- assert.deepEqual(migrationPauseState({}),{maintenance:false,paused:false,effective:false,maintenancePresent:false,pausedPresent:false});
- assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'true'}),{maintenance:true,paused:false,effective:true,maintenancePresent:true,pausedPresent:false});
- assert.deepEqual(migrationPauseState({CD_MIGRATION_PAUSED:'yes'}),{maintenance:false,paused:true,effective:true,maintenancePresent:false,pausedPresent:true});
+ assert.deepEqual(migrationPauseState({}),{maintenance:false,paused:false,effective:false,maintenancePresent:false,pausedPresent:false,maintenanceValid:false,pausedValid:false});
+ assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'true'}),{maintenance:true,paused:false,effective:true,maintenancePresent:true,pausedPresent:false,maintenanceValid:true,pausedValid:false});
+ assert.deepEqual(migrationPauseState({CD_MIGRATION_PAUSED:'yes'}),{maintenance:false,paused:true,effective:true,maintenancePresent:false,pausedPresent:true,maintenanceValid:false,pausedValid:true});
  assert.equal(migrationFlag(' TRUE '),true);
  assert.equal(migrationFlag('yes',['yes','true','1','on']),true);
  assert.equal(migrationFlag('','true'),false);
  assert.equal(migrationFlag('enabled'),false);
- assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'invalid',CD_MIGRATION_PAUSED:'invalid'}),{maintenance:false,paused:false,effective:false,maintenancePresent:true,pausedPresent:true});
+ assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'invalid',CD_MIGRATION_PAUSED:'invalid'}),{maintenance:false,paused:false,effective:false,maintenancePresent:true,pausedPresent:true,maintenanceValid:false,pausedValid:false});
 });

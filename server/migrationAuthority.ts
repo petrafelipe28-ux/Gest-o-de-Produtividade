@@ -10,7 +10,9 @@ export function migrationPauseState(env:NodeJS.ProcessEnv=process.env){
  const paused=migrationFlag(env.CD_MIGRATION_PAUSED,['yes','true','1','on']);
  const maintenancePresent=typeof env.CD_MIGRATION_MAINTENANCE==='string';
  const pausedPresent=typeof env.CD_MIGRATION_PAUSED==='string';
- return {maintenance,paused,effective:maintenance||paused,maintenancePresent,pausedPresent};
+ const maintenanceValid=maintenancePresent&&maintenance;
+ const pausedValid=pausedPresent&&paused;
+ return {maintenance,paused,effective:maintenance||paused,maintenancePresent,pausedPresent,maintenanceValid,pausedValid};
 }
 export type MigrationCertificate={
  version:1;status:'active';id:string;project:'cd-produtividade';database:'(default)';
