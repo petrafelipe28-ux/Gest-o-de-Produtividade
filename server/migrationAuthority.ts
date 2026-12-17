@@ -1,9 +1,16 @@
 /** Explicit authority, never inferred from a cache or a non-empty staging collection. */
 export const firebasePrimaryTarget=(env:NodeJS.ProcessEnv=process.env)=>env.FIRESTORE_BACKEND_TARGET==='cd-produtividade'&&env.REDIS_PRIMARY_TEMPORARY!=='true';
+export function migrationFlag(value:unknown,enabled:readonly string[]|string=['true','1','yes','on']){
+ if(typeof value!=='string')return false;
+ const allowed=typeof enabled==='string'?[enabled]:enabled;
+ return allowed.includes(value.trim().toLowerCase());
+}
 export function migrationPauseState(env:NodeJS.ProcessEnv=process.env){
- const maintenance=env.CD_MIGRATION_MAINTENANCE==='true';
- const paused=env.CD_MIGRATION_PAUSED==='yes';
- return {maintenance,paused,effective:maintenance||paused};
+ const maintenance=migrationFlag(env.CD_MIGRATION_MAINTENANCE,['true','1','yes','on']);
+ const paused=migrationFlag(env.CD_MIGRATION_PAUSED,['yes','true','1','on']);
+ const maintenancePresent=typeof env.CD_MIGRATION_MAINTENANCE==='string';
+ const pausedPresent=typeof env.CD_MIGRATION_PAUSED==='string';
+ return {maintenance,paused,effective:maintenance||paused,maintenancePresent,pausedPresent};
 }
 export type MigrationCertificate={
  version:1;status:'active';id:string;project:'cd-produtividade';database:'(default)';

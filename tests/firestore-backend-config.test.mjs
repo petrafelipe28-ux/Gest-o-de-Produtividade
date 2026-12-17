@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { firestoreBackendConfig, selectFirestoreProject, MissingFirestoreBackendApiKey } from '../server/firestoreBackendConfig.ts';
-import { migrationPauseState } from '../server/migrationAuthority.ts';
+import { migrationFlag, migrationPauseState } from '../server/migrationAuthority.ts';
 
 const appConfig = Object.freeze({apiKey:'browser-fixture',projectId:'project-fixture',firestoreDatabaseId:'db-fixture'});
 
@@ -32,8 +32,12 @@ test('reject wrong project, DB, identity, emulator, missing key and unknown targ
 });
 
 test('Render maintenance and paused flags both activate migration pause',()=>{
- assert.deepEqual(migrationPauseState({}),{maintenance:false,paused:false,effective:false});
- assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'true'}),{maintenance:true,paused:false,effective:true});
- assert.deepEqual(migrationPauseState({CD_MIGRATION_PAUSED:'yes'}),{maintenance:false,paused:true,effective:true});
- assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'TRUE',CD_MIGRATION_PAUSED:'YES'}),{maintenance:false,paused:false,effective:false});
+ assert.deepEqual(migrationPauseState({}),{maintenance:false,paused:false,effective:false,maintenancePresent:false,pausedPresent:false});
+ assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'true'}),{maintenance:true,paused:false,effective:true,maintenancePresent:true,pausedPresent:false});
+ assert.deepEqual(migrationPauseState({CD_MIGRATION_PAUSED:'yes'}),{maintenance:false,paused:true,effective:true,maintenancePresent:false,pausedPresent:true});
+ assert.equal(migrationFlag(' TRUE '),true);
+ assert.equal(migrationFlag('yes',['yes','true','1','on']),true);
+ assert.equal(migrationFlag('','true'),false);
+ assert.equal(migrationFlag('enabled'),false);
+ assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'invalid',CD_MIGRATION_PAUSED:'invalid'}),{maintenance:false,paused:false,effective:false,maintenancePresent:true,pausedPresent:true});
 });

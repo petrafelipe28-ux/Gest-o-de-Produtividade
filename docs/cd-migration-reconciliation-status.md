@@ -323,3 +323,15 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - Os dois campos de pausa resultam false no processo publicado. Portanto `CD_MIGRATION_MAINTENANCE=true` e `CD_MIGRATION_PAUSED=yes` nao estavam carregados no Environment desse processo no momento da verificacao, ou nao pertenciam ao mesmo servico publicado.
 - O arquivo enviado pelo responsavel na etapa seguinte mostra o console do Firestore, nao o Environment do Render; nao substitui a comprovacao remota.
 - Nao existe evidencia de pausa efetiva de escritores: nenhuma captura foi iniciada e Redis permanece primario.
+
+### Investigacao do Render ignorando flags — 17/12/2026
+
+- Referencias verificadas: `CD_MIGRATION_MAINTENANCE` e `CD_MIGRATION_PAUSED` agora possuem parser unico em `server/migrationAuthority.ts`.
+- A aplicacao aceita `true/1/yes/on` para manutencao e `yes/true/1/on` para pausa; caixa e espacos externos sao normalizados.
+- Valores ausentes ou invalidos ficam false e o endpoint informa `maintenancePresent` e `pausedPresent` separadamente, sem registrar valores ou credenciais.
+- O endpoint `/api/ready` e a inicializacao do servidor passaram a reportar estado efetivo e presença das variaveis.
+- Testes obrigatorios locais: 26 testes direcionados PASS, incluindo manutencao habilitada, pausa habilitada, ausente e invalida.
+- A causa remota nao pode ser atribuida ao parser antes do redeploy: o deploy anterior ja mostrava commit novo, mas os dois flags estavam false.
+- A imagem mais recente confirma que os nomes/valores existem no painel do mesmo servico, mas nao comprova que o processo foi reiniciado apos o Save Changes.
+- Bloqueio atual: redeploy desta versao no servico publicado e nova consulta a `/api/ready`.
+- Redis, keys, captura e cutover nao foram alterados.

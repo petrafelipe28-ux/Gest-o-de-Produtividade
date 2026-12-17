@@ -217,7 +217,7 @@ setInterval(() => {
 app.get('/api/ready', (_req: Request, res: Response) => {
   const ready = operationalDataReady();
   res.setHeader('Cache-Control', 'no-store');
-  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering', redisPrimary, firebasePrimary:firebasePrimaryTarget(),maintenance:migrationPause.maintenance,paused:migrationPause.paused,migrationPause:migrationPause.effective,commit:process.env.RENDER_GIT_COMMIT||null, missingMonths:ready?db.getMissingLaunchMonths():[] });
+  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering', redisPrimary, firebasePrimary:firebasePrimaryTarget(),maintenance:migrationPause.maintenance,paused:migrationPause.paused,migrationPause:migrationPause.effective,maintenancePresent:migrationPause.maintenancePresent,pausedPresent:migrationPause.pausedPresent,commit:process.env.RENDER_GIT_COMMIT||null, missingMonths:ready?db.getMissingLaunchMonths():[] });
 });
 
 // Liveness only; readiness is exposed separately without operational details.
@@ -2599,6 +2599,13 @@ async function startServer() {
     console.info('[Startup] Redis operacional validado antes da abertura HTTP.');
   }
   app.listen(PORT, HOST, () => {
+    console.info('[Migração] Estado das variáveis:',JSON.stringify({
+      maintenance:migrationPause.maintenance,
+      paused:migrationPause.paused,
+      maintenancePresent:migrationPause.maintenancePresent,
+      pausedPresent:migrationPause.pausedPresent,
+      migrationPause:migrationPause.effective
+    }));
     let workersStarted=false;
     const recoverAndStart=async()=>{
       if(!await recover()||workersStarted)return;
