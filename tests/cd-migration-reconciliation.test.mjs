@@ -7,6 +7,13 @@ import {migrationFixture,setFixtureReceipts,testMigrationReconciliation} from '.
 import {spawnSync} from 'node:child_process';
 
 test('all confirmed launches, original credentials, corrections and tombstones are preserved',testMigrationReconciliation);
+test('oversized destination diagnostic reports collection and byte size without ID or payload',()=>{
+ const secret='synthetic-payload-not-for-logs';
+ assert.throws(
+  ()=>plan([{collection:'config',id:'synthetic-secret-id',data:{payload:secret.repeat(30000)}}]),
+  error=>error.message.startsWith('oversize_document:config:')&&!error.message.includes('synthetic-secret-id')&&!error.message.includes(secret),
+ );
+});
 test('provisional scans remain explicitly pending with the original receipt, zero fabricated items',()=>{
  const {snapshot,rows}=migrationFixture();
  const pending={...rows[0],id:'pending',caixa:'1699999999',pedido:'',pedidoPendente:true,itens:0};

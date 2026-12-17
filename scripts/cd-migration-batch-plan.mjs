@@ -40,7 +40,9 @@ function plan(records){
   const name=root+r.collection+'/'+r.id;
   if(seen.has(name))throw Error('duplicate_destination');seen.add(name);
   const write={update:{name,fields:fields(r.data)},currentDocument:{exists:false}};
-  if(bytes(write)>750000)throw Error('oversize_document');
+  const documentBytes=bytes(write);
+  // Collection and encoded size diagnose schema limits without logging IDs/data.
+  if(documentBytes>750000)throw Error(`oversize_document:${r.collection}:${documentBytes}`);
   writes.push(write);
  }
  writes.sort((a,b)=>a.update.name<b.update.name?-1:a.update.name>b.update.name?1:0);
