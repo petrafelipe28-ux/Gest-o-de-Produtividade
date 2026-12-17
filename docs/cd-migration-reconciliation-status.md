@@ -386,3 +386,19 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - Indices locais: o unico indice Firestore configurado continua sendo `tempos_operacao(operatorId ASC, timestampConfirmacao ASC, __name__ ASC)`. Isso e inventario local, nao comprovacao do estado publicado.
 - Regras locais: publicacao ainda nao ocorreu e o estado de producao nao foi alterado; a aprovacao obtida ocorreu exclusivamente no emulador.
 - Seis exclusoes: continuam sem tombstone inequívoco ou prova de exclusao, sem alteracao de registros ambíguos.
+
+### Execucao operacional independente — 17/12/2026
+
+- Revalidacao apos a ultima ordem: `npm run lint` PASS e `npm run build` PASS.
+- Suite Node completa: 372 testes encontrados, 369 aprovados, 0 falhos.
+- Autoridade/reconciliacao/handoff/regras de configuracao: 45 testes aprovados, 0 falhos.
+- Regras Firestore no emulador: 3 testes aprovados, 0 falhos.
+- Teste sintético de backup/restauracao: 1 aprovado; bytes exatos restaurados e adulteracao/senha incorreta/sobrescrita rejeitados.
+- Testes Lua: executados pelos tres arquivos Python, mas 12 testes ficaram skipped por ausencia da biblioteca compartilhada Lua 5.4. Nenhuma prova Lua foi considerada aprovada nesta maquina.
+- Ambiente encontrado: Python 3.15.2 isolado em cache UV. Nao existem executavel Lua, Lua 5.4 DLL ou biblioteca compartilhada no PATH/locais pesquisados.
+- Captura real nao iniciada: os quatro pre-requisitos operacionais e a leitura Redis nao estao presentes neste ambiente.
+- Credenciais ausentes neste ambiente: `CD_MIGRATION_CAPTURE_AUTHORIZED`, `CD_MIGRATION_PAUSED`, `CD_MIGRATION_READ_ONLY_TOKEN`, `CD_MIGRATION_ARCHIVE_PASSWORD`, credenciais tecnicas Firebase e congelamento operacional.
+- Pausa remota mantida no commit publicado `195ac3ad8ef508d95b6b73b17e5595015a4d35d2`: Redis primario, Firebase nao primario, manutencao e pausa validas.
+- Nenhuma chave Redis foi alterada, nenhum documento de negocio foi criado/removido e nenhuma importacao foi executada.
+- Baseline informada permanece sujeita a confirmacao no painel; consumo atual nao foi consultado.
+- PR #40 continua aberta, nao mesclada e em rascunho, head `09b2dd90acc8189167321da0144a8264520a8262`.
