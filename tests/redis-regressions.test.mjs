@@ -9,8 +9,8 @@ const result = await build({
   entryPoints: ['server/redis.ts'], bundle: true, platform: 'node', format: 'esm',
   packages: 'external', write: false,
   plugins: [{ name: 'mock-connection-only', setup(b) {
-    b.onLoad({filter:/server\/firebase\.ts$/},()=>({loader:'js',contents:'export const recuperarReiniciosFirestore=()=>globalThis.__recoverResets(); export const recuperarLancamentosFirestore=()=>{throw Error("Unexpected recovery")};'}));
-    b.onLoad({ filter: /server\/redis\.ts$/ }, async ({path}) => {
+    b.onLoad({filter:/server[\\/]firebase\.ts$/},()=>({loader:'js',contents:'export const getFirestoreDb=()=>{throw Error("Unexpected Firebase access")};export const carregarIntervalosExcluidosMigrados=()=>{throw Error("Unexpected migration")};export const salvarIntervalosExcluidosMigrados=()=>{throw Error("Unexpected migration")};export const recuperarReiniciosFirestore=()=>globalThis.__recoverResets(); export const recuperarLancamentosFirestore=()=>{throw Error("Unexpected recovery")};'}));
+    b.onLoad({ filter: /server[\\/]redis\.ts$/ }, async ({path}) => {
       const source = await readFile(path, 'utf8');
       const start = source.indexOf('export function getRedisClient()');
       const end = source.indexOf('// Inicializa a conexão', start);

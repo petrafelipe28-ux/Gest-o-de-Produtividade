@@ -5,7 +5,7 @@ import {readFile,mkdir,writeFile,rm} from 'node:fs/promises';
 import * as XLSX from 'xlsx';
 const dir=new URL('./.primary-operation-build/',import.meta.url);await mkdir(dir,{recursive:true});after(()=>rm(dir,{recursive:true,force:true}));
 const output=await build({entryPoints:['server/db.ts'],bundle:true,platform:'node',format:'esm',packages:'external',write:false,plugins:[{name:'isolated-services',setup(b){
- b.onLoad({filter:/server\/(firebase|redis)\.ts$/},async({path})=>{
+ b.onLoad({filter:/server[\\/](firebase|redis)\.ts$/},async({path})=>{
   const source=await readFile(path,'utf8');const names=[...source.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g)].map(m=>m[1]),constants=[...source.matchAll(/export\s+const\s+(\w+)/g)].map(m=>m[1]);
   return {loader:'js',contents:[...names.map(n=>`export const ${n}=(...args)=>globalThis.__primaryServices.${n}?.(...args);`),...constants.map(n=>`export const ${n}=null;`)].join('\n')};
  });
