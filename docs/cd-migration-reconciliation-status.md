@@ -314,3 +314,12 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - Lint PASS e 26 testes direcionados PASS.
 - Esta correcao ainda nao foi publicada no Render: o endpoint remoto nao pode comprovar um codigo novo ate que o redeploy manual seja concluido.
 - Nenhuma captura ou alteracao operacional foi iniciada.
+
+### Publicacao da correcao de pausa — 17/12/2026
+
+- Commit enviado e publicado: `ac906a38d0c10db600f389ce182b42553e9677ab`.
+- `/api/ready` agora confirma o novo modelo remoto: `firebasePrimary=false`, `maintenance=false`, `paused=false`, `migrationPause=false`, `redisPrimary=true`, `commit=ac906a38d0c10db600f389ce182b42553e9677ab`.
+- Os campos novos comprovam que o deploy carregou o codigo corrigido.
+- Os dois campos de pausa resultam false no processo publicado. Portanto `CD_MIGRATION_MAINTENANCE=true` e `CD_MIGRATION_PAUSED=yes` nao estavam carregados no Environment desse processo no momento da verificacao, ou nao pertenciam ao mesmo servico publicado.
+- O arquivo enviado pelo responsavel na etapa seguinte mostra o console do Firestore, nao o Environment do Render; nao substitui a comprovacao remota.
+- Nao existe evidencia de pausa efetiva de escritores: nenhuma captura foi iniciada e Redis permanece primario.
