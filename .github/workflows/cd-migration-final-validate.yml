@@ -4,6 +4,12 @@ on:
     branches: [migration/cd-produtividade-preflight]
     paths:
       - '.github/workflows/cd-migration-final-validate.yml'
+      - 'scripts/cd-migration-*.mjs'
+      - 'tests/cd-migration-*.test.mjs'
+      - 'server/compactCaixasRecovery.ts'
+      - 'server/launchSnapshotRecovery.ts'
+      - 'firestore.rules'
+      - 'firebase.json'
 permissions:
   contents: read
 concurrency:
