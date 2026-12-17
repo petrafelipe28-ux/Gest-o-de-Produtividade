@@ -366,3 +366,23 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - Os workers SharePoint, Picking automatico, compactacao e espelhamento incremental estao protegidos pela pausa efetiva no codigo publicado.
 - Ainda nao existe evidencia externa de zero novas gravacoes em todas as origens; Redis continua requerendo telemetria de contadores e leitura de revisoes antes da captura.
 - Captura final bloqueada neste ambiente pela ausencia das credenciais Redis somente leitura e da senha de arquivo.
+
+### Continuacao apos execucao operacional — 17/12/2026
+
+- Historico reconciliado: local e origem remota da branch `migration/cd-produtividade-preflight` alinham em `a9bd7c0949f381af1f118ae1875014dbc0200e47`.
+- O commit publicado no Render e parte do mesmo historico: `195ac3ad8ef508d95b6b73b17e5595015a4d35d2` e ancestral dos commits de documentacao posteriores. As correcoes de codigo necessarias ja estavam publicadas.
+- `/api/ready` continua com Redis primario, Firebase nao primario e modo de manutencao ativo.
+- Suíte Node completa nesta etapa: 372 testes encontrados, 369 aprovados, 0 falhos.
+- Testes direcionados de autoridade, handoff, pausas, reconcilicao e snapshots: 45 aprovados, 0 falhos.
+- Emulador Firestore: 3 testes de regras aprovados, incluindo negacao publica, acesso por outro UID, CRUD do UID backend, validadores e consultas indexadas.
+- Teste de backup: 1 aprovado; criptografia e restauracao recuperaram os bytes exatos; senha incorreta, adulteracao e sobrescrita foram rejeitados. A restauração foi isolada e sintetica, nao com dados de producao.
+- `npm run lint`: PASS.
+- `npm run build`: PASS.
+- Invariantes Lua nao foram executadas localmente nesta repeticao porque Python/Lua nao estao instalados no ambiente Windows. O repositório possui tres testes Lua, mas a confirmação completa depende da CI Ubuntu ou de um interpretador disponibilizado.
+- PR #40 consultada pela API: aberta, nao mesclada, na branch `migration/cd-produtividade-preflight`, head `a9bd7c0949f381af1f118ae1875014dbc0200e47`, e continua descrita como rascunho.
+- Credenciais locais ausentes: `CD_MIGRATION_CAPTURE_AUTHORIZED`, `CD_MIGRATION_READ_ONLY_TOKEN`, `CD_MIGRATION_ARCHIVE_PASSWORD`, `CD_MIGRATION_FIREBASE_API_KEY`, `CD_MIGRATION_FIREBASE_EMAIL`, `CD_MIGRATION_FIREBASE_PASSWORD`, `CD_MIGRATION_FREEZE_AT` e `CD_MIGRATION_EXPECTED_COMMIT`.
+- Por seguranca, nenhuma captura Redis, backup real, consulta de reconciliacao em producao, importacao ou cutover foi iniciado.
+- Baseline informada nao foi confirmada no painel do provedor nesta etapa; nao existe valor real de consumo atual.
+- Indices locais: o unico indice Firestore configurado continua sendo `tempos_operacao(operatorId ASC, timestampConfirmacao ASC, __name__ ASC)`. Isso e inventario local, nao comprovacao do estado publicado.
+- Regras locais: publicacao ainda nao ocorreu e o estado de producao nao foi alterado; a aprovacao obtida ocorreu exclusivamente no emulador.
+- Seis exclusoes: continuam sem tombstone inequívoco ou prova de exclusao, sem alteracao de registros ambíguos.
