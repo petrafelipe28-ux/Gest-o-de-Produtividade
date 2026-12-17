@@ -335,3 +335,15 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - A imagem mais recente confirma que os nomes/valores existem no painel do mesmo servico, mas nao comprova que o processo foi reiniciado apos o Save Changes.
 - Bloqueio atual: redeploy desta versao no servico publicado e nova consulta a `/api/ready`.
 - Redis, keys, captura e cutover nao foram alterados.
+
+### Diagnostico remoto definitivo das variaveis — 17/12/2026
+
+- Commit publicado: `195ac3ad8ef508d95b6b73b17e5595015a4d35d2`.
+- `/api/ready` prova a leitura do processo: `maintenancePresent=true`, `pausedPresent=true`.
+- `/api/ready` prova que os valores efetivos nao ativaram o modo: `maintenance=false`, `paused=false`, `migrationPause=false`.
+- Campos seguros adicionados: `maintenanceValid=false`, `pausedValid=false`.
+- Conclusao: a aplicacao recebe os nomes das variaveis no processo, mas os valores efetivos nao sao exatamente aceitos pelo parser no ambiente publicado.
+- Apos normalizacao, apenas os valores habilitados foram aceitos em testes locais: manutencao `true/1/yes/on`; pausa `yes/true/1/on`.
+- A probabilidade operacional mais direta e valor contaminado por aspas, caracteres ocultos ou configuracao aplicada em ambiente errado.
+- Nenhum valor foi removido, nenhuma credencial foi alterada e Redis continua primario.
+- Nenhuma captura, backup, reconciliacao operacional, importacao ou cutover foi iniciado.
