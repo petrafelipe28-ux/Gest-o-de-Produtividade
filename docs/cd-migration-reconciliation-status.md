@@ -356,3 +356,13 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - Portanto o unico bloqueio imediato da Etapa B nao e o parser: o deploy publicado esta em uma revisao anterior.
 - Redis permanece primario.
 - Nenhuma chave Redis foi alterada, nenhuma captura foi iniciada e nenhum backup foi criado.
+
+### Pausa efetiva comprovada — 17/12/2026
+
+- Deploy explicito da branch de migracao no commit `195ac3ad8ef508d95b6b73b17e5595015a4d35d2`.
+- `/api/ready` remoto: `redisPrimary=true`, `firebasePrimary=false`, `maintenance=true`, `paused=true`, `migrationPause=true`, `maintenanceValid=true`, `pausedValid=true`.
+- Prova POST sem dados: HTTP 503, `Retry-After=60`, codigo `MIGRATION_MAINTENANCE`.
+- Evidencia: middleware ativo impede novas mutacoes HTTP durante a manutencao; Redis permanece primario.
+- Os workers SharePoint, Picking automatico, compactacao e espelhamento incremental estao protegidos pela pausa efetiva no codigo publicado.
+- Ainda nao existe evidencia externa de zero novas gravacoes em todas as origens; Redis continua requerendo telemetria de contadores e leitura de revisoes antes da captura.
+- Captura final bloqueada neste ambiente pela ausencia das credenciais Redis somente leitura e da senha de arquivo.
