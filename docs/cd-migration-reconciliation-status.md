@@ -347,3 +347,12 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - A probabilidade operacional mais direta e valor contaminado por aspas, caracteres ocultos ou configuracao aplicada em ambiente errado.
 - Nenhum valor foi removido, nenhuma credencial foi alterada e Redis continua primario.
 - Nenhuma captura, backup, reconciliacao operacional, importacao ou cutover foi iniciado.
+
+### Resultado da ultima tentativa de deployment — 17/12/2026
+
+- `/api/ready` voltou ao payload antigo, sem `commit`, `maintenance`, `paused`, `migrationPause`, `maintenancePresent` ou `pausedPresent`.
+- Isso comprova que o processo publicado nao esta executando o commit diagnostico 195ac3 nem a branch corrigida.
+- A resposta POST continua com a contingencia Redis generica; nao prova manutencao.
+- Portanto o unico bloqueio imediato da Etapa B nao e o parser: o deploy publicado esta em uma revisao anterior.
+- Redis permanece primario.
+- Nenhuma chave Redis foi alterada, nenhuma captura foi iniciada e nenhum backup foi criado.
