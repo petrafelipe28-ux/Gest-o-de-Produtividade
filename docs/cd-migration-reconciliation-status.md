@@ -268,3 +268,12 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 ### Decisao
 
 **STATUS: BLOQUEADA; autoridade nao transferida.** Nao gerar certificado de sucesso e nao alterar as variaveis de producao enquanto pausa/captura, backup logico verificado, regras seguras, baseline, carga/reconciliacao e testes de integracao permanecerem sem evidencia. O Firestore e o destino configurado e indexado, mas Redis continua primario na producao.
+
+### Validacao local continuada — 17/12/2026
+
+- `npm run lint` (`tsc --noEmit`): PASS nesta branch.
+- Suíte Node completa com o runtime Node do ambiente: 371 testes encontrados, 368 aprovados, 0 falhos e 3 legitimamente reservados ao emulador. A execução terminou naturalmente.
+- `npm run build`: PASS nesta sessão.
+- Auditoria sintética de reconciliação e recuperação: o compilador em lote continua rejeitando destinos acima de 750 kB com diagnóstico somente de coleção e tamanho, sem registrar ID ou payload.
+- Nenhuma credencial de produção nova foi criada ou publicada nesta sessão. Nenhuma escrita foi executada no Redis ou no Firestore de produção, nenhuma captura operacional foi iniciada e nenhuma variável do Render foi alterada.
+- Permanecem pendentes: captura final congelada, backup restaurável, reconciliação integral, resolução das seis exclusões ambíguas, baseline medido da cota do provedor, execução real sem Redis, confirmação humana do cutover e deploy controlado.
