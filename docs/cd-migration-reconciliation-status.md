@@ -277,3 +277,15 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - Auditoria sintética de reconciliação e recuperação: o compilador em lote continua rejeitando destinos acima de 750 kB com diagnóstico somente de coleção e tamanho, sem registrar ID ou payload.
 - Nenhuma credencial de produção nova foi criada ou publicada nesta sessão. Nenhuma escrita foi executada no Redis ou no Firestore de produção, nenhuma captura operacional foi iniciada e nenhuma variável do Render foi alterada.
 - Permanecem pendentes: captura final congelada, backup restaurável, reconciliação integral, resolução das seis exclusões ambíguas, baseline medido da cota do provedor, execução real sem Redis, confirmação humana do cutover e deploy controlado.
+
+### Continuacao operacional — Etapa A — 17/12/2026
+
+- Autorizacao recebida para pausa controlada, captura final, backup restauravel, reconciliacao e preparacao de cutover/rollback.
+- Baseline informada pelo responsavel: limite de 50.000 leituras/dia e 20.000 gravacoes/dia. O codigo de protecao ja usa limites padrao iguais, mas o painel do provedor ainda nao foi consultado e o consumo atual nao foi confirmado.
+- Branch verificada: `migration/cd-produtividade-preflight`.
+- Commit verificado: `61054d3498c0d005987272d884995bd0985a7977`.
+- Endpoint remoto `/api/ready` respondeu `status=ready` e `redisPrimary=true`. Nao confirmou manutencao ativa nem commit; portanto nao existe evidencia local de pausa.
+- Consulta ao Render com timeout na primeira tentativa; uma nova tentativa terminou com resposta remota valida.
+- Testes offline direcionados: 25 aprovados, 0 falhos, incluindo reconcilicao sintetica, handoff, snapshots compactos, reservas e diagnosticos seguros de documento.
+- Nenhuma credencial local de Render, Redis somente leitura, Firestore ou janela de migracao estava presente nesta sessao. Nenhum escritor foi pausado, nenhuma chave foi alterada e nenhuma captura/bulk import foi iniciado.
+- Restricao atual: Etapa B bloqueada ate que a pausa real no Render possa ser confirmada ou executada por credencial externa autorizada.
