@@ -1,5 +1,10 @@
 /** Explicit authority, never inferred from a cache or a non-empty staging collection. */
 export const firebasePrimaryTarget=(env:NodeJS.ProcessEnv=process.env)=>env.FIRESTORE_BACKEND_TARGET==='cd-produtividade'&&env.REDIS_PRIMARY_TEMPORARY!=='true';
+export function migrationPauseState(env:NodeJS.ProcessEnv=process.env){
+ const maintenance=env.CD_MIGRATION_MAINTENANCE==='true';
+ const paused=env.CD_MIGRATION_PAUSED==='yes';
+ return {maintenance,paused,effective:maintenance||paused};
+}
 export type MigrationCertificate={
  version:1;status:'active';id:string;project:'cd-produtividade';database:'(default)';
  source:{baseRevision:string;baseCount:number;overlayRevision:string;overlayCount:number;overlayReceipts:number;journalRevision:string;frozenAt:string};

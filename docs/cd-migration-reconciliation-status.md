@@ -301,3 +301,16 @@ Os testes corrigidos removem bloqueios do harness e validam regressao local; nao
 - Nenhuma captura final, backup, reconciliacao, importacao ou cutover foi iniciado.
 - `CD_MIGRATION_PAUSED=yes` e as credenciais Redis somente leitura ainda nao estao presentes nesta maquina. GitHub Actions tambem nao pode ser acionado com autorizacao verificada sem secrets disponiveis.
 - Decisao: manter Etapa B e captura bloqueadas ate que a manutencao publicada seja comprovada pelo codigo `MIGRATION_MAINTENANCE` ou por outra evidencia inequívoca do deploy.
+
+### Correcao da pausa efetiva — 17/12/2026
+
+- Causa real encontrada no codigo: `CD_MIGRATION_MAINTENANCE` era reconhecido pela aplicacao, mas `CD_MIGRATION_PAUSED=yes` nao era usado como estado de pausa dos HTTP writes ou dos workers.
+- Correcao implementada: o modulo de autoridade agora agrega ambas as variaveis em `migrationPauseState`.
+- `CD_MIGRATION_MAINTENANCE=true` continua ativando manutencao.
+- `CD_MIGRATION_PAUSED=yes` agora tambem ativa a pausa efetiva.
+- Os middlewares de escrita, SharePoint, Picking automatico, compactacao e espelhamento incremental passam a usar a pausa efetiva.
+- `/api/ready` passa a informar separadamente `maintenance`, `paused` e `migrationPause`, alem do estado Redis/Firebase.
+- Teste focado PASS: a pausa responde corretamente aos dois nomes e rejeita variacoes com caixa ou valor incorretos.
+- Lint PASS e 26 testes direcionados PASS.
+- Esta correcao ainda nao foi publicada no Render: o endpoint remoto nao pode comprovar um codigo novo ate que o redeploy manual seja concluido.
+- Nenhuma captura ou alteracao operacional foi iniciada.

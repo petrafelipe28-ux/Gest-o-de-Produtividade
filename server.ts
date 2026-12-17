@@ -1,6 +1,6 @@
 import {claimFirestoreWriter,hasFirestoreWriterLease} from './server/firestoreBudget';
 import {RetryBackoff} from './server/retryBackoff';
-import {firebasePrimaryTarget} from './server/migrationAuthority';
+import {firebasePrimaryTarget,migrationPauseState} from './server/migrationAuthority';
 import {resourceBudget} from './server/resourceBudgetManager';
 import { RECOVERY_INBOX, normalizeRecoveryCode, recordRecoveryScan, recoveryPortalHtml } from './server/recoveryPortal';
 import { positiveMaterials } from './src/utils/materialQuantity';
@@ -72,7 +72,8 @@ if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.en
 const security = createSecurity({redis:getRedisClient,findUser:id=>db.getSupervisorById(id),secret:process.env.SESSION_SECRET,origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,production:process.env.NODE_ENV==='production'});
 const recoveryGate=new OperationalRecoveryGate();
 const redisPrimary=process.env.REDIS_PRIMARY_TEMPORARY==='true';
-const migrationMaintenance=process.env.CD_MIGRATION_MAINTENANCE==='true';
+const migrationPause=migrationPauseState();
+const migrationMaintenance=migrationPause.effective;
 function recoveredDependencies(){
   return isRedisAvailable() && (redisPrimary||isFirestoreIdentityReady()) && hasFirestoreWriterLease() && db.hasRecoveredOperationalData();
 }
@@ -216,7 +217,7 @@ setInterval(() => {
 app.get('/api/ready', (_req: Request, res: Response) => {
   const ready = operationalDataReady();
   res.setHeader('Cache-Control', 'no-store');
-  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering', redisPrimary, firebasePrimary:firebasePrimaryTarget(),maintenance:migrationMaintenance,commit:process.env.RENDER_GIT_COMMIT||null, missingMonths:ready?db.getMissingLaunchMonths():[] });
+  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering', redisPrimary, firebasePrimary:firebasePrimaryTarget(),maintenance:migrationPause.maintenance,paused:migrationPause.paused,migrationPause:migrationPause.effective,commit:process.env.RENDER_GIT_COMMIT||null, missingMonths:ready?db.getMissingLaunchMonths():[] });
 });
 
 // Liveness only; readiness is exposed separately without operational details.

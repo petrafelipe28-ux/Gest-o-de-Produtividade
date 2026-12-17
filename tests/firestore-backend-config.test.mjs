@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { firestoreBackendConfig, selectFirestoreProject, MissingFirestoreBackendApiKey } from '../server/firestoreBackendConfig.ts';
+import { migrationPauseState } from '../server/migrationAuthority.ts';
 
 const appConfig = Object.freeze({apiKey:'browser-fixture',projectId:'project-fixture',firestoreDatabaseId:'db-fixture'});
 
@@ -28,4 +29,11 @@ test('new Firebase target is opt-in and separates old browser config',()=>{
 });
 test('reject wrong project, DB, identity, emulator, missing key and unknown target',()=>{
  for(const patch of [{FIRESTORE_BACKEND_PROJECT_ID:'wrong'},{FIRESTORE_BACKEND_DATABASE_ID:'wrong'},{FIRESTORE_BACKEND_UID:'wrong'},{FIRESTORE_EMULATOR_HOST:'localhost'},{FIRESTORE_BACKEND_API_KEY:''},{FIRESTORE_BACKEND_TARGET:'wrong'}])assert.throws(()=>selectFirestoreProject(appConfig,{...newEnv,...patch}));
+});
+
+test('Render maintenance and paused flags both activate migration pause',()=>{
+ assert.deepEqual(migrationPauseState({}),{maintenance:false,paused:false,effective:false});
+ assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'true'}),{maintenance:true,paused:false,effective:true});
+ assert.deepEqual(migrationPauseState({CD_MIGRATION_PAUSED:'yes'}),{maintenance:false,paused:true,effective:true});
+ assert.deepEqual(migrationPauseState({CD_MIGRATION_MAINTENANCE:'TRUE',CD_MIGRATION_PAUSED:'YES'}),{maintenance:false,paused:false,effective:false});
 });
