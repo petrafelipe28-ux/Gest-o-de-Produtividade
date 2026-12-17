@@ -167,3 +167,104 @@ Nova verificacao solicitada pelo operador. Nenhuma flag foi alterada e nenhum lo
 - O plano gratuito Firestore Standard oferece 50.000 leituras, 20.000 escritas e 20.000 exclusoes por dia, 1 GiB armazenado e 10 GiB de transferencia mensal; a cota reinicia por volta da meia-noite do Pacific Time ([precos](https://firebase.google.com/docs/firestore/pricing), [limites](https://firebase.google.com/docs/firestore/quotas)). Sem leitura do medidor atual e do consumo de todos os clientes do projeto, nao se pode definir um lote que garanta nao ultrapassar a franquia.
 
 Decisao: manter Redis como primario e nao importar agora. Antes de uma transferencia em lotes, obter baseline diario do projeto destino, backup independente validado, captura/revisao atual congelada da origem, conciliacao dos destinos e certificado de handoff. Para o picking, reconciliar especificamente os identificadores ausentes entre snapshot Redis e fonte canonica, sem marcar como avulso qualquer item cuja consulta ou origem nao esteja comprovada.
+
+### Protecao de cota antes do handoff
+
+O runtime do Firebase novo agora recusa leituras, gravações ou exclusões sem baseline medido do dia atual do provedor (Pacific Time) para `cd-produtividade`, ou orçamento de leitura/gravação herdado de certificado validado. O baseline manual precisa conter timestamp ISO com fuso nos últimos cinco minutos; contador ausente, inválido, futuro ou de outro dia bloqueia a operação. Uma virada do dia Pacific invalida reservas em memória. Exclusões têm limite e ledger próprios; o certificado atual não herda uso de exclusões, então elas exigem medição atual mesmo após o handoff. No Render, configure `FIRESTORE_USAGE_BASELINE_PROJECT=cd-produtividade`, `FIRESTORE_USAGE_BASELINE_DAY`, `FIRESTORE_USAGE_BASELINE_AT`, `FIRESTORE_DAILY_READS_BASELINE`, `FIRESTORE_DAILY_WRITES_BASELINE` e `FIRESTORE_DAILY_DELETES_BASELINE`. O finalizador e o importador também exigem `CD_MIGRATION_FIRESTORE_BASELINE_PROJECT=cd-produtividade`, `CD_MIGRATION_FIRESTORE_BASELINE_DAY` igual ao dia Pacific corrente, `CD_MIGRATION_FIRESTORE_BASELINE_AT` recente e os três contadores inteiros medidos. Foram removidos os valores presumidos de 10.000 leituras e 5.500 gravações do finalizador. O limite interno deixa 10% de margem; não mede nem controla clientes Firebase externos, logo o baseline não é uma garantia da cota total sem inventário e pausa comprovada desses clientes.
+
+## Fechamento dos bloqueios de pre-migracao — 16/12/2026
+
+### Evidencias locais e de servicos
+
+- Revisao do diff: `PASS` para os caminhos alterados. O Firebase novo exige projeto configurado igual a `cd-produtividade`, projeto do backend correspondente, dia do provedor, timestamp ISO recente (ate 5 minutos, tolerancia futura de 30 segundos) e contadores inteiros seguros para leituras, gravacoes e exclusoes. O controle falha fechado antes de usar reservas locais quando a medicao esta ausente, invalida, velha ou atravessa a virada do dia Pacific. As operacoes de exclusao tem reserva separada. O orcamento herdado do certificado legado so cobre leituras/gravacoes; nao libera exclusoes sem medicao.
+- Testes direcionados de reconciliacao, limites do SDK Firestore e `ResourceBudgetManager`: `PASS`, 37/37. Incluem projeto/dia incorretos, baseline ausente ou vencido, contadores malformados, relogio futuro, virada Pacific, falha fechada mesmo com creditos locais e compatibilidade de certificado herdado.
+- `npm run lint` (`tsc --noEmit`): `PASS`.
+- `npm run build`: `PASS`; Vite indicou um bundle cliente maior que 500 kB.
+- Suíte Node completa (60 arquivos) em Windows: `FAIL/INCONCLUSIVE` para validacao integral. O runner encontrou falhas no harness de testes com caminhos Windows (`C:\C:\...`) e bundles ESM usando `dotenv`/`fs` por dynamic require; a primeira execucao tambem teve saida excessiva truncada. Isso nao e registrado como aprovacao da suite. Reexecutar em CI/Linux e necessario. A instalacao local informou scripts de dependencias ignorados, uma limitacao adicional deste ambiente.
+- `git diff --check`: `PASS` depois desta atualizacao.
+- Upstash, consulta somente leitura em 16/12/2026: 459.207 comandos mensais de 500.000 (91,84%); 393.853 leituras, 65.354 gravacoes, 38.143.283 bytes de armazenamento. No periodo diario: 2.584 comandos (2.427 leituras, 157 gravacoes) e 31.959.109 bytes de trafego. Os agregados do provedor podem atrasar cerca de dois minutos e nao identificam chave, cliente ou processo. Configuracao informa eviction habilitado e maxmemory de 67.108.864 bytes; nao foi verificada eviction de chave especifica.
+- Render, consulta somente leitura em 16/12/2026: `gestao-produtividade-cd`, branch `main`, auto-deploy desligado, instancia unica Free, manutencao desabilitada, servico ativo. Nenhuma variavel ou configuracao foi alterada; nao houve pausa nem deploy.
+- Firebase: baseline `INCONCLUSIVE`. Nao ha conector Firebase disponivel nesta sessao; consulta administrativa anterior respondeu HTTP 401. Nenhum uso real do projeto foi obtido. Portanto leituras, gravacoes, exclusoes, uso por cliente/servico, saldo restante e projecao da migracao sao desconhecidos. Contadores internos da aplicacao nao substituem o medidor do projeto. Os limites Spark publicados sao 50.000 leituras, 20.000 gravacoes e 20.000 exclusoes por dia; reinicio aproximado a meia-noite Pacific ([quotas Firestore](https://firebase.google.com/docs/firestore/quotas), [monitoramento de uso](https://cloud.google.com/firestore/docs/monitor-usage), [precos](https://firebase.google.com/docs/firestore/pricing)). Dashboard, metricas de monitoramento e faturamento podem ter escopo/atraso diferentes; nao foi possivel atribuir consumo aos clientes sem metrica observavel por identidade.
+
+### Escritores, backup e reconciliacao
+
+- Inventario estatico de escritores do servico: `PASS` parcial. Rotas mutadoras estao em `server.ts` (lancamentos, picking/caixas, produtos, separadores, tempos de operacao, usuarios/sessoes, configuracao/sincronizacao e `/api/firebase/sync`). Existem escritas indiretas/outbox e retentativas em `server/db.ts`, `server/lancamentosContingencia.ts`, `server/caixasConfirmedChanges.ts`, `server/caixasImportacaoPendente.ts`, `server/recoveryPortal.ts`, modulos de cache/indexacao e reconstrucao. Timers ativos incluem reconciliacao de picking, retries de recuperacao, fila/reconciliacao SharePoint e persistencia de chaves em reconexao Redis. `scripts/consolidate_caixas.ts` e processos/workflows externos tambem podem escrever.
+- Identidade completa de todos os clientes/cron externos, confirmacao de pausa, drenagem de operacoes em voo e checkpoint: `PENDING/INCONCLUSIVE`. Nao existe evidencia de barreira operacional observada; Render estava ativo com manutencao desativada. Nenhum escritor foi pausado.
+- Backup independente fora de Redis e do Firestore de destino, com verificacao criptografica e restauracao isolada comparada: `PENDING`. Arquivo historico no Firestore destino nao e copia independente validada. Nenhum dado de negocio foi capturado nesta etapa.
+- Inventario atual e reconciliacao Redis/Firestore por identificador: `PENDING`. Nenhuma chave de negocio Redis nem documento Firestore foi lido. As seis exclusoes ambiguas anteriormente registradas seguem `PENDING`, sem restauracao ou exclusao.
+
+### Matriz de decisao
+
+| Item | Estado | Evidencia / bloqueio |
+|---|---|---|
+| Protecao local de baseline, contadores e quota por operacao | PASS | Revisao do diff e 37 testes direcionados |
+| Typecheck e build | PASS | `npm run lint`; `npm run build` |
+| Suite completa e testes de integracao em ambiente compativel | INCONCLUSIVE | Falhas do harness Windows; CI/Linux pendente |
+| Baseline real total de `cd-produtividade` e margem | INCONCLUSIVE | Sem metrica autentica; HTTP 401 anterior |
+| Projecao da carga de migracao contra saldo real | INCONCLUSIVE | Baseline total e carga atual nao observados |
+| Inventario e pausa comprovada de todos os escritores | PENDING | Somente inventario estatico parcial; sem pausa/drain/checkpoint |
+| Backup independente com restore isolado e comparacao | PENDING | Nao produzido/restaurado |
+| Inventario/reconciliacao atual e seis exclusoes | PENDING | Sem leitura atual de origem/destino |
+| Producao sem alteracao; Redis permanece autoridade | PASS | Nenhuma importacao, flag, pausa ou deploy executado; Render reporta branch main e auto-deploy off |
+
+### Decisao objetiva
+
+**1. Migracao bloqueada.** Os testes direcionados, typecheck e build validam parte das protecoes locais, mas o handoff seguro nao esta comprovado: falta baseline do provedor, pausa e drenagem verificadas dos escritores, backup restaurado isoladamente e conciliacao atual, incluindo seis exclusoes ambiguas. Nao iniciar importacao canonica nem cutover. Manter Redis como autoridade ate que cada bloqueio tenha evidencias auditaveis e a suite completa passe em ambiente compativel. Nenhuma acao de producao foi realizada nesta verificacao.
+
+## Nova solicitacao de cutover - 16/12/2026
+
+- O Firebase CLI autenticado confirmou o projeto `cd-produtividade`, Firestore Standard `(default)`, regiao `nam5`. O indice composto `(operadorId, timestampConfirmacao)` foi publicado; a consulta posterior retornou `CREATING`, sem confirmacao de prontidao.
+- Render consultado ao vivo: `gestao-produtividade-cd` esta ativo em `main`, auto-deploy desligado, manutencao desabilitada. As variaveis diretas incluem `REDIS_PRIMARY_TEMPORARY` e `FIRESTORE_BACKEND_*`, mas nao `FIRESTORE_BACKEND_TARGET`; variaveis de grupos vinculados nao sao visiveis por esta consulta.
+- O banco Upstash `CD Produtividade` esta no plano Free, ativo em `sa-east-1`, com eviction habilitado. A solicitacao de backup manual foi recusada pelo provedor porque backups manuais exigem plano pago.
+- A autoridade nao foi alterada e nenhum dado de negocio foi importado. O finalizador exige manutencao confirmada, captura/freeze da origem, conciliacao, baseline de cota e certificado `config/migration_authority_v1`; o runtime valida esse certificado e revisoes antes de aceitar Firestore como primario. Esses requisitos ainda nao tem evidencia atual nesta sessao.
+- O indice enviado e as otimizacoes locais de consulta nao foram implantados no Render. `npm run lint` passou (`tsc --noEmit`).
+
+## Auditoria da missao Firestore primary - 16/12/2026
+
+### Estado dos recursos
+
+- Render consultado novamente: servico ativo, branch `main`, auto-deploy desligado, manutencao desabilitada. Deploy live `dep-dcg3tdafngtc73cqdab0`, commit `8b8d7dd75da97d48707aa13ba28f87397e779739`. As variaveis diretas incluem `REDIS_PRIMARY_TEMPORARY` e credenciais Firebase, mas nao `FIRESTORE_BACKEND_TARGET` nem as variaveis diretas de baseline Firestore; grupos de ambiente vinculados nao aparecem na listagem.
+- O checkout esta na branch `migration/cd-produtividade-preflight`, HEAD `fc4b212cba308277703c05b2ee4c4e925dff35d9`, correspondente ao head remoto do PR #40, que permanece aberto como rascunho. O repositório do Render e o remoto local sao aliases do mesmo projeto GitHub; a branch `main` implantada continua no commit anterior.
+- Firestore `projects/cd-produtividade/databases/(default)`: Standard, `nam5`, retencao de versao de 3600s, protecao contra exclusao e PITR desabilitados. O indice de `tempos_operacao` para `(operadorId ASC, timestampConfirmacao ASC)` foi confirmado `READY`. Nao ha outros indices compostos ou overrides registrados.
+- Upstash `CD Produtividade`: Free, `sa-east-1`, eviction habilitado. Backup gerenciado manual indisponivel neste plano. O exportador logico cifrado `scripts/cd-migration-capture.mjs` existe, pagina hashes com `HSCAN`, valida contagens/revisoes e limita chamadas; nao foi executado porque nao ha pausa de escritores verificada nem credenciais de captura disponiveis nesta sessao.
+
+### Codigo, seguranca e validacao
+
+- O codigo de migracao existe na branch de preflight; nao esta em `main` nem no deploy live. O handoff depende de captura final, conciliacao, baseline medido, importacao/verificacao do conteudo e certificado de autoridade. A configuracao direta atual nao seleciona Firestore como primario.
+- `firestore.rules` no checkout permite leituras sem autenticacao e contem regras `allow read, write: if true` para colecoes de operacao/configuracao. Nao foi possivel ler as regras publicadas pela CLI; portanto, o estado remoto das regras e `INCONCLUSIVE`. Nao publicar a migracao ate confirmar e corrigir/testar as regras destinadas ao modelo de identidade do servidor.
+- `npm run lint` (`tsc --noEmit`): PASS. `npm run build`: PASS, com aviso de bundle cliente acima de 500 kB. Testes Node locais: 267/291 PASS, 24 FAIL. Falhas incluem importacao de caminhos `C:\\C:\\...` no harness Windows, testes de boot/handoff Firestore e fixtures de durabilidade/Redis; a suite nao prova o cutover. Python/Lua nao estao instalados neste ambiente, entao as invariantes Lua nao foram executadas agora.
+- Nao foi executado CRUD real na nuvem, teste com Redis indisponivel, teste de persistencia apos reinicio, teste de concorrencia real, teste funcional completo ou reconciliacao integral entre origem e destino. Nenhum registro de negocio foi criado ou alterado nesta auditoria.
+
+### Atualizacao da auditoria — 16/12/2026, 20:45 UTC
+
+Esta atualizacao substitui os pontos acima que diziam que o indice continuava `CREATING`, que nao havia CRUD sintetico na nuvem e que as regras locais ainda permitiam acesso publico. O estado remoto publicado das regras continua sem leitura direta nesta sessao.
+
+- Render consultado ao vivo: `gestao-produtividade-cd` ativo, branch `main`, auto-deploy desligado, manutencao desabilitada, plano Free e uma instancia. Continua sem a variavel direta `FIRESTORE_BACKEND_TARGET`; tem `REDIS_PRIMARY_TEMPORARY`, `REDIS_URL` e credenciais Firebase. Nenhuma configuracao foi alterada.
+- Upstash consultado ao vivo: `CD Produtividade`, ID `56057a24-719f-46d8-ad24-412dcc00d3cf`, ativo no plano Free em `sa-east-1`, eviction habilitado e consistencia regional indicada como nao consistente. Estatistica do dia: 5.578 comandos (5.306 leituras e 272 gravacoes). Metricas de trafego nao sao backup, inventario por chave nem prova de completude.
+- Inventario Redis somente leitura: `DBSIZE=28`; `INFO keyspace` informa 28 chaves e `INFO stats` informa `expired_keys=0`, `evicted_keys=0`. `HLEN` retornou 41.689 campos em `base:caixas:v2`, 887 em `base:caixas:redis_primary:v1`, 14.774 em `upstash:caixas_base:confirmed_changes:v1`, 33.938 em `upstash:lancamentos:contingencia:v1`, 15 em `cd:produtividade:intervalos-excluidos:v1` e 5.614 em `sharepoint:pedidos:outbox:v1`; o manifesto de lancamentos tem 303 bytes. Sao contagens estruturais pontuais, nao contagens de registros conciliados nem verificacao dos conteudos. Nenhuma linha/payload foi impressa ou exportada.
+- Firebase CLI autenticado: projeto `cd-produtividade`; `firestore:indexes` confirmou o indice de `tempos_operacao` por `operadorId ASC`, `timestampConfirmacao ASC` e `__name__ ASC`. O estado operacional do indice e READY conforme verificacao anterior no console/administracao; nao foi criado outro indice.
+- Regras locais propostas agora negam leitura/escrita anonima e para UID diferente do backend, validam gravacoes e mantem default deny. Emulator Firestore real: `tests/firestore-rules.test.mjs` PASS 3/3 (negacao publica/UID alheio, CRUD validado com UID do backend, validadores e consulta indexada). Build `npm run build`: PASS; `npm run lint` (`tsc --noEmit`): PASS. Build conserva aviso de bundle cliente de 1.353,57 kB.
+- Canary de CRUD sintetico no projeto Firestore real: GitHub Actions run `49899732507` PASS. Um documento descartavel em `_migration_checks` foi criado, consultado, atualizado, lido novamente e apagado com precondicao; `redisCommands=0`. Isso valida apenas identidade/conectividade e esse caminho sintetico, nao importa dados de negocio, nao valida toda a aplicacao e nao demonstra comportamento do sistema com Redis indisponivel.
+- A suite Node completa executada nesta etapa anterior teve 267 PASS e 24 FAIL (291 no total), incluindo falhas do harness Windows e caminhos de persistencia/fixtures. Portanto regressao integral permanece FAIL/INCONCLUSIVE. Testes de indisponibilidade Redis/Firestore, reinicio, concorrencia real e aplicacao completa ainda nao passaram.
+- Reexecucao da suite Node em 16/12/2026 no Windows nao terminou nem emitiu progresso durante aproximadamente dois minutos; foi interrompida. Mantem-se como ultimo resultado completo o 267/291 acima, sem tratar esta repeticao como aprovacao.
+- PR #40 continua aberta, rascunho e mergeable; head `7b633fa2c75d7217673997ac5822fd2f3b6a2c9e`; nao foi mesclada nem implantada.
+- Nenhuma captura/exportacao de negocio foi executada, nenhum dado foi reconciliado/importado, nenhum escritor foi pausado, e nenhuma regra/variavel foi alterada no ambiente publicado. Permanecem pendentes backup logico restauravel, conciliacao integral (inclusive seis exclusoes ambiguas), baseline de cota real, validacao do app com Redis indisponivel, handoff/certificado e deploy.
+
+**Decisao atualizada: BLOQUEADA; Firestore ainda nao e autoridade da producao.** O canary e as regras do emulador elevam a evidência de validacao tecnica, mas nao satisfazem os requisitos de transferencia de dados e autoridade. Nao emitir certificado de sucesso.
+
+## Correcao de harness e nova validacao — 17/12/2026
+
+- Causa reproduzida de falhas Windows: filtros esbuild em testes usavam `server/arquivo.ts` e nao correspondiam ao caminho `server\arquivo.ts`; mocks nao eram aplicados e alguns testes importavam Firebase real. Os filtros agora aceitam ambos os separadores. Causa adicional em dois testes: `pathToFileURL(URL.pathname)` duplicava o prefixo `C:\`; agora a importacao usa a URL `file:` original. O comparativo de relatorios agora normaliza CRLF antes de procurar delimitadores, mantendo a comparacao funcional.
+- Os quatro arquivos que falhavam na primeira repeticao foram corrigidos: `caixas-recovery.test.mjs`, `operation-report-equivalence.test.mjs`, `production-summary.test.mjs` e `firestore-rules.test.mjs`. Tambem foram corrigidos os demais harnesses com o mesmo filtro Windows, evitando falhas latentes em suites individuais.
+- A suite geral omite a execucao das tres regras quando o emulador nao esta ligado; a cobertura e executada em passo dedicado na validacao final da PR, com Firebase CLI `15.40.0`. Teste geral local: **367 aprovados, 0 falhos, 3 reservados ao emulador**; terminou naturalmente em 33,3 s, sem `--test-force-exit`. Emulator Firestore: **3/3 aprovados**. Total combinado nesta execucao: **370 aprovados, 0 falhos**.
+- `npm run lint`: PASS. `npm run build`: PASS, mantendo aviso de bundle cliente de 1.353,57 kB. Os testes Lua locais nao foram executados: neste Windows ha apenas aliases da Microsoft Store para Python e nenhum interpretador Lua. A CI da PR deve validar Lua em Ubuntu.
+- Render e PR consultados novamente em 17/12: servico segue em `main`, auto-deploy desligado, manutencao desligada; `FIRESTORE_BACKEND_TARGET` continua ausente e a variavel de modo Redis continua configurada. PR #40 aberta, em rascunho, head anterior `7b633fa2c75d7217673997ac5822fd2f3b6a2c9e`. Nenhum deploy, alteracao de variavel ou mudanca de autoridade foi feito.
+- Upstash somente leitura em 17/12: `CD Produtividade` permanece ativo no plano Free em `sa-east-1`; estatistica consultada reportou 582 comandos no dia (544 leituras, 38 gravacoes), sujeita ao atraso do provedor. A contagem estrutural Redis e HLENs do dia 16/12 acima nao sao um snapshot consistente, prova de integridade ou base para cutover.
+
+### Estado de migracao
+
+Os testes corrigidos removem bloqueios do harness e validam regressao local; nao conciliam os dados atuais. As seis caixas continuam ausentes da copia compacta, com envelopes sem `item`; nao ha tombstone comprovado. O acesso ao documento conhecido de tombstones antigos respondeu HTTP 429 na tentativa historica. Captura final consistente, revisao de destino, zero divergencias, teste real da aplicacao sem Redis, autorizacao da transferencia de autoridade e deploy continuam pendentes. **STATUS: BLOQUEADA; nao emitir certificado e manter a PR em rascunho.**
+
+### Decisao
+
+**STATUS: BLOQUEADA; autoridade nao transferida.** Nao gerar certificado de sucesso e nao alterar as variaveis de producao enquanto pausa/captura, backup logico verificado, regras seguras, baseline, carga/reconciliacao e testes de integracao permanecerem sem evidencia. O Firestore e o destino configurado e indexado, mas Redis continua primario na producao.

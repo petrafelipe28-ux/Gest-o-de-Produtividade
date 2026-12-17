@@ -26,6 +26,8 @@ jobs:
       - run: npm ci --include=dev
       - run: npm run lint
       - run: node --test tests/*.test.mjs
+      - name: Firestore security rules emulator tests
+        run: npx -y firebase-tools@15.40.0 emulators:exec --only firestore --project demo-cd-validation "node --test tests/firestore-rules.test.mjs"
       - run: python3 tests/lancamentos-cache-lua.test.py && python3 tests/redis-snapshot-lua.test.py && python3 tests/redis-primary-lua.test.py
       - run: npm run build
       - name: Actual native SDK and restricted canonical paths (synthetic only)

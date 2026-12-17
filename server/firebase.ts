@@ -869,16 +869,20 @@ export async function deleteDocumentFromFirestore(collectionName: string, docId:
     // Para coleções de cadastro (separadores, supervisores), verifica se há registros remanescentes com esse id
     if (collectionName === 'separadores' || collectionName === 'supervisores') {
       try {
-        const snap = await getDocs(collection(db, collectionName));
-        for (const d of snap.docs) {
-          const data = d.data();
-          if (d.id === docId || data.id === docId) {
-            await deleteDoc(d.ref);
-            console.log(`🔥 [Firestore] Documento duplicado ${d.id} removido de [${collectionName}]`);
-          }
+        while (true) {
+          const snap = await getDocsFromServer(query(
+            collection(db, collectionName), where('id', '==', docId), limit(400)
+          ));
+          if (!snap.size) break;
+          const batch = writeBatch(db);
+          snap.docs.forEach(item => batch.delete(item.ref));
+          await batch.commit();
+          console.log(`🔥 [Firestore] ${snap.size} documento(s) duplicado(s) removido(s) de [${collectionName}]`);
+          if (snap.size < 400) break;
         }
-      } catch {
-        // ignora erro no scan secundário
+      } catch (cleanupError) {
+        // Primary deletion is already confirmed; duplicate cleanup stays best-effort.
+        console.warn(`Não foi possível limpar duplicados de [${collectionName}] sem consulta completa:`, cleanupError);
       }
     }
 
@@ -1052,29 +1056,23 @@ export async function listarCaixasCursor(ultimoId?: string, limite: number = 50)
     const collectionName = 'caixas_base';
     const colRef = collection(db, collectionName);
     
-    // Consulta base na coleção caixas_base limitada estritamente a 50 itens
-    let q = query(colRef, limit(limiteSeguro));
-
-    // Se ultimoId for informado, busca o snapshot do documento para startAfter
-    if (ultimoId) {
-      const docRef = doc(db, collectionName, ultimoId);
-      const ultimoDocSnap = await getDoc(docRef);
-      if (ultimoDocSnap.exists()) {
-        q = query(colRef, startAfter(ultimoDocSnap), limit(limiteSeguro));
-      }
-    }
-
-    const snapshot = await getDocs(q);
-    const caixas = snapshot.docs
+    // A document-ID order makes cursor pages stable. Use the last returned ID
+    // directly as the cursor, avoiding an extra document lookup on every page.
+    const constraints: any[] = [orderBy(documentId())];
+    if (ultimoId) constraints.push(startAfter(ultimoId));
+    constraints.push(limit(limiteSeguro + 1));
+    const snapshot = await getDocs(query(colRef, ...constraints));
+    const scannedDocs = snapshot.docs.slice(0, limiteSeguro);
+    const caixas = scannedDocs
       .filter(docSnap => !docSnap.id.startsWith('_meta'))
       .map(docSnap => ({
         id: docSnap.id,
         ...docSnap.data()
       }));
 
-    const ultimoDocRetornado = snapshot.docs[snapshot.docs.length - 1];
+    const ultimoDocRetornado = scannedDocs[scannedDocs.length - 1];
     const novoUltimoId = ultimoDocRetornado ? ultimoDocRetornado.id : null;
-    const temMais = caixas.length === limiteSeguro;
+    const temMais = snapshot.docs.length > limiteSeguro;
 
     return {
       caixas,

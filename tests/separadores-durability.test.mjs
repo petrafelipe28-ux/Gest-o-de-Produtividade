@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 import {readFile,mkdir,writeFile,rm} from 'node:fs/promises';
 const dir=new URL('./.separadores-durability-build/',import.meta.url);await mkdir(dir,{recursive:true});after(()=>rm(dir,{recursive:true,force:true}));
 const result=await build({entryPoints:['server/db.ts'],bundle:true,platform:'node',format:'esm',packages:'external',write:false,plugins:[{name:'isolated-services',setup(b){
- b.onLoad({filter:/server\/(firebase|redis)\.ts$/},async({path})=>{
+ b.onLoad({filter:/server[\\/](firebase|redis)\.ts$/},async({path})=>{
   const source=await readFile(path,'utf8'),names=[...source.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g)].map(m=>m[1]),constants=[...source.matchAll(/export\s+const\s+(\w+)/g)].map(m=>m[1]);
   return {loader:'js',contents:[...names.map(n=>`export const ${n}=(...args)=>globalThis.__sepServices.${n}?.(...args);`),...constants.map(n=>`export const ${n}=null;`)].join('\n')};
  });

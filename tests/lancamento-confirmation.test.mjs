@@ -11,8 +11,8 @@ globalThis.__confirmationApi = {};
 const compiled = await build({ entryPoints: ['server/db.ts'], bundle: true,
   platform: 'node', format: 'esm', packages: 'external', write: false,
   plugins: [{ name: 'fake-cloud', setup(b) {
-    b.onLoad({filter:/server\/firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
-    b.onLoad({ filter: /server\/(firebase|redis)\.ts$/ }, async ({path}) => {
+    b.onLoad({filter:/server[\\/]firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
+    b.onLoad({ filter: /server[\\/](firebase|redis)\.ts$/ }, async ({path}) => {
       const source = await readFile(path, 'utf8');
       const names = [...source.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g)].map(m => m[1]);
       const constants = [...source.matchAll(/export\s+const\s+(\w+)/g)].map(m => m[1]);

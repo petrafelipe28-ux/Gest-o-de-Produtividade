@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {reconcile,requireImportable,stable} from '../scripts/cd-migration-reconcile.mjs';
 import {plan} from '../scripts/cd-migration-batch-plan.mjs';
-import {executePlan,nextReservation,providerDay} from '../scripts/cd-migration-executor.mjs';
+import {executePlan,nextReservation,providerDay,measuredProviderBaseline} from '../scripts/cd-migration-executor.mjs';
 import {migrationFixture,setFixtureReceipts,testMigrationReconciliation} from '../scripts/cd-migration-self-test.mjs';
 import {spawnSync} from 'node:child_process';
 
@@ -70,6 +70,24 @@ test('persistent reservations keep Pacific day, independent execution limits and
  assert.throws(()=>nextReservation(first,request,'2026-12-15'),/budget_baseline_conflict/);
  assert.throws(()=>nextReservation(first,{...request,writes:10000},'2026-12-14'),/migration_budget_exhausted/);
  assert.throws(()=>nextReservation(null,{...request,writesBaseline:14900},'2026-12-14'),/migration_budget_exhausted/);
+});
+test('provider baseline rejects wrong project, stale/future timestamps and malformed counters',()=>{
+ const now=Date.parse('2026-12-15T07:59:59Z'),day='2026-12-14';
+ const env={CD_MIGRATION_FIRESTORE_BASELINE_PROJECT:'cd-produtividade',CD_MIGRATION_FIRESTORE_BASELINE_DAY:day,CD_MIGRATION_FIRESTORE_BASELINE_AT:'2026-12-15T07:57:00Z',CD_MIGRATION_FIRESTORE_READS_BASELINE:'123',CD_MIGRATION_FIRESTORE_WRITES_BASELINE:'45',CD_MIGRATION_FIRESTORE_DELETES_BASELINE:'6'};
+ assert.deepEqual(measuredProviderBaseline(env,day,now),{readsBaseline:123,writesBaseline:45,deletesBaseline:6,measuredAt:'2026-12-15T07:57:00.000Z'});
+ for(const patch of [
+  {CD_MIGRATION_FIRESTORE_BASELINE_PROJECT:'wrong'},
+  {CD_MIGRATION_FIRESTORE_BASELINE_DAY:'2026-12-15'},
+  {CD_MIGRATION_FIRESTORE_BASELINE_AT:''},
+  {CD_MIGRATION_FIRESTORE_BASELINE_AT:'2026-12-15T07:50:00Z'},
+  {CD_MIGRATION_FIRESTORE_BASELINE_AT:'2026-12-15T08:01:00Z'},
+  {CD_MIGRATION_FIRESTORE_READS_BASELINE:''},
+  {CD_MIGRATION_FIRESTORE_READS_BASELINE:'1.0'},
+  {CD_MIGRATION_FIRESTORE_WRITES_BASELINE:'1e3'},
+  {CD_MIGRATION_FIRESTORE_DELETES_BASELINE:'-1'},
+  {CD_MIGRATION_FIRESTORE_DELETES_BASELINE:'9007199254740992'},
+ ])assert.throws(()=>measuredProviderBaseline({...env,...patch},day,now),/provider_baseline/);
+ assert.throws(()=>measuredProviderBaseline(env,'2026-12-15',Date.parse('2026-12-15T08:01:00Z')),/provider_baseline/);
 });
 function executorFixture(){
  const {snapshot}=migrationFixture(502),p=plan(requireImportable(reconcile(snapshot)).records),docs=new Map();

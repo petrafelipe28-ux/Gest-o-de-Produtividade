@@ -24,8 +24,8 @@ function setup(){
 async function load(name){
  const contents=`export * from './server/migrationAuthority';export * from './server/launchSnapshotRecovery';export * from './server/firestoreLaunchJournal';export * from './server/firestoreBudget';export * from './server/firestorePickingJournal';export * from './server/lancamentoConfirmation';`;
  const result=await build({stdin:{contents,resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'esm',packages:'external',write:false,plugins:[{name:'fake',setup(b){
- b.onLoad({filter:/server\/firebase\.ts$/},()=>({loader:'js',contents:'export const getFirestoreDb=()=>globalThis.__primaryCloud.db;'}));
- b.onLoad({filter:/server\/resourceBudgetManager\.ts$/},()=>({loader:'js',contents:'export const resourceBudget={firestore:async(_kind,_units,fn)=>fn()};'}));
+ b.onLoad({filter:/server[\\/]firebase\.ts$/},()=>({loader:'js',contents:'export const getFirestoreDb=()=>globalThis.__primaryCloud.db;'}));
+ b.onLoad({filter:/server[\\/]resourceBudgetManager\.ts$/},()=>({loader:'js',contents:'export const resourceBudget={firestore:async(_kind,_units,fn)=>fn()};'}));
  b.onResolve({filter:/^firebase\/firestore$/},()=>({path:'sdk',namespace:'mock'}));
  b.onLoad({filter:/.*/,namespace:'mock'},()=>({contents:['doc','getDoc','getDocFromServer','getDocs','getDocsFromServer','getCountFromServer','setDoc','deleteDoc','writeBatch','runTransaction'].map(n=>`export const ${n}=(...args)=>globalThis.__primaryCloud.${n}(...args);`).join('\n')}));
  }}]});await writeFile(new URL(name+'.mjs',folder),result.outputFiles[0].text);return import(new URL(name+'.mjs',folder).href);

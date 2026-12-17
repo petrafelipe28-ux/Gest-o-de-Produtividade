@@ -5,7 +5,7 @@ import {plan} from './cd-migration-batch-plan.mjs';
 const project='cd-produtividade',uid='PLBc4nourMW6OsxipJWzVPop3Qg2',root='projects/'+project+'/databases/(default)/documents',api='https://firestore.googleapis.com/v1/'+root;
 const archive='aa8d392efb613825dd6b8135bd8c60cd76607768ead5aa95b6218fc33bb74ab7',hash=s=>createHash('sha256').update(s).digest('hex');
 import {reconcile,requireImportable} from './cd-migration-reconcile.mjs';
-import {executePlan,nextReservation,providerDay} from './cd-migration-executor.mjs';
+import {executePlan,nextReservation,providerDay,measuredProviderBaseline} from './cd-migration-executor.mjs';
 import {pathToFileURL} from 'node:url';
 export {reconcile};
 function decode(fields){
@@ -31,8 +31,7 @@ async function main(){
  if((!audit&&!importing)||audit&&importing||e.CD_MIGRATION_CAPTURE_AUTHORIZED!=='yes')throw Error('authorization_required');
  // A live archive can be audited, but cannot authorize a cutover or import.
  if(importing&&e.CD_MIGRATION_PAUSED!=='yes')throw Error('source_pause_required');
- const readsBaseline=Number(e.CD_MIGRATION_FIRESTORE_READS_BASELINE),writesBaseline=Number(e.CD_MIGRATION_FIRESTORE_WRITES_BASELINE);
- if(importing&&(!e.CD_MIGRATION_FIRESTORE_READS_BASELINE||!e.CD_MIGRATION_FIRESTORE_WRITES_BASELINE||!Number.isSafeInteger(readsBaseline)||!Number.isSafeInteger(writesBaseline)||readsBaseline<0||writesBaseline<0))throw Error('provider_baseline_required');
+ const {readsBaseline,writesBaseline}=importing?measuredProviderBaseline(e,providerDay()):{readsBaseline:0,writesBaseline:0};
  if(!e.CD_MIGRATION_ARCHIVE_PASSWORD||!e.CD_MIGRATION_FIREBASE_API_KEY||!e.CD_MIGRATION_FIREBASE_EMAIL||!e.CD_MIGRATION_FIREBASE_PASSWORD)throw Error('credentials_missing');
  const req=(url,opts)=>fetch(url,{...opts,redirect:'error',signal:AbortSignal.timeout(30000)});
  const auth=await req('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(e.CD_MIGRATION_FIREBASE_API_KEY),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:e.CD_MIGRATION_FIREBASE_EMAIL,password:e.CD_MIGRATION_FIREBASE_PASSWORD,returnSecureToken:true})});

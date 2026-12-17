@@ -7,7 +7,7 @@ import {build} from 'esbuild';
 const baseline='e84dd256b257fb046a70c702ec5da74c2f3fb41b';
 // Offline runners may use the exact file fetched from this pinned historical commit.
 const before=process.env.PERFORMANCE_BASELINE_DB_FILE?readFileSync(process.env.PERFORMANCE_BASELINE_DB_FILE,'utf8'):execFileSync('git',['show',baseline+':server/db.ts'],{encoding:'utf8',maxBuffer:5_000_000});
-const after=readFileSync('server/db.ts','utf8');
+const after=readFileSync('server/db.ts','utf8').replace(/\r\n/g,'\n');
 const slice=(s,a,b)=>{const start=s.indexOf(a),end=s.indexOf(b,start+1);assert.ok(start>=0&&end>start,a);return s.slice(start,end)};
 async function fixture(source){
  const clock=slice(source,'// Helper to get formatted local time','/**\n * Calcula o desconto do intervalo de almoço');

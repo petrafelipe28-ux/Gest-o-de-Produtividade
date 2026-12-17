@@ -4,6 +4,17 @@ export function providerDay(now=new Date()){
  const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
  const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}`;
 }
+export function measuredProviderBaseline(env,day,now=Date.now()){
+ if(env.CD_MIGRATION_FIRESTORE_BASELINE_PROJECT!=='cd-produtividade'||env.CD_MIGRATION_FIRESTORE_BASELINE_DAY!==day)throw Error('provider_baseline_required');
+ const at=env.CD_MIGRATION_FIRESTORE_BASELINE_AT||'';
+ if(!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(at))throw Error('provider_baseline_required');
+ const timestamp=Date.parse(at),age=now-timestamp;
+ if(!Number.isFinite(timestamp)||age < -30_000||age>300_000||providerDay(new Date(timestamp))!==day)throw Error('provider_baseline_stale');
+ const count=value=>typeof value==='string'&&/^(0|[1-9]\d*)$/.test(value)&&Number.isSafeInteger(Number(value))?Number(value):null;
+ const readsBaseline=count(env.CD_MIGRATION_FIRESTORE_READS_BASELINE),writesBaseline=count(env.CD_MIGRATION_FIRESTORE_WRITES_BASELINE),deletesBaseline=count(env.CD_MIGRATION_FIRESTORE_DELETES_BASELINE);
+ if(readsBaseline===null||writesBaseline===null||deletesBaseline===null)throw Error('provider_baseline_required');
+ return {readsBaseline,writesBaseline,deletesBaseline,measuredAt:new Date(timestamp).toISOString()};
+}
 export function nextReservation(old,{reads,writes,readsBaseline,writesBaseline},day){
  for(const n of [reads,writes,readsBaseline,writesBaseline])if(!Number.isSafeInteger(n)||n<0)throw Error('budget_invalid');
  if(old&&(old.day!==day||old.readsBaseline!==readsBaseline||old.writesBaseline!==writesBaseline||!Number.isSafeInteger(old.reads)||!Number.isSafeInteger(old.writes)||old.reads<0||old.writes<0))throw Error('budget_baseline_conflict');

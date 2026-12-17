@@ -4,7 +4,7 @@ import {createHash,createCipheriv,createDecipheriv,randomBytes,scryptSync} from 
 import {gzipSync,gunzipSync} from 'node:zlib';
 import {compileHandoff} from './cd-migration-handoff-plan.mjs';
 import {plan} from './cd-migration-batch-plan.mjs';
-import {executePlan,nextReservation,providerDay} from './cd-migration-executor.mjs';
+import {executePlan,nextReservation,providerDay,measuredProviderBaseline} from './cd-migration-executor.mjs';
 import {stable,digest} from './cd-migration-reconcile.mjs';
 const project='cd-produtividade',uid='PLBc4nourMW6OsxipJWzVPop3Qg2',root=`projects/${project}/databases/(default)/documents`,api='https://firestore.googleapis.com/v1/'+root,source='https://sensible-drake-283529.upstash.io';
 export function decode(fields){const v=x=>{if('nullValue'in x)return null;if('stringValue'in x)return x.stringValue;if('integerValue'in x){const n=Number(x.integerValue);if(!Number.isSafeInteger(n))throw Error('unsafe_integer');return n;}if('doubleValue'in x)return x.doubleValue;if('booleanValue'in x)return x.booleanValue;if('arrayValue'in x)return(x.arrayValue.values||[]).map(v);if('mapValue'in x)return decode(x.mapValue.fields||{});throw Error('unsupported_type');};return Object.fromEntries(Object.entries(fields||{}).map(([k,x])=>[k,v(x)]));}
@@ -19,7 +19,7 @@ async function main(){
  async function read(...cmd){if(++redisCommands>500||!['GET','HSCAN','HLEN','HMGET','TYPE'].includes(cmd[0]))throw Error('redis_cap_or_command');const r=await request(source,{method:'POST',headers:{Authorization:'Bearer '+e.CD_MIGRATION_READ_ONLY_TOKEN,'Content-Type':'application/json'},body:JSON.stringify(cmd)});if(!r.ok)throw Error('redis_http_'+r.status);const b=await r.json();if(b.error||!Object.hasOwn(b,'result'))throw Error('redis_read_failed');return b.result;}
  async function get(name,optional=false){gets++;const r=await request('https://firestore.googleapis.com/v1/'+name,{headers});if(optional&&r.status===404)return null;if(!r.ok)throw Error('get_http_'+r.status);return r.json();}
  async function commit(body){writeAttempts+=body.writes.length;const r=await request(api+':commit',{method:'POST',headers,body:JSON.stringify(body)});if(!r.ok)throw Error('commit_http_'+r.status);return r.json();}
- const day=providerDay(),readsBaseline=10000,writesBaseline=5500;let reserved;
+ const day=providerDay(),{readsBaseline,writesBaseline}=measuredProviderBaseline(e,day);let reserved;
  async function reserve({reads,writes}){
   if(providerDay()!==day)throw Error('provider_day_changed');const name=root+'/_migration_budgets/'+day;
   const b=await request(api+':beginTransaction',{method:'POST',headers,body:JSON.stringify({options:{readWrite:{}}})});if(!b.ok)throw Error('budget_begin_failed');const {transaction}=await b.json();if(!transaction)throw Error('budget_transaction_missing');

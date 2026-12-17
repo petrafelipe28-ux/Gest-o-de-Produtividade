@@ -16,11 +16,11 @@ export const getDocsFromServer:typeof sdk.getDocsFromServer=(ref:any)=>resourceB
 // Aggregations charge index batches as well; reserve 1,000 units, never call them in Redis-primary mode.
 export const getCountFromServer:typeof sdk.getCountFromServer=(ref:any)=>resourceBudget.firestore('reads',1000,()=>sdk.getCountFromServer(ref)) as any;
 export const setDoc:typeof sdk.setDoc=((...args:any[])=>firebasePrimaryTarget()?runTransaction(args[0].firestore,async tx=>{(tx.set as any)(...args);}):resourceBudget.firestore('writes',1,()=>(sdk.setDoc as any)(...args))) as any;
-export const deleteDoc:typeof sdk.deleteDoc=(ref:any)=>firebasePrimaryTarget()?runTransaction(ref.firestore,async tx=>{tx.delete(ref);}):resourceBudget.firestore('writes',1,()=>sdk.deleteDoc(ref));
+export const deleteDoc:typeof sdk.deleteDoc=(ref:any)=>firebasePrimaryTarget()?runTransaction(ref.firestore,async tx=>{tx.delete(ref);}):resourceBudget.firestore('deletes',1,()=>sdk.deleteDoc(ref));
 export const writeBatch:typeof sdk.writeBatch=(db:any)=>{
- const batch=sdk.writeBatch(db);let count=0,committed=false;const proxy:any={},pending:Array<{name:string;args:any[]}>=[];
- for(const name of ['set','update','delete'])proxy[name]=(...args:any[])=>{if(committed)throw Error('Lote já enviado.');count++;if(firebasePrimaryTarget())pending.push({name,args});else(batch as any)[name](...args);return proxy;};
- proxy.commit=()=>{if(committed)return Promise.reject(Error('Lote já enviado.'));committed=true;if(!count)return Promise.resolve();return firebasePrimaryTarget()?runTransaction(db,async tx=>{for(const p of pending)(tx as any)[p.name](...p.args);}):resourceBudget.firestore('writes',count,()=>batch.commit());};
+ const batch=sdk.writeBatch(db);let writes=0,deletes=0,committed=false;const proxy:any={},pending:Array<{name:string;args:any[]}>=[];
+ for(const name of ['set','update','delete'])proxy[name]=(...args:any[])=>{if(committed)throw Error('Lote já enviado.');if(name==='delete')deletes++;else writes++;if(firebasePrimaryTarget())pending.push({name,args});else(batch as any)[name](...args);return proxy;};
+ proxy.commit=()=>{if(committed)return Promise.reject(Error('Lote já enviado.'));committed=true;if(!writes&&!deletes)return Promise.resolve();if(firebasePrimaryTarget())return runTransaction(db,async tx=>{for(const p of pending)(tx as any)[p.name](...p.args);});return (async()=>{if(writes)await resourceBudget.firestore('writes',writes,async()=>undefined);if(deletes)await resourceBudget.firestore('deletes',deletes,async()=>undefined);return batch.commit();})();};
  return proxy;
 };
 export const runTransaction:typeof sdk.runTransaction=((db:any,update:any,options:any)=>{
@@ -29,9 +29,9 @@ export const runTransaction:typeof sdk.runTransaction=((db:any,update:any,option
    const lease:any=await resourceBudget.firestore('reads',1,()=>tx.get(sdk.doc(db,'config','runtime_writer_v1')));
    if(!lease.exists()||lease.data().owner!==writerId||lease.data().expiresAt<=Date.now()){writerExpires=0;throw Object.assign(Error('Instância substituída ou sessão de escrita expirada. Repita após a recuperação.'),{code:'FIRESTORE_WRITER_FENCED',statusCode:503});}
   }
-  let writes=0;const proxy:any={get:(ref:any)=>resourceBudget.firestore('reads',1,()=>tx.get(ref))};
-  for(const name of ['set','update','delete'])proxy[name]=(...args:any[])=>{writes++;tx[name](...args);return proxy;};
-  const result=await update(proxy);if(writes)await resourceBudget.firestore('writes',writes,async()=>undefined);return result;
+  let writes=0,deletes=0;const proxy:any={get:(ref:any)=>resourceBudget.firestore('reads',1,()=>tx.get(ref))};
+  for(const name of ['set','update','delete'])proxy[name]=(...args:any[])=>{if(name==='delete')deletes++;else writes++;tx[name](...args);return proxy;};
+  const result=await update(proxy);if(writes)await resourceBudget.firestore('writes',writes,async()=>undefined);if(deletes)await resourceBudget.firestore('deletes',deletes,async()=>undefined);return result;
  },options);
 }) as typeof sdk.runTransaction;
 
