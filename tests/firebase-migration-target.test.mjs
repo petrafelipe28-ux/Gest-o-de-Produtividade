@@ -1,0 +1,5 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {target,migrationCredentials,migrationCollections} from '../scripts/firebase-migration-target.mjs';
+const env={FIRESTORE_MIGRATION_PROJECT_ID:'cd-produtividade',FIRESTORE_MIGRATION_DATABASE_ID:'(default)',FIRESTORE_MIGRATION_API_KEY:'synthetic',FIRESTORE_MIGRATION_EMAIL:'synthetic@example.invalid',FIRESTORE_MIGRATION_PASSWORD:'synthetic',FIRESTORE_MIGRATION_UID:'synthetic'};
+test('migration target is explicit and credentials isolated from production',()=>{assert.equal(target.projectId,'cd-produtividade');assert.equal(migrationCredentials(env).uid,'synthetic');assert.throws(()=>migrationCredentials({...env,FIRESTORE_MIGRATION_PROJECT_ID:'giga-wharf-3xfhk'}));assert.throws(()=>migrationCredentials({...env,FIRESTORE_MIGRATION_DATABASE_ID:'other'}));assert.throws(()=>migrationCredentials({...env,FIRESTORE_MIGRATION_PASSWORD:'',FIRESTORE_BACKEND_PASSWORD:'old'}));assert.throws(()=>migrationCredentials({...env,FIRESTORE_EMULATOR_HOST:'localhost:8080'}));assert.ok(migrationCollections.includes('caixas_base'));assert.ok(migrationCollections.includes('lancamentos'));});

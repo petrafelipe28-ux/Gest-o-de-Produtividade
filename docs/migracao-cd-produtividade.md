@@ -1,0 +1,13 @@
+# Preparação da migração para cd-produtividade
+O alvo é isolado da configuração de produção. Não alterar firebase-applet-config.json, REDIS_PRIMARY_TEMPORARY, chaves Redis ou credenciais antigas nesta etapa. O ID (default) é uma proposta que deve ser confirmado no console. O projeto é Spark; manter sem faturamento.
+
+1. Criar Firestore Standard em modo produção no novo projeto, confirmar ID e região. Ativar Authentication Email/Password e criar identidade técnica exclusiva. Não usar a conta pessoal nem as contas operacionais.
+2. Gerar regras por UID com scripts/render-backend-rules.mjs; revisar o candidato antes de publicar no novo projeto. O candidato atual exige itens positivos em lancamentos: revisar explicitamente provisórios com zero antes da migração. Nunca publicar regras legadas abertas.
+3. Definir separadamente FIRESTORE_MIGRATION_PROJECT_ID=cd-produtividade, FIRESTORE_MIGRATION_DATABASE_ID=(default), FIRESTORE_MIGRATION_API_KEY, FIRESTORE_MIGRATION_EMAIL, FIRESTORE_MIGRATION_PASSWORD e FIRESTORE_MIGRATION_UID no ambiente privado do executor. Não colocar credenciais no Git ou no chat.
+4. Executar node scripts/firebase-migration-preflight.mjs. Confirma identidade, acesso e contagens; não grava documentos. Não constitui migração nem certifica regras de escrita.
+5. Inventariar base canônica, complementos, diário de contingência, histórico, configurações, contas e hashes, pausas, reinícios e integrações. Reconciliar divergências e tombstones; seis entradas legadas incompletas exigem análise. Preservar IDs, data de captação ausente, datas existentes e trilha de auditoria. Exportar backup criptografado e testar recuperação.
+6. Implementar transferência em lotes retomáveis, sem sobrescrever documentos divergentes, com recibos e verificação por ID/digest. Respeitar 20 mil gravações/dia e 50 mil leituras/dia na edição Standard gratuita; reservar margem. A base principal tem mais de 41 mil caixas, logo a cópia integral por documento requer pelo menos três cotas diárias. Não habilitar faturamento.
+7. Durante a transferência Redis continua principal; capturar e reconciliar alterações posteriores. Não reaproveitar revisões do projeto antigo como prova de completude do novo. Validar regras, índices, renovação de identidade e cada coleção. Só após conciliação verificada e janela de corte, trocar configuração e autoridade; a proteção assertPrimaryModeCompatible deve continuar impedindo perda de alterações pendentes. Não apagar diário nem dados Redis para contornar bloqueio.
+8. Executar testes, publicar Render e confirmar prontidão, login, picking, relatórios, histórico e persistência. Manter retorno seguro sem sobrescrever gravações novas.
+
+O PR prepara somente o alvo e pré-validação; não inclui transferência ou corte.
