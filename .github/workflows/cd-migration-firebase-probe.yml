@@ -1,0 +1,45 @@
+name: CD Produtividade - Firebase isolated probe
+on:
+  push:
+    branches: [migration/cd-produtividade-preflight]
+    paths:
+      - '.github/workflows/cd-migration-firebase-probe.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cd-migration-firebase-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/migration/cd-produtividade-preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Offline safety check
+        run: node scripts/cd-migration-firebase-probe.mjs --self-test
+      - name: Isolated Firebase connection
+        env:
+          CD_MIGRATION_FIREBASE_API_KEY: ${{ secrets.CD_MIGRATION_FIREBASE_API_KEY }}
+          CD_MIGRATION_FIREBASE_EMAIL: ${{ secrets.CD_MIGRATION_FIREBASE_EMAIL }}
+          CD_MIGRATION_FIREBASE_PASSWORD: ${{ secrets.CD_MIGRATION_FIREBASE_PASSWORD }}
+        run: |
+          set -eu
+          if [ -z "$CD_MIGRATION_FIREBASE_API_KEY" ] || [ -z "$CD_MIGRATION_FIREBASE_EMAIL" ] || [ -z "$CD_MIGRATION_FIREBASE_PASSWORD" ]; then
+            echo "BLOCKED: configure the three CD_MIGRATION_FIREBASE secrets; no database requests performed."
+            echo "### BLOCKED: missing migration credentials (zero database requests)" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if node scripts/cd-migration-firebase-probe.mjs --probe > "$RUNNER_TEMP/cd-firebase-probe.json"; then
+            cat "$RUNNER_TEMP/cd-firebase-probe.json"
+            echo "### Isolated Firebase probe passed" >> "$GITHUB_STEP_SUMMARY"
+            echo 'One authorized document GET attempt, one anonymous GET attempt, zero writes, zero Redis commands.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Firebase probe failed; no automatic retry" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi

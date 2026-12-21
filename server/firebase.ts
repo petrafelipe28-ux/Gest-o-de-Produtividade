@@ -1,8 +1,14 @@
 import {recordDbUsage} from './dbUsage';
+import {resourceBudget} from './resourceBudgetManager';
+import {firebasePrimaryTarget,acceptMigrationCertificate,currentMigrationCertificate} from './migrationAuthority';
+import {recoverCompactCaixas} from './compactCaixasRecovery';
+import {recoverLaunchSnapshot,recoverBoxesSnapshot,applyLaunchChanges} from './launchSnapshotRecovery';
+import {prepareLaunchJournal,applyLaunchJournal} from './firestoreLaunchJournal';
+import {recoverFirestorePages} from './firestoreRecoveryPages';
 import { createFirestoreIdentityLease } from './firestoreIdentityLease';
 import { FirebaseIdentityStepError, runFirebaseIdentityStep, type IdentityLog } from './firestoreIdentityDiagnostics';
 import { initializeApp } from 'firebase/app';
-import { firestoreBackendConfig, MissingFirestoreBackendApiKey } from './firestoreBackendConfig';
+import { firestoreBackendConfig, selectFirestoreProject, MissingFirestoreBackendApiKey } from './firestoreBackendConfig';
 import { getAuth, connectAuthEmulator, inMemoryPersistence, setPersistence, signInWithEmailAndPassword } from 'firebase/auth';
 import { 
   getFirestore,
@@ -25,7 +31,7 @@ import {
   runTransaction,
   getCountFromServer 
 } from './firestoreBudget';
-import { randomUUID } from 'node:crypto';
+import { randomUUID,createHash } from 'node:crypto';
 import { loadDurableCaixasFromUpstash, saveDurableCaixasToUpstash, patchDurableCaixasInUpstash } from './redis';
 import fs from 'fs';
 import path from 'path';
@@ -45,7 +51,7 @@ export function getFirestoreDb() {
     }
 
     const rawConfig = fs.readFileSync(configPath, 'utf-8');
-    const config = JSON.parse(rawConfig);
+    const config = selectFirestoreProject(JSON.parse(rawConfig),process.env);
 
     const emulator = process.env.FIRESTORE_EMULATOR_HOST;
     if (emulator && (config.projectId !== 'demo-cd-validation' || emulator !== '127.0.0.1:18082')) {
@@ -88,6 +94,7 @@ export async function probeFirestoreQuotaRecovery():Promise<boolean>{
  }catch{return false;}
 }
 export function activateFirestoreQuotaContingency(error:unknown) {
+  if(firebasePrimaryTarget())return false;
   if(process.env.LANCAMENTOS_CONTINGENCIA!=='true' || process.env.FIRESTORE_QUOTA_CACHE_BOOT!=='true' ||
      process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST ||
      !isFirestoreIdentityReady() || (error as {code?:string})?.code!=='resource-exhausted')return false;
@@ -320,6 +327,8 @@ export async function saveCaixasSnapshotToFirestore(caixas: any[]): Promise<void
  * nenhum snapshot anterior a ressuscite após um restart ou recarregamento.
  */
 export async function markCaixaDeletedInFirestore(id: string, caixaCode?: string): Promise<void> {
+  if(firebasePrimaryTarget())return; // The atomic canonical change journal already preserves the deletion/reinsertion.
+
   const db = getFirestoreDb();
   if (!db) return;
   try {
@@ -345,6 +354,8 @@ export async function markCaixaDeletedInFirestore(id: string, caixaCode?: string
  * Remove uma caixa da lista de exclusões se ela for recriada / adicionada novamente.
  */
 export async function unmarkCaixaDeletedInFirestore(id: string, caixaCode?: string): Promise<void> {
+  if(firebasePrimaryTarget())return; // The atomic canonical change journal already preserves the deletion/reinsertion.
+
   const db = getFirestoreDb();
   if (!db) return;
   try {
@@ -427,6 +438,13 @@ export async function getCaixasRevision(): Promise<string> {
   return snapshot.exists() ? snapshot.data().revision : CAIXAS_INITIAL_REVISION;
 }
 
+let operationalRevision:{value:string;until:number}|undefined;
+let revisionFlight:Promise<string>|undefined;
+export function getOperationalCaixasRevision(){
+ if(operationalRevision&&Date.now()<operationalRevision.until)return Promise.resolve(operationalRevision.value);
+ if(revisionFlight)return revisionFlight;
+ revisionFlight=getCaixasRevision().then(value=>{operationalRevision={value,until:Date.now()+30000};return value;}).finally(()=>{revisionFlight=undefined;});return revisionFlight;
+}
 let caixasRecovery: Promise<import('./caixasUpstashCache').CaixasSnapshot> | null = null;
 let caixasRecoveryBlockedUntil = 0;
 let caixasRecoveryError: any = null;
@@ -437,6 +455,7 @@ export async function carregarTodasCaixasFirestore(): Promise<any[]> {
 }
 
 export async function carregarSnapshotCaixas(): Promise<import('./caixasUpstashCache').CaixasSnapshot> {
+  if(firebasePrimaryTarget())return recoverMigratedCaixas();
   if (caixasRecovery) return caixasRecovery;
   // Protege também boot e sincronização manual, que não passam por CaixasFreshness.
   if (Date.now() < caixasRecoveryBlockedUntil) throw caixasRecoveryError;
@@ -560,9 +579,17 @@ async function mutateCaixas(items: any[], deletedIds: string[] = []): Promise<vo
   if (!db) throw new Error('Banco de dados Firestore não conectado.');
   const versionRef = doc(db, 'config', 'caixas_base_revision');
   const token = randomUUID();
+  const expected=firebasePrimaryTarget()?migratedCaixasCache?.revision:undefined;
+  if(firebasePrimaryTarget()){
+    currentMigrationCertificate();if(!expected)throw Error('Base canônica ainda não recuperada.');
+    const byCode=new Map(migratedCaixasCache.items.map(row=>[row.caixa.trim().toUpperCase(),row.id]));
+    const seen=new Set<string>();
+    for(const row of items){const code=String(row.caixa||'').trim().toUpperCase();if(!code||seen.has(code)||byCode.has(code)&&byCode.get(code)!==row.id)throw Object.assign(Error('Caixa já existe com outro ID; recarregue a base.'),{statusCode:409});seen.add(code);}
+  }
   const { before, after } = await runTransaction(db, async transaction => {
     const version = await transaction.get(versionRef);
     const before = version.exists() ? version.data().revision : CAIXAS_INITIAL_REVISION;
+    if(expected&&before!==expected)throw Object.assign(Error('Base alterada durante a operação; repita a mesma lista.'),{statusCode:409});
     const sequence = revisionSequence(before) + 1;
     const after = `${sequence}:${token}`;
     for (const item of items) transaction.set(doc(db, 'caixas_base', item.id), item, { merge: true });
@@ -571,8 +598,14 @@ async function mutateCaixas(items: any[], deletedIds: string[] = []): Promise<vo
     transaction.set(doc(db, 'caixas_base_changes', after), { sequence, revision: after, items, deletedIds });
     return { before, after };
   });
+  if(firebasePrimaryTarget())operationalRevision={value:after,until:Date.now()+30000};
   recordDbUsage('Firebase / alteração da Base Geral',{writes:items.length+2});
-  await patchDurableCaixasInUpstash(before, after, items, deletedIds);
+  if(!firebasePrimaryTarget())await patchDurableCaixasInUpstash(before, after, items, deletedIds);
+  else if(migratedCaixasCache?.revision===before){
+    const map=new Map(migratedCaixasCache.items.map(row=>[row.id,row]));
+    for(const row of items)map.set(row.id,row);for(const id of deletedIds)map.delete(id);
+    migratedCaixasCache={revision:after,items:[...map.values()]};
+  }
 }
 
 /** Recupera a fonte permanente em páginas limitadas, sem depender do cache. */
@@ -596,40 +629,29 @@ export async function lerColecaoCompletaCaixasFirestore(): Promise<any[]> {
   return items;
 }
 
-export async function carregarTodosSupervisoresFirestore(): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const colRef = collection(db, 'supervisores');
-    const snap = await getDocs(colRef);
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-  } catch (err) {
-    console.error('🔥 [Firestore] Erro ao carregar supervisores:', err);
-    return [];
-  }
+// Full, bounded, server-confirmed recovery of small operational collections.
+async function recoverOperationalCollection(name:string,filters:any[]=[],ordering:any[]=[orderBy(documentId())],maximumRows?:number):Promise<any[]> {
+ const db=getFirestoreDb();
+ if(!db)throw Error('Firebase indisponível para recuperação operacional.');
+ const docs=await recoverFirestorePages<any>(async(after,pageSize)=>{
+  const page=await getDocsFromServer(query(collection(db,name),...filters,...ordering,...(after?[startAfter(after)]:[]),limit(pageSize)));
+  return page.docs;
+ },{pageSize:250,maxPages:maximumRows===undefined?40:Math.ceil(maximumRows/250),maximumRows});
+ return docs.filter(d=>!d.id.startsWith('_')).map(d=>({...d.data(),id:d.id}));
 }
-
+export async function carregarTodosSupervisoresFirestore(): Promise<any[]> {
+ return recoverOperationalCollection('supervisores');
+}
 export async function carregarTodosSeparadoresFirestore(): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const colRef = collection(db, 'separadores');
-    const snap = await getDocs(colRef);
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-  } catch (err) {
-    console.error('🔥 [Firestore] Erro ao carregar separadores:', err);
-    return [];
-  }
+ return recoverOperationalCollection('separadores');
 }
 
 /** Recuperação apenas de lançamentos; nunca consulta caixas_base. Falhas não viram lista vazia. */
 export async function recuperarLancamentosFirestore(month?: string): Promise<any[]> {
+  if(firebasePrimaryTarget()){
+    const rows=await recoverMigratedLaunches();
+    return month?rows.filter(row=>row.data.slice(0,7)===month):rows;
+  }
   const db = getFirestoreDb();
   if (!db) throw new Error('Firebase indisponível para recuperar lançamentos.');
   const col = collection(db, 'lancamentos');
@@ -652,60 +674,18 @@ export async function recuperarLancamentosFirestore(month?: string): Promise<any
   return rows;
 }
 
-export async function carregarTodosLancamentosFirestore(maxCount: number = 2000): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const colRef = collection(db, 'lancamentos');
-    let snap;
-    try {
-      const q = query(colRef, orderBy('data', 'desc'), limit(maxCount));
-      snap = await getDocs(q);
-    } catch {
-      const qFallback = query(colRef, limit(maxCount));
-      snap = await getDocs(qFallback);
-    }
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-  } catch (err) {
-    console.error('🔥 [Firestore] Erro ao carregar lançamentos:', err);
-    return [];
-  }
+export async function carregarTodosLancamentosFirestore(maxCount:number=2000):Promise<any[]> {
+ if(!Number.isSafeInteger(maxCount)||maxCount<1||maxCount>10000)throw Error('Limite de lançamentos inválido.');
+ return recoverOperationalCollection('lancamentos',[],[orderBy('data','desc'),orderBy(documentId())],maxCount);
 }
 
 export async function carregarTodosTemposOciososFirestore(): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const colRef = collection(db, 'tempos_ociosos');
-    const snap = await getDocs(colRef);
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-  } catch (err) {
-    console.error('🔥 [Firestore] Erro ao carregar tempos ociosos:', err);
-    return [];
-  }
+ return recoverOperationalCollection('tempos_ociosos');
 }
 
-export async function carregarTodosTemposOperacaoFirestore(maxRecords: number = 1000): Promise<any[]> {
-  const db = getFirestoreDb();
-  if (!db) return [];
-
-  try {
-    const colRef = collection(db, 'tempos_operacao');
-    const q = query(colRef, limit(maxRecords));
-    const snap = await getDocs(q);
-    return snap.docs
-      .filter(doc => !doc.id.startsWith('_'))
-      .map(doc => ({ id: doc.id, ...doc.data() }));
-  } catch (err) {
-    console.warn('🔥 [Firestore] Aviso ao carregar tempos de operação:', err);
-    return [];
-  }
+export async function carregarTodosTemposOperacaoFirestore(maxRecords:number=1000):Promise<any[]> {
+ if(!Number.isSafeInteger(maxRecords)||maxRecords<1||maxRecords>10000)throw Error('Limite de tempos inválido.');
+ return recoverOperationalCollection('tempos_operacao',[],[orderBy(documentId())],maxRecords);
 }
 
 export async function recuperarReiniciosFirestore(): Promise<any[]> {
@@ -769,9 +749,9 @@ export async function syncFromFirestore(options?: SyncOptions): Promise<any | nu
     // 3.5 Tempos de Operação (Intervalo entre lotes bipados)
     result['tempos_operacao'] = await carregarTodosTemposOperacaoFirestore(1000);
     // Deletion markers must survive the rolling 1000-record history window.
-    const deletedLots = await getDocsFromServer(query(collection(getFirestoreDb(), 'tempos_operacao'), where('loteExcluido', '==', true)));
+    const deletedLots = await recoverOperationalCollection('tempos_operacao',[where('loteExcluido','==',true)]);
     const operationMap = new Map(result['tempos_operacao'].map((t: any) => [t.id, t]));
-    deletedLots.docs.forEach(item => operationMap.set(item.id, {...item.data(), id:item.id}));
+    deletedLots.forEach(item => operationMap.set(item.id,item));
     result['tempos_operacao'] = Array.from(operationMap.values());
 
     // 3.8 Reinícios de Produtividade (Persistência permanente de zeragens)
@@ -863,6 +843,7 @@ export async function saveDocumentToFirestore(collectionName: string, docId: str
     const dataWithId = { ...data, id: docId };
     const cleaned = cleanForFirestore(dataWithId);
     if (collectionName === 'caixas_base') await mutateCaixas([cleaned]);
+    else if(collectionName==='lancamentos'&&firebasePrimaryTarget())await mutateMigratedLaunches([cleaned]);
     else {await setDoc(docRef, cleaned, { merge: true });recordDbUsage('Firebase / documento '+collectionName,{writes:1});}
     console.log(`🔥 [Firestore] Documento ${docId} persistido com sucesso em [${collectionName}]`);
     return true;
@@ -881,22 +862,27 @@ export async function deleteDocumentFromFirestore(collectionName: string, docId:
   try {
     const docRef = doc(db, collectionName, docId);
     if (collectionName === 'caixas_base') await mutateCaixas([], [docId]);
+    else if(collectionName==='lancamentos'&&firebasePrimaryTarget())await mutateMigratedLaunches([],[docId]);
     else await deleteDoc(docRef);
     console.log(`🔥 [Firestore] Documento ${docId} excluído permanentemente de [${collectionName}]`);
 
     // Para coleções de cadastro (separadores, supervisores), verifica se há registros remanescentes com esse id
     if (collectionName === 'separadores' || collectionName === 'supervisores') {
       try {
-        const snap = await getDocs(collection(db, collectionName));
-        for (const d of snap.docs) {
-          const data = d.data();
-          if (d.id === docId || data.id === docId) {
-            await deleteDoc(d.ref);
-            console.log(`🔥 [Firestore] Documento duplicado ${d.id} removido de [${collectionName}]`);
-          }
+        while (true) {
+          const snap = await getDocsFromServer(query(
+            collection(db, collectionName), where('id', '==', docId), limit(400)
+          ));
+          if (!snap.size) break;
+          const batch = writeBatch(db);
+          snap.docs.forEach(item => batch.delete(item.ref));
+          await batch.commit();
+          console.log(`🔥 [Firestore] ${snap.size} documento(s) duplicado(s) removido(s) de [${collectionName}]`);
+          if (snap.size < 400) break;
         }
-      } catch {
-        // ignora erro no scan secundário
+      } catch (cleanupError) {
+        // Primary deletion is already confirmed; duplicate cleanup stays best-effort.
+        console.warn(`Não foi possível limpar duplicados de [${collectionName}] sem consulta completa:`, cleanupError);
       }
     }
 
@@ -913,10 +899,11 @@ export async function batchDeleteFromFirestore(collectionName: string, docIds: s
   if (docIds.length === 0) return;
 
   try {
-    const chunkSize = 400;
+    const chunkSize = collectionName==='lancamentos'&&firebasePrimaryTarget()?150:400;
     for (let i = 0; i < docIds.length; i += chunkSize) {
       const chunk = docIds.slice(i, i + chunkSize);
       if (collectionName === 'caixas_base') { await mutateCaixas([], chunk); continue; }
+      if(collectionName==='lancamentos'&&firebasePrimaryTarget()){await mutateMigratedLaunches([],chunk);continue;}
       const batch = writeBatch(db);
       for (const id of chunk) {
         const docRef = doc(db, collectionName, id);
@@ -937,7 +924,7 @@ export async function batchSaveToFirestore(collectionName: string, items: { id: 
 
   try {
     // Firestore batch limit is 500 operations
-    const chunkSize = 400;
+    const chunkSize = collectionName==='lancamentos'&&firebasePrimaryTarget()?150:400;
     let saved = 0;
     for (let i = 0; i < items.length; i += chunkSize) {
       const chunk = items.slice(i, i + chunkSize);
@@ -945,6 +932,9 @@ export async function batchSaveToFirestore(collectionName: string, items: { id: 
         await mutateCaixas(chunk.map(item => cleanForFirestore(item)));
         saved += chunk.length;
         continue;
+      }
+      if(collectionName==='lancamentos'&&firebasePrimaryTarget()){
+        await mutateMigratedLaunches(chunk.map(item=>cleanForFirestore(item)));saved+=chunk.length;continue;
       }
       const batch = writeBatch(db);
       for (const item of chunk) {
@@ -970,7 +960,7 @@ export function getFirebaseConfigDetails() {
     const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
     if (!fs.existsSync(configPath)) return null;
     const rawConfig = fs.readFileSync(configPath, 'utf-8');
-    const config = JSON.parse(rawConfig);
+    const config = selectFirestoreProject(JSON.parse(rawConfig),process.env);
     return {
       projectId: config.projectId,
       firestoreDatabaseId: config.firestoreDatabaseId || '(default)',
@@ -1066,29 +1056,23 @@ export async function listarCaixasCursor(ultimoId?: string, limite: number = 50)
     const collectionName = 'caixas_base';
     const colRef = collection(db, collectionName);
     
-    // Consulta base na coleção caixas_base limitada estritamente a 50 itens
-    let q = query(colRef, limit(limiteSeguro));
-
-    // Se ultimoId for informado, busca o snapshot do documento para startAfter
-    if (ultimoId) {
-      const docRef = doc(db, collectionName, ultimoId);
-      const ultimoDocSnap = await getDoc(docRef);
-      if (ultimoDocSnap.exists()) {
-        q = query(colRef, startAfter(ultimoDocSnap), limit(limiteSeguro));
-      }
-    }
-
-    const snapshot = await getDocs(q);
-    const caixas = snapshot.docs
+    // A document-ID order makes cursor pages stable. Use the last returned ID
+    // directly as the cursor, avoiding an extra document lookup on every page.
+    const constraints: any[] = [orderBy(documentId())];
+    if (ultimoId) constraints.push(startAfter(ultimoId));
+    constraints.push(limit(limiteSeguro + 1));
+    const snapshot = await getDocs(query(colRef, ...constraints));
+    const scannedDocs = snapshot.docs.slice(0, limiteSeguro);
+    const caixas = scannedDocs
       .filter(docSnap => !docSnap.id.startsWith('_meta'))
       .map(docSnap => ({
         id: docSnap.id,
         ...docSnap.data()
       }));
 
-    const ultimoDocRetornado = snapshot.docs[snapshot.docs.length - 1];
+    const ultimoDocRetornado = scannedDocs[scannedDocs.length - 1];
     const novoUltimoId = ultimoDocRetornado ? ultimoDocRetornado.id : null;
-    const temMais = caixas.length === limiteSeguro;
+    const temMais = snapshot.docs.length > limiteSeguro;
 
     return {
       caixas,
@@ -1150,6 +1134,14 @@ export async function excluirLancamentosConfirmados(ids: string[], lotes: {opera
     if (!matched) marks.push({...lote, id:`deleted_${encodeURIComponent(lote.operadorId)}_${lote.loteId}`, loteExcluido:true});
   }
   if (ids.length + marks.length > 500) throw new Error('Seleção muito grande. Exclua menos lançamentos por vez.');
+  if(firebasePrimaryTarget()){
+    return runTransaction(db,async tx=>{
+      const prepared=await prepareLaunchJournal(tx,db,[],ids);
+      ids.forEach(id=>tx.delete(doc(db,'lancamentos',id)));
+      marks.forEach(item=>tx.set(doc(db,'tempos_operacao',item.id),item));
+      applyLaunchJournal(tx,db,prepared,ids.length+marks.length);return marks;
+    });
+  }
   const batch = writeBatch(db);
   ids.forEach(id => batch.delete(doc(db, 'lancamentos', id)));
   marks.forEach(item => batch.set(doc(db, 'tempos_operacao', item.id), item));
@@ -1157,3 +1149,173 @@ export async function excluirLancamentosConfirmados(ids: string[], lotes: {opera
   return marks;
 }
 
+
+/** The only opt-in handoff reader. The source journals remain untouched. */
+export async function verifyMigrationHandoff(client:any){
+ if(!firebasePrimaryTarget())throw Error('Destino da migração não está selecionado.');
+ const database=getFirestoreDb();if(!database||!isFirestoreIdentityReady())throw Error('Identidade Firebase não validada.');
+ const snapshot=await getDocFromServer(doc(database,'config','migration_authority_v1'));
+ if(!snapshot.exists())throw Error('Migração canônica ainda não publicada.');
+ const value=snapshot.data();
+ const {validateMigrationCertificate}=await import('./migrationAuthority');
+ const proof=validateMigrationCertificate(value);
+ const base=await client.hmget('base:caixas:v2','__revision','__count');
+ const overlay=await client.hmget('base:caixas:redis_primary:v1','__revision','__count','__source_revision','__receipts');
+ const journal=await client.hget('upstash:lancamentos:contingencia:v1','__revision');
+ if(base[0]!==proof.source.baseRevision||Number(base[1])!==proof.source.baseCount||overlay[0]!==proof.source.overlayRevision||overlay[2]!==base[0]||Number(overlay[1])!==proof.source.overlayCount||Number(overlay[3])!==proof.source.overlayReceipts||String(journal)!==proof.source.journalRevision)throw Object.assign(Error('A fonte Redis mudou após a conciliação. Transferência recusada.'),{code:'MIGRATION_SOURCE_CHANGED'});
+ resourceBudgetInheritance(proof.budget);
+ return acceptMigrationCertificate(value);
+}
+function resourceBudgetInheritance(budget:{day:string;reads:number;writes:number}){
+ // The runtime ledger already includes its own startup reads. Import reservations
+ // become an explicit baseline, not a second independent free allowance.
+ resourceBudget.inheritFirestoreBudget(budget.day,budget.reads,budget.writes);
+}
+let migratedCaixasCache:{revision:string;items:any[]}|undefined;
+async function recoverMigratedCaixas(){
+ const proof=currentMigrationCertificate(),database=getFirestoreDb();if(!database)throw Error('Firestore indisponível.');
+ for(let attempt=0;attempt<2;attempt++){
+  const revision=await getCaixasRevision();
+  if(migratedCaixasCache?.revision===revision)return migratedCaixasCache;
+  if(!migratedCaixasCache){
+   const prefix=proof.compactDigest,manifest=await getDocFromServer(doc(database,'_canonical_caixas_snapshots',prefix));
+   if(!manifest.exists())throw Error('Cópia canônica de caixas indisponível.');
+   const items=await recoverBoxesSnapshot(manifest.data(),async index=>{
+    const part=await getDocFromServer(doc(database,'_canonical_caixas_snapshots',prefix+'-p'+index));if(!part.exists())throw Error('Parte canônica ausente.');return part.data();
+   });
+   if(items.length!==proof.boxCount)throw Error('Contagem canônica de caixas divergente.');
+   migratedCaixasCache={revision:proof.caixasRevision,items};
+  }
+  const previous=migratedCaixasCache;
+  const items=revision===previous.revision?previous.items:await recuperarMudancasCaixas(previous.items,previous.revision,revision);
+  if(revision!==await getCaixasRevision())continue;
+  return migratedCaixasCache={revision,items};
+ }
+ throw Error('Base Firebase mudou durante a recuperação; nenhum estado parcial foi publicado.');
+}
+/** Recovery reads immutable durable parts, never live RAM rows that UI edits may mutate. */
+async function recoverLaunchState(){
+ currentMigrationCertificate();const database=getFirestoreDb();if(!database)throw Error('Firestore indisponível.');
+ for(let attempt=0;attempt<3;attempt++){
+  const reference=doc(database,'config','lancamentos_recovery_revision'),header=await getDocFromServer(reference),version=header.data();
+  if(!header.exists()||!Number.isSafeInteger(version.sequence)||version.sequence<0||!version.snapshot)throw Error('Checkpoint de lançamentos ausente.');
+  const manifest=await getDocFromServer(doc(database,'_launch_snapshots',version.snapshot));if(!manifest.exists())throw Error('Snapshot de lançamentos indisponível.');
+  const rows=await recoverLaunchSnapshot(manifest.data(),async index=>{
+   const part=await getDocFromServer(doc(database,'_launch_snapshots',version.snapshot+'-p'+index));if(!part.exists())throw Error('Parte de lançamentos ausente.');return part.data();
+  });
+  const baseSequence=manifest.data().sequence;
+  if(!Number.isSafeInteger(baseSequence)||baseSequence<0||baseSequence>version.sequence||version.sequence-baseSequence>5000)throw Error('Sequência de recuperação fora do limite preventivo.');
+  const changes=version.sequence===baseSequence?[]:await recoverOperationalCollection('lancamentos_changes',[where('sequence','>',baseSequence),where('sequence','<=',version.sequence)],[orderBy('sequence')]);
+  const recovered=applyLaunchChanges(rows,changes,baseSequence,version.sequence,version.revision),after=await getDocFromServer(reference);
+  if(after.data()?.revision!==version.revision||after.data()?.snapshot!==version.snapshot)continue;
+  return {rows:recovered,version,baseSequence};
+ }
+ throw Error('Lançamentos alterados durante recuperação; nenhum histórico parcial foi liberado.');
+}
+export async function recoverMigratedLaunches(){return (await recoverLaunchState()).rows;}
+let compactionFlight:Promise<void>|undefined;
+/** Immutable checkpoints + atomic pointer. Newer journal suffixes are never overwritten. */
+export function compactMigratedLaunches(){
+ if(!firebasePrimaryTarget())return Promise.resolve();
+ if(compactionFlight)return compactionFlight;
+ compactionFlight=(async()=>{
+  const database=getFirestoreDb();if(!database)throw Error('Firestore indisponível.');
+  const head=await getDocFromServer(doc(database,'config','lancamentos_recovery_revision'));
+  if(!head.exists())throw Error('Checkpoint ausente.');
+  const meta=await getDocFromServer(doc(database,'_launch_snapshots',head.data().snapshot));
+  if(!meta.exists())throw Error('Manifesto ausente.');
+  if(head.data().sequence-meta.data().sequence<128)return;
+  const state=await recoverLaunchState();
+  const {buildPartitionedSnapshot}=await import('./launchSnapshotRecovery');
+  const checkpoint=buildPartitionedSnapshot(state.rows,'launches',state.version.sequence,state.version.revision);
+  for(let i=0;i<checkpoint.parts.length;i++)await setDoc(doc(database,'_launch_snapshots',checkpoint.manifest.digest+'-p'+i),checkpoint.parts[i]);
+  await setDoc(doc(database,'_launch_snapshots',checkpoint.manifest.digest),checkpoint.manifest);
+  await runTransaction(database,async tx=>{
+   const ref=doc(database,'config','lancamentos_recovery_revision'),current=await tx.get(ref);
+   if(!current.exists()||current.data().sequence<state.version.sequence)throw Error('Revisão de compactação divergente.');
+   if(current.data().snapshot!==state.version.snapshot)return;
+   tx.set(ref,{...current.data(),snapshot:checkpoint.manifest.digest});
+  });
+ })().finally(()=>{compactionFlight=undefined;});return compactionFlight;
+}
+export async function carregarEstadoMigradoFirestore(){
+ const database=getFirestoreDb();currentMigrationCertificate();if(!database)throw Error('Firestore indisponível.');
+ const [supervisores,separadores,caixas,lancamentos,tempos_ociosos,tempos_operacao,reinicios,produtos,atividade,controle,config,pending,exclusoes]=await Promise.all([
+  carregarTodosSupervisoresFirestore(),carregarTodosSeparadoresFirestore(),recoverMigratedCaixas(),recoverMigratedLaunches(),carregarTodosTemposOciososFirestore(),
+  recoverOperationalCollection('tempos_operacao'),recuperarReiniciosFirestore(),recoverOperationalCollection('produtos'),
+  getDocFromServer(doc(database,'config','estados_atividade_operadores')),getDocFromServer(doc(database,'config','metricas_controle')),
+  getDocFromServer(doc(database,'config','tempos_operacao')),getDocFromServer(doc(database,'config','migration_pending_caixas')),
+  getDocFromServer(doc(database,'config','intervalos_excluidos'))
+ ]);
+ if(!Array.isArray(exclusoes.data()?.registros)||!atividade.exists()||!supervisores.length||supervisores.some(s=>!s.id||!s.email||!s.passwordHash||!s.passwordSalt)||!controle.exists()||!config.exists()||!pending.exists()||!exclusoes.exists())throw Error('Recuperação de cadastros/controles incompleta.');
+ const raw=pending.data().payload;if(typeof raw!=='string'||createHash('sha256').update(raw).digest('hex')!==currentMigrationCertificate().pendingDigest)throw Error('Complemento de caixas sem prova de integridade.');
+ return {data:{supervisores,separadores,caixas_base:caixas.items,lancamentos,tempos_ociosos,tempos_operacao,reinicios_produtividade:reinicios,produtos,
+  estados_atividade:Object.values(atividade.data()?.estados||{}),config_tempos_operacao:config.data(),...controle.data(),
+  corte_metricas_data:controle.data().corte_metricas_data||'',exclusoes_metricas_antigas:controle.data().exclusoes_metricas_antigas||[]},revision:caixas.revision,pendingRaw:raw,exclusoes:exclusoes.data().registros||[]};
+}
+export async function mutateMigratedLaunches(items:any[],deletedIds:string[]=[]){
+ const database=getFirestoreDb();if(!database)throw Error('Firestore indisponível.');
+ return runTransaction(database,async tx=>{
+  const prepared=await prepareLaunchJournal(tx,database,items,deletedIds);
+  for(const row of items)tx.set(doc(database,'lancamentos',row.id),cleanForFirestore(row));
+  for(const id of deletedIds)tx.delete(doc(database,'lancamentos',id));
+  applyLaunchJournal(tx,database,prepared,items.length+deletedIds.length);
+ });
+}
+
+export async function carregarIntervalosExcluidosMigrados(){
+ const database=getFirestoreDb();currentMigrationCertificate();if(!database)throw Error('Firestore indisponível.');
+ const snapshot=await getDocFromServer(doc(database,'config','intervalos_excluidos'));
+ const records=snapshot.data()?.registros;
+ if(!snapshot.exists()||!Array.isArray(records)||records.some(r=>!r.operadorId||!r.intervaloId||!r.administradorId||!Number.isFinite(Date.parse(r.excluidoEm))))throw Error('Histórico de exclusões de intervalos inválido.');
+ return records;
+}
+export async function salvarIntervalosExcluidosMigrados(records:any[]){
+ const database=getFirestoreDb();currentMigrationCertificate();if(!database)throw Error('Firestore indisponível.');
+ return runTransaction(database,async tx=>{
+  const ref=doc(database,'config','intervalos_excluidos'),snapshot=await tx.get(ref),current=snapshot.data()?.registros;
+  if(!snapshot.exists()||!Array.isArray(current))throw Error('Histórico de exclusões ausente.');
+  const map=new Map(current.map(row=>[JSON.stringify([row.operadorId,row.intervaloId]),row]));
+  for(const row of records)map.set(JSON.stringify([row.operadorId,row.intervaloId]),row);
+  const registros=[...map.values()];if(Buffer.byteLength(JSON.stringify(registros))>700000)throw Error('Histórico de intervalos atingiu limite preventivo.');
+  tx.set(ref,{registros});
+ });
+}
+
+/** One durable reset: marker, physical intervals, activity and cursors commit together. */
+export async function resetMigratedMetrics(marker:any,timeIds:string[],states:any[],operatorIds:string[]){
+ const database=getFirestoreDb();currentMigrationCertificate();if(!database)throw Error('Firestore indisponível.');
+ if(timeIds.length+operatorIds.length+2>500)throw Error('Seleção de reinício muito grande; reduza o período.');
+ await runTransaction(database,async tx=>{
+  const ref=doc(database,'reinicios_produtividade',marker.id),old=await tx.get(ref);
+  if(old.exists()){if(JSON.stringify(old.data())!==JSON.stringify(marker))throw Error('Reinício divergente.');return;}
+  const activityRef=doc(database,'config','estados_atividade_operadores'),activity=await tx.get(activityRef);
+  if(!activity.exists())throw Error('Estados de atividade ausentes.');
+  const estados={...activity.data().estados};for(const state of states)estados[state.operadorId]=cleanForFirestore(state);
+  for(const id of timeIds)tx.delete(doc(database,'tempos_operacao',id));
+  for(const id of operatorIds)tx.delete(doc(database,'config','ultimo_lote_'+createHash('sha256').update(id).digest('hex')));
+  tx.set(ref,cleanForFirestore(marker));tx.set(activityRef,{estados});
+ });
+}
+
+export async function compactMigratedBoxes(){
+ if(!firebasePrimaryTarget())return;const database=getFirestoreDb();if(!database)throw Error('Firestore indisponível.');
+ const pointerRef=doc(database,'config','caixas_recovery_snapshot'),pointer=await getDocFromServer(pointerRef);
+ if(!pointer.exists())throw Error('Checkpoint de caixas ausente.');
+ const prefix=pointer.data().snapshot,manifest=await getDocFromServer(doc(database,'_canonical_caixas_snapshots',prefix));
+ if(!manifest.exists())throw Error('Manifesto de caixas ausente.');
+ const revision=await getCaixasRevision(),start=manifest.data().revision;
+ if(revisionSequence(revision)-revisionSequence(start)<128)return;
+ const rows=await recoverBoxesSnapshot(manifest.data(),async i=>{
+  const p=await getDocFromServer(doc(database,'_canonical_caixas_snapshots',prefix+'-p'+i));if(!p.exists())throw Error('Parte de caixas ausente.');return p.data();
+ });
+ const current=await recuperarMudancasCaixas(rows,start,revision);
+ const {buildPartitionedSnapshot}=await import('./launchSnapshotRecovery');
+ const checkpoint=buildPartitionedSnapshot(current,'boxes',revisionSequence(revision),revision);
+ for(let i=0;i<checkpoint.parts.length;i++)await setDoc(doc(database,'_canonical_caixas_snapshots',checkpoint.manifest.digest+'-p'+i),checkpoint.parts[i]);
+ await setDoc(doc(database,'_canonical_caixas_snapshots',checkpoint.manifest.digest),checkpoint.manifest);
+ await runTransaction(database,async tx=>{
+  const saved=await tx.get(pointerRef);if(!saved.exists()||saved.data().snapshot!==prefix)return;
+  tx.set(pointerRef,{snapshot:checkpoint.manifest.digest});
+ });
+}

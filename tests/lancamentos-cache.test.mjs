@@ -55,14 +55,13 @@ test('legacy records without dates remain durable; duplicate IDs are rejected',a
   const p=JSON.parse(f.data.get(manifest)).parts[0];assert.equal(p.month,'sem-data');assert.equal(f.deadlines.has(p.key),false);
   await assert.rejects(save(f.client,[rows[0],rows[0]]),/duplicados/);
 });
-
 const firebaseSource=readFileSync('server/firebase.ts','utf8');
 const recoveryStart=firebaseSource.indexOf('export async function recuperarLancamentosFirestore');
 const recoveryEnd=firebaseSource.indexOf('export async function carregarTodosLancamentosFirestore',recoveryStart);
 const recoveryCode=transformSync(firebaseSource.slice(recoveryStart,recoveryEnd).replace('export async','async'),{loader:'ts'}).code;
 function recoveryFixture(fail=false, code=recoveryCode, collectionName='lancamentos') {
   const queries=[];let page=0;
-  const ctx={getFirestoreDb:()=>({}),collection:(db,name)=>{assert.equal(name,collectionName);return name},
+  const ctx={firebasePrimaryTarget:()=>false,getFirestoreDb:()=>({}),collection:(db,name)=>{assert.equal(name,collectionName);return name},
     documentId:()=>'__name__',orderBy:(...args)=>['order',...args],where:(...args)=>['where',...args],
     startAfter:doc=>['after',doc.id],limit:n=>['limit',n],query:(...args)=>args,
     getDocsFromServer:async q=>{queries.push(q);page++;if(fail&&page===2)throw Error('quota');
@@ -130,3 +129,4 @@ test('Redis primary mode loads surviving months and never republishes incomplete
  await assert.rejects(save(f.client,[rows[1],{id:'c',data:'2026-12-11'}]),/Manifesto incompleto/);
  assert.equal(f.data.get(manifest),original);assert.ok(f.data.has(parts[1].key));
 });
+

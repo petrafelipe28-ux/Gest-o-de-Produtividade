@@ -1,0 +1,48 @@
+name: CD Produtividade - protected Redis capture
+on:
+  push:
+    branches: [migration/cd-produtividade-preflight]
+    paths:
+      - '.github/workflows/cd-migration-capture.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cd-migration-capture
+  cancel-in-progress: false
+jobs:
+  capture:
+    if: github.ref == 'refs/heads/migration/cd-produtividade-preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate authorization and capture offline
+        id: capture
+        env:
+          CD_MIGRATION_PAUSED: ${{ secrets.CD_MIGRATION_PAUSED }}
+          CD_MIGRATION_CAPTURE_AUTHORIZED: ${{ secrets.CD_MIGRATION_CAPTURE_AUTHORIZED }}
+          CD_MIGRATION_READ_ONLY_TOKEN: ${{ secrets.CD_MIGRATION_READ_ONLY_TOKEN }}
+          CD_MIGRATION_ARCHIVE_PASSWORD: ${{ secrets.CD_MIGRATION_ARCHIVE_PASSWORD }}
+          CD_MIGRATION_REST_URL: https://sensible-drake-283529.upstash.io
+        run: |
+          set -eu
+          if [ "$CD_MIGRATION_PAUSED" != yes ] || [ "$CD_MIGRATION_CAPTURE_AUTHORIZED" != yes ] || [ -z "$CD_MIGRATION_READ_ONLY_TOKEN" ] || [ -z "$CD_MIGRATION_ARCHIVE_PASSWORD" ]; then
+            echo "BLOCKED: confirmed pause, company authorization and protected capture credentials required; zero Redis requests."
+            exit 1
+          fi
+          node --check scripts/cd-migration-capture.mjs
+          node scripts/cd-migration-capture.mjs --capture > "$RUNNER_TEMP/capture-report.json"
+          node --input-type=module -e 'import fs from "node:fs"; import path from "node:path"; import os from "node:os"; const r=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/capture-report.json","utf8")); if(r.status!=="raw-unreconciled"||path.dirname(r.archive)!==os.tmpdir()||!/^cd-migration-[a-f0-9]{24}\.enc$/.test(path.basename(r.archive)))throw Error("invalid capture report"); fs.appendFileSync(process.env.GITHUB_OUTPUT,"archive="+r.archive+"\n"); console.log(JSON.stringify({status:r.status,requests:r.requests,missingCount:r.missingCount}));'
+          node scripts/cd-migration-audit.mjs "$(node -p 'JSON.parse(require("fs").readFileSync(process.env.RUNNER_TEMP+"/capture-report.json","utf8")).archive')"
+      - name: Store encrypted raw archive only
+        uses: actions/upload-artifact@v4
+        with:
+          name: cd-produtividade-encrypted-raw
+          path: ${{ steps.capture.outputs.archive }}
+          if-no-files-found: error
+          retention-days: 1
