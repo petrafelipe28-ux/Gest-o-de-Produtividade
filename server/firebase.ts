@@ -1336,7 +1336,7 @@ export async function auditHybridFirestoreCollection(collectionName:'lancamentos
   revision:async()=>{
    const snap=await getDocFromServer(revisionRef);
    const data=snap.exists()?snap.data():null;
-   return data?.coversAllMutations===true&&typeof data?.revision==='string'?data.revision:null;
+   return data?.version===1&&data?.coversAllMutations===true&&data?.writerProtocol==='hybrid-transactional-v1'&&Number.isSafeInteger(data?.revision)&&data.revision>=0?String(data.revision):null;
   },
   count:async()=>{const aggregate=await getCountFromServer(collection(db,collectionName));return aggregate.data().count;},
   page:async(afterId:string|null,pageSize:number)=>{
