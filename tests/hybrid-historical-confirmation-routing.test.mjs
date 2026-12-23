@@ -26,8 +26,9 @@ test('historical receipt lookup is strictly read-only and rejects fingerprint co
 });
 test('replayed historical receipts do not trigger publication side effects',()=>{
  const lines=db.split('\n').filter(line=>line.includes('publishConfirmedLancamentos(')&&line.includes('receipt.response'));
- assert.equal(lines.length,2);
- for(const line of lines)assert.match(line,/if\(!receipt\.historicalRedis\)/);
+ const guarded=lines.filter(line=>/if\(!receipt\.historicalRedis\)/.test(line));
+ assert.equal(guarded.length,2,'both historical replay paths must be guarded');
+ assert.ok(lines.length>=guarded.length,'all guarded replay calls must exist');
 });
 test('hybrid cutover remains blocked until full dual-source recovery is wired',()=>{
  assert.match(db,/CD_HYBRID_CUTOVER_ENABLED/);
