@@ -3,15 +3,15 @@
  * The Redis journal revision is checked before and after HSCAN; receipts are
  * returned without claiming that the journal alone is the full historical DB.
  */
-import {JOURNAL} from './lancamentosContingencia';
-import {getRedisClient} from './redis';
+// Callers pass the authenticated Redis client; no implicit connection on import.
+const JOURNAL='upstash:lancamentos:contingencia:v1';
 const fail=(reason:string)=>Object.assign(Error('HYBRID_REDIS_AUDIT_BLOCKED: '+reason),{code:'HYBRID_REDIS_AUDIT_BLOCKED',statusCode:503});
 type RedisAuditClient={
  hget(key:string,field:string):Promise<string|null>;
  hscan(key:string,cursor:string,...args:(string|number)[]):Promise<[string,string[]]>;
 };
 export async function scanRedisJournalReceipts(
- client:RedisAuditClient|null=getRedisClient() as RedisAuditClient|null,
+ client:RedisAuditClient|null,
  options:{maxPages?:number;maxReceipts?:number}={}
 ){
  if(!client)throw fail('redis_unavailable');
