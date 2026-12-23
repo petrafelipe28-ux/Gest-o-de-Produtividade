@@ -115,3 +115,19 @@ test('matching authoritative count permits complete snapshot',async()=>{
  const result=await loadCompleteHybridPages(x.source,{pageSize:1});
  assert.equal(result.rows.length,2);
 });
+
+test('strict count mode rejects missing source counter before reading pages',async()=>{
+ const x=fixture(),page=x.source.page;let calls=0;
+ x.source.page=async(...args)=>{calls++;return page(...args);};
+ await assert.rejects(loadCompleteHybridPages(x.source,{requireCount:true}),/source_count_required/);
+ assert.equal(calls,0);
+});
+test('strict count mode rejects undefined count without returning snapshot',async()=>{
+ const x=fixture();x.source.count=async()=>undefined;
+ await assert.rejects(loadCompleteHybridPages(x.source,{requireCount:true}),/source_count_required/);
+});
+test('strict count mode accepts matching stable authoritative count',async()=>{
+ const x=fixture();x.source.count=async()=>2;
+ const snapshot=await loadCompleteHybridPages(x.source,{pageSize:1,requireCount:true});
+ assert.deepEqual(snapshot.rows.map(r=>r.id),['a','b']);
+});
