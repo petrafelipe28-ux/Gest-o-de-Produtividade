@@ -57,3 +57,20 @@ test('revision change during final aggregate count blocks audit',async()=>{
  x.port.count=async()=>{const n=await count();if(++calls===2)x.rev('v2');return n;};
  await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/revision_changed_during_count/);
 });
+
+test('refuses excessive aggregate document count before pagination',async()=>{
+ const x=fixture();let pageCalled=false;
+ x.port.page=async()=>{pageCalled=true;return [];};
+ await assert.rejects(auditFirestoreCollection(x.port,{maxDocuments:2}),/document_limit_exceeded/);
+ assert.equal(pageCalled,false);
+});
+test('rejects excess rows if count becomes stale during paging',async()=>{
+ const x=fixture(),page=x.port.page;
+ x.port.count=async()=>2;
+ x.port.page=page;
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/document_limit_exceeded/);
+});
+test('rejects invalid document limits',async()=>{
+ const x=fixture();
+ await assert.rejects(auditFirestoreCollection(x.port,{maxDocuments:0}),/invalid_document_limit/);
+});
