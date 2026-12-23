@@ -7,6 +7,7 @@ const bundle=await build({entryPoints:['server/firestoreBudget.ts'],bundle:true,
  b.onResolve({filter:/^firebase\/firestore$/},()=>({path:'sdk',namespace:'mock'}));
  b.onLoad({filter:/.*/,namespace:'mock'},()=>({loader:'js',contents:`
  const called=()=>globalThis.__sdkBudget.called();
+ export const doc=(firestore,...segments)=>({firestore,path:segments.join('/')});
  export const getDoc=called,getDocFromServer=called,getDocs=called,getDocsFromServer=called,getCountFromServer=called,setDoc=called,deleteDoc=called;
  export const writeBatch=()=>({set(){},update(){},delete(){},commit:called});
  export const runTransaction=async(_,callback)=>{const result=await callback({get:called,set(){},update(){},delete(){}});await called();return result;};
