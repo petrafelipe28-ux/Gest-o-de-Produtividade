@@ -15,11 +15,12 @@ export type PaginatedSource<T>={
 };
 const fail=(reason:string)=>Object.assign(Error('HYBRID_PAGE_BLOCKED: '+reason),{code:'HYBRID_PAGE_BLOCKED',statusCode:503});
 export async function loadCompleteHybridPages<T extends {id:string}>(
- source:PaginatedSource<T>,opts:{pageSize?:number;maxPages?:number}={}
+ source:PaginatedSource<T>,opts:{pageSize?:number;maxPages?:number;maxRows?:number}={}
 ):Promise<HybridSnapshot<T>>{
- const pageSize=opts.pageSize??250,maxPages=opts.maxPages??10000;
+ const pageSize=opts.pageSize??250,maxPages=opts.maxPages??10000,maxRows=opts.maxRows??200000;
  if(!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>1000||
- !Number.isSafeInteger(maxPages)||maxPages<1)throw fail('invalid_limits');
+ !Number.isSafeInteger(maxPages)||maxPages<1||
+ !Number.isSafeInteger(maxRows)||maxRows<1)throw fail('invalid_limits');
  const before=await source.revision();
  if(typeof before!=='string'||!before)throw fail('missing_revision');
  const digestBefore=source.digest?await source.digest():undefined;
@@ -35,6 +36,7 @@ export async function loadCompleteHybridPages<T extends {id:string}>(
    throw fail('invalid_page');
   for(const row of result.rows){
    if(!row||typeof row.id!=='string'||!row.id||ids.has(row.id))throw fail('duplicate_or_invalid_id');
+   if(rows.length>=maxRows)throw fail('row_limit_exceeded');
    ids.add(row.id);rows.push(row);
   }
   if(result.nextCursor===null){done=true;break;}
