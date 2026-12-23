@@ -1,6 +1,7 @@
 import {doc,runTransaction,getDocFromServer} from './firestoreBudget';
 import {getFirestoreDb} from './firebase';
 import {prepareHybridRevisionBump} from './hybridTransactionalRevision';
+import {assertHybridRevisionCoverage} from './hybridRevisionCoverage';
 import {currentMigrationCertificate} from './migrationAuthority';
 import {prepareLaunchJournal,applyLaunchJournal} from './firestoreLaunchJournal';
 import {isBorgesDateCorrection,isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
@@ -20,6 +21,8 @@ export async function commitFirestorePicking(identity:Identity,additions:any[],r
    return {...receipt,rows};
   }
   const revisionEnabled=process.env.CD_HYBRID_REVISION_WRITER_ENABLED==='true';
+    // A partial marker is unsafe: no writer may advertise global coverage.
+    if(revisionEnabled)assertHybridRevisionCoverage();
   const revisionRef=revisionEnabled?doc(database,'config','hybrid_firestore_revision_v1'):null;
   const revisionSnapshot=revisionRef?await tx.get(revisionRef):null;
   const rows=[...additions,...replacements.map(p=>p.next)];
