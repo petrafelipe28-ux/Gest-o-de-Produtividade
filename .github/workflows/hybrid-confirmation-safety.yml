@@ -16,6 +16,7 @@ on:
       - 'tests/hybrid-boundary.test.mjs'
       - 'tests/hybrid-read-reconciliation.test.mjs'
       - 'tests/hybrid-deletion-fence.test.mjs'
+      - 'tests/hybrid-startup-guard.test.mjs'
       - 'tests/historical-reconciliation-planner.test.mjs'
       - 'tests/cd-migration-executor-preflight.test.mjs'
       - '.github/workflows/hybrid-confirmation-safety.yml'
@@ -36,7 +37,7 @@ jobs:
           cache: npm
       - run: npm ci --include=dev
       - run: npm run lint
-      - run: node --test tests/lancamento-confirmation.test.mjs tests/hybrid-cutover-preflight.test.mjs tests/hybrid-boundary.test.mjs tests/hybrid-read-reconciliation.test.mjs tests/hybrid-deletion-fence.test.mjs tests/historical-reconciliation-planner.test.mjs tests/cd-migration-executor-preflight.test.mjs
+      - run: node --test tests/lancamento-confirmation.test.mjs tests/hybrid-cutover-preflight.test.mjs tests/hybrid-boundary.test.mjs tests/hybrid-read-reconciliation.test.mjs tests/hybrid-deletion-fence.test.mjs tests/hybrid-startup-guard.test.mjs tests/historical-reconciliation-planner.test.mjs tests/cd-migration-executor-preflight.test.mjs
       - name: Migration batch planner synthetic self-test
         run: node scripts/cd-migration-batch-plan.mjs --self-test
       - name: Historical reconciliation synthetic self-test
