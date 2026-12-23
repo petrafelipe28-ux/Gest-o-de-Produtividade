@@ -1330,6 +1330,8 @@ export async function auditHybridFirestoreCollection(collectionName:'lancamentos
  const db=getFirestoreDb();
  if(!db||!isFirestoreIdentityReady())throw Object.assign(Error('Identidade Firestore não autenticada para auditoria.'),{statusCode:503});
  const {auditFirestoreCollection}=await import('./hybridFirestoreAudit');
+ const {assertHybridRevisionCoverage}=await import('./hybridRevisionCoverage');
+ assertHybridRevisionCoverage(); // No source can claim coverage before every writer is instrumented.
  const revisionRef=doc(db,'config','hybrid_audit_revision_'+collectionName+'_v1');
  return auditFirestoreCollection({
   authenticated:()=>isFirestoreIdentityReady(),
