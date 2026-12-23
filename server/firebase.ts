@@ -4,6 +4,7 @@ import {firebasePrimaryTarget,acceptMigrationCertificate,currentMigrationCertifi
 import {recoverCompactCaixas} from './compactCaixasRecovery';
 import {recoverLaunchSnapshot,recoverBoxesSnapshot,applyLaunchChanges} from './launchSnapshotRecovery';
 import {prepareLaunchJournal,applyLaunchJournal} from './firestoreLaunchJournal';
+import {readHybridMutationRevision,applyHybridMutationRevision} from './hybridMutationRevision';
 import {recoverFirestorePages} from './firestoreRecoveryPages';
 import { createFirestoreIdentityLease } from './firestoreIdentityLease';
 import { FirebaseIdentityStepError, runFirebaseIdentityStep, type IdentityLog } from './firestoreIdentityDiagnostics';
@@ -1158,6 +1159,7 @@ export async function excluirLancamentosConfirmados(ids: string[], lotes: {opera
   }
   if (ids.length + marks.length > 500) throw new Error('Seleção muito grande. Exclua menos lançamentos por vez.');
   return runTransaction(db,async tx=>{
+    const hybridRevision=await readHybridMutationRevision(tx,db);
     const prepared=firebasePrimaryTarget()?await prepareLaunchJournal(tx,db,[],ids):null;
     // A page can become stale before the write. Reread the actual documents in
     // the committing transaction and refuse to overwrite concurrent changes.
@@ -1168,7 +1170,8 @@ export async function excluirLancamentosConfirmados(ids: string[], lotes: {opera
     }
     ids.forEach(id=>tx.delete(doc(db,'lancamentos',id)));
     marks.forEach(item=>tx.set(doc(db,'tempos_operacao',item.id),item));
-    applyLaunchJournal(tx,db,prepared,ids.length+marks.length);return marks;
+    await applyHybridMutationRevision(tx,hybridRevision);
+    applyLaunchJournal(tx,db,prepared,ids.length+marks.length+(hybridRevision?1:0));return marks;
   });
 }
 
@@ -1279,10 +1282,12 @@ export async function carregarEstadoMigradoFirestore(){
 export async function mutateMigratedLaunches(items:any[],deletedIds:string[]=[]){
  const database=getFirestoreDb();if(!database)throw Error('Firestore indisponível.');
  return runTransaction(database,async tx=>{
+  const hybridRevision=await readHybridMutationRevision(tx,database);
   const prepared=await prepareLaunchJournal(tx,database,items,deletedIds);
   for(const row of items)tx.set(doc(database,'lancamentos',row.id),cleanForFirestore(row));
   for(const id of deletedIds)tx.delete(doc(database,'lancamentos',id));
-  applyLaunchJournal(tx,database,prepared,items.length+deletedIds.length);
+  await applyHybridMutationRevision(tx,hybridRevision);
+  applyLaunchJournal(tx,database,prepared,items.length+deletedIds.length+(hybridRevision?1:0));
  });
 }
 
@@ -1312,12 +1317,15 @@ export async function resetMigratedMetrics(marker:any,timeIds:string[],states:an
  await runTransaction(database,async tx=>{
   const ref=doc(database,'reinicios_produtividade',marker.id),old=await tx.get(ref);
   if(old.exists()){if(JSON.stringify(old.data())!==JSON.stringify(marker))throw Error('Reinício divergente.');return;}
+  const hybridRevision=await readHybridMutationRevision(tx,database);
+  if(timeIds.length+operatorIds.length+2+(hybridRevision?1:0)>500)throw Error('Seleção de reinício muito grande; reduza o período.');
   const activityRef=doc(database,'config','estados_atividade_operadores'),activity=await tx.get(activityRef);
   if(!activity.exists())throw Error('Estados de atividade ausentes.');
   const estados={...activity.data().estados};for(const state of states)estados[state.operadorId]=cleanForFirestore(state);
   for(const id of timeIds)tx.delete(doc(database,'tempos_operacao',id));
   for(const id of operatorIds)tx.delete(doc(database,'config','ultimo_lote_'+createHash('sha256').update(id).digest('hex')));
   tx.set(ref,cleanForFirestore(marker));tx.set(activityRef,{estados});
+  await applyHybridMutationRevision(tx,hybridRevision);
  });
 }
 
