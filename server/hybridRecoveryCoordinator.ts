@@ -6,7 +6,7 @@
 import {reconcileHybridRows,type HybridRow,type HybridTombstone} from './hybridReadReconciliation';
 import type {HybridBoundary} from './hybridBoundary';
 
-export type HybridSnapshot<T>={rows:readonly T[];complete:boolean;revision:string};
+export type HybridSnapshot<T>={rows:readonly T[];complete:boolean;revision:string;digest?:string};
 export type HybridRecoverySources={
  boundary():Promise<HybridBoundary|null>;
  redis():Promise<HybridSnapshot<HybridRow>>;
@@ -24,7 +24,7 @@ export async function recoverHybridSnapshot(sources:HybridRecoverySources){
  // The source revision must be pinned to the durable boundary; a changed Redis
  // history cannot be silently combined with new Firestore confirmations.
  const redis=await sources.redis();
- if(!redis.complete||redis.revision!==boundary.sourceRevision)throw fail('source_changed_or_incomplete');
+ if(!redis.complete||redis.revision!==boundary.sourceRevision||redis.digest!==boundary.sourceDigest)throw fail('source_changed_or_incomplete');
  const firestore=await sources.firestore();
  const tombstones=await sources.tombstones();
  if(!firestore.complete||!tombstones.complete||!firestore.revision||!tombstones.revision)
