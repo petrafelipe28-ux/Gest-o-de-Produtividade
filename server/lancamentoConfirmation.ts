@@ -82,6 +82,16 @@ export async function commitLancamentoConfirmation<T>(
     const tempos = await buildTempos(previous);
     const journal=await prepareLaunchJournal(transaction,db,lancamentos);
     if(journal&&lancamentos.some(row=>journal.prior.has(row.id)))throw Object.assign(Error('ID de lançamento já existente.'),{statusCode:409});
+    // Preserve receipt idempotency, but never overwrite an unrelated launch or interval.
+    const launchIds=lancamentos.map(row=>row.id),tempoIds=tempos.map(tempo=>tempo.id);
+    if(new Set(launchIds).size!==launchIds.length||new Set(tempoIds).size!==tempoIds.length)
+      throw Object.assign(Error('IDs repetidos na confirmação.'),{statusCode:409});
+    const [existingLaunches,existingTempos]=await Promise.all([
+      Promise.all(launchIds.map(id=>transaction.get(doc(db,'lancamentos',id)))),
+      Promise.all(tempoIds.map(id=>transaction.get(doc(db,'tempos_operacao',id))))
+    ]);
+    if(existingLaunches.some(snapshot=>snapshot.exists())||existingTempos.some(snapshot=>snapshot.exists()))
+      throw Object.assign(Error('ID de lançamento ou tempo já existente.'),{statusCode:409});
     const receipt = JSON.parse(JSON.stringify({ fingerprint: identity.fingerprint, response, tempos }));
     if (Buffer.byteLength(JSON.stringify(receipt)) > 750_000) {
       throw Object.assign(new Error('Conteúdo do lote muito grande. Divida em lotes menores.'), { statusCode: 400 });
