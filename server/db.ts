@@ -586,7 +586,7 @@ class Database {
       const current=await getLancamentoConfirmation(identity);
       if(current)return current;
       const historical=await readHistoricalContingencia(identity);
-      return historical?{...historical,response:{...historical.response,pendenteFirebase:false}}:null;
+      return historical?{...historical,historicalRedis:true,response:{...historical.response,pendenteFirebase:false}}:null;
     }
     const pending = await readContingencia(identity);
     if (pending) {
@@ -2792,7 +2792,7 @@ class Database {
     const identity = confirmationIdentity('single', entry, confirmacaoId);
     const receipt = await this.consultarConfirmacao(identity);
     if (receipt) {
-      await this.publishConfirmedLancamentos([receipt.response.lancamento], receipt.tempos, Boolean(receipt.response.pendenteFirebase));
+      if(!receipt.historicalRedis) await this.publishConfirmedLancamentos([receipt.response.lancamento], receipt.tempos, Boolean(receipt.response.pendenteFirebase));
       return { ...receipt.response, replayed: true };
     }
     const sep = this.getSeparadorById(entry.separador_id);
@@ -2867,7 +2867,7 @@ class Database {
     const identity = confirmationIdentity('batch', entries, confirmacaoId);
     const receipt = await this.consultarConfirmacao(identity);
     if (receipt) {
-      await this.publishConfirmedLancamentos(receipt.response.lancamentos, receipt.tempos, Boolean(receipt.response.pendenteFirebase));
+      if(!receipt.historicalRedis) await this.publishConfirmedLancamentos(receipt.response.lancamentos, receipt.tempos, Boolean(receipt.response.pendenteFirebase));
       return { ...receipt.response, replayed: true };
     }
     const results: Lancamento[] = [];
