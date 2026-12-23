@@ -48,3 +48,11 @@ Nenhuma escrita de produção em Redis ou Firestore; nenhuma troca de flags/cred
 
 ## Conclusão
 A migração ainda **NÃO ESTÁ FINALIZADA**. As proteções de código foram reforçadas, mas não há comprovação suficiente para uma virada segura com operação contínua. Ativar hoje violaria os requisitos de integridade e disponibilidade.
+
+## Auditoria read-only após autorização de continuidade
+- Reconsulta Upstash: revisão do diário `243`; `HLEN upstash:lancamentos:contingencia:v1=33938`; `HLEN upstash:lancamentos:firebase_mirror_ack:v1=127`. O valor de `HLEN` inclui campos auxiliares; não é a contagem de lançamentos.
+- Reconsulta Render: versão ativa `903bd09fc538c413fade802f650a408e027c4873`; nenhum deploy novo.
+- Firestore: **sem acesso autenticado de leitura neste ambiente**; não há inventário completo nem comparação de conteúdo/IDs. Auditoria end-to-end permanece NÃO COMPROVADA.
+- Segurança adicional do planejador: JSON canônico com chaves de objeto ordenadas, sem tolerar campos indefinidos ou números não finitos. Isso evita falsos conflitos causados apenas pela ordem de propriedades e hashes que omitiriam valores.
+- CI do último commit: consultar GitHub Actions antes de promover.
+- **Autorização recebida:** continuar implementação e auditoria sem interromper o sistema; **virada de produção expressamente condicionada a evidências de integridade e recuperação**. Não constitui autorização para ligar flags ou executar importação sem comprovação.
