@@ -1,5 +1,6 @@
 import {resourceBudget} from './resourceBudgetManager';
 import {readHistoricalJournalRows} from './hybridHistoricalJournalSource';
+import {auditCanonicalRedisHistory} from './hybridRedisCanonicalSource';
 import {firebasePrimaryTarget,currentMigrationCertificate} from './migrationAuthority';
 import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown,type RemoteOutcome} from './pickingBaseRemote';
 import type {Identification} from './pickingBaseReconciliation';
@@ -346,6 +347,10 @@ class Database {
    */
   public async auditHybridHistoricalJournal() {
     return readHistoricalJournalRows();
+  }
+  /** Read-only canonical partition evidence; NOT a complete cutover certificate. */
+  public async auditHybridCanonicalRedisHistory() {
+    return auditCanonicalRedisHistory();
   }
 
   public async initialize(quotaCacheBoot = false): Promise<boolean> {
