@@ -1,0 +1,50 @@
+# CD Produtividade — revisão técnica e decisão de migração
+**Data:** 2026-12-23  
+**Estado:** IMPLEMENTAÇÃO EM BRANCH; MIGRAÇÃO DE PRODUÇÃO NÃO EXECUTADA  
+**PR:** https://github.com/petrafelipe28-ux/Gest-o-de-Produtividade/pull/43
+
+## Objetivo e invariantes
+1. Confirmações novas no Firestore como fonte principal, sem perder histórico Redis.
+2. Histórico legado importado separadamente em lotes idempotentes, com reconciliação completa.
+3. Sem indisponibilidade operacional, perda de dados ou alteração do SharePoint.
+4. Nenhuma substituição silenciosa de documentos, sobretudo supervisores, separadores, caixas, lançamentos e tempos.
+
+## Estado comprovado
+- Render: serviço `gestao-produtividade-cd`, deploy **live** `903bd09fc538c413fade802f650a408e027c4873` (base da branch segura); `main` estava 71 commits atrás do deploy.
+- Upstash Redis (consulta somente leitura): `HGET upstash:lancamentos:contingencia:v1 __revision = 243`; `HLEN` do diário = 33.938 campos; `HLEN` de `upstash:lancamentos:firebase_mirror_ack:v1` = 127 campos. **Esses campos não são equivalentes a lançamentos migrados.**
+- Firestore: investigação anterior indicou documentos operacionais preexistentes (incluindo supervisores e separadores). A equivalência integral origem/destino **não foi comprovada** e o ambiente de execução atual não possui conector Firebase para auditoria direta autenticada.
+
+## Arquitetura existente
+- `scripts/cd-migration-operational-import.mjs`: importação create-only de arquivo operacional reconciliado; exige flags explícitas, pausa da origem e baseline medido de cota.
+- `scripts/cd-migration-finalize.mjs`: transferência **completa** de autoridade, sob manutenção verificada no Render; exige origem congelada, revalidação e certificado canônico.
+- `server/migrationAuthority.ts`: modo Firebase primário depende de `FIRESTORE_BACKEND_TARGET=cd-produtividade` e `REDIS_PRIMARY_TEMPORARY!=true`.
+- `server/db.ts`: modo Firebase primário recupera conjunto canônico inteiro; fora desse modo, lançamentos pendentes no Redis forçam contingência. O read-path híbrido e o marco de corte durável ainda **não existem de ponta a ponta**.
+
+## Melhorias implementadas na PR #43
+- Confirmação transacional de lançamentos: proteção de IDs contra sobrescrita, com testes.
+- Picking: rejeição de IDs de tempo preexistentes ou repetidos, com testes.
+- Validador *fail-closed* de formato de evidências pré-corte, ainda **não integrado à ativação**.
+- Planejador determinístico de histórico com checkpoints, prefixo e hash do **snapshot integral** da origem: rejeita mudanças silenciosas mesmo em linhas futuras.
+- Executor real existente: pré-verificação de recibos de todos os lotes e ocupação de documentos de supervisores, separadores e configuração ANTES da primeira gravação de negócio. Continua com precondição `exists:false` por documento e verificação posterior de integridade.
+- Testes que reproduzem colisões em lotes posteriores, reinício/repetição, recibos conflitantes, documentos ausentes e alteração de sufixo histórico não processado.
+- Workflow `hybrid-confirmation-safety.yml`: Node 24, lint, testes direcionados, testes sintéticos do planejador e reconciliador, build.
+
+## Bloqueios concretos para produção (NO-GO)
+1. **Destino ocupado:** criar tudo com `exists:false` colide com documentos preexistentes. O novo preflight interrompe cedo, mas NÃO concilia nem substitui registros. É necessária prova *read-only* de conteúdo igual/diferente por ID, inclusive campos de autenticação, sem expor segredos.
+2. **Corte sem indisponibilidade:** o importador canônico exige manutenção e origem congelada. Não atende ao requisito de operação contínua. A aplicação atual não dispõe de fronteira durável de novos recibos, recuperação conjunta Redis+Firestore, unicidade cross-store e tratamento de todos os fluxos administrativos durante o período misto.
+3. **Fonte histórica:** é necessário inventário de recibos, tombstones, revisões, histórico de picking e lançamentos canônicos sob snapshot estável e auditável. HLEN isolado não prova completude.
+4. **Cota/credenciais:** sem leitura autenticada dos dados atuais do Firestore e baseline real do provedor, não é possível atestar limites, colisões nem um teste de recuperação real.
+5. **Rollout:** não existe evidência de rollback/restart completo do novo modo híbrido em ambiente de homologação com dados reais.
+
+## Procedimento seguro antes de qualquer ativação
+- Auditar read-only a origem e o destino; gerar hashes e relatório de divergências por ID, sem revelar dados pessoais ou senhas.
+- Completar e homologar a rota híbrida end-to-end, com alias e recibos duráveis; a importação histórica deve respeitar esta fronteira.
+- Executar testes em emulador: concorrência, colisões, execução repetida, queda após commit, restart, deletions, quotas e migração parcial.
+- Verificar as cotas reais, preparar recuperação sem ressuscitar dados excluídos, executar simulação de rollback.
+- Somente após ZERO divergências bloqueantes e concordância de todas as evidências, considerar deploy do SHA validado e acompanhar métricas. **Não implantar `main` atual nem acionar `--execute` agora.**
+
+## Segurança e não intervenção
+Nenhuma escrita de produção em Redis ou Firestore; nenhuma troca de flags/credenciais; nenhum deploy; **SharePoint não foi alterado** pelo trabalho descrito. A PR permanece DRAFT.
+
+## Conclusão
+A migração ainda **NÃO ESTÁ FINALIZADA**. As proteções de código foram reforçadas, mas não há comprovação suficiente para uma virada segura com operação contínua. Ativar hoje violaria os requisitos de integridade e disponibilidade.
