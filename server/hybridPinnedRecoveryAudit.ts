@@ -15,3 +15,25 @@ export function verifyPinnedRedisRecoverySnapshot(
   throw Object.assign(Error('HYBRID_DIGEST_BLOCKED: claimed_digest_mismatch'),{code:'HYBRID_DIGEST_BLOCKED',statusCode:503});
  return snapshot;
 }
+
+/** Strict offline recovery entry point. The evidence is a caller assertion,
+ * not an authentication mechanism; only trusted adapters may supply it.
+ * No production routing or writer activation is performed here.
+ */
+export async function recoverVerifiedHybridSnapshot(
+ sources:import('./hybridRecoveryCoordinator').HybridRecoverySources,
+ evidence:{authenticated:true;complete:true;revisionStable:true}
+){
+ const {recoverHybridSnapshot}=await import('./hybridRecoveryCoordinator');
+ const boundary=await sources.boundary();
+ if(!boundary||boundary.state!=='active')throw Object.assign(
+  Error('HYBRID_DIGEST_BLOCKED: boundary_not_active'),{code:'HYBRID_DIGEST_BLOCKED',statusCode:503});
+ const redis=await sources.redis();
+ verifyPinnedRedisRecoverySnapshot(redis,boundary,evidence);
+ return recoverHybridSnapshot({
+  boundary:async()=>boundary,
+  redis:async()=>redis,
+  firestore:sources.firestore,
+  tombstones:sources.tombstones
+ });
+}
