@@ -57,7 +57,10 @@ export function verifyHistoricalDestination(
  const target=new Map<string,HistoricalRow>();
  for(const row of actual){if(!row||!validId(row.id)||target.has(row.id))throw Error('Destino duplicado ou inválido.');target.set(row.id,row);}
  const missing:string[]=[],different:string[]=[];
+ const expectedIds=new Set<string>();
  for(const row of expected){
+   if(!row||!validId(row.id)||expectedIds.has(row.id))throw Error('Origem histórica duplicada ou inválida.');
+   expectedIds.add(row.id);
    const existing=target.get(row.id);
    if(!existing)missing.push(row.id);
    else if(hash(existing)!==hash(row))different.push(row.id);
