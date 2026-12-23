@@ -7,7 +7,7 @@ function fixture(){
  let authenticated=true,revision='v1';
  const rows=[{id:'a'},{id:'b'},{id:'c'}];
  return {rows,auth:v=>authenticated=v,rev:v=>revision=v,port:{
-  authenticated:()=>authenticated,revision:async()=>revision,
+  authenticated:()=>authenticated,revision:async()=>revision,count:async()=>rows.length,
   page:async(after,limit)=>rows.filter(r=>after===null||r.id>after).slice(0,limit)
  }};
 }
@@ -33,4 +33,16 @@ test('rejects mutation and nonmonotonic IDs',async()=>{
  await assert.rejects(auditFirestoreCollection(x.port,{pageSize:1}),/source_changed_during_scan/);
  const y=fixture();y.port.page=async()=>[{id:'b'},{id:'a'}];
  await assert.rejects(auditFirestoreCollection(y.port,{pageSize:2}),/non_monotonic_document_ids/);
+});
+
+test('aggregate count mismatch blocks a partial Firestore snapshot',async()=>{
+ const x=fixture();x.port.count=async()=>4;
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/count_changed_or_incomplete/);
+});
+test('count drift during pagination blocks recovery',async()=>{
+ const x=fixture();let count=3;
+ x.port.count=async()=>count;
+ const page=x.port.page;
+ x.port.page=async(...args)=>{const result=await page(...args);count=4;return result;};
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/count_changed_or_incomplete/);
 });
