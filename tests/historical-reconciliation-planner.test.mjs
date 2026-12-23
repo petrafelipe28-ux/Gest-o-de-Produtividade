@@ -48,3 +48,8 @@ test('non-JSON historical values fail closed instead of being omitted from hashe
  assert.throws(()=>planHistoricalBatch([{id:'a',missing:undefined}],'243',null),/indefinido/);
  assert.throws(()=>planHistoricalBatch([{id:'a',bad:NaN}],'243',null),/Número histórico inválido/);
 });
+
+test('destination reconciliation rejects duplicate source IDs instead of reporting success',()=>{
+ assert.throws(()=>verifyHistoricalDestination([{id:'a',items:1},{id:'a',items:1}],[{id:'a',items:1}]),/Origem histórica duplicada/);
+ assert.throws(()=>verifyHistoricalDestination([{id:'bad/id'}],[]),/Origem histórica duplicada ou inválida/);
+});
