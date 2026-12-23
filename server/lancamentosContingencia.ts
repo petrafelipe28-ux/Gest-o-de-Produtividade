@@ -38,7 +38,13 @@ export async function readContingencia(identity: Identity): Promise<Receipt | nu
 export async function readHistoricalContingencia(identity: Identity): Promise<Receipt | null> {
   const redis=getRedisClient();
   if(!redis)throw fail('Histórico Redis indisponível; não é possível validar confirmação anterior.');
+  // Fence a historical lookup against concurrent journal correction/removal.
+  // An absent receipt is not proof of absence if the archive revision changed.
+  const before=await redis.hget(JOURNAL,'__revision');
+  if(!before||!/^\\d+$/.test(String(before)))throw fail('Revisão do histórico Redis indisponível.');
   const raw=await redis.hget(JOURNAL,'r:'+identity.id);
+  const after=await redis.hget(JOURNAL,'__revision');
+  if(before!==after)throw fail('Histórico Redis alterado durante a consulta; tente novamente.');
   if(!raw)return null;
   const receipt=parse(raw);
   if(receipt.fingerprint!==identity.fingerprint)
