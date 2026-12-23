@@ -32,7 +32,9 @@ export async function auditFirestoreCollection<T extends {id:string}>(
   revision,
   page:async(cursor,limit)=>{
    if(!port.authenticated())throw fail('identity_expired');
+   if(await revision()!==initialRevision)throw fail('revision_changed_between_pages');
    const rows=await port.page(cursor,limit);
+   if(await revision()!==initialRevision)throw fail('revision_changed_between_pages');
    if(!Array.isArray(rows)||rows.length>limit)throw fail('invalid_page');
    received+=rows.length;
    if(received>maxDocuments||received>beforeCount)throw fail('document_limit_exceeded');
