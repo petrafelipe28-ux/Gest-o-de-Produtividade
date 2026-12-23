@@ -11,7 +11,7 @@ export type FirestoreAuditPort<T extends {id:string}>={
  page(afterId:string|null,limit:number):Promise<readonly T[]>;
 };
 export async function auditFirestoreCollection<T extends {id:string}>(
- port:FirestoreAuditPort<T>,options:{pageSize?:number;maxPages?:number}={}
+ port:FirestoreAuditPort<T>,options:{pageSize?:number;maxPages?:number;maxDocuments?:number}={}
 ){
  if(!port.authenticated())throw fail('identity_not_authenticated');
  const revision=async()=>{
@@ -20,16 +20,22 @@ export async function auditFirestoreCollection<T extends {id:string}>(
   if(typeof r!=='string'||!r)throw fail('missing_monotonic_revision');
   return r;
  };
+ const maxDocuments=options.maxDocuments??200000;
+ if(!Number.isSafeInteger(maxDocuments)||maxDocuments<1)throw fail('invalid_document_limit');
  // Fence the entire count + pagination + count window, not only pages.
  const initialRevision=await revision();
  const beforeCount=await port.count();
  if(!Number.isSafeInteger(beforeCount)||beforeCount<0)throw fail('invalid_source_count');
+ if(beforeCount>maxDocuments)throw fail('document_limit_exceeded');
+ let received=0;
  const snapshot=await loadCompleteHybridPages({
   revision,
   page:async(cursor,limit)=>{
    if(!port.authenticated())throw fail('identity_expired');
    const rows=await port.page(cursor,limit);
    if(!Array.isArray(rows)||rows.length>limit)throw fail('invalid_page');
+   received+=rows.length;
+   if(received>maxDocuments||received>beforeCount)throw fail('document_limit_exceeded');
    let last=cursor;
    for(const row of rows){
     if(!row||typeof row.id!=='string'||!row.id||(last!==null&&row.id<=last))throw fail('non_monotonic_document_ids');
@@ -37,7 +43,7 @@ export async function auditFirestoreCollection<T extends {id:string}>(
    }
    return {rows,nextCursor:rows.length===limit?last:null};
   }
- },options);
+ },{pageSize:options.pageSize,maxPages:options.maxPages});
  if(!port.authenticated())throw fail('identity_expired');
  const afterCount=await port.count();
  const finalRevision=await revision();
