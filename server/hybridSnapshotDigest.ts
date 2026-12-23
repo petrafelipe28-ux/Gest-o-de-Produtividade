@@ -28,3 +28,21 @@ export function digestCompleteHybridRows(rows:readonly {id:string;[key:string]:u
  }
  return hash.digest('hex');
 }
+
+/** Verify an independently pinned digest against the actual returned rows.
+ * Never treat the source's own digest claim as proof of its contents.
+ */
+export function verifyCompleteHybridSnapshotDigest(
+ snapshot:{rows:readonly {id:string;[key:string]:unknown}[];complete:boolean;revision:string},
+ expected:{revision:string;digest:string},
+ proof:{authenticated:true;complete:true;revisionStable:true}
+):string{
+ if(snapshot?.complete!==true||typeof snapshot.revision!=='string'||!snapshot.revision||
+  typeof expected?.revision!=='string'||!expected.revision||
+  snapshot.revision!==expected.revision)throw fail('revision_or_completeness_mismatch');
+ if(typeof expected.digest!=='string'||!/^[a-f0-9]{64}$/.test(expected.digest))
+  throw fail('invalid_expected_digest');
+ const actual=digestCompleteHybridRows(snapshot.rows,proof);
+ if(actual!==expected.digest)throw fail('snapshot_digest_mismatch');
+ return actual;
+}
