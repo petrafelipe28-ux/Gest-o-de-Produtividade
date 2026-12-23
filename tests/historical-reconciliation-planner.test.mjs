@@ -18,7 +18,7 @@ test('rejects revision change',()=>{
 });
 test('rejects edited prefix even with unchanged revision',()=>{
  const first=planHistoricalBatch(rows,'243',null,1);
- assert.throws(()=>planHistoricalBatch(rows.map(r=>r.id==='a'?{...r,items:99}:r),'243',first.next),/Prefixo histórico alterado/);
+ assert.throws(()=>planHistoricalBatch(rows.map(r=>r.id==='a'?{...r,items:99}:r),'243',first.next),/Snapshot histórico alterado/);
 });
 test('rejects disappeared cursor',()=>{
  const first=planHistoricalBatch(rows,'243',null,1);
@@ -29,4 +29,10 @@ test('rejects invalid batch limits',()=>assert.throws(()=>planHistoricalBatch(ro
 test('compares destination by ID and full content',()=>{
  assert.deepEqual(verifyHistoricalDestination(rows,[rows[1],rows[0],rows[2]]),{ok:true,missing:[],different:[]});
  assert.deepEqual(verifyHistoricalDestination(rows,[rows[1],{id:'b',items:9}]),{ok:false,missing:['c'],different:['b']});
+});
+
+test('rejects future unprocessed record changes even when source revision is unchanged',()=>{
+ const first=planHistoricalBatch(rows,'243',null,1);
+ const changed=rows.map(r=>r.id==='c'?{...r,items:999}:r);
+ assert.throws(()=>planHistoricalBatch(changed,'243',first.next,1),/Snapshot histórico alterado/);
 });
