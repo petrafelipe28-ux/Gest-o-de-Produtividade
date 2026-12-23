@@ -36,3 +36,15 @@ test('rejects future unprocessed record changes even when source revision is unc
  const changed=rows.map(r=>r.id==='c'?{...r,items:999}:r);
  assert.throws(()=>planHistoricalBatch(changed,'243',first.next,1),/Snapshot histórico alterado/);
 });
+
+test('canonical digest accepts equivalent objects with reordered properties',()=>{
+ const initial=[{id:'a',nested:{b:2,a:1}},{id:'b',items:2}];
+ const first=planHistoricalBatch(initial,'243',null,1);
+ const reordered=[{nested:{a:1,b:2},id:'a'},{items:2,id:'b'}];
+ assert.equal(planHistoricalBatch(reordered,'243',first.next,1).complete,true);
+ assert.deepEqual(verifyHistoricalDestination(initial,reordered),{ok:true,missing:[],different:[]});
+});
+test('non-JSON historical values fail closed instead of being omitted from hashes',()=>{
+ assert.throws(()=>planHistoricalBatch([{id:'a',missing:undefined}],'243',null),/indefinido/);
+ assert.throws(()=>planHistoricalBatch([{id:'a',bad:NaN}],'243',null),/Número histórico inválido/);
+});
