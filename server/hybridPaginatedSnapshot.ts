@@ -17,13 +17,14 @@ export type PaginatedSource<T>={
 };
 const fail=(reason:string)=>Object.assign(Error('HYBRID_PAGE_BLOCKED: '+reason),{code:'HYBRID_PAGE_BLOCKED',statusCode:503});
 export async function loadCompleteHybridPages<T extends {id:string}>(
- source:PaginatedSource<T>,opts:{pageSize?:number;maxPages?:number;maxRows?:number;requireCount?:boolean}={}
+ source:PaginatedSource<T>,opts:{pageSize?:number;maxPages?:number;maxRows?:number;requireCount?:boolean;requireDigest?:boolean}={}
 ):Promise<HybridSnapshot<T>>{
  const pageSize=opts.pageSize??250,maxPages=opts.maxPages??10000,maxRows=opts.maxRows??200000;
  if(!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>1000||
  !Number.isSafeInteger(maxPages)||maxPages<1||
  !Number.isSafeInteger(maxRows)||maxRows<1)throw fail('invalid_limits');
  if(opts.requireCount===true&&typeof source.count!=='function')throw fail('source_count_required');
+ if(opts.requireDigest===true&&typeof source.digest!=='function')throw fail('source_digest_required');
  const before=await source.revision();
  if(typeof before!=='string'||!before)throw fail('missing_revision');
  const countBefore=source.count?await source.count():undefined;
@@ -31,6 +32,7 @@ export async function loadCompleteHybridPages<T extends {id:string}>(
  if(opts.requireCount===true&&countBefore===undefined)throw fail('source_count_required');
  const digestBefore=source.digest?await source.digest():undefined;
  if(digestBefore!==undefined&&!/^[a-f0-9]{64}$/.test(digestBefore))throw fail('invalid_digest');
+ if(opts.requireDigest===true&&digestBefore===undefined)throw fail('source_digest_required');
  const rows:T[]=[],ids=new Set<string>(),cursors=new Set<string>();
  let cursor:string|null=null,done=false;
  for(let page=0;page<maxPages;page++){
@@ -58,6 +60,7 @@ export async function loadCompleteHybridPages<T extends {id:string}>(
  if(countBefore!==countAfter)throw fail('source_count_changed_during_scan');
  if(countAfter!==undefined&&rows.length!==countAfter)throw fail('source_count_mismatch');
  const digestAfter=source.digest?await source.digest():undefined;
+ if(opts.requireDigest===true&&digestAfter===undefined)throw fail('source_digest_required');
  if(digestBefore!==digestAfter)throw fail('source_digest_changed_during_scan');
  return {rows,revision:after,complete:true,...(digestAfter?{digest:digestAfter}:{})};
 }
