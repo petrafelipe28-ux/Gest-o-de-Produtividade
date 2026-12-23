@@ -8,7 +8,7 @@ const JOURNAL='upstash:lancamentos:contingencia:v1';
 const fail=(reason:string)=>Object.assign(Error('HYBRID_REDIS_AUDIT_BLOCKED: '+reason),{code:'HYBRID_REDIS_AUDIT_BLOCKED',statusCode:503});
 type RedisAuditClient={
  hget(key:string,field:string):Promise<string|null>;
- hscan(key:string,cursor:string,...args:(string|number)[]):Promise<[string,string[]]>;
+ hscan(key:string,cursor:string,match:'MATCH',pattern:'r:*',count:'COUNT',size:256):Promise<[string,string[]]>;
 };
 export async function scanRedisJournalReceipts(
  client:RedisAuditClient|null,
