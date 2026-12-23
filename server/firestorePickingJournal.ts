@@ -1,5 +1,6 @@
 import {doc,runTransaction,getDocFromServer} from './firestoreBudget';
 import {getFirestoreDb} from './firebase';
+import {prepareHybridRevisionBump} from './hybridTransactionalRevision';
 import {currentMigrationCertificate} from './migrationAuthority';
 import {prepareLaunchJournal,applyLaunchJournal} from './firestoreLaunchJournal';
 import {isBorgesDateCorrection,isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
@@ -18,6 +19,9 @@ export async function commitFirestorePicking(identity:Identity,additions:any[],r
    for(const previous of receipt.rows||[]){const current=await tx.get(doc(database,'lancamentos',previous.id));if(!current.exists()||core(current.data())!==core(previous))throw Object.assign(Error('Confirmação já alterada ou excluída; recarregue o histórico.'),{statusCode:409});rows.push(current.data());}
    return {...receipt,rows};
   }
+  const revisionEnabled=process.env.CD_HYBRID_REVISION_WRITER_ENABLED==='true';
+  const revisionRef=revisionEnabled?doc(database,'config','hybrid_firestore_revision_v1'):null;
+  const revisionSnapshot=revisionRef?await tx.get(revisionRef):null;
   const rows=[...additions,...replacements.map(p=>p.next)];
   const staged=await prepareLaunchJournal(tx,database,rows);
   for(const row of additions)if(staged!.prior.has(row.id))throw Object.assign(Error('Lançamento já existe com este ID.'),{statusCode:409});
@@ -40,7 +44,13 @@ export async function commitFirestorePicking(identity:Identity,additions:any[],r
   if(Buffer.byteLength(JSON.stringify(receipt))>750000)throw Error('Comprovante de picking muito grande.');
   for(const row of rows)tx.set(doc(database,'lancamentos',row.id),clean(row));
   for(const tempo of tempos)tx.set(doc(database,'tempos_operacao',tempo.id),clean(tempo));
-  tx.set(reference,receipt);applyLaunchJournal(tx,database,staged,rows.length+tempos.length+1);
+  tx.set(reference,receipt);
+  if(revisionRef&&revisionSnapshot){
+   const revisionTx={get:async (_ref:unknown)=>revisionSnapshot,
+    set:(ref:unknown,value:any)=>tx.set(ref as any,value)};
+   await prepareHybridRevisionBump(revisionTx,revisionRef,{writerFenced:true,mutationStaged:true});
+  }
+  applyLaunchJournal(tx,database,staged,rows.length+tempos.length+1);
   return receipt;
  });
 }
