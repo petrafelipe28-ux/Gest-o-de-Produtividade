@@ -1,4 +1,5 @@
 import {resourceBudget} from './resourceBudgetManager';
+import {readHistoricalJournalRows} from './hybridHistoricalJournalSource';
 import {firebasePrimaryTarget,currentMigrationCertificate} from './migrationAuthority';
 import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown,type RemoteOutcome} from './pickingBaseRemote';
 import type {Identification} from './pickingBaseReconciliation';
@@ -339,6 +340,14 @@ class Database {
     if(rows.length!==1)return null;
     const {caixa,pedido,itens}=rows[0];return {caixa,pedido,itens};
   }
+  /** Read-only hybrid diagnostic. The contingency journal is not the full
+   * historical database, so this cannot certify startup or cutover.
+   * Does not mutate application state or switch the primary writer.
+   */
+  public async auditHybridHistoricalJournal() {
+    return readHistoricalJournalRows();
+  }
+
   public async initialize(quotaCacheBoot = false): Promise<boolean> {
     // Hybrid cutover is not enabled until dual-store recovery, writer fencing,
     // durable tombstones and authenticated reconciliation are live-wired.
