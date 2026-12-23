@@ -6,8 +6,10 @@ on:
       - 'server/firestoreLaunchJournal.ts'
       - 'server/firestorePickingJournal.ts'
       - 'server/hybridCutoverPreflight.ts'
+      - 'server/historicalReconciliationPlanner.ts'
       - 'tests/lancamento-confirmation.test.mjs'
       - 'tests/hybrid-cutover-preflight.test.mjs'
+      - 'tests/historical-reconciliation-planner.test.mjs'
       - '.github/workflows/hybrid-confirmation-safety.yml'
   workflow_dispatch:
 permissions:
@@ -26,5 +28,5 @@ jobs:
           cache: npm
       - run: npm ci --include=dev
       - run: npm run lint
-      - run: node --test tests/lancamento-confirmation.test.mjs tests/hybrid-cutover-preflight.test.mjs
+      - run: node --test tests/lancamento-confirmation.test.mjs tests/hybrid-cutover-preflight.test.mjs tests/historical-reconciliation-planner.test.mjs
       - run: npm run build
