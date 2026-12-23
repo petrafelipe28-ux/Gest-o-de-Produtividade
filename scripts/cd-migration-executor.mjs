@@ -29,11 +29,35 @@ function validReceipt(receipt,batch,plan){
 }
 export async function executePlan(plan,io){
  let resumed=0,committed=0,verified=0;
+ // Read every batch receipt before writing. Existing completed batches can
+ // be resumed; a fresh plan must not collide with operational identities.
+ const known=new Map();
  for(const b of plan.batches){
   const name=b.body.writes.at(-1).update.name;
   await io.reserve({reads:4,writes:0});
-  const old=await io.getReceipt(name);
-  if(old){if(!validReceipt(old,b,plan))throw Error('receipt_conflict');resumed+=b.documents;continue;}
+  const prior=await io.getReceipt(name);
+  if(prior&&!validReceipt(prior,b,plan))throw Error('receipt_conflict');
+  known.set(b.index,prior);
+ }
+ // Preflight critical IDs on UNCOMMITTED batches. This is a sentinel check;
+ // create-only preconditions still protect every document atomically.
+ const critical=new Set(['supervisores','separadores','config']);
+ const names=new Set();
+ for(const b of plan.batches){
+  if(known.get(b.index))continue;
+  for(const w of b.body.writes.slice(0,-1)){
+   const name=w.update.name,parts=name.split('/');
+   if(critical.has(parts.at(-2)))names.add(name);
+  }
+ }
+ for(const name of names){
+  await io.reserve({reads:4,writes:0});
+  if(await io.getReceipt(name))throw Error('destination_preoccupied');
+ }
+ for(const b of plan.batches){
+  const name=b.body.writes.at(-1).update.name;
+  const old=known.get(b.index);
+  if(old){resumed+=b.documents;continue;}
   // Reserve durably BEFORE sending any business write. Never refund a timeout.
   await io.reserve({reads:4,writes:b.chargedWrites});
   let uncertain=false;
