@@ -5,6 +5,7 @@ import {prepareLaunchJournal,applyLaunchJournal} from './firestoreLaunchJournal'
 import { createHash, randomUUID } from 'node:crypto';
 import { doc, getDocFromServer, runTransaction } from './firestoreBudget';
 import { getFirestoreDb } from './firebase';
+import {prepareHybridRevisionBump} from './hybridTransactionalRevision';
 import type { Lancamento, TempoOperacao } from '../src/types';
 import type { Receipt } from './lancamentosContingencia';
 
@@ -73,6 +74,11 @@ export async function commitLancamentoConfirmation<T>(
   const result=await runTransaction(db, async transaction => {
     const existing = readReceipt(await transaction.get(receiptRef), identity.fingerprint);
     if (existing) return { response: existing.response, tempos: existing.tempos, replayed: true };
+    // Opt-in revision protocol: never enable on an uninitialized Firestore marker.
+    // The marker read must happen BEFORE the first transaction write.
+    const revisionEnabled=process.env.CD_HYBRID_REVISION_WRITER_ENABLED==='true';
+    const revisionRef=revisionEnabled?doc(db,'config','hybrid_firestore_revision_v1'):null;
+    const revisionSnapshot=revisionRef?await transaction.get(revisionRef):null;
     const previous = new Map<string, TempoOperacao>();
     const cursors = operadores.map(id => doc(db, 'config', `ultimo_lote_${createHash('sha256').update(id).digest('hex')}`));
     for (let i = 0; i < operadores.length; i++) {
@@ -105,6 +111,12 @@ export async function commitLancamentoConfirmation<T>(
       transaction.set(cursors[index], { tempo });
     }
     transaction.set(receiptRef, receipt);
+    if(revisionRef&&revisionSnapshot){
+      // Use the already-read snapshot: Firestore rejects reads after writes.
+      const revisionTx={get:async (_ref:unknown)=>revisionSnapshot,
+        set:(ref:unknown,value:any)=>transaction.set(ref as any,value)};
+      await prepareHybridRevisionBump(revisionTx,revisionRef,{writerFenced:true,mutationStaged:true});
+    }
     applyLaunchJournal(transaction,db,journal,lancamentos.length+tempos.length*2+1);
     return { response, tempos, replayed: false };
   });
