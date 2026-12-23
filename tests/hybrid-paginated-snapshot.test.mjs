@@ -41,3 +41,21 @@ test('source outage propagates without returning partial rows',async()=>{
  const x=fixture();x.source.page=async()=>{throw Error('read unavailable');};
  await assert.rejects(loadCompleteHybridPages(x.source),/read unavailable/);
 });
+
+test('trusted full-source digest is preserved for restart verification',async()=>{
+ const x=fixture();const expected='a'.repeat(64);
+ x.source.digest=async()=>expected;
+ const snapshot=await loadCompleteHybridPages(x.source,{pageSize:1});
+ assert.equal(snapshot.digest,expected);
+});
+test('digest mutation with unchanged revision fails closed',async()=>{
+ const x=fixture();let digest='a'.repeat(64);
+ x.source.digest=async()=>digest;
+ const page=x.source.page;
+ x.source.page=async(cursor,limit)=>{const result=await page(cursor,limit);if(cursor==='a')digest='b'.repeat(64);return result;};
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/source_digest_changed_during_scan/);
+});
+test('invalid trusted digest is rejected',async()=>{
+ const x=fixture();x.source.digest=async()=>'not-a-digest';
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/invalid_digest/);
+});
