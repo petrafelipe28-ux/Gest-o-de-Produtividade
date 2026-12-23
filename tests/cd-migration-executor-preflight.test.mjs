@@ -50,3 +50,29 @@ test('empty critical destination permits create-only batch and readback',async()
  });
  assert.equal(writes,1);assert.equal(result.verified,1);assert.equal(result.committed,1);
 });
+
+test('a collision in a LATER batch blocks the entire plan before first write',async()=>{
+ const {plan,write,receipt}=fixture();
+ const first={...plan.batches[0],index:0};
+ const second={...plan.batches[0],index:1,checksum:'s2',body:{writes:[
+   {update:{name:root+'separadores/synthetic-operator',fields:{id:'synthetic-operator'}}},
+   {update:{name:root+'_migration_receipts/p-1',fields:{planId:'p',index:1,checksum:'s2',count:1}}}
+ ]}};
+ const attempts=[];
+ await assert.rejects(executePlan({...plan,batches:[first,second]},{
+  reserve:async()=>{},
+  getReceipt:async name=>name===second.body.writes[0].update.name?{id:'synthetic-operator'}:null,
+  commit:async body=>{attempts.push(body);throw Error('must not write');},
+  getDocuments:async()=>[]
+ }),/destination_preoccupied/);
+ assert.equal(attempts.length,0);
+});
+test('missing data from a resumed receipt never passes final verification',async()=>{
+ const {plan}=fixture();
+ await assert.rejects(executePlan(plan,{
+  reserve:async()=>{},
+  getReceipt:async name=>name===receiptName?{planId:'p',index:0,checksum:'s',count:1}:null,
+  getDocuments:async()=>[],
+  commit:async()=>{throw Error('must not write');},
+ }),/destination_incomplete/);
+});
