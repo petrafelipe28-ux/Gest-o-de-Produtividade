@@ -30,6 +30,22 @@ export async function readContingencia(identity: Identity): Promise<Receipt | nu
   if (r.fingerprint !== identity.fingerprint) throw Object.assign(new Error('Identificador já usado para outro lote.'), { statusCode: 409 });
   return r;
 }
+/** Read-only lookup for receipts written before the hybrid boundary.
+ * Unlike client(), this is permitted in Firebase-primary mode: Redis remains
+ * the historical archive, never a destination for new writes.
+ * Fail closed when historical Redis cannot be read; absence must be proven.
+ */
+export async function readHistoricalContingencia(identity: Identity): Promise<Receipt | null> {
+  const redis=getRedisClient();
+  if(!redis)throw fail('Histórico Redis indisponível; não é possível validar confirmação anterior.');
+  const raw=await redis.hget(JOURNAL,'r:'+identity.id);
+  if(!raw)return null;
+  const receipt=parse(raw);
+  if(receipt.fingerprint!==identity.fingerprint)
+    throw Object.assign(new Error('Identificador já usado para outro lote histórico.'),{statusCode:409});
+  return receipt;
+}
+
 export async function loadContingenciaIdentificada(): Promise<Array<{id:string;receipt:Receipt}>> {
   if(firebasePrimaryTarget())return []; // Historical receipts were imported; never replay the old source.
   const c=client();
