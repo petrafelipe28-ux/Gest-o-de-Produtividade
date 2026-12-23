@@ -74,3 +74,17 @@ test('rejects invalid document limits',async()=>{
  const x=fixture();
  await assert.rejects(auditFirestoreCollection(x.port,{maxDocuments:0}),/invalid_document_limit/);
 });
+
+test('detects revision change inside a page before reading more pages',async()=>{
+ const x=fixture(),page=x.port.page;let calls=0;
+ x.port.page=async(...args)=>{calls++;const result=await page(...args);x.rev('v2');return result;};
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:1}),/revision_changed_between_pages/);
+ assert.equal(calls,1);
+});
+test('rejects mutation after one page before fetching the next',async()=>{
+ const x=fixture(),page=x.port.page;let revisions=0,calls=0;
+ x.port.revision=async()=>{revisions++;if(revisions===5)x.rev('v2');return await Promise.resolve(revisions===5?'v2':revisions>5?'v2':'v1');};
+ x.port.page=async(...args)=>{calls++;return page(...args);};
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:1}),/revision_changed_between_pages/);
+ assert.equal(calls,1);
+});
