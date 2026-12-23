@@ -1319,3 +1319,31 @@ export async function compactMigratedBoxes(){
   tx.set(pointerRef,{snapshot:checkpoint.manifest.digest});
  });
 }
+
+/**
+ * Explicit, read-only audit of a Firestore collection.
+ * Requires a separately established monotonic collection revision marker.
+ * Without that evidence, it refuses to certify a complete snapshot.
+ * Not invoked by normal startup, confirmation or SharePoint paths.
+ */
+export async function auditHybridFirestoreCollection(collectionName:'lancamentos'|'reinicios_produtividade'|'tempos_ociosos'){
+ const db=getFirestoreDb();
+ if(!db||!isFirestoreIdentityReady())throw Object.assign(Error('Identidade Firestore não autenticada para auditoria.'),{statusCode:503});
+ const {auditFirestoreCollection}=await import('./hybridFirestoreAudit');
+ const revisionRef=doc(db,'config','hybrid_audit_revision_'+collectionName+'_v1');
+ return auditFirestoreCollection({
+  authenticated:()=>isFirestoreIdentityReady(),
+  revision:async()=>{
+   const snap=await getDocFromServer(revisionRef);
+   const data=snap.exists()?snap.data():null;
+   return data?.coversAllMutations===true&&typeof data?.revision==='string'?data.revision:null;
+  },
+  page:async(afterId:string|null,pageSize:number)=>{
+   const base=collection(db,collectionName);
+   const constraints:any[]=[orderBy(documentId()),limit(pageSize)];
+   if(afterId!==null)constraints.push(startAfter(afterId));
+   const result=await getDocsFromServer(query(base,...constraints));
+   return result.docs.map((entry:any)=>({id:entry.id,...entry.data()}));
+  }
+ },{pageSize:250,maxPages:2000});
+}
