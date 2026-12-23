@@ -340,6 +340,11 @@ class Database {
     const {caixa,pedido,itens}=rows[0];return {caixa,pedido,itens};
   }
   public async initialize(quotaCacheBoot = false): Promise<boolean> {
+    // Hybrid cutover is not enabled until dual-store recovery, writer fencing,
+    // durable tombstones and authenticated reconciliation are live-wired.
+    // A flag alone must never silently switch the write authority.
+    if(['true','1','yes','on'].includes(String(process.env.CD_HYBRID_CUTOVER_ENABLED||'').trim().toLowerCase()))
+      throw Object.assign(new Error('Corte híbrido bloqueado: recuperação e leitura dupla ainda não integradas.'),{code:'HYBRID_CUTOVER_NOT_READY',statusCode:503});
     if(firebasePrimaryTarget())return this.initializeMigratedFirestore();
     this.recoveryAccessReady=false;
     this.missingLaunchMonths=[];
