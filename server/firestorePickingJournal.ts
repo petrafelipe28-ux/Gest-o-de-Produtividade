@@ -21,6 +21,14 @@ export async function commitFirestorePicking(identity:Identity,additions:any[],r
   const rows=[...additions,...replacements.map(p=>p.next)];
   const staged=await prepareLaunchJournal(tx,database,rows);
   for(const row of additions)if(staged!.prior.has(row.id))throw Object.assign(Error('Lançamento já existe com este ID.'),{statusCode:409});
+  // Picking receipts must not overwrite a timing document from another confirmation.
+  // Firestore transactions require all reads to precede their writes.
+  const timeIds=tempos.map(t=>t.id);
+  if(timeIds.some(id=>typeof id!=='string'||!id)||new Set(timeIds).size!==timeIds.length)
+    throw Object.assign(Error('IDs de tempos inválidos ou repetidos.'),{statusCode:409});
+  const existingTimes=await Promise.all(timeIds.map(id=>tx.get(doc(database,'tempos_operacao',id))));
+  if(existingTimes.some(s=>s.exists()))
+    throw Object.assign(Error('ID de tempo já utilizado por outra confirmação.'),{statusCode:409});
   for(const {original,next} of replacements){
    const current=staged!.prior.get(original.id);
    const corrected=isPickingProductionDateCorrection(original,next.data,next.dataCaptacao)||isBorgesDateCorrection(original,next.data);
