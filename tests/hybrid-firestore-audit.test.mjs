@@ -23,6 +23,23 @@ test('rejects absent or expired authenticated identity',async()=>{
  y.port.page=async(...args)=>{const result=await page(...args);y.auth(false);return result;};
  await assert.rejects(auditFirestoreCollection(y.port,{pageSize:1}),/identity_expired/);
 });
+test('rejects an identity lost while the final revision is being read',async()=>{
+ const x=fixture();let counts=0;
+ x.port.count=async()=>{counts++;return x.rows.length;};
+ x.port.revision=async()=>{if(counts===2)x.auth(false);return 'v1';};
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/identity_expired/);
+});
+test('accepts Firestore UTF-8 document ordering across Unicode planes',async()=>{
+ const x=fixture();x.rows.splice(0,x.rows.length,{id:'\uE000'},{id:'\u{10000}'});
+ x.port.page=async(after,limit)=>x.rows.filter(r=>after===null||Buffer.compare(Buffer.from(r.id),Buffer.from(after))>0).slice(0,limit);
+ const result=await auditFirestoreCollection(x.port,{pageSize:1});
+ assert.deepEqual(result.rows,x.rows);
+});
+test('rejects UTF-8 document order reversed across Unicode planes',async()=>{
+ const x=fixture();x.rows.splice(0,x.rows.length,{id:'\u{10000}'},{id:'\uE000'});
+ x.port.page=async()=>x.rows;
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/non_monotonic_document_ids/);
+});
 test('requires a real monotonic marker',async()=>{
  const x=fixture();x.rev(null);
  await assert.rejects(auditFirestoreCollection(x.port),/missing_monotonic_revision/);

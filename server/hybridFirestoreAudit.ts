@@ -17,6 +17,7 @@ export async function auditFirestoreCollection<T extends {id:string}>(
  const revision=async()=>{
   if(!port.authenticated())throw fail('identity_expired');
   const r=await port.revision();
+  if(!port.authenticated())throw fail('identity_expired');
   if(typeof r!=='string'||!r)throw fail('missing_monotonic_revision');
   return r;
  };
@@ -40,7 +41,10 @@ export async function auditFirestoreCollection<T extends {id:string}>(
    if(received>maxDocuments||received>beforeCount)throw fail('document_limit_exceeded');
    let last=cursor;
    for(const row of rows){
-    if(!row||typeof row.id!=='string'||!row.id||(last!==null&&row.id<=last))throw fail('non_monotonic_document_ids');
+    // Firestore orders document names by UTF-8 bytes. JavaScript string
+    // comparison uses UTF-16 code units, which differs for supplementary
+    // characters and can reject a correctly ordered page.
+    if(!row||typeof row.id!=='string'||!row.id||(last!==null&&Buffer.compare(Buffer.from(row.id,'utf8'),Buffer.from(last,'utf8'))<=0))throw fail('non_monotonic_document_ids');
     last=row.id;
    }
    return {rows,nextCursor:rows.length===limit?last:null};
