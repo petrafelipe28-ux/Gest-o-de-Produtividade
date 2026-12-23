@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
-const compiled=await build({entryPoints:['server/hybridRecoveryCoordinator.ts','server/hybridPaginatedSnapshot.ts'],bundle:true,platform:'node',format:'esm',write:false});
+const compiled=await build({entryPoints:['server/hybridRecoveryCoordinator.ts','server/hybridPaginatedSnapshot.ts'],bundle:true,platform:'node',format:'esm',write:false,outdir:'out'});
 const mods=await Promise.all(compiled.outputFiles.map(async x=>import('data:text/javascript;base64,'+Buffer.from(x.text).toString('base64'))));
 const {recoverHybridSnapshot}=mods.find(x=>x.recoverHybridSnapshot);
 const {loadCompleteHybridPages}=mods.find(x=>x.loadCompleteHybridPages);
