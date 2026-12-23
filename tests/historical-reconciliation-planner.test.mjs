@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+const compiled=await build({entryPoints:['server/historicalReconciliationPlanner.ts'],bundle:true,platform:'node',format:'esm',write:false});
+const {planHistoricalBatch,verifyHistoricalDestination}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+const rows=[{id:'c',items:3},{id:'a',items:1},{id:'b',items:2}];
+test('pages deterministically and resumes after persisted checkpoint',()=>{
+ const first=planHistoricalBatch(rows,'243',null,2);
+ assert.deepEqual(first.rows.map(r=>r.id),['a','b']);
+ const second=planHistoricalBatch(rows,'243',first.next,2);
+ assert.deepEqual(second.rows.map(r=>r.id),['c']);
+ assert.equal(second.complete,true);
+ assert.deepEqual(planHistoricalBatch(rows,'243',second.next,2).rows,[]);
+});
+test('rejects revision change',()=>{
+ const first=planHistoricalBatch(rows,'243',null,1);
+ assert.throws(()=>planHistoricalBatch(rows,'244',first.next),/Checkpoint incompatível/);
+});
+test('rejects edited prefix even with unchanged revision',()=>{
+ const first=planHistoricalBatch(rows,'243',null,1);
+ assert.throws(()=>planHistoricalBatch([{id:'a',items:99},...rows.slice(1)],'243',first.next),/Prefixo histórico alterado/);
+});
+test('rejects disappeared cursor',()=>{
+ const first=planHistoricalBatch(rows,'243',null,1);
+ assert.throws(()=>planHistoricalBatch(rows.filter(r=>r.id!=='a'),'243',first.next),/Cursor não existe/);
+});
+test('rejects duplicate ids',()=>assert.throws(()=>planHistoricalBatch([...rows,rows[0]],'243',null),/duplicados/));
+test('rejects invalid batch limits',()=>assert.throws(()=>planHistoricalBatch(rows,'243',null,401),/limite inválido/));
+test('compares destination by ID and full content',()=>{
+ assert.deepEqual(verifyHistoricalDestination(rows,[rows[1],rows[0],rows[2]]),{ok:true,missing:[],different:[]});
+ assert.deepEqual(verifyHistoricalDestination(rows,[rows[1],{id:'b',items:9}]),{ok:false,missing:['c'],different:['b']});
+});
