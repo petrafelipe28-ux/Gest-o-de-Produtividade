@@ -1,0 +1,43 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+const compiled=await build({entryPoints:['server/hybridPaginatedSnapshot.ts'],bundle:true,platform:'node',format:'esm',write:false});
+const {loadCompleteHybridPages}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+function fixture(){
+ let revision='r1',reads=0;
+ const pages=new Map([[null,{rows:[{id:'a'}],nextCursor:'a'}],['a',{rows:[{id:'b'}],nextCursor:null}]]);
+ return {pages,change:v=>revision=v,source:{
+  revision:async()=>{reads++;return revision;},
+  page:async(cursor)=>pages.get(cursor)
+ },reads:()=>reads};
+}
+test('collects every page and fences with final revision',async()=>{
+ const x=fixture(),result=await loadCompleteHybridPages(x.source,{pageSize:1});
+ assert.deepEqual(result.rows.map(x=>x.id),['a','b']);assert.equal(result.complete,true);
+ assert.equal(result.revision,'r1');assert.equal(x.reads(),2);
+});
+test('source mutation during pagination blocks partial recovery',async()=>{
+ const x=fixture(),old=x.source.page;
+ x.source.page=async(cursor)=>{const result=await old(cursor);if(cursor==='a')x.change('r2');return result;};
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/source_changed_during_scan/);
+});
+test('duplicate IDs across pages are rejected',async()=>{
+ const x=fixture();x.pages.set('a',{rows:[{id:'a'}],nextCursor:null});
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/duplicate_or_invalid_id/);
+});
+test('pagination cycles and empty continuation are rejected',async()=>{
+ const x=fixture();x.pages.set('a',{rows:[{id:'b'}],nextCursor:'a'});
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/pagination_cycle/);
+ const y=fixture();y.pages.set('a',{rows:[],nextCursor:'b'});
+ await assert.rejects(loadCompleteHybridPages(y.source,{pageSize:1}),/pagination_cycle/);
+});
+test('page limit and oversized pages block incomplete snapshots',async()=>{
+ const x=fixture();
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1,maxPages:1}),/page_limit_exceeded/);
+ const y=fixture();y.pages.set(null,{rows:[{id:'a'},{id:'b'}],nextCursor:null});
+ await assert.rejects(loadCompleteHybridPages(y.source,{pageSize:1}),/invalid_page/);
+});
+test('source outage propagates without returning partial rows',async()=>{
+ const x=fixture();x.source.page=async()=>{throw Error('read unavailable');};
+ await assert.rejects(loadCompleteHybridPages(x.source),/read unavailable/);
+});
