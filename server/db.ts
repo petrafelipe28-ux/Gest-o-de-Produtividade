@@ -2565,7 +2565,7 @@ class Database {
   // succeeds. A corrected receipt gets a new digest and is checked again.
   public async espelharDiarioNoFirebase() {
     this.requireLancamentosReady();
-    if(this.hasIncompleteHistory()||process.env.REDIS_PRIMARY_TEMPORARY==='true'||process.env.FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED!=='true')return;
+    if(process.env.LANCAMENTOS_FUTUROS_SOMENTE_FIRESTORE==='true'||this.hasIncompleteHistory()||process.env.REDIS_PRIMARY_TEMPORARY==='true'||process.env.FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED!=='true')return;
     // Firestore daily quota resets at midnight Pacific time (05:00 in São
     // Paulo on 12 Dec 2026). Keep the incident-day journal intact.
     if(Date.now()<Date.parse('2026-12-12T09:00:00Z'))return;
