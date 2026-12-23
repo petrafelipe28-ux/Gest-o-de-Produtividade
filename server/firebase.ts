@@ -1348,5 +1348,5 @@ export async function auditHybridFirestoreCollection(collectionName:'lancamentos
    const result=await getDocsFromServer(query(base,...constraints));
    return result.docs.map((entry:any)=>({...entry.data(),id:entry.id}));
   }
- },{pageSize:250,maxPages:2000});
+ },{pageSize:250,maxPages:2000,maxDocuments:200000});
 }
