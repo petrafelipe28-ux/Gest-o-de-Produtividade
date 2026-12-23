@@ -45,6 +45,7 @@ export class OperationalRecoveryGate {
  private opened=false;
  private running:Promise<boolean>|undefined;
  ready(){return this.opened;}
+ invalidate(){this.opened=false;}
  attempt(recover:()=>Promise<boolean>):Promise<boolean>{
   if(this.opened)return Promise.resolve(true);
   if(this.running)return this.running;

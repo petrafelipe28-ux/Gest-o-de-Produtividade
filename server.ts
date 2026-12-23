@@ -85,6 +85,10 @@ function operationalDataReady() {
 // Block ALL data/auth routes during startup, including GETs. Never serve default
 // accounts, partial data, exports or run workers from an incomplete database.
 app.use((req,res,next)=>{
+  // A failed post-start mutation can invalidate the in-memory snapshot. Do
+  // not allow cached GETs through merely because an earlier boot succeeded.
+  // Closing the gate also lets the existing recovery timer retry.
+  if(recoveryGate.ready()&&!db.hasRecoveredOperationalData())recoveryGate.invalidate();
   if(recoveryGate.ready())return next();
   if(req.method==='GET'&&req.path==='/api/health')return res.json({status:'ok'});
   if(req.method==='GET'&&req.path==='/api/ready')return res.status(503).json({status:'recovering'});
@@ -2616,7 +2620,10 @@ async function startServer() {
       console.info('[Recuperação] Interface original liberada:',JSON.stringify({redisPrimary,missingMonths:db.getMissingLaunchMonths()}));
     };
     void recoverAndStart();
-    setInterval(()=>{if(!recoveryGate.ready())void recoverAndStart();},15*60_000).unref();
+    setInterval(()=>{
+      if(recoveryGate.ready()&&!db.hasRecoveredOperationalData())recoveryGate.invalidate();
+      if(!recoveryGate.ready())void recoverAndStart();
+    },15*60_000).unref();
     // Small serial batches, outside the HTTP import path. No timers for real beeps.
     let reconcilingPicking=false;
     const pickingBackoff=new RetryBackoff(redisPrimary?240_000:60_000,900_000);
