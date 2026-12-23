@@ -911,3 +911,17 @@ export async function publicarMutacaoLancamentos(rows: any[], token: string, tem
   await client.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", 1, 'upstash:lancamentos:dirty:v1', token);
 }
 
+
+/**
+ * Explicit read-only migration audit entry point. Never called by normal
+ * startup and never changes Redis/Firestore authority.
+ */
+export async function auditHistoricalContingencyJournal(){
+ const client=getRedisClient();
+ if(!client)throw Object.assign(Error('Upstash indisponível para auditoria.'),{statusCode:503});
+ const {scanRedisJournalReceipts}=await import('./hybridRedisJournalAudit');
+ return scanRedisJournalReceipts({
+  hget:(key,field)=>client.hget(key,field),
+  hscan:(key,cursor,...args)=>client.hscan(key,cursor,'MATCH',String(args[1]),'COUNT',Number(args[3]))
+ });
+}
