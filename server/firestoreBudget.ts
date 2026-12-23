@@ -3,6 +3,7 @@ import * as sdk from 'firebase/firestore';
 import {resourceBudget} from './resourceBudgetManager';
 import {firebasePrimaryTarget,currentMigrationCertificate} from './migrationAuthority';
 import {randomUUID} from 'node:crypto';
+import {readHybridMutationRevision,applyHybridMutationRevision} from './hybridMutationRevision';
 export * from 'firebase/firestore';
 function bounded(ref:any){
  const n=ref?._query?.limit;
@@ -15,12 +16,32 @@ export const getDocs:typeof sdk.getDocs=(ref:any)=>resourceBudget.firestore('rea
 export const getDocsFromServer:typeof sdk.getDocsFromServer=(ref:any)=>resourceBudget.firestore('reads',bounded(ref),()=>sdk.getDocsFromServer(ref)) as any;
 // Aggregations charge index batches as well; reserve 1,000 units, never call them in Redis-primary mode.
 export const getCountFromServer:typeof sdk.getCountFromServer=(ref:any)=>resourceBudget.firestore('reads',1000,()=>sdk.getCountFromServer(ref)) as any;
-export const setDoc:typeof sdk.setDoc=((...args:any[])=>firebasePrimaryTarget()?runTransaction(args[0].firestore,async tx=>{(tx.set as any)(...args);}):resourceBudget.firestore('writes',1,()=>(sdk.setDoc as any)(...args))) as any;
-export const deleteDoc:typeof sdk.deleteDoc=(ref:any)=>firebasePrimaryTarget()?runTransaction(ref.firestore,async tx=>{tx.delete(ref);}):resourceBudget.firestore('deletes',1,()=>sdk.deleteDoc(ref));
+// Only collections used by hybrid recovery are in scope. Other persistence,
+// including the independent SharePoint outbox, keeps its existing behavior.
+const hybridCollections=new Set(['lancamentos','reinicios_produtividade','tempos_ociosos','tempos_operacao']);
+const tracksHybridRef=(ref:any)=>typeof ref?.path==='string'&&hybridCollections.has(ref.path.split('/')[0]);
+const revisionRequested=(operations:Array<{name:string;args:any[]}>)=>process.env.CD_HYBRID_REVISION_WRITER_ENABLED==='true'&&operations.some(op=>tracksHybridRef(op.args[0]));
+async function commitWrappedMutation(db:any,operations:Array<{name:string;args:any[]}>){
+ return runTransaction(db,async tx=>{
+  const tracked=revisionRequested(operations);
+  const revision=tracked?await readHybridMutationRevision(tx,db):null;
+  if(revision&&operations.length+1>500)throw Error('Lote muito grande para revisão transacional.');
+  for(const op of operations)(tx as any)[op.name](...op.args);
+  await applyHybridMutationRevision(tx,revision);
+ });
+}
+export const setDoc:typeof sdk.setDoc=((...args:any[])=>{
+ const ops=[{name:'set',args}];
+ return firebasePrimaryTarget()||revisionRequested(ops)?commitWrappedMutation(args[0].firestore,ops):resourceBudget.firestore('writes',1,()=>(sdk.setDoc as any)(...args));
+}) as any;
+export const deleteDoc:typeof sdk.deleteDoc=(ref:any)=>{
+ const ops=[{name:'delete',args:[ref]}];
+ return firebasePrimaryTarget()||revisionRequested(ops)?commitWrappedMutation(ref.firestore,ops):resourceBudget.firestore('deletes',1,()=>sdk.deleteDoc(ref));
+};
 export const writeBatch:typeof sdk.writeBatch=(db:any)=>{
  const batch=sdk.writeBatch(db);let writes=0,deletes=0,committed=false;const proxy:any={},pending:Array<{name:string;args:any[]}>=[];
- for(const name of ['set','update','delete'])proxy[name]=(...args:any[])=>{if(committed)throw Error('Lote já enviado.');if(name==='delete')deletes++;else writes++;if(firebasePrimaryTarget())pending.push({name,args});else(batch as any)[name](...args);return proxy;};
- proxy.commit=()=>{if(committed)return Promise.reject(Error('Lote já enviado.'));committed=true;if(!writes&&!deletes)return Promise.resolve();if(firebasePrimaryTarget())return runTransaction(db,async tx=>{for(const p of pending)(tx as any)[p.name](...p.args);});return (async()=>{if(writes)await resourceBudget.firestore('writes',writes,async()=>undefined);if(deletes)await resourceBudget.firestore('deletes',deletes,async()=>undefined);return batch.commit();})();};
+ for(const name of ['set','update','delete'])proxy[name]=(...args:any[])=>{if(committed)throw Error('Lote já enviado.');if(name==='delete')deletes++;else writes++;pending.push({name,args});if(!firebasePrimaryTarget())(batch as any)[name](...args);return proxy;};
+ proxy.commit=()=>{if(committed)return Promise.reject(Error('Lote já enviado.'));committed=true;if(!writes&&!deletes)return Promise.resolve();if(firebasePrimaryTarget()||revisionRequested(pending))return commitWrappedMutation(db,pending);return (async()=>{if(writes)await resourceBudget.firestore('writes',writes,async()=>undefined);if(deletes)await resourceBudget.firestore('deletes',deletes,async()=>undefined);return batch.commit();})();};
  return proxy;
 };
 export const runTransaction:typeof sdk.runTransaction=((db:any,update:any,options:any)=>{
