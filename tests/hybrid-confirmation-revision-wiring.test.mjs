@@ -32,3 +32,11 @@ test('picking revision uses same opt-in marker and no bump on receipt replay',as
  assert.match(body,/prepareHybridRevisionBump\(revisionTx,revisionRef/);
  assert.match(body,/CD_HYBRID_REVISION_WRITER_ENABLED/);
 });
+
+test('both writers fail closed if optional global revision protocol is enabled prematurely',async()=>{
+ const picking=await readFile(new URL('../server/firestorePickingJournal.ts',import.meta.url),'utf8');
+ for(const source of [src,picking]){
+  assert.match(source,/import \{assertHybridRevisionCoverage\} from '\.\/hybridRevisionCoverage'/);
+  assert.match(source,/if\(revisionEnabled\)assertHybridRevisionCoverage\(\)/);
+ }
+});
