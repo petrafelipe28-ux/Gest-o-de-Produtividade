@@ -16,12 +16,13 @@ export type DeletionTransaction={
 const blocked=(reason:string)=>Object.assign(Error('HYBRID_DELETE_BLOCKED: '+reason),{code:'HYBRID_DELETE_BLOCKED',statusCode:503});
 const validId=(x:unknown)=>typeof x==='string'&&x.length>0&&!x.includes('/');
 export async function commitHybridDeletion(
- tx:DeletionTransaction,refs:{record:unknown;tombstone:unknown},
+ tx:DeletionTransaction,refs:{record:{id:string};tombstone:{id:string}},
  input:{id:string;boundaryId:string;requestId:string;deletedAt:string},
  guard:{activeBoundaryId:string;writerFenced:true}
 ):Promise<{fence:HybridDeletionFence;replayed:boolean}>{
  if(!validId(input?.id)||!validId(input?.requestId)||!(/^[a-f0-9]{64}$/.test(input?.boundaryId||''))||
  !Number.isFinite(Date.parse(input?.deletedAt||'')))throw blocked('invalid_request');
+ if(refs?.record?.id!==input.id||refs?.tombstone?.id!==input.id)throw blocked('reference_mismatch');
  if(guard?.writerFenced!==true||guard?.activeBoundaryId!==input.boundaryId)throw blocked('authority_unverified');
  // Read the tombstone first: a replay must never delete a newer record.
  const previous=await tx.get(refs.tombstone);
@@ -32,7 +33,6 @@ export async function commitHybridDeletion(
    throw blocked('conflicting_tombstone');
   return {fence:data,replayed:true};
  }
- // The caller must guarantee record/tombstone refs identify the same business ID.
  const fence:HybridDeletionFence={version:1,...input};
  tx.set(refs.tombstone,fence);
  tx.delete(refs.record);
