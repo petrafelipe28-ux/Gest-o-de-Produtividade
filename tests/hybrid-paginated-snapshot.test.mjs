@@ -131,3 +131,20 @@ test('strict count mode accepts matching stable authoritative count',async()=>{
  const snapshot=await loadCompleteHybridPages(x.source,{pageSize:1,requireCount:true});
  assert.deepEqual(snapshot.rows.map(r=>r.id),['a','b']);
 });
+
+test('strict digest mode rejects missing source digest before reading pages',async()=>{
+ const x=fixture(),page=x.source.page;let calls=0;
+ x.source.page=async(...args)=>{calls++;return page(...args);};
+ await assert.rejects(loadCompleteHybridPages(x.source,{requireDigest:true}),/source_digest_required/);
+ assert.equal(calls,0);
+});
+test('strict digest mode rejects undefined digest',async()=>{
+ const x=fixture();x.source.digest=async()=>undefined;
+ await assert.rejects(loadCompleteHybridPages(x.source,{requireDigest:true}),/source_digest_required/);
+});
+test('strict count and digest mode accepts stable evidence',async()=>{
+ const x=fixture();x.source.count=async()=>2;x.source.digest=async()=> 'a'.repeat(64);
+ const snapshot=await loadCompleteHybridPages(x.source,{pageSize:1,requireCount:true,requireDigest:true});
+ assert.equal(snapshot.rows.length,2);
+ assert.equal(snapshot.digest,'a'.repeat(64));
+});
