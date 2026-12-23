@@ -27,7 +27,29 @@ export function nextReservation(old,{reads,writes,readsBaseline,writesBaseline},
 function validReceipt(receipt,batch,plan){
  return receipt?.planId===plan.planId&&receipt.index===batch.index&&receipt.checksum===batch.checksum&&receipt.count===batch.documents;
 }
+export function validatePlanIntegrity(plan){
+ if(!plan||typeof plan.planId!=='string'||!plan.planId||!Array.isArray(plan.batches))throw Error('plan_invalid');
+ const names=new Set(),indexes=new Set();
+ for(const b of plan.batches){
+  if(!Number.isSafeInteger(b.index)||b.index<0||indexes.has(b.index)||!Number.isSafeInteger(b.documents)||b.documents<1||
+    !Number.isSafeInteger(b.chargedWrites)||b.chargedWrites!==b.documents+1||
+    !b.body||!Array.isArray(b.body.writes)||b.body.writes.length!==b.chargedWrites)throw Error('plan_invalid');
+  indexes.add(b.index);
+  const receipt=b.body.writes.at(-1);
+  if(!receipt?.update?.name||!receipt.update.name.includes('/_migration_receipts/'))throw Error('plan_receipt_invalid');
+  for(const w of b.body.writes){
+   const name=w?.update?.name;
+   if(typeof name!=='string'||!name||names.has(name))throw Error('plan_duplicate_document');
+   names.add(name);
+   if(w.currentDocument?.exists!==false)throw Error('plan_not_create_only');
+  }
+ }
+ return {batches:plan.batches.length,documents:names.size};
+}
 export async function executePlan(plan,io){
+ // Fail before reserving quota or touching Firestore: malformed plans may
+ // otherwise partially commit before a later duplicate ID is discovered.
+ validatePlanIntegrity(plan);
  let resumed=0,committed=0,verified=0;
  // Read every batch receipt before writing. Existing completed batches can
  // be resumed; a fresh plan must not collide with operational identities.
