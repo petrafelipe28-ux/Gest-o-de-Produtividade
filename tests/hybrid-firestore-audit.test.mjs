@@ -46,3 +46,14 @@ test('count drift during pagination blocks recovery',async()=>{
  x.port.page=async(...args)=>{const result=await page(...args);count=4;return result;};
  await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/count_changed_or_incomplete/);
 });
+
+test('revision change during initial aggregate count blocks audit',async()=>{
+ const x=fixture(),count=x.port.count;
+ x.port.count=async()=>{const n=await count();x.rev('v2');return n;};
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/revision_changed_during_count/);
+});
+test('revision change during final aggregate count blocks audit',async()=>{
+ const x=fixture(),count=x.port.count;let calls=0;
+ x.port.count=async()=>{const n=await count();if(++calls===2)x.rev('v2');return n;};
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/revision_changed_during_count/);
+});
