@@ -109,3 +109,45 @@ test('Firestore leases expire at Pacific daily boundary; write credits are separ
  assert.equal(store.get('{gb-resource}:firebase:day:2026-12-15reads'),128);
  assert.equal(m.snapshot().firestore.writesReservedThisProcess,1);
 });
+test('new Firebase uses a separate durable quota ledger without erasing or spending the legacy project ledger',async()=>{
+ const store=new Map([['{gb-resource}:firebase:day:2026-12-14reads',45000]]),c=fake(store);
+ const config={...env,REDIS_PRIMARY_TEMPORARY:'false',FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_USAGE_BASELINE_PROJECT:'cd-produtividade',FIRESTORE_USAGE_BASELINE_DAY:'2026-12-14',FIRESTORE_USAGE_BASELINE_AT:'2026-12-14T15:00:00Z',FIRESTORE_DAILY_READS_BASELINE:'100',FIRESTORE_DAILY_WRITES_BASELINE:'0',FIRESTORE_DAILY_DELETES_BASELINE:'0'};
+ const m=new ResourceBudgetManager(config,clock);m.attachRedis(c);let called=0;
+ await m.firestore('reads',1,async()=>called++);
+ assert.equal(called,1);assert.equal(store.get('{gb-resource}:firebase:day:2026-12-14reads'),45000);
+ assert.equal(store.get('{gb-resource}:firebase:cd-produtividade:day:2026-12-14reads'),128);
+ assert.equal(m.snapshot().firestore.dailyBaselineKnown,true);assert.equal(m.snapshot().firestore.readsRemaining,49772);
+});
+test('new Firebase baselines require the matching project as well as the provider day',async()=>{
+ const config={...env,REDIS_PRIMARY_TEMPORARY:'false',FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_USAGE_BASELINE_PROJECT:'cd-produtividade',FIRESTORE_USAGE_BASELINE_DAY:'2026-12-14',FIRESTORE_USAGE_BASELINE_AT:'2026-12-14T15:00:00Z',FIRESTORE_DAILY_READS_BASELINE:'44872',FIRESTORE_DAILY_WRITES_BASELINE:'0',FIRESTORE_DAILY_DELETES_BASELINE:'0'};
+ const m=new ResourceBudgetManager(config,clock),c=fake();m.attachRedis(c);let called=0;
+ await m.firestore('reads',1,async()=>called++);
+ await m.firestore('reads',1,async()=>called++);
+ assert.equal(called,2);assert.equal(m.snapshot().firestore.dailyBaselineKnown,true);
+});
+test('new Firebase blocks absent, invalid, stale and wrong-project measurements before using cached credits',async()=>{
+ const base={...env,REDIS_PRIMARY_TEMPORARY:'false',FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_USAGE_BASELINE_PROJECT:'cd-produtividade',FIRESTORE_USAGE_BASELINE_DAY:'2026-12-14',FIRESTORE_USAGE_BASELINE_AT:'2026-12-14T15:00:00Z',FIRESTORE_DAILY_READS_BASELINE:'0',FIRESTORE_DAILY_WRITES_BASELINE:'0',FIRESTORE_DAILY_DELETES_BASELINE:'0'};
+ for(const patch of [{FIRESTORE_USAGE_BASELINE_PROJECT:''},{FIRESTORE_BACKEND_PROJECT_ID:'wrong'},{FIRESTORE_USAGE_BASELINE_DAY:''},{FIRESTORE_USAGE_BASELINE_AT:''},{FIRESTORE_USAGE_BASELINE_AT:'2026-12-14T14:50:00Z'},{FIRESTORE_DAILY_READS_BASELINE:'1.5'},{FIRESTORE_DAILY_WRITES_BASELINE:'1e3'},{FIRESTORE_DAILY_DELETES_BASELINE:'-1'}]){
+  const c=fake(),m=new ResourceBudgetManager({...base,...patch},clock);m.attachRedis(c);let invoked=0;
+  await assert.rejects(m.firestore('reads',1,async()=>invoked++),{code:'FIRESTORE_USAGE_UNKNOWN'});assert.equal(invoked,0);assert.equal(c.calls.includes('eval'),false);
+ }
+});
+test('stale process-local Firebase credits stop at the Pacific day boundary',async()=>{
+ let now=Date.parse('2026-12-15T07:59:59Z');const config={...env,REDIS_PRIMARY_TEMPORARY:'false',FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_USAGE_BASELINE_PROJECT:'cd-produtividade',FIRESTORE_USAGE_BASELINE_DAY:'2026-12-14',FIRESTORE_USAGE_BASELINE_AT:'2026-12-15T07:59:30Z',FIRESTORE_DAILY_READS_BASELINE:'0',FIRESTORE_DAILY_WRITES_BASELINE:'0',FIRESTORE_DAILY_DELETES_BASELINE:'0'};
+ const c=fake(),m=new ResourceBudgetManager(config,()=>now);m.attachRedis(c);let invoked=0;
+ await m.firestore('reads',1,async()=>++invoked);assert.equal(invoked,1);
+ now=Date.parse('2026-12-15T08:00:00Z');
+ await assert.rejects(m.firestore('reads',1,async()=>++invoked),{code:'FIRESTORE_USAGE_UNKNOWN'});assert.equal(invoked,1);
+});
+test('a verified inherited handoff budget permits reads and writes but never unmeasured deletes',async()=>{
+ const config={...env,REDIS_PRIMARY_TEMPORARY:'false',FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade'};
+ const c=fake(),m=new ResourceBudgetManager(config,clock);m.attachRedis(c);m.inheritFirestoreBudget('2026-12-14',100,200);let invoked=0;
+ await m.firestore('reads',1,async()=>++invoked);await m.firestore('writes',1,async()=>++invoked);
+ await assert.rejects(m.firestore('deletes',1,async()=>++invoked),{code:'FIRESTORE_USAGE_UNKNOWN'});assert.equal(invoked,2);
+});
+test('Firestore writes and deletes reserve independent daily quotas',async()=>{
+ const config={...env,REDIS_PRIMARY_TEMPORARY:'false',FIRESTORE_DAILY_READ_LIMIT:'50000',FIRESTORE_DAILY_WRITE_LIMIT:'100',FIRESTORE_DAILY_DELETE_LIMIT:'100',FIRESTORE_USAGE_BASELINE_PROJECT:'cd-produtividade',FIRESTORE_USAGE_BASELINE_DAY:'2026-12-14',FIRESTORE_USAGE_BASELINE_AT:'2026-12-14T15:00:00Z',FIRESTORE_DAILY_READS_BASELINE:'0',FIRESTORE_DAILY_WRITES_BASELINE:'0',FIRESTORE_DAILY_DELETES_BASELINE:'0'};
+ const c=fake(),m=new ResourceBudgetManager(config,clock);m.attachRedis(c);let writes=0,deletes=0;
+ await m.firestore('writes',1,async()=>writes++);await m.firestore('deletes',1,async()=>deletes++);
+ assert.equal(writes,1);assert.equal(deletes,1);assert.equal(c.calls.filter(x=>x==='eval').length,3);
+});

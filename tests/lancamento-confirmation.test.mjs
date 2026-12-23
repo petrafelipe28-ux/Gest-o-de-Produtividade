@@ -11,8 +11,8 @@ globalThis.__confirmationApi = {};
 const compiled = await build({ entryPoints: ['server/db.ts'], bundle: true,
   platform: 'node', format: 'esm', packages: 'external', write: false,
   plugins: [{ name: 'fake-cloud', setup(b) {
-    b.onLoad({filter:/server\/firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
-    b.onLoad({ filter: /server\/(firebase|redis)\.ts$/ }, async ({path}) => {
+    b.onLoad({filter:/server[\\/]firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
+    b.onLoad({ filter: /server[\\/](firebase|redis)\.ts$/ }, async ({path}) => {
       const source = await readFile(path, 'utf8');
       const names = [...source.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g)].map(m => m[1]);
       const constants = [...source.matchAll(/export\s+const\s+(\w+)/g)].map(m => m[1]);
@@ -33,8 +33,8 @@ const row = (caixa = 'A', separador_id = 's1') => ({ caixa, separador_id, pedido
 const request = n => `confirmation_test_${n}`;
 
 function setup() {
-  const cloud = new Map(), state = { fail: false, lostAck: false, committed: 0, cacheFailed: false };
-  const snapshot = key => ({ exists: () => cloud.has(key), data: () => clone(cloud.get(key)) });
+  const cloud = new Map(), state = { fail: false, lostAck: false, committed: 0, cacheFailed: false, collision: null };
+  const snapshot = key => ({ exists: () => cloud.has(key) || !!state.collision && key.startsWith(`${state.collision}/`), data: () => clone(cloud.get(key) ?? { sentinel: 'preserved' }) });
   globalThis.__confirmationApi = {
     doc: (_db, collection, id) => `${collection}/${id}`,
     getDocFromServer: async key => snapshot(key),
@@ -166,6 +166,13 @@ test('missing Firebase never acknowledges a confirmation', async () => {
   globalThis.__confirmationMocks.getFirestoreDb = () => null;
   await assert.rejects(db.bulkAddLancamentos([row()],request(16)), /indisponível/);
   assert.equal(db.getLancamentos().length,0);
+});
+test('existing launch or interval IDs abort confirmation without overwriting', async () => {
+  for (const collection of ['lancamentos','tempos_operacao']) {
+    const {db,cloud,state}=setup(); state.collision=collection;
+    await assert.rejects(db.addLancamento(row(),request(20)), /já existente/);
+    assert.equal(state.committed,0); assert.equal(cloud.size,0);
+  }
 });
 test('historical report counts one confirmation, not launches plus interval record', async () => {
   const {db} = setup();

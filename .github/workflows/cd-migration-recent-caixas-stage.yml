@@ -1,0 +1,33 @@
+name: CD Produtividade - recent boxes block 1
+on:
+  push:
+    branches: [migration/cd-produtividade-preflight]
+    paths:
+      - '.github/workflows/cd-migration-recent-caixas-stage.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cd-migration-recent-caixas-stage
+  cancel-in-progress: false
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/migration/cd-produtividade-preflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test recency ordering and duplicate rejection
+        run: node scripts/cd-migration-recent-caixas-stage.mjs --self-test
+      - name: Stage first block of up to 5000 recent boxes
+        env:
+          CD_MIGRATION_CAPTURE_AUTHORIZED: ${{ secrets.CD_MIGRATION_CAPTURE_AUTHORIZED }}
+          CD_MIGRATION_READ_ONLY_TOKEN: ${{ secrets.CD_MIGRATION_READ_ONLY_TOKEN }}
+          CD_MIGRATION_FIREBASE_API_KEY: ${{ secrets.CD_MIGRATION_FIREBASE_API_KEY }}
+          CD_MIGRATION_FIREBASE_EMAIL: ${{ secrets.CD_MIGRATION_FIREBASE_EMAIL }}
+          CD_MIGRATION_FIREBASE_PASSWORD: ${{ secrets.CD_MIGRATION_FIREBASE_PASSWORD }}
+        run: node scripts/cd-migration-recent-caixas-stage.mjs --stage

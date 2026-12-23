@@ -1,3 +1,4 @@
+import {firebasePrimaryTarget} from './migrationAuthority';
 import {resourceBudget} from './resourceBudgetManager';
 import {recordDbUsage} from './dbUsage';
 import { randomUUID as mutationUUID } from 'node:crypto';
@@ -176,6 +177,7 @@ export async function saveDatabaseStateToUpstash(state: {
   corte_metricas_data?: string;
   exclusoes_metricas_antigas?: any[];
 }, verifiedDurableBase=false): Promise<boolean> {
+  if(firebasePrimaryTarget())return true;
   const client = getRedisClient();
   if (!client) return false;
 
@@ -230,6 +232,7 @@ export async function saveDatabaseStateToUpstash(state: {
  * Salva apenas os separadores no Upstash sem expiração
  */
 export async function saveSeparadoresToUpstash(separadores: any[]): Promise<void> {
+  if(firebasePrimaryTarget())return;
   const client = getRedisClient();
   if (!client) return;
   try {
@@ -243,6 +246,7 @@ export async function saveSeparadoresToUpstash(separadores: any[]): Promise<void
  * Salva apenas os supervisores no Upstash sem expiração
  */
 export async function saveSupervisoresToUpstash(supervisores: any[]): Promise<void> {
+  if(firebasePrimaryTarget())return;
   const client = getRedisClient();
   if (!client) return;
   try {
@@ -256,6 +260,7 @@ export async function saveSupervisoresToUpstash(supervisores: any[]): Promise<vo
  * Salva lançamentos em partições mensais de cache com prazo de 48 horas
  */
 export async function saveLancamentosToUpstash(lancamentos: any[], appendOnly=false): Promise<void> {
+  if(firebasePrimaryTarget())return;
   const client = getRedisClient();
   if (!client) return;
   try {
@@ -269,6 +274,7 @@ export async function saveLancamentosToUpstash(lancamentos: any[], appendOnly=fa
  * Salva apenas os tempos ociosos no Upstash sem expiração
  */
 export async function saveTemposOciososToUpstash(tempos: any[]): Promise<void> {
+  if(firebasePrimaryTarget())return;
   const client = getRedisClient();
   if (!client) return;
   try {
@@ -324,6 +330,7 @@ export interface EstadoAtividadeRedis {
  * Salva o estado de atividade do operador (ativo ou encerrado com ociosidade consolidada) no Redis
  */
 export async function setOperadorEstadoAtividade(estado: EstadoAtividadeRedis): Promise<void> {
+  if(firebasePrimaryTarget())return;
   const client = getRedisClient();
   if (!client || !estado.operadorId) return;
   try {
@@ -356,6 +363,7 @@ export async function getOperadorEstadoAtividade(operadorId: string): Promise<Es
  */
 /** A exclusão exige confirmação do cache, sem engolir erro de persistência. */
 export async function confirmarExclusaoMetricasUpstash(tempos: any[], reinicios: any[], controle: any): Promise<void> {
+  if(firebasePrimaryTarget())return;
   const client = getRedisClient();
   if (!client) throw new Error('Upstash indisponível. Exclusão ainda não confirmada no cache.');
   await client.set('upstash:tempos_operacao', JSON.stringify(tempos));
@@ -365,6 +373,7 @@ export async function confirmarExclusaoMetricasUpstash(tempos: any[], reinicios:
 }
 
 export async function saveTemposOperacaoToUpstash(tempos: any[]): Promise<void> {
+  if(firebasePrimaryTarget())return;
   const client = getRedisClient();
   if (!client) return;
   try {
@@ -380,6 +389,7 @@ export async function saveTemposOperacaoToUpstash(tempos: any[]): Promise<void> 
  * Salva a configuração de limiar de pausa prolongada no Upstash
  */
 export async function saveConfigTemposOperacaoToUpstash(config: any): Promise<void> {
+  if(firebasePrimaryTarget())return;
   const client = getRedisClient();
   if (!client) return;
   try {
@@ -737,6 +747,7 @@ export async function clearOperadorUltimoBip(operadorId: string): Promise<void> 
  * Salva a lista de reinícios de indicadores no Upstash Redis para cache rápido
  */
 export async function saveReiniciosToUpstash(reinicios: any[]): Promise<void> {
+  if(firebasePrimaryTarget())return;
   const client = getRedisClient();
   if (!client || !Array.isArray(reinicios)) return;
   try {
@@ -774,6 +785,7 @@ export interface ExclusaoIntervalo {
 export async function carregarExclusoesIntervalos(): Promise<
   ExclusaoIntervalo[]
 > {
+  if(firebasePrimaryTarget())return import('./firebase').then(m=>m.carregarIntervalosExcluidosMigrados());
   const client = getRedisClient();
 
   if (!client) {
@@ -803,6 +815,7 @@ export async function carregarExclusoesIntervalos(): Promise<
 export async function salvarExclusoesIntervalos(
   registros: ExclusaoIntervalo[]
 ): Promise<void> {
+  if(firebasePrimaryTarget()){await import('./firebase').then(m=>m.salvarIntervalosExcluidosMigrados(registros));return;}
   if (registros.length === 0) return;
 
   const client = getRedisClient();
@@ -879,6 +892,7 @@ export async function getDurableCaixasRevision(): Promise<string | null> {
 }
 
 export async function confirmarAlteracoesCaixasUpstash(items: any[], deleted: any[] = []): Promise<void> {
+  if(firebasePrimaryTarget())return;
   await persistConfirmedCaixas(getRedisClient(), items, deleted);
 }
 export async function marcarMutacaoLancamentos(): Promise<string> {
@@ -897,3 +911,18 @@ export async function publicarMutacaoLancamentos(rows: any[], token: string, tem
   await client.eval("if redis.call('GET',KEYS[1]) == ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0", 1, 'upstash:lancamentos:dirty:v1', token);
 }
 
+
+/**
+ * Explicit read-only migration audit entry point. Never called by normal
+ * startup and never changes Redis/Firestore authority.
+ */
+export async function auditHistoricalContingencyJournal(){
+ const client=getRedisClient();
+ if(!client)throw Object.assign(Error('Upstash indisponível para auditoria.'),{statusCode:503});
+ const {scanRedisJournalReceipts}=await import('./hybridRedisJournalAudit');
+ return scanRedisJournalReceipts({
+  hget:(key,field)=>client.hget(key,field),
+  hlen:key=>client.hlen(key),
+  hscan:(key,cursor,match,pattern,count,size)=>client.hscan(key,cursor,match,pattern,count,size)
+ });
+}

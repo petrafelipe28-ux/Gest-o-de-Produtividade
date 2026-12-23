@@ -1,4 +1,8 @@
 import {resourceBudget} from './resourceBudgetManager';
+import {readHistoricalJournalRows} from './hybridHistoricalJournalSource';
+import {auditCanonicalRedisHistory} from './hybridRedisCanonicalSource';
+import {auditHybridRedisLaunchSources} from './hybridRedisCrossSourceAudit';
+import {firebasePrimaryTarget,currentMigrationCertificate} from './migrationAuthority';
 import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown,type RemoteOutcome} from './pickingBaseRemote';
 import type {Identification} from './pickingBaseReconciliation';
 import { PickingBaseIndex, planPickingCompletion, pickingAllowedWithHistoryGap } from './pickingBaseReconciliation';
@@ -13,7 +17,7 @@ import { collection, query, where, getDocsFromServer, doc, getDocFromServer, lim
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import { LaunchIndex, BoxStatsIndex } from './launchIndex';
 import {sharePointOutbox} from './sharepointOutbox';
-import { modoContingencia, readContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, retirarLucasProvisorios11, reconciliarDiario673, reconciliarDiarioPicking, recoverPickingCompletions, type Receipt, type Identity } from './lancamentosContingencia';
+import { modoContingencia, readContingencia, readHistoricalContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, retirarLucasProvisorios11, reconciliarDiario673, reconciliarDiarioPicking, recoverPickingCompletions, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
 import { CAIXAS_IMPORTACAO_PENDENTE_KEY, parseCaixasPendentes, combinarCaixasPendentes } from './caixasImportacaoPendente';
 import { buildWorkbook } from './workbook';
@@ -64,6 +68,8 @@ import {
 import { hashPassword, FELIPE_DEFAULT_PASSWORD, ADMIN_MASTER_KEY } from './authSecurity';
 import { 
   syncFromFirestore,
+  carregarEstadoMigradoFirestore,
+  resetMigratedMetrics,
   getStartupCaixasRevision,
   isFirestoreQuotaContingency,
   salvarEstadoAtividadeFirestore,
@@ -81,6 +87,7 @@ import {
   carregarTodasCaixasFirestore,
   carregarSnapshotCaixas,
   getCaixasRevision,
+  getOperationalCaixasRevision,
   excluirTemposOperacaoFirestore,
   checkpointCaixasRestauradas,
   carregarNovasCaixasFirestore,
@@ -335,7 +342,29 @@ class Database {
     if(rows.length!==1)return null;
     const {caixa,pedido,itens}=rows[0];return {caixa,pedido,itens};
   }
+  /** Read-only hybrid diagnostic. The contingency journal is not the full
+   * historical database, so this cannot certify startup or cutover.
+   * Does not mutate application state or switch the primary writer.
+   */
+  public async auditHybridHistoricalJournal() {
+    return readHistoricalJournalRows();
+  }
+  /** Read-only canonical partition evidence; NOT a complete cutover certificate. */
+  public async auditHybridCanonicalRedisHistory() {
+    return auditCanonicalRedisHistory();
+  }
+  /** Compare Redis canonical history with contingency journal, without writes. */
+  public async auditHybridRedisCrossSources() {
+    return auditHybridRedisLaunchSources();
+  }
+
   public async initialize(quotaCacheBoot = false): Promise<boolean> {
+    // Hybrid cutover is not enabled until dual-store recovery, writer fencing,
+    // durable tombstones and authenticated reconciliation are live-wired.
+    // A flag alone must never silently switch the write authority.
+    if(['true','1','yes','on'].includes(String(process.env.CD_HYBRID_CUTOVER_ENABLED||'').trim().toLowerCase()))
+      throw Object.assign(new Error('Corte híbrido bloqueado: recuperação e leitura dupla ainda não integradas.'),{code:'HYBRID_CUTOVER_NOT_READY',statusCode:503});
+    if(firebasePrimaryTarget())return this.initializeMigratedFirestore();
     this.recoveryAccessReady=false;
     this.missingLaunchMonths=[];
     this.lancamentosRecoveryBlocked = true;
@@ -497,11 +526,30 @@ class Database {
       await this.recuperarContingencia();
       await saveDatabaseStateToUpstash(this.data, Boolean(verifiedCaixasRevision));
       if (this.lancamentosDirtyToken) {
-        await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
+        if(!firebasePrimaryTarget())await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
         this.lancamentosDirtyToken = undefined;
       }
     }
     return ready;
+  }
+
+  private async initializeMigratedFirestore():Promise<boolean>{
+    this.lancamentosRecoveryBlocked=true;this.reiniciosRecoveryBlocked=true;this.recoveryAccessReady=false;
+    this.caixasBaseStatus={ready:false};currentMigrationCertificate();
+    const recovered=await carregarEstadoMigradoFirestore();
+    this.data={...recovered.data,deleted_separadores:[],corte_metricas_data:recovered.data.corte_metricas_data||'',exclusoes_metricas_antigas:recovered.data.exclusoes_metricas_antigas||[]} as DatabaseSchema;
+    this.pendingCaixas=[];this.primaryCaixas=[];this.pendingRaw=recovered.pendingRaw;
+    this.pendingLancamentosCount=0;this.firebaseMirrorConfirmedCount=0;this.missingLaunchMonths=[];
+    this.lancamentosDirtyToken=undefined;this.lancamentosCacheRecoveryError=false;this.reiniciosCacheRecoveryError=false;
+    this.intervalosExcluidos=new Set(recovered.exclusoes.map((r:any)=>JSON.stringify([r.operadorId,r.intervaloId])));
+    this.cloudCaixasTotal=this.data.caixas_base.length;this.caixasCloudRevision=recovered.revision;
+    this.caixasCacheRevision++;this.launchIndex.invalidate();this.caixasFreshness.seedValidated(recovered.revision);
+    this.caixasSnapshotProof={rows:this.data.caixas_base,revision:recovered.revision,auditedAt:Date.now()};
+    this.activityStatesLoaded=true;this.isCloudReady=true;this.lastFirebaseSync=new Date().toISOString();
+    this.caixasBaseStatus={ready:true,validated:true,snapshotCount:this.data.caixas_base.length};
+    this.lancamentosRecoveryBlocked=false;this.reiniciosRecoveryBlocked=false;
+    console.info('[Migração] Fonte Firebase recuperada; cache Redis não foi usado como autoridade.',JSON.stringify({caixas:this.data.caixas_base.length,lancamentos:this.data.lancamentos.length,supervisores:this.data.supervisores.length,separadores:this.data.separadores.length}));
+    return true;
   }
 
   private pendingLancamentosCount = 0;
@@ -509,7 +557,7 @@ class Database {
   private firebaseMirrorQuotaBlocked = false;
   private mirrorBlockedUntil=0;
   private mirrorSnapshot?:{revision:string;loadedAt:number;receipts:Array<{id:string;receipt:Receipt;digest:string}>;ack:Record<string,string>};
-  private contingenciaAtiva() { return process.env.REDIS_PRIMARY_TEMPORARY==='true' || modoContingencia() || this.pendingLancamentosCount > 0; }
+  private contingenciaAtiva() { return !firebasePrimaryTarget()&&(process.env.REDIS_PRIMARY_TEMPORARY==='true' || modoContingencia() || this.pendingLancamentosCount > 0); }
   private async recuperarContingencia() {
     const receipts = await loadContingencia();
     this.pendingLancamentosCount = receipts.reduce((n, r) => n + r.rows.length, 0);
@@ -551,6 +599,14 @@ class Database {
     for (const t of r.tempos) if (!this.data.tempos_operacao.some(old => old.id === t.id)) this.data.tempos_operacao.unshift(t);
   }
   private async consultarConfirmacao(identity: Identity): Promise<any> {
+    if(firebasePrimaryTarget()){
+      // Firestore owns new receipts; Redis is read-only for pre-boundary retries.
+      // Never treat a Firestore read failure as a missing receipt.
+      const current=await getLancamentoConfirmation(identity);
+      if(current)return current;
+      const historical=await readHistoricalContingencia(identity);
+      return historical?{...historical,historicalRedis:true,response:{...historical.response,pendenteFirebase:false}}:null;
+    }
     const pending = await readContingencia(identity);
     if (pending) {
       return { ...pending, response: { ...pending.response, pendenteFirebase: true } };
@@ -752,7 +808,7 @@ class Database {
       await this.recuperarContingencia();
       await saveDatabaseStateToUpstash(this.data);
       if (this.lancamentosDirtyToken) {
-        await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
+        if(!firebasePrimaryTarget())await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
         this.lancamentosDirtyToken = undefined;
       }
     }
@@ -763,7 +819,7 @@ class Database {
   private caixasCloudRevision: string | null = null;
   private caixasSnapshotProof: {rows:CaixaBase[];revision:string;auditedAt:number}|null=null;
   private readonly caixasFreshness = new CaixasFreshness({
-    probe: () => getDurableCaixasRevision(),
+    probe: () => firebasePrimaryTarget()?getOperationalCaixasRevision():getDurableCaixasRevision(),
     reload: validate => this.reloadCaixasSnapshot(validate)
   });
 
@@ -805,6 +861,7 @@ class Database {
   private combinedRevision = -1;
 
   private async refreshCaixasPendentes(strict=false): Promise<void> {
+    if(firebasePrimaryTarget())return; // The reconciled supplement is part of the canonical snapshot.
     if (this.pendingRead) { await this.pendingRead; if(!strict)return; }
     if (!strict&&Date.now() < this.pendingCheckedUntil) return;
     this.pendingRead = (async () => {
@@ -884,6 +941,12 @@ class Database {
   private async reloadCaixasSnapshot(validate: boolean): Promise<{ revision: string; validated: boolean }> {
     if (this.caixasReloadPromise) return this.caixasReloadPromise;
     this.caixasReloadPromise = (async () => {
+      if(firebasePrimaryTarget()){
+        const snapshot=await carregarSnapshotCaixas();
+        if(snapshot.revision!==this.caixasCloudRevision){this.data.caixas_base=snapshot.items;this.cloudCaixasTotal=snapshot.items.length;this.caixasCacheRevision++;}
+        this.caixasCloudRevision=snapshot.revision;this.caixasBaseStatus={ready:true,validated:true,snapshotCount:snapshot.items.length};
+        this.caixasSnapshotProof={rows:this.data.caixas_base,revision:snapshot.revision,auditedAt:Date.now()};return {revision:snapshot.revision,validated:true};
+      }
       const proof=this.caixasSnapshotProof;
       // Verify against the authoritative revision and atomic Redis count. A full
       // scan is still mandatory on changes, uncertain state or hourly integrity audit.
@@ -1046,6 +1109,7 @@ class Database {
 
   // --- Supervisores ---
   public getSupervisores(): Supervisor[] {
+    if(firebasePrimaryTarget()){if(!this.data.supervisores.length)throw Error('Contas canônicas indisponíveis. Nenhuma conta padrão foi criada.');return this.data.supervisores;}
     if (!this.data.supervisores || this.data.supervisores.length === 0) {
       this.data.supervisores = [...INITIAL_SUPERVISORES];
     } else {
@@ -1161,69 +1225,44 @@ class Database {
     return this.data.separadores.find(s => s.nome.trim().toLowerCase() === clean);
   }
 
-  public async addSeparador(nome: string): Promise<Separador> {
-    const cleanNome = nome.trim();
-    const existing = this.data.separadores.find(s => s.nome.toLowerCase() === cleanNome.toLowerCase());
-    if (existing) {
-      if (!existing.ativo) {
-        existing.ativo = true;
-        existing.updatedAt = new Date().toISOString();
-        await saveDocumentToFirestore('separadores', existing.id, existing);
-        this.persist();
-      }
-      return existing;
-    }
+  private separadoresWriteTail:Promise<void>=Promise.resolve();
+  private runSeparadoresWrite<T>(operation:()=>Promise<T>):Promise<T>{
+    const result=this.separadoresWriteTail.then(operation);
+    this.separadoresWriteTail=result.then(()=>{},()=>{});return result;
+  }
+  public addSeparador(nome:string){return this.runSeparadoresWrite(()=>this.performAddSeparador(nome));}
+  public updateSeparador(id:string,updates:Partial<{nome:string;ativo:boolean}>){return this.runSeparadoresWrite(()=>this.performUpdateSeparador(id,updates));}
+  public bulkUpsertSeparadores(rows:{id?:string;nome:string;ativo?:boolean}[]){return this.runSeparadoresWrite(()=>this.performBulkUpsertSeparadores(rows));}
+  public deleteSeparador(id:string){return this.runSeparadoresWrite(()=>this.performDeleteSeparador(id));}
 
-    const now = new Date().toISOString();
-    const newSep: Separador = {
-      id: `sep_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-      nome: cleanNome,
-      ativo: true,
-      createdAt: now,
-      updatedAt: now
-    };
-    
-    // Atualiza imediatamente na memória local
-    this.data.separadores.push(newSep);
-    
-    // Grava de forma assíncrona/concorrente no Firestore e Upstash sem travar o usuário
-    Promise.all([
-      saveDocumentToFirestore('separadores', newSep.id, newSep),
-      saveSeparadoresToUpstash(this.data.separadores)
-    ]).catch(err => console.warn('Aviso ao sincronizar separador:', err));
-
+  private async performAddSeparador(nome: string): Promise<Separador> {
+    const cleanNome=nome.trim();
+    if(!cleanNome)throw Object.assign(Error('Informe o nome do separador.'),{statusCode:400});
+    const existing=this.data.separadores.find(s=>s.nome.toLowerCase()===cleanNome.toLowerCase());
+    if(existing?.ativo)return existing;
+    const now=new Date().toISOString();
+    const candidate:Separador=existing?{...existing,ativo:true,updatedAt:now}:{id:`sep_${Date.now()}_${randomUUID()}`,nome:cleanNome,ativo:true,createdAt:now,updatedAt:now};
+    if(await saveDocumentToFirestore('separadores',candidate.id,candidate)!==true)throw Error('Cadastro não confirmado no Firestore.');
+    if(existing)Object.assign(existing,candidate);else this.data.separadores.push(candidate);
     this.persist();
-    return newSep;
+    void saveSeparadoresToUpstash(this.data.separadores).catch(()=>console.warn('Cache de separadores pendente; cadastro persistido no Firestore.'));
+    return existing||candidate;
   }
 
-  public async updateSeparador(id: string, updates: Partial<{ nome: string; ativo: boolean }>): Promise<Separador | null> {
-    const sep = this.data.separadores.find(s => s.id === id);
-    if (!sep) return null;
-    const oldNome = sep.nome;
-    if (updates.nome !== undefined) {
-      sep.nome = updates.nome.trim();
-      if (oldNome !== sep.nome) {
-        for (const l of this.data.lancamentos) {
-          if (l.separador_id === id) {
-            l.separador_nome = sep.nome;
-          }
-        }
-      }
-    }
-    if (updates.ativo !== undefined) sep.ativo = updates.ativo;
-    sep.updatedAt = new Date().toISOString();
-
-    // Grava de forma rápida no Firestore e Upstash
-    Promise.all([
-      saveDocumentToFirestore('separadores', sep.id, sep),
-      saveSeparadoresToUpstash(this.data.separadores)
-    ]).catch(err => console.warn('Aviso ao atualizar separador:', err));
-
+  private async performUpdateSeparador(id: string, updates: Partial<{ nome: string; ativo: boolean }>): Promise<Separador | null> {
+    const sep=this.data.separadores.find(s=>s.id===id);if(!sep)return null;
+    if(updates.nome!==undefined&&!updates.nome.trim())throw Object.assign(Error('Informe o nome do separador.'),{statusCode:400});
+    const candidate={...sep,...(updates.nome!==undefined?{nome:updates.nome.trim()}:{}),...(updates.ativo!==undefined?{ativo:updates.ativo}:{}),updatedAt:new Date().toISOString()};
+    if(await saveDocumentToFirestore('separadores',id,candidate)!==true)throw Error('Alteração de separador não confirmada no Firestore.');
+    const renamed=sep.nome!==candidate.nome;Object.assign(sep,candidate);
+    if(renamed)for(const row of this.data.lancamentos)if(row.separador_id===id)row.separador_nome=candidate.nome;
     this.persist();
+    void saveSeparadoresToUpstash(this.data.separadores).catch(()=>console.warn('Cache de separadores pendente; alteração persistida no Firestore.'));
     return sep;
   }
 
-  public async bulkUpsertSeparadores(rows: { id?: string; nome: string; ativo?: boolean }[]): Promise<{ inserted: number; updated: number; total: number }> {
+  private async performBulkUpsertSeparadores(rows: { id?: string; nome: string; ativo?: boolean }[]): Promise<{ inserted: number; updated: number; total: number }> {
+    const staged=this.data.separadores.map(row=>({...row}));
     let inserted = 0;
     let updated = 0;
     const now = new Date().toISOString();
@@ -1235,30 +1274,21 @@ class Database {
       const cleanId = row.id ? String(row.id).trim() : '';
       const isActive = row.ativo !== undefined ? Boolean(row.ativo) : true;
 
-      let existing = cleanId ? this.data.separadores.find(s => s.id.toLowerCase() === cleanId.toLowerCase()) : undefined;
+      let existing = cleanId ? staged.find(s => s.id.toLowerCase() === cleanId.toLowerCase()) : undefined;
       if (!existing) {
-        existing = this.data.separadores.find(s => s.nome.toLowerCase() === cleanName.toLowerCase());
+        existing = staged.find(s => s.nome.toLowerCase() === cleanName.toLowerCase());
       }
 
       if (existing) {
-        const oldNome = existing.nome;
         existing.nome = cleanName;
         existing.ativo = isActive;
         existing.updatedAt = now;
-
-        if (oldNome !== cleanName) {
-          for (const l of this.data.lancamentos) {
-            if (l.separador_id === existing.id) {
-              l.separador_nome = cleanName;
-            }
-          }
-        }
         toSave.push(existing);
         updated++;
       } else {
-        const newId = cleanId && !this.data.separadores.some(s => s.id === cleanId) 
+        const newId = cleanId && !staged.some(s => s.id === cleanId)
           ? cleanId 
-          : `sep_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+          : `sep_${Date.now()}_${randomUUID()}`;
 
         const newSep: Separador = {
           id: newId,
@@ -1267,63 +1297,37 @@ class Database {
           createdAt: now,
           updatedAt: now
         };
-        this.data.separadores.push(newSep);
+        staged.push(newSep);
         toSave.push(newSep);
         inserted++;
       }
     }
 
     if (toSave.length > 0) {
-      await batchSaveToFirestore('separadores', toSave);
+      const unique=[...new Map(toSave.map(row=>[row.id,row])).values()];
+      if(await batchSaveToFirestore('separadores',unique)!==unique.length)throw Error('Importação de separadores não confirmada no Firestore.');
     }
+    const names=new Map(staged.map(row=>[row.id,row.nome]));
+    this.data.separadores=staged;
+    for(const row of this.data.lancamentos)if(names.has(row.separador_id))row.separador_nome=names.get(row.separador_id)!;
     this.persist();
     return { inserted, updated, total: this.data.separadores.length };
   }
 
-  public async deleteSeparador(id: string): Promise<boolean> {
-    const cleanId = (id || '').trim();
-    if (!cleanId) return false;
-
-    if (!this.data.deleted_separadores) {
-      this.data.deleted_separadores = ['flavia', 'flávia'];
-    }
-
-    const removedList = this.data.separadores.filter(s => 
-      s.id === cleanId || 
-      s.id.toLowerCase() === cleanId.toLowerCase() || 
-      s.nome.trim().toLowerCase() === cleanId.toLowerCase()
-    );
-
-    // Registra tombstone para NUNCA recarregar do Firestore ou Upstash
-    for (const rem of removedList) {
-      if (rem.id && !this.data.deleted_separadores.includes(rem.id.toLowerCase())) {
-        this.data.deleted_separadores.push(rem.id.toLowerCase());
-      }
-      if (rem.nome && !this.data.deleted_separadores.includes(rem.nome.trim().toLowerCase())) {
-        this.data.deleted_separadores.push(rem.nome.trim().toLowerCase());
-      }
-    }
-
-    if (!this.data.deleted_separadores.includes(cleanId.toLowerCase())) {
-      this.data.deleted_separadores.push(cleanId.toLowerCase());
-    }
-
-    // Remove da lista em memória
-    this.data.separadores = this.data.separadores.filter(s => 
-      s.id !== cleanId && 
-      s.id.toLowerCase() !== cleanId.toLowerCase() && 
-      s.nome.trim().toLowerCase() !== cleanId.toLowerCase()
-    );
-
-    // Persiste imediatamente no Upstash Redis
-    await saveSeparadoresToUpstash(this.data.separadores).catch(console.warn);
-
-    // Exclui do Firestore
-    for (const rem of removedList) {
-      await deleteDocumentFromFirestore('separadores', rem.id).catch(console.warn);
-    }
-
-    this.persist();
+  private async performDeleteSeparador(id: string): Promise<boolean> {
+    const cleanId=(id||'').trim();if(!cleanId)return false;
+    const removed=this.data.separadores.filter(row=>row.id.toLowerCase()===cleanId.toLowerCase()||row.nome.trim().toLowerCase()===cleanId.toLowerCase());
+    if(!removed.length)return false;
+    // Delete the selected IDs durably before publishing local removal. Errors
+    // are propagated, never swallowed as a successful administrative action.
+    await batchDeleteFromFirestore('separadores',removed.map(row=>row.id));
+    const tombstones=new Set(this.data.deleted_separadores||['flavia','flávia']);
+    for(const row of removed){tombstones.add(row.id.toLowerCase());tombstones.add(row.nome.trim().toLowerCase());}
+    tombstones.add(cleanId.toLowerCase());
+    const ids=new Set(removed.map(row=>row.id));
+    this.data.separadores=this.data.separadores.filter(row=>!ids.has(row.id));
+    this.data.deleted_separadores=[...tombstones];this.persist();
+    void saveSeparadoresToUpstash(this.data.separadores).catch(()=>console.warn('Cache de separadores pendente; exclusão confirmada no Firestore.'));
     return true;
   }
 
@@ -1459,6 +1463,8 @@ class Database {
   }
 
   private async findCaixaByCodeRemote(clean:string):Promise<CaixaBase|undefined>{
+    if(firebasePrimaryTarget())return this.findCaixaByCodeSync(clean); // Complete canonical RAM snapshot: never resurrect a stale Redis alias.
+
 
     // 1. Busca síncrona na memória local
     const inMem = this.findCaixaByCodeSync(clean);
@@ -1845,7 +1851,7 @@ class Database {
    * inventing item quantities or beep times. This is a level-3 admin operation. */
   public async importarPickingAdministrativo(input: unknown, actor: {name:string;email:string}) {
     const bad=(message:string,statusCode=400)=>Object.assign(new Error(message),{statusCode});
-    if(!this.contingenciaAtiva())throw bad('Importação administrativa exige o diário durável de contingência.',503);
+    if(!this.contingenciaAtiva()&&!firebasePrimaryTarget())throw bad('Importação administrativa exige um diário durável confirmado.',503);
     const body=input as {rows?:unknown;allowProvisional?:unknown;day?:unknown;allowInactiveHistorical?:unknown;captureMode?:unknown;correctProductionDate?:unknown};
     if(!body||!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>32)throw bad('Informe de 1 a 32 pedidos por lote.');
     const today=getSaoPauloDateStr(Date.now());
@@ -1972,7 +1978,7 @@ class Database {
   /** Bounded, durable completion of existing provisional rows. No new launch,
    * no changed date/operator, and no fabricated scan time. */
   public async reconciliarPickingAutomatico(){
-    if(this.lancamentosWritesPending||!this.contingenciaAtiva()||!this.caixasBaseStatus.ready||!this.data.lancamentos.some(row=>row.pedidoPendente))return [];
+    if(this.lancamentosWritesPending||(!this.contingenciaAtiva()&&!firebasePrimaryTarget())||!this.caixasBaseStatus.ready||!this.data.lancamentos.some(row=>row.pedidoPendente))return [];
     await this.ensureCaixasAtualizadas();
     await this.recoverPickingBaseVerification();
     if(this.lancamentosWritesPending)return [];
@@ -2805,7 +2811,7 @@ class Database {
     const identity = confirmationIdentity('single', entry, confirmacaoId);
     const receipt = await this.consultarConfirmacao(identity);
     if (receipt) {
-      await this.publishConfirmedLancamentos([receipt.response.lancamento], receipt.tempos, Boolean(receipt.response.pendenteFirebase));
+      if(!receipt.historicalRedis) await this.publishConfirmedLancamentos([receipt.response.lancamento], receipt.tempos, Boolean(receipt.response.pendenteFirebase));
       return { ...receipt.response, replayed: true };
     }
     const sep = this.getSeparadorById(entry.separador_id);
@@ -2880,7 +2886,7 @@ class Database {
     const identity = confirmationIdentity('batch', entries, confirmacaoId);
     const receipt = await this.consultarConfirmacao(identity);
     if (receipt) {
-      await this.publishConfirmedLancamentos(receipt.response.lancamentos, receipt.tempos, Boolean(receipt.response.pendenteFirebase));
+      if(!receipt.historicalRedis) await this.publishConfirmedLancamentos(receipt.response.lancamentos, receipt.tempos, Boolean(receipt.response.pendenteFirebase));
       return { ...receipt.response, replayed: true };
     }
     const results: Lancamento[] = [];
@@ -3018,9 +3024,11 @@ class Database {
   private async commitLancamentoEdits(items: Lancamento[]) {
     if (!items.length) return;
     if (this.contingenciaAtiva()) throw Object.assign(new Error('Edição bloqueada enquanto houver lançamentos pendentes de conciliação.'), {statusCode:503});
-    // One Firestore batch: prevent a reported failure after only part of the edit commits.
-    if (items.length > 400) throw Object.assign(new Error('Edite até 400 lançamentos por vez.'), { status: 400 });
-    this.lancamentosDirtyToken = await marcarMutacaoLancamentos();
+    // The primary-mode persistence helper splits at 150; reject larger edits
+    // here so one reported operation cannot commit only its first chunk.
+    const limit=firebasePrimaryTarget()?150:400;
+    if (items.length > limit) throw Object.assign(new Error(`Edite até ${limit} lançamentos por vez.`), { status: 400, statusCode: 400 });
+    this.lancamentosDirtyToken = firebasePrimaryTarget()?undefined:await marcarMutacaoLancamentos();
     try {
       const saved = await batchSaveToFirestore('lancamentos', items);
       if (saved !== items.length) throw new Error('A edição não foi confirmada pelo Firestore.');
@@ -3035,7 +3043,7 @@ class Database {
     await sharePointOutbox.stage(previousOrders.filter(row=>!this.data.lancamentos.some(l=>l.pedido===row.pedido)),'DELETE').catch(()=>console.error('[SharePoint] Retirada de pedido anterior pendente de auditoria.'));
     await sharePointOutbox.stage(items).catch(()=>console.warn('[SharePoint] Atualização será recuperada pela reconciliação.'));
     try {
-      await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
+      if(!firebasePrimaryTarget())await publicarMutacaoLancamentos(this.data.lancamentos, this.lancamentosDirtyToken, this.data.tempos_operacao);
       this.lancamentosDirtyToken = undefined;
     } catch {
       this.lancamentosRecoveryBlocked = true;
@@ -3058,7 +3066,7 @@ class Database {
       const lotes = [...new Map(removed.filter(l => l.loteConfirmacaoId).map(l => [
         JSON.stringify([l.separador_id, l.loteConfirmacaoId]), {operadorId:l.separador_id,loteId:l.loteConfirmacaoId!,timestampConfirmacao:l.loteConfirmadoEm || l.data}
       ])).values()].filter(lote => !remaining.some(l => l.separador_id === lote.operadorId && l.loteConfirmacaoId === lote.loteId));
-      this.lancamentosDirtyToken = await marcarMutacaoLancamentos();
+      this.lancamentosDirtyToken = firebasePrimaryTarget()?undefined:await marcarMutacaoLancamentos();
       let marks: TempoOperacao[];
       try {
         marks = await excluirLancamentosConfirmados(removed.map(l => l.id), lotes);
@@ -3073,7 +3081,7 @@ class Database {
       for (const t of marks || []) if (!this.data.tempos_operacao.some(x => x.id === t.id)) this.data.tempos_operacao.push(t);
       this.persist();
       try {
-        await publicarMutacaoLancamentos(remaining, this.lancamentosDirtyToken, this.data.tempos_operacao);
+        if(!firebasePrimaryTarget())await publicarMutacaoLancamentos(remaining, this.lancamentosDirtyToken, this.data.tempos_operacao);
         this.lancamentosDirtyToken = undefined;
       } catch (error) {
         this.lancamentosRecoveryBlocked = true;
@@ -3339,20 +3347,12 @@ class Database {
     return this.data.config_tempos_operacao;
   }
 
-  public async updateConfigTemposOperacao(updates: Partial<ConfigTemposOperacao>, autor?: string): Promise<ConfigTemposOperacao> {
-    if (!this.data.config_tempos_operacao) {
-      this.data.config_tempos_operacao = { limiarPausaProlongadaMinutos: 60 };
-    }
-    if (typeof updates.limiarPausaProlongadaMinutos === 'number' && updates.limiarPausaProlongadaMinutos >= 5) {
-      this.data.config_tempos_operacao.limiarPausaProlongadaMinutos = updates.limiarPausaProlongadaMinutos;
-    }
-    this.data.config_tempos_operacao.updatedAt = new Date().toISOString();
-    this.data.config_tempos_operacao.updatedBy = autor || 'Admin';
-
-    saveConfigTemposOperacaoToUpstash(this.data.config_tempos_operacao).catch(console.warn);
-    saveDocumentToFirestore('config', 'tempos_operacao', this.data.config_tempos_operacao).catch(console.warn);
-
-    return this.data.config_tempos_operacao;
+  public async updateConfigTemposOperacao(updates:Partial<ConfigTemposOperacao>,autor?:string):Promise<ConfigTemposOperacao>{
+    const candidate={...(this.data.config_tempos_operacao||{limiarPausaProlongadaMinutos:60}),updatedAt:new Date().toISOString(),updatedBy:autor||'Admin'};
+    if(typeof updates.limiarPausaProlongadaMinutos==='number'&&updates.limiarPausaProlongadaMinutos>=5)candidate.limiarPausaProlongadaMinutos=updates.limiarPausaProlongadaMinutos;
+    await saveDocumentToFirestore('config','tempos_operacao',candidate);
+    this.data.config_tempos_operacao=candidate;
+    void saveConfigTemposOperacaoToUpstash(candidate).catch(console.warn);return candidate;
   }
 
   public async registrarConfirmacaoLote(params: {
@@ -3708,7 +3708,10 @@ class Database {
     return matching.sort((a, b) => b.timestampReinicioMs - a.timestampReinicioMs)[0];
   }
 
-  public async reiniciarMetricasProdutividade(params: {
+  public reiniciarMetricasProdutividade(params: Parameters<Database['performReiniciarMetricasProdutividade']>[0]) {
+    return this.runLancamentosWrite(()=>this.performReiniciarMetricasProdutividade(params));
+  }
+  private async performReiniciarMetricasProdutividade(params: {
     colaboradorId: string; // 'todos' ou ID específico
     periodo: 'hoje' | 'esta_semana';
     adminEmail: string;
@@ -3756,6 +3759,15 @@ class Database {
       criadoEm: nowIso
     };
 
+    const affected=new Set(colaboradoresAfetados.map(c=>c.id));
+    if(firebasePrimaryTarget()){
+      const ids=(this.data.tempos_operacao||[]).filter(record=>{
+        const timestamp=Date.parse(record.timestampConfirmacao),day=getBrazilLocalTime(new Date(timestamp)).date;
+        return timestamp<=nowMs&&day>=dataInicio&&day<=dataFim&&affected.has(record.operadorId);
+      }).map(record=>record.id);
+      const states=(this.data.estados_atividade||[]).filter(e=>affected.has(e.operadorId)).map(e=>({...e,status:'ativo',encerradoEm:null,encerradoPor:null,ociosidadeAdicionalConsolidadaMinutos:0,updatedAt:nowIso}));
+      await resetMigratedMetrics(reinicioRecord,ids,states,[...affected]);
+    }else{
     // O marcador preserva o corte dos relatórios derivados de lançamentos operacionais.
     // Os tempos originais são removidos fisicamente, antes de confirmar sucesso.
     await excluirTemposOperacaoFirestore({
@@ -3764,6 +3776,7 @@ class Database {
       operadorId: params.colaboradorId === 'todos' ? undefined : params.colaboradorId
     });
     await saveDocumentToFirestore('reinicios_produtividade', reinicioRecord.id, reinicioRecord);
+    }
     this.data.tempos_operacao = (this.data.tempos_operacao || []).filter(record => {
       const timestamp = Date.parse(record.timestampConfirmacao);
       const day = getBrazilLocalTime(new Date(timestamp)).date;
@@ -3774,7 +3787,7 @@ class Database {
 
     // 2. Limpa cache de último bipe e encerramento para os colaboradores afetados
     for (const c of colaboradoresAfetados) {
-      await clearOperadorUltimoBip(c.id);
+      try{await clearOperadorUltimoBip(c.id);}catch{console.warn('[Métricas] Limpeza do cache auxiliar adiada; reinício durável preservado.');}
 
       if (this.data.estados_atividade) {
         const est = this.data.estados_atividade.find(e => e.operadorId === c.id);

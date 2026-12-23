@@ -2,7 +2,6 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir, rm } from 'node:fs/promises';
 import { build } from 'esbuild';
-import { pathToFileURL } from 'node:url';
 
 // Exercita a classe real sem credenciais nem gravações em serviços externos.
 const tempDir = new URL('./.caixas-test-build/', import.meta.url);
@@ -13,8 +12,8 @@ const result = await build({
   entryPoints: ['server/db.ts'], bundle: true, platform: 'node', format: 'esm',
   packages: 'external', write: false,
   plugins: [{ name: 'cloud-mocks', setup(b) {
-    b.onLoad({filter:/server\/firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
-    b.onLoad({ filter: /server\/(firebase|redis)\.ts$/ }, async ({ path }) => {
+    b.onLoad({filter:/server[\\/]firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
+    b.onLoad({ filter: /server[\\/](firebase|redis)\.ts$/ }, async ({ path }) => {
       const source = await readFile(path, 'utf8');
       const names = [...source.matchAll(/export\s+(?:async\s+)?function\s+(\w+)/g)].map(m => m[1]);
       const constants = [...source.matchAll(/export\s+const\s+(\w+)/g)].map(m => m[1]);
@@ -27,7 +26,7 @@ const result = await build({
 });
 const compiled = new URL('db.mjs', tempDir);
 await (await import('node:fs/promises')).writeFile(compiled, result.outputFiles[0].text);
-const { db: instance } = await import(pathToFileURL(compiled.pathname).href);
+const { db: instance } = await import(compiled.href);
 const box = (code, pedido = code) => ({ id: `cx_${code}`, caixa: code, pedido, itens: 7, data_captacao: '2026-10-22', updatedAt: '2026-10-23T00:00:00Z' });
 const fresh = () => {
   process.env.CAIXAS_ALLOW_UNVERIFIED_CACHE = 'false';
