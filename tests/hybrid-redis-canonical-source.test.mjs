@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
-const built=await build({entryPoints:['server/hybridRedisCanonicalSource.ts'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'redis-mock',setup(b){b.onLoad({filter:/server[\\/]redis\\.ts$/},()=>({loader:'js',contents:'export function getRedisClient(){return null}'}));}}]});
+const built=await build({entryPoints:['server/hybridRedisCanonicalSource.ts'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'redis-mock',setup(b){b.onLoad({filter:/server[\\/]redis\.ts$/},()=>({loader:'js',contents:'export function getRedisClient(){return null}'}));}}]});
 const {readCanonicalRedisHistory}=await import('data:text/javascript;base64,'+Buffer.from(built.outputFiles[0].text).toString('base64'));
 function fixture(rows=[{id:'a',data:'2026-12-01'}]){
  const raw=JSON.stringify(rows),digest=createHash('sha256').update(raw).digest('hex');
