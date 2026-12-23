@@ -20,6 +20,8 @@ export async function auditFirestoreCollection<T extends {id:string}>(
   if(typeof r!=='string'||!r)throw fail('missing_monotonic_revision');
   return r;
  };
+ // Fence the entire count + pagination + count window, not only pages.
+ const initialRevision=await revision();
  const beforeCount=await port.count();
  if(!Number.isSafeInteger(beforeCount)||beforeCount<0)throw fail('invalid_source_count');
  const snapshot=await loadCompleteHybridPages({
@@ -38,6 +40,9 @@ export async function auditFirestoreCollection<T extends {id:string}>(
  },options);
  if(!port.authenticated())throw fail('identity_expired');
  const afterCount=await port.count();
+ const finalRevision=await revision();
+ if(initialRevision!==snapshot.revision||finalRevision!==initialRevision)
+  throw fail('revision_changed_during_count');
  if(!Number.isSafeInteger(afterCount)||afterCount!==beforeCount||snapshot.rows.length!==afterCount)
   throw fail('count_changed_or_incomplete');
  return snapshot;
