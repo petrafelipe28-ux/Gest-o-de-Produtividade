@@ -1338,7 +1338,7 @@ export async function auditHybridFirestoreCollection(collectionName:'lancamentos
    const data=snap.exists()?snap.data():null;
    return data?.coversAllMutations===true&&typeof data?.revision==='string'?data.revision:null;
   },
-  count:async()=>{const aggregate=await getCountFromServer(query(collection(db,collectionName),limit(1)));return aggregate.data().count;},
+  count:async()=>{const aggregate=await getCountFromServer(collection(db,collectionName));return aggregate.data().count;},
   page:async(afterId:string|null,pageSize:number)=>{
    const base=collection(db,collectionName);
    const constraints:any[]=[orderBy(documentId()),limit(pageSize)];
