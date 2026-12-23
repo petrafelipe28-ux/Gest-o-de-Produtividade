@@ -27,7 +27,9 @@ export async function loadCompleteHybridPages<T extends {id:string}>(
  const rows:T[]=[],ids=new Set<string>(),cursors=new Set<string>();
  let cursor:string|null=null,done=false;
  for(let page=0;page<maxPages;page++){
+  if(await source.revision()!==before)throw fail('source_changed_between_pages');
   const result=await source.page(cursor,pageSize);
+  if(await source.revision()!==before)throw fail('source_changed_between_pages');
   if(!result||!Array.isArray(result.rows)||result.rows.length>pageSize||
     !(result.nextCursor===null||typeof result.nextCursor==='string'))
    throw fail('invalid_page');
