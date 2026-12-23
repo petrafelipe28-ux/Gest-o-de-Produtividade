@@ -10,8 +10,12 @@ export async function auditHybridRedisLaunchSources(sources:{canonical:typeof re
  const client=getRedisClient();
  if(!client)throw fail('redis_unavailable');
  const before=await client.get('upstash:lancamentos:months:v1');
+ const journalBefore=await client.hget('upstash:lancamentos:contingencia:v1','__revision');
+ if(typeof journalBefore!=='string'||!/^\d+$/.test(journalBefore))throw fail('journal_revision_missing');
  const [canonical,journal]=await Promise.all([sources.canonical(client),sources.journal()]);
  if(await client.get('upstash:lancamentos:months:v1')!==before)throw fail('manifest_changed_across_sources');
+ if(journal.revision!==journalBefore||await client.hget('upstash:lancamentos:contingencia:v1','__revision')!==journalBefore)
+  throw fail('journal_changed_across_sources');
  const known=new Map(canonical.rows.map(row=>[row.id,digest(row)]));
  let overlaps=0;const journalOnly:string[]=[];
  for(const row of journal.rows){
