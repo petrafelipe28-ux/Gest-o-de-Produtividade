@@ -22,11 +22,11 @@ export function planHistoricalBatch(
    ids.add(row.id);
  }
  const ordered=[...rows].sort((a,b)=>a.id.localeCompare(b.id,'en'));
+ const cursor=checkpoint?.cursor??null;
+ if(cursor!==null&&!ids.has(cursor))throw Error('Cursor não existe na origem; revisão não é suficiente para garantir integridade.');
  // A revision label alone cannot prove the source was not silently changed.
  const sourceDigest=hash(ordered);
  if(checkpoint&&checkpoint.sourceDigest!==sourceDigest)throw Error('Snapshot histórico alterado desde o checkpoint.');
- const cursor=checkpoint?.cursor??null;
- if(cursor!==null&&!ids.has(cursor))throw Error('Cursor não existe na origem; revisão não é suficiente para garantir integridade.');
  const start=cursor===null?0:ordered.findIndex(row=>row.id===cursor)+1;
  if(checkpoint&&checkpoint.processed!==start)throw Error('Checkpoint divergente da posição do cursor.');
  const selected=ordered.slice(start,start+limit);
