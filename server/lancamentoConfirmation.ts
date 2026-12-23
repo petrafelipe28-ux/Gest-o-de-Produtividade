@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { doc, getDocFromServer, runTransaction } from './firestoreBudget';
 import { getFirestoreDb } from './firebase';
 import {prepareHybridRevisionBump} from './hybridTransactionalRevision';
+import {assertHybridRevisionCoverage} from './hybridRevisionCoverage';
 import type { Lancamento, TempoOperacao } from '../src/types';
 import type { Receipt } from './lancamentosContingencia';
 
@@ -77,6 +78,8 @@ export async function commitLancamentoConfirmation<T>(
     // Opt-in revision protocol: never enable on an uninitialized Firestore marker.
     // The marker read must happen BEFORE the first transaction write.
     const revisionEnabled=process.env.CD_HYBRID_REVISION_WRITER_ENABLED==='true';
+    // A partial marker is unsafe: no writer may advertise global coverage.
+    if(revisionEnabled)assertHybridRevisionCoverage();
     const revisionRef=revisionEnabled?doc(db,'config','hybrid_firestore_revision_v1'):null;
     const revisionSnapshot=revisionRef?await transaction.get(revisionRef):null;
     const previous = new Map<string, TempoOperacao>();
