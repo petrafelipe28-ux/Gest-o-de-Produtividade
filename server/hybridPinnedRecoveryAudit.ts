@@ -33,6 +33,7 @@ export async function recoverVerifiedHybridSnapshot(
  return recoverHybridSnapshot({
   boundary:async()=>boundary,
   redis:async()=>redis,
+  destinationRevisions:sources.destinationRevisions,
   firestore:sources.firestore,
   tombstones:sources.tombstones
  });

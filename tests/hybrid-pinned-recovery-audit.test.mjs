@@ -31,6 +31,7 @@ test('strict offline recovery verifies actual Redis rows before reconciling',asy
  const sources={
   boundary:async()=>({version:1,state:'active',id,sourceRevision:'243',sourceDigest:x.boundary.sourceDigest,activatedAt:'2026-12-23T12:00:00Z'}),
   redis:async()=>x.snapshot,
+  destinationRevisions:async()=>({firestore:'f1',tombstones:'t1'}),
   firestore:async()=>({rows:[{id:'new',count:3}],complete:true,revision:'f1'}),
   tombstones:async()=>({rows:[],complete:true,revision:'t1'})
  };

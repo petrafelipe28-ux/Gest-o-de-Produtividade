@@ -10,7 +10,7 @@ function fixture(){
  const firestore={rows:[{id:'new',items:2}],complete:true,revision:'r1'};
  const tombstones={rows:[],complete:true,revision:'r1'};
  return {marker,redis,firestore,tombstones,adapters:()=>({
-  boundary:async()=>marker,redis:async()=>redis,firestore:async()=>firestore,tombstones:async()=>tombstones
+  boundary:async()=>marker,redis:async()=>redis,destinationRevisions:async()=>({firestore:firestore.revision,tombstones:tombstones.revision}),firestore:async()=>firestore,tombstones:async()=>tombstones
  })};
 }
 test('restart recovers both histories only with durable active boundary',async()=>{
@@ -41,4 +41,15 @@ test('Firestore read outage fails without producing a partial snapshot',async()=
  const x=fixture();const adapter=x.adapters();
  adapter.firestore=async()=>{throw Error('Firestore unavailable');};
  await assert.rejects(recoverHybridSnapshot(adapter),/Firestore unavailable/);
+});
+test('mutation between the Firestore and tombstone scans blocks the mixed snapshot',async()=>{
+ const x=fixture(),adapter=x.adapters();
+ adapter.tombstones=async()=>{x.firestore.revision='r2';return x.tombstones;};
+ await assert.rejects(recoverHybridSnapshot(adapter),/destination_changed_during_recovery/);
+});
+test('refuses missing destination fence and revisions that do not match scans',async()=>{
+ const x=fixture(),missing=x.adapters();delete missing.destinationRevisions;
+ await assert.rejects(recoverHybridSnapshot(missing),/destination_revision_fence_required/);
+ const y=fixture(),mismatch=y.adapters();mismatch.destinationRevisions=async()=>({firestore:'old',tombstones:'r1'});
+ await assert.rejects(recoverHybridSnapshot(mismatch),/destination_changed_during_recovery/);
 });

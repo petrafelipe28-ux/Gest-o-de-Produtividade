@@ -10,6 +10,7 @@ export type HybridSnapshot<T>={rows:readonly T[];complete:boolean;revision:strin
 export type HybridRecoverySources={
  boundary():Promise<HybridBoundary|null>;
  redis():Promise<HybridSnapshot<HybridRow>>;
+ destinationRevisions():Promise<{firestore:string;tombstones:string}>;
  firestore():Promise<HybridSnapshot<HybridRow>>;
  tombstones():Promise<HybridSnapshot<HybridTombstone>>;
 };
@@ -25,10 +26,21 @@ export async function recoverHybridSnapshot(sources:HybridRecoverySources){
  // history cannot be silently combined with new Firestore confirmations.
  const redis=await sources.redis();
  if(!redis.complete||redis.revision!==boundary.sourceRevision||redis.digest!==boundary.sourceDigest)throw fail('source_changed_or_incomplete');
+ // Separate stable collection scans are not necessarily a coherent pair: a
+ // deletion can commit after the launch scan and before the tombstone scan.
+ // Both markers must cover every mutation and fence the entire read window.
+ if(typeof sources.destinationRevisions!=='function')throw fail('destination_revision_fence_required');
+ const before=await sources.destinationRevisions();
+ if(!before||typeof before.firestore!=='string'||!before.firestore||typeof before.tombstones!=='string'||!before.tombstones)
+  throw fail('destination_revision_fence_required');
  const firestore=await sources.firestore();
  const tombstones=await sources.tombstones();
  if(!firestore.complete||!tombstones.complete||!firestore.revision||!tombstones.revision)
   throw fail('destination_incomplete');
+ const after=await sources.destinationRevisions();
+ if(!after||before.firestore!==after.firestore||before.tombstones!==after.tombstones||
+    firestore.revision!==before.firestore||tombstones.revision!==before.tombstones)
+  throw fail('destination_changed_during_recovery');
  const merged=reconcileHybridRows({
   redisHistorical:redis.rows,firestoreRows:firestore.rows,tombstones:tombstones.rows,
   boundaryId:boundary.id,sourceComplete:redis.complete,
