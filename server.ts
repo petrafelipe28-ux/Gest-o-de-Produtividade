@@ -2619,7 +2619,7 @@ async function startServer() {
     setInterval(()=>resourceBudget.memorySnapshot(true),15_000).unref();
     setInterval(()=>void resourceBudget.refreshProvider(),300_000).unref();
     setInterval(()=>console.info('[Consumo] rotinas:',JSON.stringify(getDbUsage())),15*60_000).unref();
-    if(!redisPrimary&&process.env.FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED==='true'&&process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
+    if(!redisPrimary&&process.env.FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED==='true'&&process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'&&process.env.LANCAMENTOS_FUTUROS_SOMENTE_FIRESTORE!=='true'){
       let running=false;
       const mirror=async()=>{
         if(running||!operationalDataReady())return;
