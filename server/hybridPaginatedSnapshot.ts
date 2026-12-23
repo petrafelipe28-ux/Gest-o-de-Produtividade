@@ -17,16 +17,18 @@ export type PaginatedSource<T>={
 };
 const fail=(reason:string)=>Object.assign(Error('HYBRID_PAGE_BLOCKED: '+reason),{code:'HYBRID_PAGE_BLOCKED',statusCode:503});
 export async function loadCompleteHybridPages<T extends {id:string}>(
- source:PaginatedSource<T>,opts:{pageSize?:number;maxPages?:number;maxRows?:number}={}
+ source:PaginatedSource<T>,opts:{pageSize?:number;maxPages?:number;maxRows?:number;requireCount?:boolean}={}
 ):Promise<HybridSnapshot<T>>{
  const pageSize=opts.pageSize??250,maxPages=opts.maxPages??10000,maxRows=opts.maxRows??200000;
  if(!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>1000||
  !Number.isSafeInteger(maxPages)||maxPages<1||
  !Number.isSafeInteger(maxRows)||maxRows<1)throw fail('invalid_limits');
+ if(opts.requireCount===true&&typeof source.count!=='function')throw fail('source_count_required');
  const before=await source.revision();
  if(typeof before!=='string'||!before)throw fail('missing_revision');
  const countBefore=source.count?await source.count():undefined;
  if(countBefore!==undefined&&(!Number.isSafeInteger(countBefore)||countBefore<0||countBefore>maxRows))throw fail('invalid_source_count');
+ if(opts.requireCount===true&&countBefore===undefined)throw fail('source_count_required');
  const digestBefore=source.digest?await source.digest():undefined;
  if(digestBefore!==undefined&&!/^[a-f0-9]{64}$/.test(digestBefore))throw fail('invalid_digest');
  const rows:T[]=[],ids=new Set<string>(),cursors=new Set<string>();
@@ -52,6 +54,7 @@ export async function loadCompleteHybridPages<T extends {id:string}>(
  const after=await source.revision();
  if(before!==after)throw fail('source_changed_during_scan');
  const countAfter=source.count?await source.count():undefined;
+ if(opts.requireCount===true&&countAfter===undefined)throw fail('source_count_required');
  if(countBefore!==countAfter)throw fail('source_count_changed_during_scan');
  if(countAfter!==undefined&&rows.length!==countAfter)throw fail('source_count_mismatch');
  const digestAfter=source.digest?await source.digest():undefined;
