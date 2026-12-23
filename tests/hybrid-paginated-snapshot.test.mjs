@@ -90,3 +90,28 @@ test('row limit exactly equal to full snapshot size is allowed',async()=>{
  const x=fixture(),snapshot=await loadCompleteHybridPages(x.source,{pageSize:1,maxRows:2});
  assert.deepEqual(snapshot.rows.map(r=>r.id),['a','b']);
 });
+
+test('authoritative count must match all paginated rows',async()=>{
+ const x=fixture();x.source.count=async()=>3;
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/source_count_mismatch/);
+});
+test('source count mutation during scan fails closed',async()=>{
+ const x=fixture();let count=2;x.source.count=async()=>count;
+ const page=x.source.page;
+ x.source.page=async(...args)=>{const result=await page(...args);count=3;return result;};
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/source_count_changed_during_scan/);
+});
+test('invalid or excessive authoritative count rejects before reading pages',async()=>{
+ for(const count of [-1,1.5,3]){
+  const x=fixture();let calls=0;const page=x.source.page;
+  x.source.count=async()=>count;
+  x.source.page=async(...args)=>{calls++;return page(...args);};
+  await assert.rejects(loadCompleteHybridPages(x.source,{maxRows:2}),/invalid_source_count/);
+  assert.equal(calls,0);
+ }
+});
+test('matching authoritative count permits complete snapshot',async()=>{
+ const x=fixture();x.source.count=async()=>2;
+ const result=await loadCompleteHybridPages(x.source,{pageSize:1});
+ assert.equal(result.rows.length,2);
+});
