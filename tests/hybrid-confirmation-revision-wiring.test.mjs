@@ -21,3 +21,14 @@ test('global revision coverage remains blocked for incomplete writer paths',asyn
  assert.match(coverage,/'server\/firestoreBudget.ts:runTransaction':false/);
  assert.match(coverage,/'server\/lancamentoConfirmation.ts:commitLancamentoConfirmation':false/);
 });
+
+test('picking revision uses same opt-in marker and no bump on receipt replay',async()=>{
+ const picking=await readFile(new URL('../server/firestorePickingJournal.ts',import.meta.url),'utf8');
+ const start=picking.indexOf('export async function commitFirestorePicking');
+ const end=picking.indexOf('export async function recoverFirestorePicking',start);
+ const body=picking.slice(start,end);
+ assert.ok(body.indexOf('if(saved.exists())')<body.indexOf('const revisionEnabled='));
+ assert.ok(body.indexOf('tx.get(revisionRef)')<body.indexOf('tx.set(reference,receipt)'));
+ assert.match(body,/prepareHybridRevisionBump\(revisionTx,revisionRef/);
+ assert.match(body,/CD_HYBRID_REVISION_WRITER_ENABLED/);
+});
