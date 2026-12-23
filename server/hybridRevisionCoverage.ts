@@ -10,6 +10,10 @@ export const HYBRID_FIRESTORE_WRITE_PATHS={
  'server/db.ts:commitLancamentoEdits':false,
  'server/db.ts:bulkDeleteLancamentos':false,
  'server/firebase.ts:reset-and-recovery-writes':false,
+ 'server/firestoreBudget.ts:setDoc':false,
+ 'server/firestoreBudget.ts:deleteDoc':false,
+ 'server/firestoreBudget.ts:writeBatch':false,
+ 'server/firestoreBudget.ts:runTransaction':false,
 } as const;
 export function assertHybridRevisionCoverage(paths:Record<string,boolean>=HYBRID_FIRESTORE_WRITE_PATHS){
  const missing=Object.entries(paths).filter(([,covered])=>covered!==true).map(([name])=>name);
