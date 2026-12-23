@@ -1,0 +1,23 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const src=await readFile(new URL('../server/lancamentoConfirmation.ts',import.meta.url),'utf8');
+const start=src.indexOf('export async function commitLancamentoConfirmation');
+const end=src.indexOf('export async function espelharContingenciaFirebase',start);
+const body=src.slice(start,end);
+test('new confirmation revision protocol is opt-in and leaves default writer unchanged',()=>{
+ assert.match(body,/CD_HYBRID_REVISION_WRITER_ENABLED/);
+ assert.match(body,/revisionEnabled\?doc\(db,'config','hybrid_firestore_revision_v1'\):null/);
+ assert.match(body,/if\(revisionRef&&revisionSnapshot\)/);
+});
+test('reads revision marker before transaction writes, bumps only on non-replayed writes',()=>{
+ assert.ok(body.indexOf('if (existing) return')<body.indexOf('const revisionEnabled='));
+ assert.ok(body.indexOf('transaction.get(revisionRef)')<body.indexOf('transaction.set(receiptRef, receipt)'));
+ assert.ok(body.indexOf('prepareHybridRevisionBump(')>body.indexOf('transaction.set(receiptRef, receipt)'));
+ assert.match(body,/prepareHybridRevisionBump\(revisionTx,revisionRef/);
+});
+test('global revision coverage remains blocked for incomplete writer paths',async()=>{
+ const coverage=await readFile(new URL('../server/hybridRevisionCoverage.ts',import.meta.url),'utf8');
+ assert.match(coverage,/'server\/firestoreBudget.ts:runTransaction':false/);
+ assert.match(coverage,/'server\/lancamentoConfirmation.ts:commitLancamentoConfirmation':false/);
+});
