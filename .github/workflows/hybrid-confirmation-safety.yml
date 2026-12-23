@@ -1,0 +1,27 @@
+name: Hybrid migration - safe code validation
+on:
+  pull_request:
+    paths:
+      - 'server/lancamentoConfirmation.ts'
+      - 'server/firestoreLaunchJournal.ts'
+      - 'tests/lancamento-confirmation.test.mjs'
+      - '.github/workflows/hybrid-confirmation-safety.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --include=dev
+      - run: npm run lint
+      - run: node --test tests/lancamento-confirmation.test.mjs
+      - run: npm run build
