@@ -40,6 +40,7 @@ on:
       - 'tests/hybrid-historical-journal-source.test.mjs'
       - 'tests/hybrid-redis-canonical-source.test.mjs'
       - 'tests/hybrid-redis-cross-source-audit.test.mjs'
+      - 'tests/hybrid-confirmation-revision-wiring.test.mjs'
       - 'tests/hybrid-firestore-audit.test.mjs'
       - 'tests/hybrid-transactional-revision.test.mjs'
       - 'tests/hybrid-revision-coverage.test.mjs'
@@ -66,7 +67,7 @@ jobs:
           cache: npm
       - run: npm ci --include=dev
       - run: npm run lint
-      - run: node --test tests/lancamento-confirmation.test.mjs tests/firestore-caixas.test.mjs tests/firebase-primary-db.test.mjs tests/hybrid-cutover-preflight.test.mjs tests/hybrid-boundary.test.mjs tests/hybrid-read-reconciliation.test.mjs tests/hybrid-deletion-fence.test.mjs tests/hybrid-startup-guard.test.mjs tests/hybrid-recovery-coordinator.test.mjs tests/hybrid-paginated-snapshot.test.mjs tests/hybrid-recovery-integration.test.mjs tests/hybrid-redis-journal-audit.test.mjs tests/hybrid-firestore-audit.test.mjs tests/hybrid-transactional-revision.test.mjs tests/hybrid-revision-coverage.test.mjs tests/hybrid-writer-inventory.test.mjs tests/hybrid-snapshot-digest.test.mjs tests/hybrid-pinned-recovery-audit.test.mjs tests/historical-reconciliation-planner.test.mjs tests/cd-migration-executor-preflight.test.mjs tests/hybrid-historical-confirmation-routing.test.mjs tests/hybrid-historical-journal-source.test.mjs tests/hybrid-redis-canonical-source.test.mjs tests/hybrid-redis-cross-source-audit.test.mjs
+      - run: node --test tests/lancamento-confirmation.test.mjs tests/firestore-caixas.test.mjs tests/firebase-primary-db.test.mjs tests/hybrid-cutover-preflight.test.mjs tests/hybrid-boundary.test.mjs tests/hybrid-read-reconciliation.test.mjs tests/hybrid-deletion-fence.test.mjs tests/hybrid-startup-guard.test.mjs tests/hybrid-recovery-coordinator.test.mjs tests/hybrid-paginated-snapshot.test.mjs tests/hybrid-recovery-integration.test.mjs tests/hybrid-redis-journal-audit.test.mjs tests/hybrid-firestore-audit.test.mjs tests/hybrid-transactional-revision.test.mjs tests/hybrid-revision-coverage.test.mjs tests/hybrid-writer-inventory.test.mjs tests/hybrid-snapshot-digest.test.mjs tests/hybrid-pinned-recovery-audit.test.mjs tests/historical-reconciliation-planner.test.mjs tests/cd-migration-executor-preflight.test.mjs tests/hybrid-historical-confirmation-routing.test.mjs tests/hybrid-historical-journal-source.test.mjs tests/hybrid-redis-canonical-source.test.mjs tests/hybrid-redis-cross-source-audit.test.mjs tests/hybrid-confirmation-revision-wiring.test.mjs
       - name: Migration batch planner synthetic self-test
         run: node scripts/cd-migration-batch-plan.mjs --self-test
       - name: Historical reconciliation synthetic self-test
