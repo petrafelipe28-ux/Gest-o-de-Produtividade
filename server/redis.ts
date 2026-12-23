@@ -922,6 +922,7 @@ export async function auditHistoricalContingencyJournal(){
  const {scanRedisJournalReceipts}=await import('./hybridRedisJournalAudit');
  return scanRedisJournalReceipts({
   hget:(key,field)=>client.hget(key,field),
+  hlen:key=>client.hlen(key),
   hscan:(key,cursor,match,pattern,count,size)=>client.hscan(key,cursor,match,pattern,count,size)
  });
 }
