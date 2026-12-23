@@ -14,12 +14,12 @@ function fixture(){
 test('collects every page and fences with final revision',async()=>{
  const x=fixture(),result=await loadCompleteHybridPages(x.source,{pageSize:1});
  assert.deepEqual(result.rows.map(x=>x.id),['a','b']);assert.equal(result.complete,true);
- assert.equal(result.revision,'r1');assert.equal(x.reads(),2);
+ assert.equal(result.revision,'r1');assert.equal(x.reads(),6);
 });
 test('source mutation during pagination blocks partial recovery',async()=>{
  const x=fixture(),old=x.source.page;
  x.source.page=async(cursor)=>{const result=await old(cursor);if(cursor==='a')x.change('r2');return result;};
- await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/source_changed_during_scan/);
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/source_changed_between_pages/);
 });
 test('duplicate IDs across pages are rejected',async()=>{
  const x=fixture();x.pages.set('a',{rows:[{id:'a'}],nextCursor:null});
@@ -58,4 +58,18 @@ test('digest mutation with unchanged revision fails closed',async()=>{
 test('invalid trusted digest is rejected',async()=>{
  const x=fixture();x.source.digest=async()=>'not-a-digest';
  await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/invalid_digest/);
+});
+
+test('revision mutation inside first page prevents fetching second page',async()=>{
+ const x=fixture(),page=x.source.page;let calls=0;
+ x.source.page=async(...args)=>{calls++;const result=await page(...args);x.change('r2');return result;};
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/source_changed_between_pages/);
+ assert.equal(calls,1);
+});
+test('revision mutation before second page prevents its fetch',async()=>{
+ const x=fixture(),revision=x.source.revision,page=x.source.page;let checks=0,calls=0;
+ x.source.revision=async()=>{checks++;return checks>=4?'r2':revision();};
+ x.source.page=async(...args)=>{calls++;return page(...args);};
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/source_changed_between_pages/);
+ assert.equal(calls,1);
 });
