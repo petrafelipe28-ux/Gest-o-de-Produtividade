@@ -4,7 +4,10 @@ on:
     paths:
       - 'server/lancamentoConfirmation.ts'
       - 'server/firestoreLaunchJournal.ts'
+      - 'server/firestorePickingJournal.ts'
+      - 'server/hybridCutoverPreflight.ts'
       - 'tests/lancamento-confirmation.test.mjs'
+      - 'tests/hybrid-cutover-preflight.test.mjs'
       - '.github/workflows/hybrid-confirmation-safety.yml'
   workflow_dispatch:
 permissions:
@@ -23,5 +26,5 @@ jobs:
           cache: npm
       - run: npm ci --include=dev
       - run: npm run lint
-      - run: node --test tests/lancamento-confirmation.test.mjs
+      - run: node --test tests/lancamento-confirmation.test.mjs tests/hybrid-cutover-preflight.test.mjs
       - run: npm run build
