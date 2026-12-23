@@ -25,3 +25,13 @@ test('duplicate IDs and missing authoritative manifest fail closed',async()=>{
  const f=fixture([{id:'a',data:'2026-12-01'},{id:'a',data:'2026-12-01'}]);await assert.rejects(readCanonicalRedisHistory(f.port),/duplicate_row/);
  await assert.rejects(readCanonicalRedisHistory({get:async()=>null}),/manifest_missing/);
 });
+
+test('rejects unsorted rows, cross-partition dates and untrusted manifest counts',async()=>{
+ const unsorted=fixture([{id:'b',data:'2026-12-01'},{id:'a',data:'2026-12-01'}]);
+ await assert.rejects(readCanonicalRedisHistory(unsorted.port),/invalid_or_duplicate_row/);
+ const wrongMonth=fixture([{id:'a',data:'2026-11-01'}]);
+ await assert.rejects(readCanonicalRedisHistory(wrongMonth.port),/invalid_or_duplicate_row/);
+ const wrongCount=fixture();const key=[...wrongCount.map.keys()][1];
+ wrongCount.map.set('upstash:lancamentos:months:v1',JSON.stringify({version:1,parts:[{month:'2026-12',key,count:2}]}));
+ await assert.rejects(readCanonicalRedisHistory(wrongCount.port),/partition_count_mismatch/);
+});
