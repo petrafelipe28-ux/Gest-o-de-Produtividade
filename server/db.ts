@@ -14,7 +14,7 @@ import { collection, query, where, getDocsFromServer, doc, getDocFromServer, lim
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import { LaunchIndex, BoxStatsIndex } from './launchIndex';
 import {sharePointOutbox} from './sharepointOutbox';
-import { modoContingencia, readContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, retirarLucasProvisorios11, reconciliarDiario673, reconciliarDiarioPicking, recoverPickingCompletions, type Receipt, type Identity } from './lancamentosContingencia';
+import { modoContingencia, readContingencia, readHistoricalContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, retirarLucasProvisorios11, reconciliarDiario673, reconciliarDiarioPicking, recoverPickingCompletions, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
 import { CAIXAS_IMPORTACAO_PENDENTE_KEY, parseCaixasPendentes, combinarCaixasPendentes } from './caixasImportacaoPendente';
 import { buildWorkbook } from './workbook';
@@ -580,6 +580,14 @@ class Database {
     for (const t of r.tempos) if (!this.data.tempos_operacao.some(old => old.id === t.id)) this.data.tempos_operacao.unshift(t);
   }
   private async consultarConfirmacao(identity: Identity): Promise<any> {
+    if(firebasePrimaryTarget()){
+      // Firestore owns new receipts; Redis is read-only for pre-boundary retries.
+      // Never treat a Firestore read failure as a missing receipt.
+      const current=await getLancamentoConfirmation(identity);
+      if(current)return current;
+      const historical=await readHistoricalContingencia(identity);
+      return historical?{...historical,response:{...historical.response,pendenteFirebase:false}}:null;
+    }
     const pending = await readContingencia(identity);
     if (pending) {
       return { ...pending, response: { ...pending.response, pendenteFirebase: true } };
