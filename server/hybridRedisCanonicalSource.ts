@@ -17,7 +17,7 @@ export async function readCanonicalRedisHistory(port:CanonicalReadPort|null,limi
  if(manifest?.version!==1||!Array.isArray(manifest.parts)||manifest.parts.length>maxParts)throw fail('invalid_manifest');
  const rows:HybridRow[]=[],ids=new Set<string>(),months=new Set<string>();
  for(const part of manifest.parts){
-  if(!part||typeof part.month!=='string'||!^(\d{4}-(0[1-9]|1[0-2])|sem-data)$/.test(part.month)||
+  if(!part||typeof part.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$|^sem-data$/.test(part.month)||
    typeof part.key!=='string'||!new RegExp('^upstash:lancamentos:month:'+part.month+':[a-f0-9]{64}$').test(part.key)||
    !Number.isSafeInteger(part.count)||part.count<0||months.has(part.month))throw fail('invalid_partition_metadata');
   months.add(part.month);
