@@ -7,6 +7,7 @@ const fail=(reason:string)=>Object.assign(Error('HYBRID_FIRESTORE_AUDIT_BLOCKED:
 export type FirestoreAuditPort<T extends {id:string}>={
  authenticated():boolean;
  revision():Promise<string|null>;
+ count():Promise<number>;
  page(afterId:string|null,limit:number):Promise<readonly T[]>;
 };
 export async function auditFirestoreCollection<T extends {id:string}>(
@@ -19,7 +20,9 @@ export async function auditFirestoreCollection<T extends {id:string}>(
   if(typeof r!=='string'||!r)throw fail('missing_monotonic_revision');
   return r;
  };
- return loadCompleteHybridPages({
+ const beforeCount=await port.count();
+ if(!Number.isSafeInteger(beforeCount)||beforeCount<0)throw fail('invalid_source_count');
+ const snapshot=await loadCompleteHybridPages({
   revision,
   page:async(cursor,limit)=>{
    if(!port.authenticated())throw fail('identity_expired');
@@ -33,4 +36,9 @@ export async function auditFirestoreCollection<T extends {id:string}>(
    return {rows,nextCursor:rows.length===limit?last:null};
   }
  },options);
+ if(!port.authenticated())throw fail('identity_expired');
+ const afterCount=await port.count();
+ if(!Number.isSafeInteger(afterCount)||afterCount!==beforeCount||snapshot.rows.length!==afterCount)
+  throw fail('count_changed_or_incomplete');
+ return snapshot;
 }
