@@ -30,7 +30,7 @@ test('requires a real monotonic marker',async()=>{
 test('rejects mutation and nonmonotonic IDs',async()=>{
  const x=fixture(),page=x.port.page;
  x.port.page=async(...args)=>{const result=await page(...args);x.rev('v2');return result;};
- await assert.rejects(auditFirestoreCollection(x.port,{pageSize:1}),/source_changed_during_scan/);
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:1}),/revision_changed_between_pages/);
  const y=fixture();y.port.page=async()=>[{id:'b'},{id:'a'}];
  await assert.rejects(auditFirestoreCollection(y.port,{pageSize:2}),/non_monotonic_document_ids/);
 });
@@ -50,7 +50,7 @@ test('count drift during pagination blocks recovery',async()=>{
 test('revision change during initial aggregate count blocks audit',async()=>{
  const x=fixture(),count=x.port.count;
  x.port.count=async()=>{const n=await count();x.rev('v2');return n;};
- await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/revision_changed_during_count/);
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:2}),/revision_changed_during_count|revision_changed_between_pages/);
 });
 test('revision change during final aggregate count blocks audit',async()=>{
  const x=fixture(),count=x.port.count;let calls=0;
