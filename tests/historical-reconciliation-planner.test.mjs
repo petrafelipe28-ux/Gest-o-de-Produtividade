@@ -18,7 +18,7 @@ test('rejects revision change',()=>{
 });
 test('rejects edited prefix even with unchanged revision',()=>{
  const first=planHistoricalBatch(rows,'243',null,1);
- assert.throws(()=>planHistoricalBatch([{id:'a',items:99},...rows.slice(1)],'243',first.next),/Prefixo histórico alterado/);
+ assert.throws(()=>planHistoricalBatch(rows.map(r=>r.id==='a'?{...r,items:99}:r),'243',first.next),/Prefixo histórico alterado/);
 });
 test('rejects disappeared cursor',()=>{
  const first=planHistoricalBatch(rows,'243',null,1);
