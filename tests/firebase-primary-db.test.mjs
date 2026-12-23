@@ -9,3 +9,11 @@ test('canonical boot preserves existing credentials, never seeds a default admin
 test('missing canonical code or order never resurrects stale Redis aliases',async()=>{const f=setup();await f.db.initialize();assert.equal(await f.db.findCaixaByCode('1'),box);assert.equal(await f.db.findCaixaByCode('2'),box);assert.equal(await f.db.findCaixaByCode('deleted'),undefined);});
 test('reload follows only the canonical source and retains a legitimately empty base without legacy overlays',async()=>{const f=setup();await f.db.initialize();f.replace([]);await f.db.recarregarCaixasBase();assert.deepEqual(f.db.getCaixasBase(),[]);assert.equal(await f.db.findCaixaByCode('1'),undefined);});
 test('failed canonical recovery does not fall back to old source or seed accounts',async()=>{const f=setup();globalThis.__newDbMocks.carregarEstadoMigradoFirestore=async()=>{throw Error('canonical offline');};await assert.rejects(f.db.initialize(),/offline/);assert.equal(f.db.hasRecoveredOperationalData(),false);});
+test('primary-mode edit rejects more than one atomic persistence chunk before writing',async()=>{
+ const f=setup();await f.db.initialize();let calls=0;
+ globalThis.__newDbMocks.batchSaveToFirestore=async()=>{calls++;throw Error('must not write');};
+ f.db.data.lancamentos=Array.from({length:151},(_,i)=>({id:`launch-${i}`,caixa:`box-${i}`,pedido:`order-${i}`,itens:1,separador_id:'s1',data:'2026-12-23T12:00:00Z'}));
+ const original=structuredClone(f.db.data.lancamentos);
+ await assert.rejects(f.db.bulkUpdateLancamentos(original.map(row=>row.id),{observacoes:'updated'}),/até 150/);
+ assert.equal(calls,0);assert.deepEqual(f.db.data.lancamentos,original);
+});

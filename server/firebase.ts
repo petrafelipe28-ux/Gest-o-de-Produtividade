@@ -32,6 +32,7 @@ import {
   getCountFromServer 
 } from './firestoreBudget';
 import { randomUUID,createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { loadDurableCaixasFromUpstash, saveDurableCaixasToUpstash, patchDurableCaixasInUpstash } from './redis';
 import fs from 'fs';
 import path from 'path';
@@ -1123,30 +1124,52 @@ export async function salvarZeragemMetricas(
 export async function excluirLancamentosConfirmados(ids: string[], lotes: {operadorId: string; loteId: string; timestampConfirmacao: string}[]) {
   const db = getFirestoreDb();
   if (!db) throw new Error('Firestore indisponível. Exclusão não confirmada.');
+  if(ids.length>500)throw new Error('Seleção muito grande. Exclua menos lançamentos por vez.');
   const marks: any[] = [];
+  const expectedTimes=new Map<string,any|null>();
+  let readPages=0;
   for (const lote of lotes) {
-    const snap = await getDocsFromServer(query(collection(db, 'tempos_operacao'), where('loteId', '==', lote.loteId)));
     let matched = false;
-    for (const item of snap.docs) {
-      const data = item.data();
-      if (data.operadorId === lote.operadorId) { marks.push({...data, id:item.id, loteExcluido:true}); matched = true; }
+    let cursor: any = null;
+    do {
+      if(++readPages>25)throw Object.assign(Error('Consulta de tempos excedeu o limite seguro. Exclua menos lotes por vez.'),{statusCode:503});
+      const constraints:any[]=[where('loteId','==',lote.loteId),orderBy(documentId()),limit(400)];
+      if(cursor)constraints.push(startAfter(cursor));
+      const snap=await getDocsFromServer(query(collection(db,'tempos_operacao'),...constraints));
+      for (const item of snap.docs) {
+        const data=item.data();
+        if(data.operadorId===lote.operadorId){
+          if(expectedTimes.has(item.id))throw Object.assign(Error('Tempo repetido na seleção.'),{statusCode:409});
+          expectedTimes.set(item.id,data);
+          marks.push({...data,id:item.id,loteExcluido:true});matched=true;
+          // Do not start the deletion if all writes cannot fit atomically.
+          if(ids.length+marks.length>500)throw new Error('Seleção muito grande. Exclua menos lançamentos por vez.');
+        }
+      }
+      cursor=snap.docs.length===400?snap.docs[snap.docs.length-1]:null;
+    } while(cursor);
+    if (!matched) {
+      const id=`deleted_${encodeURIComponent(lote.operadorId)}_${lote.loteId}`;
+      if(expectedTimes.has(id))throw Object.assign(Error('Tempo repetido na seleção.'),{statusCode:409});
+      expectedTimes.set(id,null);
+      marks.push({...lote,id,loteExcluido:true});
     }
-    if (!matched) marks.push({...lote, id:`deleted_${encodeURIComponent(lote.operadorId)}_${lote.loteId}`, loteExcluido:true});
+    if(ids.length+marks.length>500)throw new Error('Seleção muito grande. Exclua menos lançamentos por vez.');
   }
   if (ids.length + marks.length > 500) throw new Error('Seleção muito grande. Exclua menos lançamentos por vez.');
-  if(firebasePrimaryTarget()){
-    return runTransaction(db,async tx=>{
-      const prepared=await prepareLaunchJournal(tx,db,[],ids);
-      ids.forEach(id=>tx.delete(doc(db,'lancamentos',id)));
-      marks.forEach(item=>tx.set(doc(db,'tempos_operacao',item.id),item));
-      applyLaunchJournal(tx,db,prepared,ids.length+marks.length);return marks;
-    });
-  }
-  const batch = writeBatch(db);
-  ids.forEach(id => batch.delete(doc(db, 'lancamentos', id)));
-  marks.forEach(item => batch.set(doc(db, 'tempos_operacao', item.id), item));
-  await batch.commit();
-  return marks;
+  return runTransaction(db,async tx=>{
+    const prepared=firebasePrimaryTarget()?await prepareLaunchJournal(tx,db,[],ids):null;
+    // A page can become stale before the write. Reread the actual documents in
+    // the committing transaction and refuse to overwrite concurrent changes.
+    for(const [id,expected] of expectedTimes){
+      const current=await tx.get(doc(db,'tempos_operacao',id));
+      if(expected===null?current.exists():!current.exists()||!isDeepStrictEqual(current.data(),expected))
+        throw Object.assign(Error('Tempo alterado durante a exclusão; recarregue e tente novamente.'),{statusCode:409});
+    }
+    ids.forEach(id=>tx.delete(doc(db,'lancamentos',id)));
+    marks.forEach(item=>tx.set(doc(db,'tempos_operacao',item.id),item));
+    applyLaunchJournal(tx,db,prepared,ids.length+marks.length);return marks;
+  });
 }
 
 

@@ -44,14 +44,14 @@ const result = await build({
              if(globalThis.__transactionFails) throw Error('permission-denied');
              globalThis.__operations=operations; return result;
            };
-           export const deleteDoc=()=>{}; export const writeBatch=()=>({delete:ref=>globalThis.__deletedRefs.push(ref),commit:async()=>{if(globalThis.__deleteFails)throw Error('permission-denied');}});
+           export const deleteDoc=()=>{}; export const writeBatch=()=>({delete:ref=>globalThis.__deletedRefs.push(ref),set:(ref,value)=>globalThis.__setRefs.push([ref,value]),commit:async()=>{if(globalThis.__deleteFails)throw Error('permission-denied');}});
            export const where=(field,op,value)=>({field,op,value}); export const getCountFromServer=()=>({data:()=>({count:globalThis.__count})});`
     }));
   }}]
 });
 const compiled = new URL('firebase.mjs', tempDir);
 await writeFile(compiled, result.outputFiles[0].text);
-const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas, syncFromFirestore, excluirTemposOperacaoFirestore } = await import(compiled.href);
+const { lerColecaoCompletaCaixasFirestore: carregarTodasCaixasFirestore, carregarTodasCaixasFirestore: loadOptimized, saveDocumentToFirestore, deleteDocumentFromFirestore, batchSaveToFirestore, checkpointCaixasRestauradas, syncFromFirestore, excluirTemposOperacaoFirestore, excluirLancamentosConfirmados } = await import(compiled.href);
 const realNow = Date.now;
 let clock = realNow();
 beforeEach(() => { clock += 24 * 60 * 60_000; Date.now = () => clock; globalThis.__cache={}; globalThis.__readDoc=undefined; globalThis.__count=0; globalThis.__transactionFails=false; globalThis.__operations=[]; });
@@ -250,6 +250,45 @@ test('exclusão física consulta só tempos no período e propaga falha de confi
  globalThis.__deleteFails=true;
  await assert.rejects(excluirTemposOperacaoFirestore(filtro),/permission-denied/);
  globalThis.__deleteFails=false;
+});
+
+test('exclusão de lançamentos pagina todos os tempos antes de iniciar o lote',async()=>{
+ const previous=process.env.FIRESTORE_BACKEND_TARGET;delete process.env.FIRESTORE_BACKEND_TARGET;
+ try{
+  globalThis.__deletedRefs=[];globalThis.__setRefs=[];globalThis.__deleteFails=false;
+  const docs=Array.from({length:401},(_,i)=>({id:'time_'+i,data:()=>({operadorId:'operator',loteId:'batch'} )}));
+  globalThis.__readDoc=ref=>{const item=docs.find(doc=>doc.id===ref.id);return item?snap(item.data()):{exists:()=>false};};
+  let reads=0;globalThis.__readCaixas=async q=>{
+   reads++;assert.equal(q.name,'tempos_operacao');assert.equal(q.constraints.find(c=>c.count)?.count,400);
+   assert.equal(q.constraints.find(c=>c.order)?.order,'__name__');
+   const cursor=q.constraints.find(c=>c.cursor)?.cursor,start=cursor?docs.indexOf(cursor)+1:0;
+   return {docs:docs.slice(start,start+400)};
+  };
+  const result=await excluirLancamentosConfirmados(['launch'],[{operadorId:'operator',loteId:'batch',timestampConfirmacao:'2026-12-23T12:00:00Z'}]);
+  assert.equal(reads,2);assert.equal(result.length,401);
+  assert.equal(globalThis.__operations.filter(op=>op[0]==='set').length,401);
+  assert.equal(globalThis.__operations.filter(op=>op[0]==='delete').length,1);
+ }finally{if(previous===undefined)delete process.env.FIRESTORE_BACKEND_TARGET;else process.env.FIRESTORE_BACKEND_TARGET=previous;}
+});
+test('exclusão rejeita alteração concorrente de tempo antes de gravar',async()=>{
+ const previous=process.env.FIRESTORE_BACKEND_TARGET;delete process.env.FIRESTORE_BACKEND_TARGET;
+ try{
+  globalThis.__operations=[];
+  globalThis.__readCaixas=async()=>({docs:[{id:'time-1',data:()=>({operadorId:'operator',loteId:'batch',duration:1})}]});
+  globalThis.__readDoc=()=>snap({operadorId:'operator',loteId:'batch',duration:2});
+  await assert.rejects(excluirLancamentosConfirmados(['launch'],[{operadorId:'operator',loteId:'batch',timestampConfirmacao:'2026-12-23T12:00:00Z'}]),/alterado durante a exclusão/);
+  assert.deepEqual(globalThis.__operations,[]);
+ }finally{if(previous===undefined)delete process.env.FIRESTORE_BACKEND_TARGET;else process.env.FIRESTORE_BACKEND_TARGET=previous;}
+});
+test('exclusão sob excesso de tempos falha antes de qualquer gravação',async()=>{
+ const previous=process.env.FIRESTORE_BACKEND_TARGET;delete process.env.FIRESTORE_BACKEND_TARGET;
+ try{
+  globalThis.__deletedRefs=[];globalThis.__setRefs=[];
+  const docs=Array.from({length:500},(_,i)=>({id:'time_'+i,data:()=>({operadorId:'operator',loteId:'batch'})}));
+  globalThis.__readCaixas=async q=>{const cursor=q.constraints.find(c=>c.cursor)?.cursor,start=cursor?docs.indexOf(cursor)+1:0;return {docs:docs.slice(start,start+400)};};
+  await assert.rejects(excluirLancamentosConfirmados(['launch','launch2'],[{operadorId:'operator',loteId:'batch',timestampConfirmacao:'2026-12-23T12:00:00Z'}]),/Seleção muito grande/);
+  assert.equal(globalThis.__deletedRefs.length,0);assert.equal(globalThis.__setRefs.length,0);
+ }finally{if(previous===undefined)delete process.env.FIRESTORE_BACKEND_TARGET;else process.env.FIRESTORE_BACKEND_TARGET=previous;}
 });
 
 

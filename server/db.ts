@@ -2997,8 +2997,10 @@ class Database {
   private async commitLancamentoEdits(items: Lancamento[]) {
     if (!items.length) return;
     if (this.contingenciaAtiva()) throw Object.assign(new Error('Edição bloqueada enquanto houver lançamentos pendentes de conciliação.'), {statusCode:503});
-    // One Firestore batch: prevent a reported failure after only part of the edit commits.
-    if (items.length > 400) throw Object.assign(new Error('Edite até 400 lançamentos por vez.'), { status: 400 });
+    // The primary-mode persistence helper splits at 150; reject larger edits
+    // here so one reported operation cannot commit only its first chunk.
+    const limit=firebasePrimaryTarget()?150:400;
+    if (items.length > limit) throw Object.assign(new Error(`Edite até ${limit} lançamentos por vez.`), { status: 400, statusCode: 400 });
     this.lancamentosDirtyToken = firebasePrimaryTarget()?undefined:await marcarMutacaoLancamentos();
     try {
       const saved = await batchSaveToFirestore('lancamentos', items);
