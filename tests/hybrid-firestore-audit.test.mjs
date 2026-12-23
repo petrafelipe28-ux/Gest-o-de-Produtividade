@@ -1,0 +1,36 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+const compiled=await build({entryPoints:['server/hybridFirestoreAudit.ts'],bundle:true,platform:'node',format:'esm',write:false});
+const {auditFirestoreCollection}=await import('data:text/javascript;base64,'+Buffer.from(compiled.outputFiles[0].text).toString('base64'));
+function fixture(){
+ let authenticated=true,revision='v1';
+ const rows=[{id:'a'},{id:'b'},{id:'c'}];
+ return {rows,auth:v=>authenticated=v,rev:v=>revision=v,port:{
+  authenticated:()=>authenticated,revision:async()=>revision,
+  page:async(after,limit)=>rows.filter(r=>after===null||r.id>after).slice(0,limit)
+ }};
+}
+test('reads all ordered pages and checks monotonic marker',async()=>{
+ const x=fixture(),r=await auditFirestoreCollection(x.port,{pageSize:2});
+ assert.deepEqual(r.rows.map(row=>row.id),['a','b','c']);
+ assert.equal(r.revision,'v1');
+});
+test('rejects absent or expired authenticated identity',async()=>{
+ const x=fixture();x.auth(false);
+ await assert.rejects(auditFirestoreCollection(x.port),/identity_not_authenticated/);
+ const y=fixture(),page=y.port.page;
+ y.port.page=async(...args)=>{const result=await page(...args);y.auth(false);return result;};
+ await assert.rejects(auditFirestoreCollection(y.port,{pageSize:1}),/identity_expired/);
+});
+test('requires a real monotonic marker',async()=>{
+ const x=fixture();x.rev(null);
+ await assert.rejects(auditFirestoreCollection(x.port),/missing_monotonic_revision/);
+});
+test('rejects mutation and nonmonotonic IDs',async()=>{
+ const x=fixture(),page=x.port.page;
+ x.port.page=async(...args)=>{const result=await page(...args);x.rev('v2');return result;};
+ await assert.rejects(auditFirestoreCollection(x.port,{pageSize:1}),/source_changed_during_scan/);
+ const y=fixture();y.port.page=async()=>[{id:'b'},{id:'a'}];
+ await assert.rejects(auditFirestoreCollection(y.port,{pageSize:2}),/non_monotonic_document_ids/);
+});
