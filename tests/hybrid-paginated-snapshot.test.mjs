@@ -73,3 +73,20 @@ test('revision mutation before second page prevents its fetch',async()=>{
  await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1}),/source_changed_between_pages/);
  assert.equal(calls,1);
 });
+
+test('total row cap blocks complete-looking but oversized snapshots',async()=>{
+ const x=fixture();
+ await assert.rejects(loadCompleteHybridPages(x.source,{pageSize:1,maxRows:1}),/row_limit_exceeded/);
+});
+test('invalid total row limits fail before reading any page',async()=>{
+ const x=fixture(),page=x.source.page;let calls=0;
+ x.source.page=async(...args)=>{calls++;return page(...args);};
+ for(const maxRows of [0,-1,1.5,Number.MAX_SAFE_INTEGER+1]){
+  await assert.rejects(loadCompleteHybridPages(x.source,{maxRows}),/invalid_limits/);
+ }
+ assert.equal(calls,0);
+});
+test('row limit exactly equal to full snapshot size is allowed',async()=>{
+ const x=fixture(),snapshot=await loadCompleteHybridPages(x.source,{pageSize:1,maxRows:2});
+ assert.deepEqual(snapshot.rows.map(r=>r.id),['a','b']);
+});
