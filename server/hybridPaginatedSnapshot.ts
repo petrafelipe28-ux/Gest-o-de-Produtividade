@@ -1,0 +1,42 @@
+/**
+ * Complete paginated snapshot adapter for hybrid recovery.
+ * The source must expose a monotonic revision that changes for ANY mutation.
+ * A second revision read fences concurrent writes during pagination.
+ * This is transport-neutral; Firestore/Redis-specific readers remain pending.
+ */
+import type {HybridSnapshot} from './hybridRecoveryCoordinator';
+export type SnapshotPage<T>={rows:readonly T[];nextCursor:string|null};
+export type PaginatedSource<T>={
+ revision():Promise<string>;
+ page(cursor:string|null,limit:number):Promise<SnapshotPage<T>>;
+};
+const fail=(reason:string)=>Object.assign(Error('HYBRID_PAGE_BLOCKED: '+reason),{code:'HYBRID_PAGE_BLOCKED',statusCode:503});
+export async function loadCompleteHybridPages<T extends {id:string}>(
+ source:PaginatedSource<T>,opts:{pageSize?:number;maxPages?:number}={}
+):Promise<HybridSnapshot<T>>{
+ const pageSize=opts.pageSize??250,maxPages=opts.maxPages??10000;
+ if(!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>1000||
+ !Number.isSafeInteger(maxPages)||maxPages<1)throw fail('invalid_limits');
+ const before=await source.revision();
+ if(typeof before!=='string'||!before)throw fail('missing_revision');
+ const rows:T[]=[],ids=new Set<string>(),cursors=new Set<string>();
+ let cursor:string|null=null,done=false;
+ for(let page=0;page<maxPages;page++){
+  const result=await source.page(cursor,pageSize);
+  if(!result||!Array.isArray(result.rows)||result.rows.length>pageSize||
+    !(result.nextCursor===null||typeof result.nextCursor==='string'))
+   throw fail('invalid_page');
+  for(const row of result.rows){
+   if(!row||typeof row.id!=='string'||!row.id||ids.has(row.id))throw fail('duplicate_or_invalid_id');
+   ids.add(row.id);rows.push(row);
+  }
+  if(result.nextCursor===null){done=true;break;}
+  if(!result.rows.length||!result.nextCursor||cursors.has(result.nextCursor)||result.nextCursor===cursor)
+   throw fail('pagination_cycle');
+  cursors.add(result.nextCursor);cursor=result.nextCursor;
+ }
+ if(!done)throw fail('page_limit_exceeded');
+ const after=await source.revision();
+ if(before!==after)throw fail('source_changed_during_scan');
+ return {rows,revision:after,complete:true};
+}
