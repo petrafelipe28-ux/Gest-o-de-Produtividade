@@ -26,7 +26,11 @@ export function createAuditedOperationalRemovalService(repository:Repository){
       !Array.isArray(row.removed)||
       row.removed.some(item=>!item||typeof item!=='object'||Array.isArray(item)||typeof item.id!=='string'||typeof item.separador_id!=='string')||
       typeof row.operatorId!=='string'||!Array.isArray(row.ids)||
-      row.ids.some(id=>typeof id!=='string')||new Set(row.ids).size!==row.ids.length)||new Set(audits.map(row=>row.id)).size!==audits.length)
+      row.ids.some(id=>typeof id!=='string'||!id)||new Set(row.ids).size!==row.ids.length||
+      row.removed.length!==row.ids.length||
+      row.removed.some(item=>item.separador_id!==row.operatorId)||
+      JSON.stringify([...row.ids].sort())!==JSON.stringify(row.removed.map(item=>item.id).sort())||
+      createHash('sha256').update(JSON.stringify([row.operatorId,[...row.ids].sort()])).digest('hex')!==row.fingerprint)||new Set(audits.map(row=>row.id)).size!==audits.length)
     throw Error('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
    const prior=audits.find(row=>row.id===operationId);
    if(prior){
