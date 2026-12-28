@@ -2785,6 +2785,9 @@ class Database {
   }
 
   private async retirarItalloAdministrativo(pairs: unknown) {
+    // Never execute the Redis-backed contingency deletion in Firestore-only mode.
+    // This administrative operation requires an audited Firestore replacement first.
+    if(firestoreOnlyRequested())throw Error('FIRESTORE_OPERATIONAL_ADMIN_REMOVAL_NOT_READY');
     if(!Array.isArray(pairs)||pairs.length!==29||new Set(pairs).size!==29||pairs.some(p=>typeof p!=='string'||!/^\d{10}:\d{9}$/.test(p))) throw new Error('Lista de retirada inválida.');
     return this.runLancamentosWrite(async()=>{
       const operators=this.data.separadores.filter(s=>s.nome.trim().toUpperCase()==='ITALLO');
