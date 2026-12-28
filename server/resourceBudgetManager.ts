@@ -180,8 +180,10 @@ export class ResourceBudgetManager {
  async firestore<T>(kind:'reads'|'writes'|'deletes',count:number,fn:()=>Promise<T>):Promise<T>{
   // Isolated CI emulator only: no Redis reservation ledger exists in this sandbox.
   // Never bypass production accounting or allow a non-loopback emulator host.
-  if(this.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:18082'&&
+  if(this.env.CI==='true'&&
+     this.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:18082'&&
      this.env.GCLOUD_PROJECT==='demo-firestore-only'&&
+     this.env.FIRESTORE_BACKEND_PROJECT_ID!=='cd-produtividade'&&
      this.env.FIRESTORE_BACKEND_TARGET!=='cd-produtividade'){
    if(!Number.isSafeInteger(count)||count<1)throw budgetError('FIRESTORE_UNBOUNDED');
    return fn();
