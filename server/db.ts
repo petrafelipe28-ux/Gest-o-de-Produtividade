@@ -2804,7 +2804,7 @@ class Database {
   private async transferirLoteAdministrativo(pairs: unknown) {
     if (!Array.isArray(pairs) || pairs.length !== 31 || new Set(pairs).size !== 31 || pairs.some(p=>typeof p !== 'string' || !/^\d{10}:\d{9}$/.test(p))) throw new Error('Lista de transferência inválida.');
     if(firestoreOnlyRequested())return this.runFreshConfirmationWrite(async()=>{
-      const norm=(s:string)=>s.normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').trim().toUpperCase();
+      const norm=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
       const from=this.data.separadores.filter(s=>norm(s.nome)==='HUMBERTO');
       const to=this.data.separadores.filter(s=>norm(s.nome)==='DEISE');
       if(from.length!==1||to.length!==1||!to[0].ativo)throw Error('Cadastro de origem ou destino não confirmado.');
