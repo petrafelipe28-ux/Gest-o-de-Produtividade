@@ -1,0 +1,41 @@
+name: Firestore - validacao segura
+
+on:
+  push:
+    branches:
+      - validacao-firestore-only
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      FIRESTORE_ONLY: "false"
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v4
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Instalar dependencias
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Validar bloqueio Firestore-only
+        run: |
+          grep -q 'FIRESTORE_ONLY_NOT_READY' server/firestoreStartupPolicy.ts
+          grep -q 'if(policy.firestoreOnly)throw' server/firestoreStartupPolicy.ts
+      - name: Testes sinteticos de migracao
+        run: npm run migration:test
+      - name: Verificar TypeScript
+        run: npm run lint
+      - name: Compilar
+        run: npm run build
+      - name: Verificar build
+        run: |
+          test -s dist/server.cjs
+          test -f dist/index.html
