@@ -1,0 +1,64 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createOperationalRepository, type OperationalCollection, type OperationalSnapshot} from '../server/firestoreOperationalRepository.ts';
+import {assertFirestoreOnlyStartupSafe} from '../server/firestoreStartupPolicy.ts';
+
+function fakeStorage(){
+ const data=new Map<OperationalCollection,OperationalSnapshot>();
+ const read=async (collection:OperationalCollection)=>structuredClone(data.get(collection)??null);
+ const compareAndSwap=async(collection:OperationalCollection,expectedRevision:number,next:OperationalSnapshot)=>{
+  if((data.get(collection)?.revision??0)!==expectedRevision)return false;
+  data.set(collection,structuredClone(next));return true;
+ };
+ const compareAndSwapBatch=async(changes:ReadonlyArray<{collection:OperationalCollection;expectedRevision:number;next:OperationalSnapshot}>)=>{
+  if(changes.some(c=>(data.get(c.collection)?.revision??0)!==c.expectedRevision))return false;
+  for(const c of changes)data.set(c.collection,structuredClone(c.next));
+  return true;
+ };
+ return {data,read,compareAndSwap,compareAndSwapBatch};
+}
+
+test('Firestore-only remains blocked even with valid configuration',()=>{
+ assert.throws(()=>assertFirestoreOnlyStartupSafe({FIRESTORE_ONLY:'true'}),/FIRESTORE_ONLY_NOT_READY/);
+ assert.throws(()=>assertFirestoreOnlyStartupSafe({FIRESTORE_ONLY:'true',REDIS_PRIMARY_TEMPORARY:'true'}),/FIRESTORE_ONLY_REDIS_PRIMARY_CONFLICT/);
+});
+
+test('operational revisions reject stale writes without changing persisted rows',async()=>{
+ const storage=fakeStorage(),repo=createOperationalRepository(storage);
+ assert.deepEqual(await repo.load('lancamentos'),{revision:0,rows:[]});
+ await repo.replace('lancamentos',0,[{id:'a',quantidade:1}]);
+ await assert.rejects(repo.replace('lancamentos',0,[{id:'b'}]),/FIRESTORE_OPERATIONAL_CONFLICT/);
+ assert.deepEqual(await repo.load('lancamentos'),{revision:1,rows:[{id:'a',quantidade:1}]});
+});
+
+test('confirmation is atomic, idempotent and rejects reused identifiers',async()=>{
+ const storage=fakeStorage(),repo=createOperationalRepository(storage);
+ const input={id:'confirmation_test_0001',fingerprint:'a'.repeat(64),lancamentos:[{id:'l1'}],tempos:[{id:'t1'}],expectedRevisions:{lancamentos:0,tempos_operacao:0,confirmacoes_lancamentos:0},response:{ok:true}};
+ assert.deepEqual((await repo.confirmBatch(input)).replayed,false);
+ assert.deepEqual((await repo.confirmBatch(input)).replayed,true);
+ await assert.rejects(repo.confirmBatch({...input,fingerprint:'b'.repeat(64)}),/FIRESTORE_OPERATIONAL_CONFIRMATION_ID_REUSED/);
+ assert.equal((await repo.load('lancamentos')).revision,1);
+ assert.equal((await repo.load('tempos_operacao')).revision,1);
+ assert.equal((await repo.load('confirmacoes_lancamentos')).rows.length,1);
+});
+
+test('reset updates times, audit and operator state in one atomic batch',async()=>{
+ const storage=fakeStorage(),repo=createOperationalRepository(storage);
+ await repo.replace('tempos_operacao',0,[{id:'t1'},{id:'t2'}]);
+ await repo.replace('estados_atividade',0,[{operadorId:'op1',status:'encerrado'},{operadorId:'op2',status:'encerrado'}]);
+ const result=await repo.prepareResetAndCommit({
+  expectedRevisions:{tempos_operacao:1,reinicios_produtividade:0,estados_atividade:1},
+  times:[{id:'t1'},{id:'t2'}],resets:[],states:[{operadorId:'op1',status:'encerrado'},{operadorId:'op2',status:'encerrado'}],
+  resetRecord:{id:'reset1'},removedTimeIds:['t1'],affectedOperatorIds:['op1'],updatedAt:'2026-12-28T00:00:00.000Z'
+ });
+ assert.deepEqual(result.tempos_operacao.rows,[{id:'t2'}]);
+ assert.equal((result.estados_atividade.rows[0] as {status:string}).status,'ativo');
+ assert.equal((result.estados_atividade.rows[1] as {status:string}).status,'encerrado');
+ assert.equal(result.reinicios_produtividade.rows.length,1);
+ await assert.rejects(repo.prepareResetAndCommit({
+  expectedRevisions:{tempos_operacao:1,reinicios_produtividade:0,estados_atividade:1},
+  times:[{id:'t1'},{id:'t2'}],resets:[],states:[{operadorId:'op1',status:'encerrado'}],
+  resetRecord:{id:'reset2'},removedTimeIds:['t1'],affectedOperatorIds:['op1'],updatedAt:'2026-12-28T00:00:00.000Z'
+ }),/FIRESTORE_OPERATIONAL_CONFLICT/);
+ assert.equal((await repo.load('reinicios_produtividade')).rows.length,1);
+});
