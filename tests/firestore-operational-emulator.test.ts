@@ -48,6 +48,12 @@ test('Firestore Emulator: transfer CAS, replay and stale revision',async(t)=>{
   assert.equal((await repo.load('auditorias_retiradas')).rows.length,1);
   await assert.rejects(audited.remove({...input,operationId:'itallo_removal_test_0002',expectedRevision:4,expectedAuditRevision:0}),/FIRESTORE_OPERATIONAL_CONFLICT/);
   assert.equal((await repo.load('auditorias_retiradas')).rows.length,1);
+  const savedAudit=await repo.load('auditorias_retiradas');
+  const corrupted={...(savedAudit.rows[0] as Record<string,unknown>),fingerprint:'0'.repeat(64)};
+  await repo.replace('auditorias_retiradas',savedAudit.revision,[corrupted]);
+  await assert.rejects(audited.remove(input),/FIRESTORE_OPERATIONAL_CORRUPT_AUDIT/);
+  assert.deepEqual((await repo.load('lancamentos')).rows,[]);
+  assert.equal((await repo.load('lancamentos')).revision,5);
  }finally{
   await terminate(db);
   await deleteApp(app);
