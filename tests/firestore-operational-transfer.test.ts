@@ -28,3 +28,17 @@ test('nao grava parcialmente quando origem, id ou revisao divergem',async()=>{
  await assert.rejects(transfer({...input,ids:['l1','l1']}),/FIRESTORE_OPERATIONAL_INVALID_TRANSFER/);
  assert.deepEqual((await repo.load('lancamentos')).rows,[{id:'l1',separador_id:'origem'},{id:'l2',separador_id:'outro'}]);
 });
+
+test('duas transferencias concorrentes com mesma revisao nao sobrescrevem dados',async()=>{
+ const {repo,transfer}=fixture();
+ await repo.replace('lancamentos',0,[{id:'l1',separador_id:'origem'},{id:'l2',separador_id:'origem'}]);
+ const results=await Promise.allSettled([
+  transfer({ids:['l1'],fromOperatorId:'origem',toOperatorId:'destino-a',expectedRevision:1}),
+  transfer({ids:['l2'],fromOperatorId:'origem',toOperatorId:'destino-b',expectedRevision:1})
+ ]);
+ assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+ assert.equal(results.filter(result=>result.status==='rejected').length,1);
+ const snapshot=await repo.load('lancamentos');
+ assert.equal(snapshot.revision,2);
+ assert.equal(snapshot.rows.filter((row:any)=>row.separador_id==='origem').length,1);
+});
