@@ -1,0 +1,44 @@
+name: Firestore - build remota
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v4
+
+      - name: Preparar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Instalar dependencias na nuvem
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: Verificar TypeScript
+        run: npm run lint
+
+      - name: Compilar frontend e backend
+        run: npm run build
+
+      - name: Verificar arquivos compilados
+        run: |
+          test -s dist/server.cjs
+          test -f dist/index.html
+
+      - name: Disponibilizar build para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: cd-produtividade-build-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
