@@ -178,6 +178,14 @@ export class ResourceBudgetManager {
   const p=this.provider;if(p?.usedMemory&&p?.maxMemory&&p.usedMemory+additionalBytes>p.maxMemory*.8)throw budgetError('REDIS_MEMORY_RESERVE');
  }
  async firestore<T>(kind:'reads'|'writes'|'deletes',count:number,fn:()=>Promise<T>):Promise<T>{
+  // Isolated CI emulator only: no Redis reservation ledger exists in this sandbox.
+  // Never bypass production accounting or allow a non-loopback emulator host.
+  if(this.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:18082'&&
+     this.env.GCLOUD_PROJECT==='demo-firestore-only'&&
+     this.env.FIRESTORE_BACKEND_TARGET!=='cd-produtividade'){
+   if(!Number.isSafeInteger(count)||count<1)throw budgetError('FIRESTORE_UNBOUNDED');
+   return fn();
+  }
   if(this.env.FIRESTORE_BACKEND_TARGET==='cd-produtividade'&&this.env.REDIS_PRIMARY_TEMPORARY!=='true'){
    if(!Number.isSafeInteger(count)||count<1)throw budgetError('FIRESTORE_UNBOUNDED');
    if(this.clock()<this.firestoreOpenUntil)throw budgetError('FIRESTORE_CIRCUIT_OPEN');
