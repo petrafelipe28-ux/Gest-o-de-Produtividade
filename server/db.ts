@@ -2802,6 +2802,9 @@ class Database {
 
   private async transferirLoteAdministrativo(pairs: unknown) {
     if (!Array.isArray(pairs) || pairs.length !== 31 || new Set(pairs).size !== 31 || pairs.some(p=>typeof p !== 'string' || !/^\d{10}:\d{9}$/.test(p))) throw new Error('Lista de transferência inválida.');
+    // Historical receipt-based transfer is not yet compatible with Firestore-only.
+    // Refuse it before entering the Redis-backed contingency workflow.
+    if(firestoreOnlyRequested())throw Object.assign(Error('FIRESTORE_ONLY_ADMIN_TRANSFER_NOT_MIGRATED'),{code:'FIRESTORE_ONLY_ADMIN_TRANSFER_NOT_MIGRATED'});
     return this.runLancamentosWrite(async () => {
       const norm = (s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
       const from = this.data.separadores.filter(s=>norm(s.nome)==='HUMBERTO');
