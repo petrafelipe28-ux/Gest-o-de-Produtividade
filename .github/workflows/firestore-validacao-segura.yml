@@ -31,6 +31,8 @@ jobs:
           grep -q 'if(policy.firestoreOnly)throw' server/firestoreStartupPolicy.ts
       - name: Testes sinteticos de migracao
         run: npm run migration:test
+      - name: Testes operacionais Firestore sem acesso a producao
+        run: npx tsx --test tests/firestore-operational-safety.test.ts
       - name: Verificar TypeScript
         run: npm run lint
       - name: Compilar
