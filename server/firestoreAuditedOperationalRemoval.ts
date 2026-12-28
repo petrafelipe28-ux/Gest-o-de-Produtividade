@@ -23,7 +23,10 @@ export function createAuditedOperationalRemovalService(repository:Repository){
    const audits=auditSnapshot.rows as Audit[];
    if(audits.some(row=>!row||typeof row!=='object'||Array.isArray(row)||
       typeof row.id!=='string'||typeof row.fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(row.fingerprint)||
-      !Array.isArray(row.removed))||new Set(audits.map(row=>row.id)).size!==audits.length)
+      !Array.isArray(row.removed)||
+      row.removed.some(item=>!item||typeof item!=='object'||Array.isArray(item)||typeof item.id!=='string'||typeof item.separador_id!=='string')||
+      typeof row.operatorId!=='string'||!Array.isArray(row.ids)||
+      row.ids.some(id=>typeof id!=='string')||new Set(row.ids).size!==row.ids.length)||new Set(audits.map(row=>row.id)).size!==audits.length)
     throw Error('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
    const prior=audits.find(row=>row.id===operationId);
    if(prior){
