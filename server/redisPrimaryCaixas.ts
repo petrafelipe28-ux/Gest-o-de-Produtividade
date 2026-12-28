@@ -115,8 +115,12 @@ export async function commitPrimaryCaixas(client:any,baseRevision:string,expecte
 
 /** A pre-overlay deployment cannot see new primary-only boxes. Never silently
  * switch authority or discard their journal when someone changes one env flag. */
-export async function assertPrimaryModeCompatible(client:any,env:NodeJS.ProcessEnv=process.env){
+export async function assertPrimaryModeCompatible(client:any,env:NodeJS.ProcessEnv=process.env,verifyHandoff?:()=>Promise<unknown>){
  if(env.REDIS_PRIMARY_TEMPORARY==='true')return;
  if(!client)throw fail('REDIS_UNAVAILABLE','redis_unavailable');
+ if(env.FIRESTORE_BACKEND_TARGET==='cd-produtividade'){
+  if(!verifyHandoff)throw fail('MIGRATION_NOT_VERIFIED','migration_not_verified');
+  await verifyHandoff();return;
+ }
  if(await client.hget(PRIMARY_CAIXAS,'__revision'))throw fail('REDIS_PRIMARY_PENDING_CHANGES','redis_primary_pending_changes');
 }

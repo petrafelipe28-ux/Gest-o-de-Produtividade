@@ -22,7 +22,12 @@ test('somente rejeição explícita correlacionada é isolada; falhas gerais nã
  assert.equal(sharePointRetryDelay(99),3600_000);
 });
 
-const workerCode=(await build({entryPoints:['server/sharepointOutbox.ts'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'fake-redis',setup(build){build.onResolve({filter:/^\.\/redis$/},()=>({path:'fake-redis',namespace:'fixture'}));build.onLoad({filter:/.*/,namespace:'fixture'},()=>({contents:'export function getRedisClient(){return globalThis.__sharePointFixtureRedis}',loader:'js'}));}}]})).outputFiles[0].text;
+const workerCode=(await build({entryPoints:['server/sharepointOutbox.ts'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'fake-redis-and-firestore',setup(build){
+ build.onResolve({filter:/^\.\/redis$/},()=>({path:'fake-redis',namespace:'fixture'}));
+ build.onResolve({filter:/^\.\/firestoreSharePointOutbox$/},()=>({path:'fake-firestore-outbox',namespace:'fixture'}));
+ build.onLoad({filter:/^fake-redis$/,namespace:'fixture'},()=>({contents:'export function getRedisClient(){return globalThis.__sharePointFixtureRedis}',loader:'js'}));
+ build.onLoad({filter:/^fake-firestore-outbox$/,namespace:'fixture'},()=>({contents:'export const stageFirestoreOutbox=async()=>0;export const countFirestoreOutbox=async()=>({pending:0,ack:0});export const dispatchFirestoreOutbox=async()=>0;',loader:'js'}));
+}}]})).outputFiles[0].text;
 const {SharePointOutbox,createSharePointHistoryGuard,makeEvent}=await import('data:text/javascript;base64,'+Buffer.from(workerCode).toString('base64'));
 test('worker preserva rejeitado, confirma os demais e pausa diante de ACK incerto',async()=>{
  const oldFetch=globalThis.fetch,oldReady=process.env.SHAREPOINT_UPSERT_READY;
@@ -76,4 +81,23 @@ test('events are not sent when their current history is missing, provisional or 
  assert.equal(createSharePointHistoryGuard([{...row,itens:8}])(event),false);
  assert.equal(createSharePointHistoryGuard([{...row,itens:0}])(event),false);
  assert.equal(createSharePointHistoryGuard([{...row,pedido:'',pedidoPendente:true}])({...event,operacao:'DELETE'}),false);
+});
+
+test('SharePoint homologation matrix keeps ambiguous and retryable responses in the outbox',()=>{
+ const cases=[
+  {name:'authentication',status:401,ack:null,confirmed:false,permanent:false},
+  {name:'expired-credential',status:403,ack:{ok:false,escopo:'credencial'},confirmed:false,permanent:false},
+  {name:'timeout',status:0,ack:null,confirmed:false,permanent:false},
+  {name:'rate-limit',status:429,ack:{retryAfter:60},confirmed:false,permanent:false},
+  {name:'server-error',status:503,ack:{ok:false},confirmed:false,permanent:false},
+  {name:'ambiguous',status:202,ack:{received:true},confirmed:false,permanent:false},
+  {name:'identity-confirmed',status:200,ack:{ok:true,...event},confirmed:true,permanent:false},
+  {name:'explicit-order-rejection',status:422,ack:{ok:false,escopo:'pedido',...event},confirmed:false,permanent:true},
+ ];
+ for(const scenario of cases){
+  const reason=scenario.status===200&&scenario.confirmed?null:checkSharePointAck(scenario.status,scenario.ack,event);
+  if(scenario.confirmed)assert.equal(reason,null,scenario.name);
+  else assert.notEqual(reason,null,scenario.name);
+  assert.equal(isOrderRejection(scenario.status,scenario.ack,event),scenario.permanent,scenario.name);
+ }
 });

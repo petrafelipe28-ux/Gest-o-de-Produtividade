@@ -28,3 +28,22 @@ test('destructive history actions require a manager', () => {
 test('authenticated operators can authorize routine pause exports', () => {
   assert.equal(routeLevel('POST','/tempos-operacao/validar-exportacao'),1);
 });
+
+test('Firestore-primary login and session paths do not call Redis',async()=>{
+ let redisCalls=0;
+ const records=new Map();
+ const user={id:'firebase-user',name:'Firebase',email:'firebase@example.invalid',cargo:'Operador',role:'colaborador',passwordHash:'hash',passwordSalt:'salt'};
+ const sessionStore={get:async k=>records.get(k)||null,set:async(k,v,t,existing)=>{if(existing&&!records.has(k))return false;records.set(k,v);return true;},del:async k=>{records.delete(k)}};
+ let rateCount=0;
+ const loginRateLimitStore={consume:async()=>++rateCount};
+ const redis=()=>{redisCalls++;throw Error('Redis must not be consulted')};
+ const security=createSecurity({redis,findUser:id=>id===user.id?user:undefined,secret:'synthetic-secret-long-enough-for-test',origin:'https://isolated.invalid',production:true,firestorePrimary:true,sessionStore,loginRateLimitStore});
+ const login=await call(security,{method:'POST',path:'/auth/login',headers:{origin:'https://isolated.invalid'},body:{email:user.email}});
+ assert.equal(login.passed,true);
+ assert.equal(rateCount,1);
+ const token=await security.sessions.issue(user);
+ const read=await call(security,{method:'GET',headers:{cookie:'cd_session='+token}});
+ assert.equal(read.passed,true);
+ await security.logout(read.req,read.res);
+ assert.equal(redisCalls,0);
+});

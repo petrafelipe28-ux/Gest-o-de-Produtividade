@@ -1,4 +1,5 @@
 import {resourceBudget} from './resourceBudgetManager';
+import {firebasePrimaryTarget} from './migrationAuthority';
 import {isBorgesDateCorrection,isPickingProductionDateCorrection} from '../src/utils/declaredPicking0912';
 import { createHash } from 'node:crypto';
 import type { Lancamento, TempoOperacao } from '../src/types';
@@ -9,7 +10,7 @@ export const JOURNAL = 'upstash:lancamentos:contingencia:v1';
 export type Identity = { id: string; fingerprint: string };
 export type Receipt = { fingerprint: string; response: any; tempos: TempoOperacao[]; rows: Lancamento[]; correctedIds?: string[]; removedRows?: Lancamento[]; firebaseCorrection?: { previousDigest:string; originals:Lancamento[] }; provisionalRemoval?: {previousDigest:string}; provisionalCompletion?: {previousDigest:string; originals:Lancamento[]}; pickingCompletions?: Array<{previousDigest:string; originals:Lancamento[]}> };
 const fail = (msg: string) => Object.assign(new Error(msg), { statusCode: 503 });
-function client() { const c = getRedisClient(); if (!c) throw fail('Upstash indisponível; lançamento não confirmado.'); return c; }
+function client() { if(firebasePrimaryTarget())throw fail('Diário Redis histórico protegido após a transferência para Firebase.');const c = getRedisClient(); if (!c) throw fail('Upstash indisponível; lançamento não confirmado.'); return c; }
 export function modoContingencia() { return process.env.LANCAMENTOS_CONTINGENCIA === 'true'; }
 function parse(raw: string): Receipt {
   const r = JSON.parse(raw);
@@ -19,6 +20,10 @@ function parse(raw: string): Receipt {
   return r;
 }
 export async function readContingencia(identity: Identity): Promise<Receipt | null> {
+  if(firebasePrimaryTarget()){
+    const receipt=await import('./lancamentoConfirmation').then(m=>m.getLancamentoConfirmation(identity));
+    return receipt?{...receipt,rows:receipt.rows||receipt.response.lancamentos||[receipt.response.lancamento].filter(Boolean)}:null;
+  }
   const raw = await client().hget(JOURNAL, 'r:' + identity.id);
   if (!raw) return null;
   const r = parse(raw);
@@ -26,6 +31,7 @@ export async function readContingencia(identity: Identity): Promise<Receipt | nu
   return r;
 }
 export async function loadContingenciaIdentificada(): Promise<Array<{id:string;receipt:Receipt}>> {
+  if(firebasePrimaryTarget())return []; // Historical receipts were imported; never replay the old source.
   const c=client();
   // Avoid transferring the much larger set of duplicate alias fields.
   for(let attempt=0;attempt<3;attempt++){
@@ -58,6 +64,7 @@ return ARGV[2]`;
 // COMMIT checks one alias at a time, followed by a single HSET and metadata writes.
 resourceBudget.registerScript(COMMIT,args=>{try{return 5+JSON.parse(String(args[5])).length;}catch{return 3505;}});
 export async function commitContingencia(identity: Identity, rows: Lancamento[], response: any, tempos: TempoOperacao[]) {
+  if(firebasePrimaryTarget())return import('./firestorePickingJournal').then(m=>m.commitFirestorePicking(identity,rows,[],response,tempos));
   const aliases = [...new Set(rows.flatMap(row => [...caixaAliases(row.caixa), ...caixaAliases(row.pedido || '')]).map(k => 'a:' + k))];
   if (aliases.length > 3500) throw fail('Divida o lote de contingência em lotes menores.');
   const payload = JSON.stringify({ fingerprint: identity.fingerprint, rows, response, tempos });
@@ -298,6 +305,11 @@ export async function reconciliarDiario673(identity:Identity, additions:Lancamen
 
 // Atomic generic picking reconciliation. Read only affected receipts and aliases, never HGETALL.
 export async function reconciliarDiarioPicking(identity:Identity, additions:Lancamento[], replacements:Array<{original:Lancamento;next:Lancamento}>,response:any){
+ if(firebasePrimaryTarget()){
+  const receipt=await import('./firestorePickingJournal').then(m=>m.commitFirestorePicking(identity,additions,replacements,response));
+  for(const patch of replacements){const saved=receipt.rows.find(row=>row.id===patch.next.id);if(saved)Object.assign(patch.next,saved);}
+  return;
+ }
  const c=client(),auditKey='c:'+identity.id,newField='r:'+identity.id;
  if(additions.length+replacements.length>32||!replacements.length)throw fail('Conciliação de picking inválida.');
  const revision=await c.hget(JOURNAL,'__revision')||'0';
@@ -361,6 +373,7 @@ export async function reconciliarDiarioPicking(identity:Identity, additions:Lanc
  * The expected state is compared with the actual row, never fabricated locally.
  */
 export async function recoverPickingCompletions(replacements:Array<{original:Lancamento;next:Lancamento}>):Promise<Lancamento[]>{
+ if(firebasePrimaryTarget())return import('./firestorePickingJournal').then(m=>m.recoverFirestorePicking(replacements)) as Promise<Lancamento[]>;
  const c=client();
  if(!replacements.length||replacements.length>32)return [];
  const revision=await c.hget(JOURNAL,'__revision');

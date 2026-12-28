@@ -1,0 +1,74 @@
+{
+  "scope": "Static code audit; not a runtime or emulator validation",
+  "findings": [
+    {
+      "id": "FS-001",
+      "severity": "critical",
+      "file": "server.ts",
+      "line": 2597,
+      "description": "Inicialização Firestore-only ainda bloqueada"
+    },
+    {
+      "id": "FS-002",
+      "severity": "critical",
+      "file": "server/db.ts",
+      "line": 3212,
+      "description": "Edição de lançamentos sem gravação operacional Firestore-only"
+    },
+    {
+      "id": "FS-003",
+      "severity": "critical",
+      "file": "server/db.ts",
+      "line": 3244,
+      "description": "Exclusão de lançamentos sem gravação operacional Firestore-only"
+    },
+    {
+      "id": "FS-004",
+      "severity": "high",
+      "file": "server.ts",
+      "line": 196,
+      "description": "Fila de contingência Redis ainda presente; verificar seleção de backend"
+    },
+    {
+      "id": "FS-005",
+      "severity": "high",
+      "file": "server.ts",
+      "line": 207,
+      "description": "Consulta de fila Redis ainda presente; verificar seleção de backend"
+    },
+    {
+      "id": "FS-006",
+      "severity": "high",
+      "file": "server/db.ts",
+      "line": 363,
+      "description": "Bootstrap legado Upstash ainda presente; confirmar isolamento do modo novo"
+    },
+    {
+      "id": "FS-007",
+      "severity": "medium",
+      "file": "server.ts",
+      "line": 409,
+      "description": "Cache de listagem Redis ainda presente; confirmar isolamento"
+    },
+    {
+      "id": "FS-008",
+      "severity": "medium",
+      "file": "server.ts",
+      "line": 429,
+      "description": "Gravação de cache Redis ainda presente; confirmar isolamento"
+    }
+  ],
+  "inventory": [
+    {
+      "file": "server.ts",
+      "redisReferences": 30,
+      "firestoreOnlyBranches": 8
+    },
+    {
+      "file": "server/db.ts",
+      "redisReferences": 205,
+      "firestoreOnlyBranches": 44
+    }
+  ],
+  "productionTouched": false
+}

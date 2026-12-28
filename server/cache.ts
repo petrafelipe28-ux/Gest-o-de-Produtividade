@@ -36,7 +36,7 @@ export function invalidateCache(motivo?: string, scope: 'all'|'launches' = 'all'
   }
 
   // Base page totals are refreshed on read; launch writes don't change box rows.
-  if(scope==='launches'||process.env.REDIS_PRIMARY_TEMPORARY==='true')return;
+  if(scope==='launches'||process.env.REDIS_PRIMARY_TEMPORARY==='true'||process.env.FIRESTORE_BACKEND_TARGET==='cd-produtividade')return;
   invalidateRedisCaixas(motivo).catch(err => {
     console.warn('⚠️ [Redis] Falha ao renovar TTL no Redis:', err?.message);
   });

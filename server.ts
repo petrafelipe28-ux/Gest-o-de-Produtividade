@@ -1,12 +1,19 @@
+import {claimFirestoreWriter,hasFirestoreWriterLease} from './server/firestoreBudget';
 import {RetryBackoff} from './server/retryBackoff';
+import {firebasePrimaryTarget,migrationPauseState,redisRequiredForStartup} from './server/migrationAuthority';
+import {firestoreOnlyRequested} from './server/firestoreOnlyConfig';
+import {evaluateStartupPolicy,assertFirestoreOnlyStartupSafe} from './server/firestoreStartupPolicy';
 import {resourceBudget} from './server/resourceBudgetManager';
 import { RECOVERY_INBOX, normalizeRecoveryCode, recordRecoveryScan, recoveryPortalHtml } from './server/recoveryPortal';
 import { positiveMaterials } from './src/utils/materialQuantity';
 import {redisPrimaryWriteAllowed,assertPrimaryModeCompatible} from './server/redisPrimaryCaixas';
 import {getDbUsage} from './server/dbUsage';
-import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency, probeFirestoreQuotaRecovery } from './server/firebase';
+import { initializeFirestoreIdentity, isFirestoreIdentityReady, isFirestoreQuotaContingency, probeFirestoreQuotaRecovery, verifyMigrationHandoff, restorePublishedMigrationHandoff } from './server/firebase';
 import { readSessionCookie } from './server/sessionSecurity';
 import { createSecurity } from './server/securityMiddleware';
+import {createFirestoreSessionStore,createFirestoreLoginRateLimitStore} from './server/firestoreSessionStore';
+import {buildRecoveryScan,stageRecoveryScan,listFirestoreRecoveryScans} from './server/firestoreRecovery';
+import {recoverFirestoreTasks} from './server/firestoreWorkerRuntime';
 import { getRedisClient } from './server/redis';
 import { summarizeLaunches } from './server/launchSummary';
 import { getSaoPauloDateStr } from './src/utils/dateUtils';
@@ -67,13 +74,28 @@ app.use(express.urlencoded({ extended: true, limit: '8mb' }));
 if (!process.env.PUBLIC_APP_ORIGIN || !process.env.SESSION_SECRET || !process.env.ADMIN_MASTER_KEY) {
   throw new Error('Configure PUBLIC_APP_ORIGIN, SESSION_SECRET e ADMIN_MASTER_KEY antes de publicar a versão protegida.');
 }
-const security = createSecurity({redis:getRedisClient,findUser:id=>db.getSupervisorById(id),secret:process.env.SESSION_SECRET,origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,production:process.env.NODE_ENV==='production'});
 const recoveryGate=new OperationalRecoveryGate();
-const redisPrimary=process.env.REDIS_PRIMARY_TEMPORARY==='true';
+const startupPolicy=evaluateStartupPolicy();
+const {redisPrimary,firestoreOnly}=startupPolicy;
+// Security stores must follow the selected authority, never the legacy cache.
+const firestorePrimary=startupPolicy.firebasePrimary;
+const security = createSecurity({
+ redis:getRedisClient,
+ findUser:id=>db.getSupervisorById(id),
+ secret:process.env.SESSION_SECRET,
+ origin:new URL(process.env.PUBLIC_APP_ORIGIN).origin,
+ production:process.env.NODE_ENV==='production',
+ firestorePrimary,
+ sessionStore:firestorePrimary?createFirestoreSessionStore():undefined,
+ loginRateLimitStore:firestorePrimary?createFirestoreLoginRateLimitStore():undefined
+});
+const migrationPause=migrationPauseState();
+const migrationMaintenance=migrationPause.effective;
 function recoveredDependencies(){
+  if(firebasePrimaryTarget())return isFirestoreIdentityReady() && hasFirestoreWriterLease() && db.hasRecoveredOperationalData();
   return isRedisAvailable() && (redisPrimary||isFirestoreIdentityReady()) && db.hasRecoveredOperationalData();
 }
-function recoveryPortalReady(){return !redisPrimary && !recoveryGate.ready() && isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveryAccess();}
+function recoveryPortalReady(){return startupPolicy.allowsRedisRecoveryPortal && !recoveryGate.ready() && isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveryAccess();}
 function recoveryRoute(method:string,p:string){return (method==='GET'&&['/api/auth/session','/api/recovery/operators','/api/recovery/lookup','/api/admin/recovery-queue'].includes(p))||(method==='POST'&&['/api/auth/login','/api/auth/logout','/api/recovery/scan'].includes(p));}
 function operationalDataReady() {
   return recoveryGate.ready() && recoveredDependencies();
@@ -98,6 +120,9 @@ app.use((req,res,next)=>{
 });
 
 app.use('/api', (req, res, next) => {
+  if(migrationMaintenance&&!['GET','HEAD','OPTIONS'].includes(req.method)&&!['/auth/login','/auth/logout','/auth/activity','/auth/unlock-session','/auth/verify-admin-key','/admin/picking/check-base','/caixas_base_check'].includes(req.path.toLowerCase().replace(/\/+$/,''))){
+    res.setHeader('Retry-After','60');return res.status(503).json({error:'Manutenção de migração em andamento. Sua fila não foi confirmada; mantenha a lista para tentar novamente após a liberação.',code:'MIGRATION_MAINTENANCE'});
+  }
   if(recoveryPortalReady()&&recoveryRoute(req.method,'/api'+req.path))return next();
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
       req.path.toLowerCase().replace(/\/+$/, '') !== '/auth/logout' &&
@@ -134,16 +159,34 @@ app.post('/api/auth/logout', security.logout);
 app.post('/api/auth/activity', (_req,res)=>res.json({success:true}));
 app.get('/api/auth/session', (req,res)=>res.json(sanitizeSupervisor(req.authenticatedUser as Supervisor)));
 app.get('/api/recovery/operators', (_req,res)=>{
+  if(firebasePrimaryTarget())return res.json(db.getSeparadores().filter((s:any)=>s.ativo).map((s:any)=>({id:s.id,nome:s.nome})));
   if(!recoveryPortalReady())return res.status(503).json({error:'Contingência indisponível; verifique a operação normal.'});
   res.json(db.recoveryOperators());
 });
 app.get('/api/recovery/lookup', (req,res)=>{
+  if(firebasePrimaryTarget()){
+    const code=normalizeRecoveryCode(req.query.code);
+    const found=db.getCaixasBase().filter((c:any)=>String(c.caixa).trim().toUpperCase()===code);
+    if(found.length!==1)return res.status(404).json({error:'Caixa não localizada de forma inequívoca na base Firestore.'});
+    const {caixa,pedido,itens}=found[0];return res.json({caixa,pedido,itens,validated:true});
+  }
   if(!recoveryPortalReady())return res.status(503).json({error:'Contingência indisponível; verifique a operação normal.'});
   const found=db.recoveryBox(normalizeRecoveryCode(req.query.code));
   if(!found)return res.status(404).json({error:'Caixa não localizada de forma inequívoca na cópia Redis; isso não comprova ausência na base oficial.'});
   res.json({...found,validated:false});
 });
 app.post('/api/recovery/scan', async(req,res)=>{
+  if(firebasePrimaryTarget()){
+    const operator=db.getSeparadores().find((s:any)=>s.id===req.body?.operatorId&&s.ativo);
+    if(!operator)return res.status(400).json({error:'Selecione um separador ativo.'});
+    const actor=req.authenticatedUser;if(!actor)return res.status(401).json({error:'Sessão inválida.'});
+    const code=normalizeRecoveryCode(req.body?.code);
+    const now=new Date();
+    const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(now);
+    const scan=buildRecoveryScan(day,code,{id:operator.id,nome:operator.nome},{id:actor.id,name:actor.name},now);
+    const saved=await stageRecoveryScan(scan);
+    return res.status(saved.id===scan.id?201:409).json(saved);
+  }
   if(!recoveryPortalReady())return res.status(503).json({error:'Contingência indisponível; verifique a operação normal.'});
   const operator=db.recoveryOperators().find(o=>o.id===req.body?.operatorId);
   if(!operator)return res.status(400).json({error:'Selecione um separador ativo.'});
@@ -153,8 +196,14 @@ app.post('/api/recovery/scan', async(req,res)=>{
   res.json(result);
 });
 app.get('/api/admin/recovery-queue',async(_req,res)=>{
+  if(firebasePrimaryTarget()){
+    const items=await listFirestoreRecoveryScans();
+    res.setHeader('Content-Disposition','attachment; filename="gestao-gb-bipagens-provisorias.json"');
+    res.json({status:'pending-verification',items});
+    return;
+  }
   const redis=getRedisClient();if(!redis)return res.status(503).json({error:'Fila indisponível.'});
-  const items=Object.values(await redis.hgetall(RECOVERY_INBOX)).map(raw=>JSON.parse(raw));
+  const items=Object.values(await redis.hgetall(RECOVERY_INBOX)).map(raw=>JSON.parse(String(raw)));
   res.setHeader('Content-Disposition','attachment; filename="gestao-gb-bipagens-provisorias.json"');
   res.json({status:'pending-verification',items});
 });
@@ -210,7 +259,7 @@ setInterval(() => {
 app.get('/api/ready', (_req: Request, res: Response) => {
   const ready = operationalDataReady();
   res.setHeader('Cache-Control', 'no-store');
-  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering', redisPrimary, missingMonths:ready?db.getMissingLaunchMonths():[] });
+  res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'recovering', redisPrimary, firebasePrimary:firebasePrimaryTarget(),maintenance:migrationPause.maintenance,paused:migrationPause.paused,migrationPause:migrationPause.effective,maintenancePresent:migrationPause.maintenancePresent,pausedPresent:migrationPause.pausedPresent,maintenanceValid:migrationPause.maintenanceValid,pausedValid:migrationPause.pausedValid,commit:process.env.RENDER_GIT_COMMIT||null, missingMonths:ready?db.getMissingLaunchMonths():[] });
 });
 
 // Liveness only; readiness is exposed separately without operational details.
@@ -355,10 +404,12 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
     const cacheKey = `${version}:caixas_cursor_${ultimoId || 'start'}_page_${page}_limit_${limite}`;
 
     if (!isRefresh) {
-      const redisCached = await redisGet(redisKey);
-      if (redisCached) {
-        console.log('[CACHE HIT] Dados retornados do Redis.');
-        return res.status(200).json(redisCached);
+      if(!firebasePrimaryTarget()){
+        const redisCached = await redisGet(redisKey);
+        if (redisCached) {
+          console.log('[CACHE HIT] Dados retornados do Redis.');
+          return res.status(200).json(redisCached);
+        }
       }
 
       // Fallback em memória RAM local caso o Redis não possua a chave
@@ -374,7 +425,7 @@ app.get('/api/caixas', async (req: Request, res: Response) => {
     const resultado = db.getCaixasPaginadasCursor(ultimoId, limite);
 
     // 3. Salva o resultado no Redis com TTL seguro de 60 minutos (3600 segundos)
-    await redisSet(redisKey, resultado, DEFAULT_REDIS_TTL);
+    if(!firebasePrimaryTarget())await redisSet(redisKey, resultado, DEFAULT_REDIS_TTL);
     // Também mantém no cache de memória local
     myCache.set(cacheKey, resultado, 1200);
 
@@ -1388,7 +1439,7 @@ app.post('/api/caixas_base', async (req: Request, res: Response) => {
     },req.authenticatedUser!.id);
 
     // Atualização cirúrgica no Redis sem apagar caixas:lista
-    if(!redisPrimary)await updateRedisCaixa(result.caixa);
+    if(!redisPrimary&&!firebasePrimaryTarget())await updateRedisCaixa(result.caixa);
     broadcastSSE('CAIXA_UPDATED', result.caixa, 'Supervisor');
     invalidateCache(`Caixa base ${caixa} gravada`);
     res.status(201).json(result);
@@ -1408,7 +1459,7 @@ const handleImportCaixas = async (req: Request, res: Response) => {
   try {
     const {changedCaixas,...stats} = await db.bulkUpsertCaixas(rows,req.authenticatedUser!.id);
     if(changedCaixas.length){
-      if(!redisPrimary)await updateRedisCaixasLote(changedCaixas);
+      if(!redisPrimary&&!firebasePrimaryTarget())await updateRedisCaixasLote(changedCaixas);
       invalidateCache(`Importação de planilhas concluída: ${changedCaixas.length} registros alterados`);
       broadcastSSE('BASE_IMPORTED', { stats, count: changedCaixas.length }, autor || 'Supervisor');
     }
@@ -1439,7 +1490,7 @@ app.delete('/api/caixas_base/:id', async (req: Request, res: Response) => {
 app.delete('/api/caixas_base', async (req: Request, res: Response) => {
   try {
     await db.clearAllCaixas();
-    await redisSet('caixas:lista', { total: 0, totalBase: 0, totalSeparadas: 0, totalPendentes: 0, data: [], caixas: [] }, DEFAULT_REDIS_TTL);
+    if(!firebasePrimaryTarget())await redisSet('caixas:lista', { total: 0, totalBase: 0, totalSeparadas: 0, totalPendentes: 0, data: [], caixas: [] }, DEFAULT_REDIS_TTL);
     invalidateCache('Base geral de caixas limpa');
     broadcastSSE('BASE_IMPORTED', { action: 'cleared' }, 'Supervisor');
     res.json({ success: true, message: 'Base geral limpa com sucesso' });
@@ -1452,6 +1503,10 @@ app.delete('/api/caixas_base', async (req: Request, res: Response) => {
 app.get('/api/admin/resources', (_req,res)=>res.json(resourceBudget.snapshot()));
 
 app.get('/api/cache/status', async (req: Request, res: Response) => {
+  if(firebasePrimaryTarget()){
+    res.json({status:'ok',primary:'Firestore',redis:{connected:false,configured:false,keyCaixasListaCached:false,ttlSeconds:0},memory:{connected:true}});
+    return;
+  }
   const isRedisUp = isRedisAvailable();
   let redisHasLista = false;
   if (isRedisUp) {
@@ -2500,17 +2555,17 @@ app.post('/api/sharepoint/sync-history', async (req: Request, res: Response) => 
 app.get('/api/firebase/status', (req: Request, res: Response) => {
   try {
     const status = db.getFirebaseStatus();
-    const isCloud = isUpstashCloudActive();
+    const isCloud = !firestoreOnlyRequested() && isUpstashCloudActive();
     res.json({
       ...status,
       consumo:getDbUsage(),
       redis: {
-        configured: true,
-        connected: isRedisAvailable(),
+        configured: !firestoreOnlyRequested(),
+        connected: !firestoreOnlyRequested() && isRedisAvailable(),
         isCloud,
-        provider: isCloud ? 'Upstash Redis Cloud (Cluster Ativo)' : 'Cache em Memória Local Persistente',
-        latency: isCloud ? '< 25ms' : '< 1ms',
-        strategy: 'Camada de aceleração em memória: serve paginações e buscas repetidas sem consumir leituras do Firestore.'
+        provider: firestoreOnlyRequested() ? 'Desativado (Firestore-only)' : isCloud ? 'Upstash Redis Cloud (Cluster Ativo)' : 'Cache em Memória Local Persistente',
+        latency: firestoreOnlyRequested() ? 'não aplicável' : isCloud ? '< 25ms' : '< 1ms',
+        strategy: firestoreOnlyRequested() ? 'Redis desativado; Firestore é a persistência configurada.' : 'Camada de aceleração em memória: serve paginações e buscas repetidas sem consumir leituras do Firestore.'
       }
     });
   } catch (err: any) {
@@ -2536,15 +2591,20 @@ app.use('/api', (error: any, _req: Request, res: Response, next: NextFunction) =
 
 // --- VITE INTEGRATION & STATIC SERVING ---
 async function startServer() {
+  // Empty-database bootstrap and every Redis consumer are not yet migrated.
+  // Refuse to expose an incomplete mode instead of silently using Redis.
+  assertFirestoreOnlyStartupSafe();
   const log = (event: { result: string; [key: string]: unknown }) => {
     const line = JSON.stringify({ event: 'startup', ...event });
     if (event.result === 'failed' || event.result === 'timeout') writeSync(2, line + '\n');
     else console.info(line);
   };
-  if(!redisPrimary)await runStartupStage('redis_primary_guard',20000,()=>assertPrimaryModeCompatible(getRedisClient()),log);
   if(!redisPrimary)await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
+  if(!redisPrimary&&!firebasePrimaryTarget())await runStartupStage('redis_primary_guard',30000,()=>assertPrimaryModeCompatible(getRedisClient(),process.env,()=>verifyMigrationHandoff(getRedisClient())),log);
+  if(firebasePrimaryTarget())await runStartupStage('firebase_handoff',30000,()=>restorePublishedMigrationHandoff(),log);
+  if(firebasePrimaryTarget())await runStartupStage('firebase_writer',30000,async()=>{const {getFirestoreDb}=await import('./server/firebase');await claimFirestoreWriter(getFirestoreDb());},log);
   console.info(redisPrimary?'Modo Redis principal; Firebase suspenso.':isFirestoreQuotaContingency() ? 'Identidade técnica Firebase autenticada; leitura indisponível por cota.' : 'Identidade técnica Firebase validada; acesso de leitura confirmado.');
-  await runStartupStage('redis_ping', 20000, async () => {
+  if(redisRequiredForStartup())await runStartupStage('redis_ping', 20000, async () => {
     const client = getRedisClient();
     if (!client || await client.ping() !== 'PONG') throw new Error('redis_unavailable');
   }, log);
@@ -2586,25 +2646,44 @@ async function startServer() {
     });
   }
 
-  if(redisPrimary){
+  if(redisPrimary||firebasePrimaryTarget()){
     await requireOperationalStartup(recover);
-    console.info('[Startup] Redis operacional validado antes da abertura HTTP.');
+    console.info(firebasePrimaryTarget()?'[Startup] Firestore operacional validado antes da abertura HTTP.':'[Startup] Redis operacional validado antes da abertura HTTP.');
   }
   app.listen(PORT, HOST, () => {
+    console.info('[Migração] Estado das variáveis:',JSON.stringify({
+      maintenance:migrationPause.maintenance,
+      paused:migrationPause.paused,
+      maintenancePresent:migrationPause.maintenancePresent,
+      pausedPresent:migrationPause.pausedPresent,
+      maintenanceValid:migrationPause.maintenanceValid,
+      pausedValid:migrationPause.pausedValid,
+      migrationPause:migrationPause.effective
+    }));
     let workersStarted=false;
     const recoverAndStart=async()=>{
       if(!await recover()||workersStarted)return;
       workersStarted=true;
-      if(!db.hasIncompleteHistory())setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
+      if(!migrationMaintenance&&!db.hasIncompleteHistory())setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
       console.info('[Recuperação] Interface original liberada:',JSON.stringify({redisPrimary,missingMonths:db.getMissingLaunchMonths()}));
     };
     void recoverAndStart();
     setInterval(()=>{if(!recoveryGate.ready())void recoverAndStart();},15*60_000).unref();
+    if(firebasePrimaryTarget()){
+      let recoveringTasks=false;
+      setInterval(()=>{
+        if(recoveringTasks||!operationalDataReady())return;
+        recoveringTasks=true;
+        void recoverFirestoreTasks(100).catch(error=>{
+          console.warn('[Workers] Recuperação de leases pendentes não confirmada.',{code:(error as any)?.code||'worker_recovery_unavailable'});
+        }).finally(()=>{recoveringTasks=false;});
+      },60_000).unref();
+    }
     // Small serial batches, outside the HTTP import path. No timers for real beeps.
     let reconcilingPicking=false;
     const pickingBackoff=new RetryBackoff(redisPrimary?240_000:60_000,900_000);
     const reconcilePicking=async()=>{
-      if(reconcilingPicking||!pickingBackoff.ready()||!operationalDataReady()||db.hasIncompleteHistory())return;
+      if(migrationMaintenance||reconcilingPicking||!pickingBackoff.ready()||!operationalDataReady()||db.hasIncompleteHistory())return;
       reconcilingPicking=true;
       try{
         const updated=await resourceBudget.run('picking-auto','optional',()=>db.reconciliarPickingAutomatico());
@@ -2616,10 +2695,17 @@ async function startServer() {
     };
     setTimeout(()=>void reconcilePicking(),90_000).unref();
     setInterval(()=>void reconcilePicking(),redisPrimary?120_000:30_000).unref();
+    if(firebasePrimaryTarget()&&!migrationMaintenance){
+      const compactBackoff=new RetryBackoff(300000,3600000);let compactRunning=false;
+      setInterval(()=>{if(compactRunning||!compactBackoff.ready()||!operationalDataReady())return;compactRunning=true;
+        void resourceBudget.run('firestore-checkpoint','optional',async()=>{const {compactMigratedLaunches,compactMigratedBoxes}=await import('./server/firebase');await compactMigratedLaunches();await compactMigratedBoxes();})
+        .then(()=>compactBackoff.success()).catch(()=>{compactBackoff.failure();console.warn('[Checkpoint] Compactação adiada; diário durável preservado.');}).finally(()=>{compactRunning=false;});
+      },300000).unref();
+    }
     setInterval(()=>resourceBudget.memorySnapshot(true),15_000).unref();
     setInterval(()=>void resourceBudget.refreshProvider(),300_000).unref();
     setInterval(()=>console.info('[Consumo] rotinas:',JSON.stringify(getDbUsage())),15*60_000).unref();
-    if(!redisPrimary&&process.env.FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED==='true'&&process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
+    if(!migrationMaintenance&&!firebasePrimaryTarget()&&!redisPrimary&&process.env.FIRESTORE_INCREMENTAL_SYNC_AUTHORIZED==='true'&&process.env.LANCAMENTOS_ESPELHAR_FIREBASE==='true'){
       let running=false;
       const mirror=async()=>{
         if(running||!operationalDataReady())return;
