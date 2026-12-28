@@ -3,6 +3,7 @@ import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
 import {readFreshBootstrap} from './firestoreFreshBootstrap';
 import {createOperationalRepository,createFirestoreOperationalStorage,OPERATIONAL_COLLECTIONS} from './firestoreOperationalRepository';
+import {createOperationalTransferService} from './firestoreOperationalTransfer';
 import {firebasePrimaryTarget,currentMigrationCertificate} from './migrationAuthority';
 import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown,type RemoteOutcome} from './pickingBaseRemote';
 import type {Identification} from './pickingBaseReconciliation';
@@ -2802,9 +2803,43 @@ class Database {
 
   private async transferirLoteAdministrativo(pairs: unknown) {
     if (!Array.isArray(pairs) || pairs.length !== 31 || new Set(pairs).size !== 31 || pairs.some(p=>typeof p !== 'string' || !/^\d{10}:\d{9}$/.test(p))) throw new Error('Lista de transferência inválida.');
-    // Historical receipt-based transfer is not yet compatible with Firestore-only.
-    // Refuse it before entering the Redis-backed contingency workflow.
-    if(firestoreOnlyRequested())throw Object.assign(Error('FIRESTORE_ONLY_ADMIN_TRANSFER_NOT_MIGRATED'),{code:'FIRESTORE_ONLY_ADMIN_TRANSFER_NOT_MIGRATED'});
+    if(firestoreOnlyRequested())return this.runFreshConfirmationWrite(async()=>{
+      const norm=(s:string)=>s.normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').trim().toUpperCase();
+      const from=this.data.separadores.filter(s=>norm(s.nome)==='HUMBERTO');
+      const to=this.data.separadores.filter(s=>norm(s.nome)==='DEISE');
+      if(from.length!==1||to.length!==1||!to[0].ativo)throw Error('Cadastro de origem ou destino não confirmado.');
+      const client=getFirestoreDb();
+      if(!client)throw Error('FIRESTORE_OPERATIONAL_UNAVAILABLE');
+      const repository=createOperationalRepository(createFirestoreOperationalStorage(client));
+      // Always use the authoritative revision and rows; no stale in-memory overwrite.
+      const snapshot=await repository.load('lancamentos');
+      const current=snapshot.rows as Lancamento[];
+      const selected:Lancamento[]=[];
+      for(const pair of pairs){
+        const [caixa,pedido]=String(pair).split(':');
+        const matches=current.filter(row=>row.caixa===caixa&&row.pedido===pedido);
+        if(matches.length!==1||![from[0].id,to[0].id].includes(matches[0].separador_id))
+          throw Error('Lançamento não corresponde à transferência: '+caixa);
+        selected.push(matches[0]);
+      }
+      const pending=selected.filter(row=>row.separador_id===from[0].id);
+      if(pending.length){
+        const committed=await createOperationalTransferService(repository).transfer({
+          ids:pending.map(row=>row.id),fromOperatorId:from[0].id,toOperatorId:to[0].id,
+          expectedRevision:snapshot.revision
+        });
+        this.data.lancamentos=committed.rows as Lancamento[];
+        this.freshOperationalRevisions.set('lancamentos',committed.revision);
+        this.launchIndex.invalidate();
+      }else{
+        this.data.lancamentos=current;
+        this.freshOperationalRevisions.set('lancamentos',snapshot.revision);
+        this.launchIndex.invalidate();
+      }
+      // No Upstash write, no legacy contingency receipt; replay is derived from canonical IDs.
+      const rows=selected.map(row=>({...row,separador_id:to[0].id}));
+      return {changed:pending.length,rows,replayed:pending.length===0};
+    });
     return this.runLancamentosWrite(async () => {
       const norm = (s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
       const from = this.data.separadores.filter(s=>norm(s.nome)==='HUMBERTO');
