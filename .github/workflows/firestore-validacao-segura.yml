@@ -41,3 +41,27 @@ jobs:
         run: |
           test -s dist/server.cjs
           test -f dist/index.html
+
+  emulator:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      FIRESTORE_ONLY: "false"
+      GCLOUD_PROJECT: demo-firestore-only
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v4
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Preparar Java para Firestore Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Instalar dependencias
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Testar transferencia contra Firestore Emulator isolado
+        run: npx --yes firebase-tools@14.24.2 emulators:exec --only firestore --project demo-firestore-only "npx tsx --test tests/firestore-operational-emulator.test.ts"
