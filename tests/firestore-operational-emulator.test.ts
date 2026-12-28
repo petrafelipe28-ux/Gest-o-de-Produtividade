@@ -5,6 +5,7 @@ import {getFirestore,connectFirestoreEmulator,terminate} from 'firebase/firestor
 import {createOperationalRepository,createFirestoreOperationalStorage} from '../server/firestoreOperationalRepository.ts';
 import {createOperationalTransferService} from '../server/firestoreOperationalTransfer.ts';
 import {createOperationalRemovalService} from '../server/firestoreOperationalRemoval.ts';
+import {createAuditedOperationalRemovalService} from '../server/firestoreAuditedOperationalRemoval.ts';
 
 test('Firestore Emulator: transfer CAS, replay and stale revision',async(t)=>{
  const address=process.env.FIRESTORE_EMULATOR_HOST;
@@ -35,6 +36,15 @@ test('Firestore Emulator: transfer CAS, replay and stale revision',async(t)=>{
   assert.deepEqual((await repo.load('lancamentos')).rows,[{id:'l2',separador_id:'destino'}]);
   await assert.rejects(removal.remove({ids:['l2'],operatorId:'origem',expectedRevision:4}),/FIRESTORE_OPERATIONAL_REMOVAL_PRECONDITION_FAILED/);
   assert.equal((await repo.load('lancamentos')).revision,4);
+  const audited=createAuditedOperationalRemovalService(repo);
+  const input={operationId:'itallo_removal_test_0001',ids:['l2'],operatorId:'destino',expectedRevision:4,expectedAuditRevision:0};
+  const first=await audited.remove(input);
+  assert.equal(first.replayed,false);
+  assert.equal((await repo.load('lancamentos')).revision,5);
+  assert.equal((await repo.load('auditorias_retiradas')).revision,1);
+  assert.equal((await audited.remove(input)).replayed,true);
+  await assert.rejects(audited.remove({...input,operatorId:'origem'}),/FIRESTORE_OPERATIONAL_REMOVAL_ID_REUSED/);
+  assert.deepEqual((await repo.load('lancamentos')).rows,[]);
  }finally{
   await terminate(db);
   await deleteApp(app);
