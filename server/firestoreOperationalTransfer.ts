@@ -15,7 +15,7 @@ export function createOperationalTransferService(repository:Repository){
     throw Error('FIRESTORE_OPERATIONAL_INVALID_TRANSFER');
    const current=await repository.load('lancamentos');
    if(current.revision!==expectedRevision)throw Object.assign(Error('FIRESTORE_OPERATIONAL_CONFLICT'),{code:'FIRESTORE_OPERATIONAL_CONFLICT'});
-   const rows=current.rows as RecordRow[];
+   const rows=current.rows as Array<RecordRow & {id:string;separador_id:string}>;
    if(rows.some(row=>!row||typeof row!=='object'||Array.isArray(row)||typeof row.id!=='string'||typeof row.separador_id!=='string')||
       new Set(rows.map(row=>row.id)).size!==rows.length)throw Error('FIRESTORE_OPERATIONAL_CORRUPT');
    const selected=new Set(ids);
