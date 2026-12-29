@@ -1,6 +1,9 @@
 import type {FreshBootstrapSupervisor} from './firestoreFreshBootstrap.ts';
 
 type SupervisorReader = {list():Promise<FreshBootstrapSupervisor[]>};
+const canonical=(value:unknown):string=>JSON.stringify(value,(_key,item)=>
+ item&&typeof item==='object'&&!Array.isArray(item)
+  ?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
 
 /** Read-only roster recovery. Two identical complete reads are necessary but
  * not sufficient to prove an atomic snapshot across concurrent writers. */
@@ -23,12 +26,12 @@ export async function readStableSupervisorRoster(
    ids.add(row.id);emails.add(email);
   }
   const included=rows.find(row=>row.id===bootstrap.id);
-  if(!included||JSON.stringify(included)!==JSON.stringify(bootstrap))
+  if(!included||canonical(included)!==canonical(bootstrap))
    throw Error('FIRESTORE_SUPERVISOR_BOOTSTRAP_CONFLICT');
  };
  const first=await reader.list();verify(first);
  const second=await reader.list();verify(second);
- const normalized=(rows:FreshBootstrapSupervisor[])=>JSON.stringify([...rows].sort((a,b)=>a.id.localeCompare(b.id)));
+ const normalized=(rows:FreshBootstrapSupervisor[])=>canonical([...rows].sort((a,b)=>a.id.localeCompare(b.id)));
  if(normalized(first)!==normalized(second))throw Error('FIRESTORE_SUPERVISOR_ROSTER_CHANGED');
  return second;
 }
