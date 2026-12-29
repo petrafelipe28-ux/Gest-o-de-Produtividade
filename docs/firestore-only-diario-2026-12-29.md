@@ -61,3 +61,10 @@ Os seis itens concluídos continuam sendo **6/12 (50%)**. Sem deploy, leitura re
 - **Progresso honesto:** permanecem 6 de 12 concluídas (50%). Os itens 7–12 não são homologados em produção. Nenhuma conta real, Firestore real, Redis/Upstash ou SharePoint foi auditado ou modificado nesta continuação.
 
 **Próximo gate sem autorização implícita:** acesso read-only a fontes reais somente após autorização específica; deploy/cutover após outra aprovação. Não fundir `main`, remover gates ou assumir imutabilidade apenas por duas leituras.
+
+## Seguimento: preparação de acesso read-only por impersonação
+
+- `scripts/firestore-impersonation-probe.mjs` prepara duas operações distintas: teste de impersonação sem leitura e, depois, uma leitura limitada a no máximo um documento de supervisores, retornando apenas metadados agregados. O token e o conteúdo do documento não são impressos.
+- `tests/firestore-impersonation-probe.test.mjs` testa isolamento de dados, alvo fixo, requisição única e falhas com dependências simuladas. Isso **não** comprova IAM, acesso real ou integridade de dados.
+- O ambiente desta execução não possui sessão Google Cloud conectada; nenhuma política IAM foi consultada ou alterada e nenhuma leitura de produção foi realizada. Persistem o erro de impersonação informado e a necessidade de validar a permissão efetiva antes de executar a leitura.
+- O relatório de uma única página não é contagem nem auditoria completa. As entregas permanecem 6/12; congelamento global e rollback seguem não homologados.
