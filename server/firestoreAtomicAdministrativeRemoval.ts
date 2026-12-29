@@ -37,6 +37,12 @@ export function createAtomicAdministrativeRemoval(repository:Repository){
      createHash('sha256').update(JSON.stringify([r.operatorId,[...r.ids].sort()])).digest('hex')!==r.fingerprint)||
      new Set(audits.rows.map((r:any)=>r.id)).size!==audits.rows.length)
    fail('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
+  for(const record of audits.rows as any[]){
+   if(record.removed.some((row:any)=>!row||typeof row.id!=='string'||
+       row.separador_id!==record.operatorId||typeof row.caixa!=='string'||typeof row.pedido!=='string')||
+      JSON.stringify(prepareOperationalAliasRelease(record.removed,record.ids))!==JSON.stringify(record.releasedAliases))
+    fail('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
+  }
   const existing=audits.rows.find((r:any)=>r?.id===operationId) as any;
   if(existing){
    if(existing.fingerprint!==fingerprint)fail('FIRESTORE_OPERATIONAL_REMOVAL_ID_REUSED');
