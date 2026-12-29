@@ -54,6 +54,7 @@ jobs:
       - name: Verificar scripts Cloud Shell sem dependencias
         run: |
           node --check scripts/firestore-cloud-cutover-audit.mjs
+          node --check scripts/firestore-verify-compact-caixas.mjs
           node --check scripts/firestore-link-existing-admin.mjs
       - name: Verificar TypeScript
         run: npm run lint
