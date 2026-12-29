@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {createOperationalRepository} from './firestoreOperationalRepository.ts';
+import {prepareOperationalAliasRelease} from './firestoreOperationalAliasRelease.ts';
 
 type Repository=ReturnType<typeof createOperationalRepository>;
 type Row=Record<string,unknown> & {id:string;separador_id:string};
@@ -48,7 +49,13 @@ export function createAuditedOperationalRemovalService(repository:Repository){
    const selected=new Set(ids),removed=rows.filter(row=>selected.has(row.id));
    if(removed.length!==ids.length||removed.some(row=>row.separador_id!==operatorId))
     throw Error('FIRESTORE_OPERATIONAL_REMOVAL_PRECONDITION_FAILED');
-   const audit={id:operationId,fingerprint,operatorId,ids:sorted,removed:structuredClone(removed)};
+   // Fail closed if any scanner alias is shared by another operational row.
+   // The resulting release plan is an audit artifact, not yet a mutation of
+   // the authoritative receipt/alias ledger.
+   if(rows.some(row=>typeof row.caixa!=='string'||typeof row.pedido!=='string'))
+    throw Error('FIRESTORE_OPERATIONAL_CORRUPT_ALIAS_SOURCE');
+   const releasedAliases=prepareOperationalAliasRelease(rows as Array<Row & {caixa:string;pedido:string}>,ids);
+   const audit={id:operationId,fingerprint,operatorId,ids:sorted,removed:structuredClone(removed),releasedAliases};
    try{
     await repository.replaceBatch([
      {collection:'lancamentos',expectedRevision,rows:rows.filter(row=>!selected.has(row.id))},
