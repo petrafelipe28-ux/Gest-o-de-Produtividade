@@ -2,6 +2,7 @@ import {resourceBudget} from './resourceBudgetManager';
 import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
 import {readFreshBootstrap} from './firestoreFreshBootstrap';
+import {readStableOperationalBootstrap} from './firestoreOperationalBootstrapRead.ts';
 import {recoverBoxesSnapshot} from './launchSnapshotRecovery.ts';
 import {reconcileBootstrapBoxes} from './firestoreBootstrapBoxes.ts';
 import {createOperationalRepository,createFirestoreOperationalStorage,OPERATIONAL_COLLECTIONS} from './firestoreOperationalRepository';
@@ -551,7 +552,7 @@ class Database {
     // A failed or corrupt read must abort startup rather than silently initialize an empty collection.
     // Receipts are recovered with the operational snapshots, never from legacy Redis.
     const operational=createOperationalRepository(createFirestoreOperationalStorage(client));
-    const recovered=await Promise.all(OPERATIONAL_COLLECTIONS.map(async name=>({name,snapshot:await operational.loadRequired(name)})));
+    const recovered=await readStableOperationalBootstrap(operational);
     const recoveredRevisions=new Map<string,number>();
     for(const {name,snapshot} of recovered){
       (fresh as unknown as Record<string,unknown>)[name]=snapshot.rows;
