@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {initializeApp,deleteApp} from 'firebase/app';
-import {getFirestore,connectFirestoreEmulator,terminate} from 'firebase/firestore';
+import {getFirestore,connectFirestoreEmulator,terminate,doc,setDoc,getDoc} from 'firebase/firestore';
 import {createOperationalRepository,createFirestoreOperationalStorage} from '../server/firestoreOperationalRepository.ts';
 import {createOperationalTransferService} from '../server/firestoreOperationalTransfer.ts';
 import {createOperationalRemovalService} from '../server/firestoreOperationalRemoval.ts';
@@ -11,6 +11,8 @@ import {caixaAliases} from '../server/caixaLookupIndex.ts';
 import {commitFreshLaunchEdits} from '../server/firestoreLaunchEdit.ts';
 import {OPERATIONAL_COLLECTIONS} from '../server/firestoreOperationalRepository.ts';
 import {readStableOperationalBootstrap} from '../server/firestoreOperationalBootstrapRead.ts';
+import {buildPartitionedSnapshot,recoverBoxesSnapshot} from '../server/launchSnapshotRecovery.ts';
+import {reconcileBootstrapBoxes} from '../server/firestoreBootstrapBoxes.ts';
 
 test('Firestore Emulator: required box snapshot must exist before recovery',async(t)=>{
  const address=process.env.FIRESTORE_EMULATOR_HOST;
@@ -191,5 +193,51 @@ test('Firestore Emulator: bootstrap preserves every required operational ledger 
   }}),/FIRESTORE_OPERATIONAL_BOOTSTRAP_CHANGED/);
   assert.deepEqual((await repo.loadRequired('lancamentos')).rows,fixtures.lancamentos);
   assert.deepEqual((await repo.loadRequired('caixas_base')).rows,fixtures.caixas_base);
+ }finally{await terminate(db);await deleteApp(app);}
+});
+
+test('Firestore Emulator: canonical box candidate is verified against operational boxes without touching other ledgers',async(t)=>{
+ const address=process.env.FIRESTORE_EMULATOR_HOST;
+ if(!address){t.skip('FIRESTORE_EMULATOR_HOST required; no production access');return;}
+ const [host,portText]=address.split(':');
+ const projectId='demo-candidate-reconciliation-'+process.pid;
+ const app=initializeApp({apiKey:'emulator-only',projectId},'candidate-reconciliation-'+process.pid);
+ const db=getFirestore(app);connectFirestoreEmulator(db,host,Number(portText));
+ try{
+  const repo=createOperationalRepository(createFirestoreOperationalStorage(db));
+  const boxes=[{id:'box-1',caixa:'CX-101',pedido:'PED-101',itens:3}];
+  const launch={id:'launch-1',caixa:'CX-101',pedido:'PED-101',itens:3,separador_id:'op-1',data:'2026-12-29'};
+  const otherCollections:Record<string,unknown[]>={
+   separadores:[{id:'op-1',nome:'Operador',ativo:true}],
+   lancamentos:[launch],
+   reinicios_produtividade:[{id:'reset-1',operadorId:'op-1'}],
+   tempos_operacao:[{id:'time-1',operadorId:'op-1'}],
+   tempos_ociosos:[{id:'idle-1',operadorId:'op-1'}],
+   confirmacoes_lancamentos:[{id:'receipt-1',fingerprint:'b'.repeat(64),response:{lancamentos:[launch]}}],
+   estados_atividade:[{id:'state-1',operadorId:'op-1'}],
+   auditorias_retiradas:[{id:'audit-1',operadorId:'op-1'}],
+   indices_deduplicacao:[{id:'prefix:101',ownerId:'launch-1'}]
+  };
+  for(const name of OPERATIONAL_COLLECTIONS){
+   await repo.replace(name,0,name==='caixas_base'?boxes:otherCollections[name]);
+  }
+  const before=await readStableOperationalBootstrap(repo);
+  const snapshot=buildPartitionedSnapshot(boxes,'boxes',1,'emulator-verification');
+  const base='_canonical_caixas_snapshots';
+  await setDoc(doc(db,base,snapshot.manifest.digest),snapshot.manifest);
+  for(let i=0;i<snapshot.parts.length;i++)
+   await setDoc(doc(db,base,snapshot.manifest.digest+'-p'+i),snapshot.parts[i]);
+  const manifestDoc=await getDoc(doc(db,base,snapshot.manifest.digest));
+  assert.equal(manifestDoc.exists(),true);
+  const candidate=await recoverBoxesSnapshot(manifestDoc.data(),async i=>{
+   const part=await getDoc(doc(db,base,snapshot.manifest.digest+'-p'+i));
+   if(!part.exists())throw Error('FIRESTORE_BOX_CANDIDATE_PART_MISSING');
+   return part.data();
+  });
+  assert.deepEqual(reconcileBootstrapBoxes(before.find(x=>x.name==='caixas_base')!.snapshot.rows as typeof boxes,candidate),boxes);
+  const after=await readStableOperationalBootstrap(repo);
+  assert.deepEqual(after,before,'canonical candidate validation must not rewrite operational records');
+  await assert.rejects(Promise.resolve().then(()=>reconcileBootstrapBoxes(boxes,[{...boxes[0],itens:999}])),/FIRESTORE_BOX_CANDIDATE_OPERATIONAL_CONFLICT/);
+  assert.deepEqual(await readStableOperationalBootstrap(repo),before);
  }finally{await terminate(db);await deleteApp(app);}
 });
