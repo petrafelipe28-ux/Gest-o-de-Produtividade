@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {createOperationalRepository} from './firestoreOperationalRepository.ts';
 import {prepareOperationalAliasRelease} from './firestoreOperationalAliasRelease.ts';
 import {validateOperationalIndexSnapshot} from './firestoreOperationalIndexIntegrity.ts';
+import {auditAdministrativeReceiptCompatibility} from './firestoreAdministrativeReceiptPreflight.ts';
 
 type Repository=ReturnType<typeof createOperationalRepository>;
 type Row={id:string;caixa:string;pedido:string;separador_id:string;autor?:string};
@@ -67,6 +68,8 @@ export function createAtomicAdministrativeRemoval(repository:Repository){
   const releaseSet=new Set(release.map(a=>a.alias));
   if(release.some(a=>ledger.find(entry=>entry.id===a.alias)?.ownerId!==a.ownerId))
    fail('FIRESTORE_OPERATIONAL_CORRUPT_INDEX');
+  if(!auditAdministrativeReceiptCompatibility(receipts.rows).compatible)
+   fail('FIRESTORE_OPERATIONAL_CORRUPT_RECEIPTS');
   const updated=structuredClone(receipts.rows) as Receipt[];
   const found=new Set<string>();
   const receiptIds=new Set<string>();
