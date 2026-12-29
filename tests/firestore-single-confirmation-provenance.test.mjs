@@ -7,7 +7,7 @@ test('single scan wires a durable multi-row provenance field before commit',()=>
  const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
  assert.match(source,/const receiptResponse=\(response&&typeof response==='object'/);
  assert.match(source,/\? \{\.\.\.response,lancamentos:rows\}/);
- assert.match(source,/response:receiptResponse\s*\}\);/);
+ assert.match(source,/response:receiptResponse,\s*outboxEvents\s*\}\);/);
 });
 
 test('single scan normalized response survives durable confirmation and replay',async()=>{
