@@ -19,6 +19,9 @@ test('dry plan verifies source and produces recoverable candidate without writes
  const {digest,data,store}=fixture(),before=data.size;
  const plan=await planCompactBoxPromotion(store,digest,0);
  assert.equal(data.size,before);assert.equal(plan.report.input,1);assert.equal(plan.report.output,1);assert.equal(plan.report.authorityPublished,false);
+ assert.equal(plan.report.verificationWithinLimit,true);
+ assert.ok(plan.report.verificationBytes>0);
+ assert.equal(plan.report.verificationDocuments,4);
  await publishBoxCandidate(store,plan);await publishBoxCandidate(store,plan);
  assert.equal(data.get(`_canonical_caixas_snapshots/${plan.snapshot.manifest.digest}`).status,'canonical_verified');
  assert.equal([...data.keys()].some(key=>key.startsWith('config/')),false);
@@ -39,4 +42,12 @@ test('CLI refuses cloud or non-isolated targets before opening a connection',()=
   encoding:'utf8',env:{...process.env,FIRESTORE_EMULATOR_HOST:'',FIREBASE_PROJECT_ID:'cd-produtividade'}
  });
  assert.notEqual(result.status,0);assert.match(result.stderr,/PROMOTION_EMULATOR_REQUIRED/);
+});
+
+test('dry-run reports oversized verification while publication fails closed without writes',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const oversized={...plan,report:{...plan.report,verificationWithinLimit:false,verificationBytes:8_000_001}};
+ const before=f.data.size;
+ await assert.rejects(publishBoxCandidate(f.store,oversized),/PROMOTION_ATOMIC_VERIFICATION_LIMIT/);
+ assert.equal(f.data.size,before);
 });
