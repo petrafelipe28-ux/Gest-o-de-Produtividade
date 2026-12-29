@@ -3,7 +3,7 @@ import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
 import {readFreshBootstrap} from './firestoreFreshBootstrap';
 import {readStableSupervisorRoster,assertSupervisorDocumentIdentity,assertSupervisorRosterUnchanged} from './firestoreSupervisorRoster.ts';
-import {readStableOperationalBootstrap} from './firestoreOperationalBootstrapRead.ts';
+import {readStableOperationalBootstrap,assertOperationalBootstrapUnchanged} from './firestoreOperationalBootstrapRead.ts';
 import {recoverBoxesSnapshot} from './launchSnapshotRecovery.ts';
 import {reconcileBootstrapBoxes} from './firestoreBootstrapBoxes.ts';
 import {createOperationalRepository,createFirestoreOperationalStorage,OPERATIONAL_COLLECTIONS} from './firestoreOperationalRepository';
@@ -590,6 +590,7 @@ class Database {
     // Catch supervisor writes that occur while other operational collections
     // and the optional candidate are being recovered. Still not globally atomic.
     await assertSupervisorRosterUnchanged(supervisorReader,supervisor,supervisors);
+    await assertOperationalBootstrapUnchanged(operational,recovered);
     // Publish revision tokens only after all required operational snapshots and the
     // optional canonical box candidate have passed their integrity checks.
     this.freshOperationalRevisions=recoveredRevisions;
