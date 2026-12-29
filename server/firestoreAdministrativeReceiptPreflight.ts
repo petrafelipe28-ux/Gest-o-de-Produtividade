@@ -48,6 +48,8 @@ export async function inspectAdministrativeReceiptLedger(repository:{
   reasons:counts};
 }
 
+import {validateOperationalIndexSnapshot} from './firestoreOperationalIndexIntegrity.ts';
+
 /** Dry-run inventory: never returns original receipt contents or performs writes. */
 export async function buildAdministrativeRemovalReadinessReport(repository:{
  load(collection:'lancamentos'|'indices_deduplicacao'|'confirmacoes_lancamentos'|'auditorias_retiradas'):Promise<{revision:number;rows:unknown[]}>;
@@ -55,11 +57,16 @@ export async function buildAdministrativeRemovalReadinessReport(repository:{
  const names=['lancamentos','indices_deduplicacao','confirmacoes_lancamentos','auditorias_retiradas'] as const;
  const snapshots=await Promise.all(names.map(name=>repository.load(name)));
  const receipts=auditAdministrativeReceiptCompatibility(snapshots[2].rows);
+ let indexCompatible=true;
+ let indexFailureReason:string|undefined;
+ try {validateOperationalIndexSnapshot(snapshots[0].rows as any,snapshots[1].rows as any);}
+ catch(error){indexCompatible=false;indexFailureReason=error instanceof Error?error.message:'FIRESTORE_OPERATIONAL_CORRUPT_INDEX';}
  const reasons:Record<string,number>={};
  for(const item of receipts.unsupported)reasons[item.reason||'UNKNOWN']=(reasons[item.reason||'UNKNOWN']||0)+1;
  const revisions=Object.fromEntries(names.map((name,i)=>[name,snapshots[i].revision]));
  const counts=Object.fromEntries(names.map((name,i)=>[name,snapshots[i].rows.length]));
  return {readyForRemoval:false,reason:'PRODUCTION_GUARD_AND_SHAREPOINT_PENDING',
+  indexCompatible,indexFailureReason,
   receiptCompatible:receipts.compatible,receiptUnsupported:receipts.unsupported.length,
   receiptReasons:reasons,duplicateReceiptIds:receipts.duplicateIds,revisions,counts};
 }
