@@ -1443,7 +1443,9 @@ class Database {
 
   public getCaixasBaseStats(): { total: number; totalSeparadas: number; totalPendentes: number } {
     const list=this.getCaixasBase();
-    const total=Math.max(this.cloudCaixasTotal,list.length);
+    // Firestore-only: estatísticas devem refletir exatamente as caixas do snapshot
+    // autoritativo, nunca contagens legadas de nuvem ou overlays Redis.
+    const total=firestoreOnlyRequested()?list.length:Math.max(this.cloudCaixasTotal,list.length);
     const totalSeparadas=this.boxStatsIndex.count(list,this.caixasCacheRevision,this.launchIndex.separatedCodes(this.data.lancamentos));
     const totalPendentes = Math.max(0, total - totalSeparadas);
     return { total, totalSeparadas, totalPendentes };
