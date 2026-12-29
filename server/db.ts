@@ -2,6 +2,7 @@ import {resourceBudget} from './resourceBudgetManager';
 import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
 import {readFreshBootstrap} from './firestoreFreshBootstrap';
+import {readStableSupervisorRoster} from './firestoreSupervisorRoster.ts';
 import {readStableOperationalBootstrap} from './firestoreOperationalBootstrapRead.ts';
 import {recoverBoxesSnapshot} from './launchSnapshotRecovery.ts';
 import {reconcileBootstrapBoxes} from './firestoreBootstrapBoxes.ts';
@@ -544,10 +545,18 @@ class Database {
         return snapshot.exists()?snapshot.data() as any:null;
       }
     });
+    // Fail closed on missing/changed accounts before publishing in-memory state.
+    // Never substitute the bootstrap account for an existing supervisor roster.
+    const supervisors=await readStableSupervisorRoster({
+      list:async()=>{
+        const snapshot=await getDocsFromServer(collection(client,'supervisores'));
+        return snapshot.docs.map(entry=>({...entry.data(),id:entry.id}) as any);
+      }
+    },supervisor);
     const fresh=generateInitialData();
-    // O estado novo não herda exclusões ou contas de instalações históricas.
+    // O estado novo não herda exclusões de instalações históricas.
     fresh.deleted_separadores=[];
-    fresh.supervisores=[supervisor as unknown as Supervisor];
+    fresh.supervisores=supervisors as Supervisor[];
     // Read every operational collection from Firestore before publishing the RAM model.
     // A failed or corrupt read must abort startup rather than silently initialize an empty collection.
     // Receipts are recovered with the operational snapshots, never from legacy Redis.
