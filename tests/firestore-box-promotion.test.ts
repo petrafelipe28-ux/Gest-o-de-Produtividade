@@ -75,3 +75,12 @@ test('publication recomputes limits even if a caller forges the dry-run flag',as
  assert.equal(f.data.size,before);
  assert.equal([...f.data.keys()].some(path=>path.startsWith('_canonical_caixas_snapshots/')),false);
 });
+
+test('publication rejects forged candidate before any writes',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const forged={...plan,snapshot:{...plan.snapshot,manifest:{...plan.snapshot.manifest,count:2}}};
+ const before=f.data.size;
+ await assert.rejects(publishBoxCandidate(f.store,forged),/PROMOTION_PLAN_DIVERGENCE/);
+ assert.equal(f.data.size,before);
+ assert.equal([...f.data.keys()].some(path=>path.startsWith('_canonical_caixas_snapshots/')),false);
+});
