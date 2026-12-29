@@ -7,7 +7,7 @@ import {caixaAliases} from '../server/caixaLookupIndex.ts';
 test('indices e confirmacoes: CAS conjunto e falha sem gravacao parcial',async()=>{
  const data=new Map<string,{revision:number;rows:Record<string,unknown>[]}>();
  const storage={
-  async load(collection:string){return structuredClone(data.get(collection)||{revision:0,rows:[]});},
+  async read(collection:string){return structuredClone(data.get(collection)||{revision:0,rows:[]});},
   async compareAndSwapBatch(changes:Array<{collection:string;expectedRevision:number;next:{revision:number;rows:Record<string,unknown>[]}}>) {
    if(changes.some(c=>(data.get(c.collection)?.revision||0)!==c.expectedRevision))
     return false;
