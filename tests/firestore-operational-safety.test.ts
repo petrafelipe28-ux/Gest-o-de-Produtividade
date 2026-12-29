@@ -175,3 +175,11 @@ test('Firestore-only box reads use recovered system boxes without Redis overlays
  assert.match(recovery,/this\.data=\{\.\.\.recovered\.data/);
  assert.match(recovery,/this\.pendingCaixas=\[\];this\.primaryCaixas=\[\]/);
 });
+
+test('Firestore-only box statistics do not inflate totals using legacy cloud counts',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ const method=source.slice(source.indexOf('public getCaixasBaseStats()'),source.indexOf('public getCaixasBaseStats()')+650);
+ assert.match(method,/const total=firestoreOnlyRequested\(\)\?list\.length:Math\.max\(this\.cloudCaixasTotal,list\.length\)/);
+ assert.match(method,/const totalSeparadas=this\.boxStatsIndex\.count\(list/);
+});
