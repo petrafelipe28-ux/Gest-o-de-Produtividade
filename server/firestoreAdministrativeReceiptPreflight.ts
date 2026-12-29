@@ -49,6 +49,38 @@ export async function inspectAdministrativeReceiptLedger(repository:{
 }
 
 import {validateOperationalIndexSnapshot} from './firestoreOperationalIndexIntegrity.ts';
+import {prepareOperationalAliasRelease} from './firestoreOperationalAliasRelease.ts';
+import {createHash} from 'node:crypto';
+
+/** Read-only audit provenance validation. Rejects malformed historical removals. */
+export function inspectAdministrativeRemovalAudits(value:readonly unknown[]){
+ if(!Array.isArray(value))return {compatible:false,checked:0,reason:'INVALID_AUDIT_LEDGER'};
+ const seen=new Set<string>();
+ for(const item of value){
+  if(!item||typeof item!=='object'||Array.isArray(item))return {compatible:false,checked:value.length,reason:'CORRUPT_AUDIT'};
+  const audit=item as Record<string,any>;
+  if(typeof audit.id!=='string'||!audit.id||seen.has(audit.id)||
+     typeof audit.operatorId!=='string'||!audit.operatorId||
+     typeof audit.fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(audit.fingerprint)||
+     !Array.isArray(audit.ids)||!Array.isArray(audit.removed)||!Array.isArray(audit.releasedAliases)||
+     audit.ids.length!==audit.removed.length||
+     audit.ids.some((id:unknown)=>typeof id!=='string'||!id)||
+     new Set(audit.ids).size!==audit.ids.length)
+   return {compatible:false,checked:value.length,reason:'CORRUPT_AUDIT'};
+  seen.add(audit.id);
+  const rows=audit.removed;
+  if(rows.some((row:any)=>!row||typeof row.id!=='string'||row.separador_id!==audit.operatorId||
+    typeof row.caixa!=='string'||typeof row.pedido!=='string')||
+    JSON.stringify([...audit.ids].sort())!==JSON.stringify(rows.map((row:any)=>row.id).sort())||
+    createHash('sha256').update(JSON.stringify([audit.operatorId,[...audit.ids].sort()])).digest('hex')!==audit.fingerprint)
+   return {compatible:false,checked:value.length,reason:'CORRUPT_AUDIT'};
+  try{
+   if(JSON.stringify(prepareOperationalAliasRelease(rows,audit.ids))!==JSON.stringify(audit.releasedAliases))
+    return {compatible:false,checked:value.length,reason:'CORRUPT_AUDIT'};
+  }catch{return {compatible:false,checked:value.length,reason:'CORRUPT_AUDIT'};}
+ }
+ return {compatible:true,checked:value.length};
+}
 
 /** Dry-run inventory: never returns original receipt contents or performs writes. */
 export async function buildAdministrativeRemovalReadinessReport(repository:{
@@ -57,6 +89,7 @@ export async function buildAdministrativeRemovalReadinessReport(repository:{
  const names=['lancamentos','indices_deduplicacao','confirmacoes_lancamentos','auditorias_retiradas'] as const;
  const snapshots=await Promise.all(names.map(name=>repository.load(name)));
  const receipts=auditAdministrativeReceiptCompatibility(snapshots[2].rows);
+ const audits=inspectAdministrativeRemovalAudits(snapshots[3].rows);
  let indexCompatible=true;
  let indexFailureReason:string|undefined;
  try {validateOperationalIndexSnapshot(snapshots[0].rows as any,snapshots[1].rows as any);}
@@ -66,7 +99,8 @@ export async function buildAdministrativeRemovalReadinessReport(repository:{
  const revisions=Object.fromEntries(names.map((name,i)=>[name,snapshots[i].revision]));
  const counts=Object.fromEntries(names.map((name,i)=>[name,snapshots[i].rows.length]));
  return {readyForRemoval:false,reason:'PRODUCTION_GUARD_AND_SHAREPOINT_PENDING',
-  indexCompatible,indexFailureReason,
+  indexCompatible,indexFailureReason,auditCompatible:audits.compatible,
+  auditFailureReason:'reason' in audits?audits.reason:undefined,
   receiptCompatible:receipts.compatible,receiptUnsupported:receipts.unsupported.length,
   receiptReasons:reasons,duplicateReceiptIds:receipts.duplicateIds,revisions,counts};
 }
