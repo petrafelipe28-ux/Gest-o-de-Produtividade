@@ -51,3 +51,13 @@ test('dry-run reports oversized verification while publication fails closed with
  await assert.rejects(publishBoxCandidate(f.store,oversized),/PROMOTION_ATOMIC_VERIFICATION_LIMIT/);
  assert.equal(f.data.size,before);
 });
+
+test('existing incompatible canonical manifest fails before creating any parts',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const target=`_canonical_caixas_snapshots/${plan.snapshot.manifest.digest}`;
+ f.data.set(target,{status:'foreign-manifest'});
+ const before=f.data.size;
+ await assert.rejects(publishBoxCandidate(f.store,plan),/PROMOTION_DESTINATION_CONFLICT/);
+ assert.equal(f.data.size,before);
+ assert.equal([...f.data.keys()].filter(path=>path.startsWith(target+'-p')).length,0);
+});
