@@ -88,3 +88,13 @@ test('caller mirrors the exact persisted confirmation order for later CAS operat
  assert.match(dbSource,/this\.data\.tempos_operacao=\[\.\.\.tempos,\.\.\.\(this\.data\.tempos_operacao\|\|\[\]\)\]/);
  assert.doesNotMatch(dbSource,/this\.data\.tempos_operacao\.unshift\(\.\.\.tempos\)/);
 });
+
+test('reset caller reads fresh Firestore snapshots and does not persist legacy cache',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ const reset=source.slice(source.indexOf('private async performReiniciarMetricasProdutividade'));
+ const fresh=reset.slice(reset.indexOf('if(firestoreOnlyRequested())'),reset.indexOf('if(firebasePrimaryTarget())'));
+ assert.match(fresh,/Promise\.all\(names\.map\(name=>repository\.load\(name\)\)\)/);
+ assert.match(fresh,/times:currentTimes,resets:currentResets,states:currentStates/);
+ assert.doesNotMatch(fresh,/this\.persist\(\)/);
+});
