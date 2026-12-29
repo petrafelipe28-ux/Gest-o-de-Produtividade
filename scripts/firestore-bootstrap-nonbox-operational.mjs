@@ -2,6 +2,7 @@
 /** Cloud Shell bootstrap of non-box operational collections, create-only.
  * Does not activate boxes, dispatch SharePoint, or authorize deployment. */
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 const project='cd-produtividade',digest='b0b6e270f584d2d3a564535ffe66bd792dc431ddd2c066dfeacfafab710bde06';
 const root='https://firestore.googleapis.com/v1/projects/'+project+'/databases/(default)/documents';
 const token=execFileSync('gcloud',['auth','print-access-token'],{encoding:'utf8'}).trim();
@@ -36,14 +37,31 @@ function encode(v){
  throw Error('UNSUPPORTED_OPERATIONAL_VALUE');
 }
 const marker=await api('/config/firestore_only_bootstrap_v1');
-if(!marker||Number(marker.fields?.version?.integerValue)!==1||
- typeof marker.fields?.supervisorId?.stringValue!=='string')throw Error('ADMIN_BOOTSTRAP_NOT_READY');
+const markerVersion=Number(marker?.fields?.version?.integerValue);
+const adminId=marker?.fields?.supervisorId?.stringValue;
+if(!marker||markerVersion!==2||
+ marker.fields?.origin?.stringValue!=='existing_supervisor_roster_v1'||
+ typeof adminId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(adminId)||
+ !/^[a-f0-9]{64}$/.test(marker.fields?.identityDigest?.stringValue||''))
+ throw Error('ADMIN_BOOTSTRAP_NOT_READY');
 const stage=await api('/_migration_caixas_immutable_pages/'+digest+'_manifest');
 if(!stage||stage.fields?.status?.stringValue!=='staged_preliminary_not_authoritative'||
  Number(stage.fields?.rowCount?.integerValue)!==42143||
  Number(stage.fields?.pageCount?.integerValue)!==57)throw Error('BOX_STAGING_NOT_VERIFIED');
-const supervisors=await api('/supervisores/'+encodeURIComponent(marker.fields.supervisorId.stringValue));
-if(!supervisors||supervisors.fields?.role?.stringValue!=='administrador')throw Error('ADMIN_IDENTITY_CHANGED');
+const supervisors=await api('/supervisores/'+encodeURIComponent(adminId));
+if(!supervisors)throw Error('ADMIN_IDENTITY_CHANGED');
+const admin=Object.fromEntries(Object.entries(supervisors.fields||{}).map(([k,v])=>[k,decode(v)]));
+if(admin.id!==adminId||admin.role!=='administrador'||
+ typeof admin.name!=='string'||!admin.name.trim()||
+ typeof admin.email!=='string'||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(admin.email)||
+ typeof admin.passwordHash!=='string'||!admin.passwordHash||
+ typeof admin.passwordSalt!=='string'||!admin.passwordSalt)
+ throw Error('ADMIN_IDENTITY_CHANGED');
+const digestActual=createHash('sha256').update(JSON.stringify([
+ 'existing_supervisor_roster_v1',admin.id,admin.name,
+ admin.email.trim().toLowerCase(),admin.role,admin.passwordHash,admin.passwordSalt
+])).digest('hex');
+if(digestActual!==marker.fields.identityDigest.stringValue)throw Error('ADMIN_IDENTITY_DIGEST_CHANGED');
 const excluded=new Set(['caixas_base','separadores']);
 const collections=['separadores','lancamentos','caixas_base','reinicios_produtividade','tempos_operacao',
  'tempos_ociosos','confirmacoes_lancamentos','estados_atividade','auditorias_retiradas','indices_deduplicacao'];
