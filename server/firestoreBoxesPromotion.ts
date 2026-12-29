@@ -110,6 +110,8 @@ export async function publishBoxCandidateScalable(store:PromotionStore,plan:Awai
   });
  }
  // Recheck every part after staging; a partial failure leaves no manifest.
+ // This detects changes during staging but does not make mutable source parts
+ // atomic with manifest creation. Production requires immutable source evidence.
  for(let i=0;i<plan.source.parts.length;i++)
   if(stable(await store.read(source+'-p'+i))!==stable(plan.source.parts[i]))throw Error('PROMOTION_SOURCE_CHANGED');
  for(let i=0;i<plan.snapshot.parts.length;i++)
