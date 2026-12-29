@@ -202,3 +202,50 @@ test('scalable staging refuses a preexisting matching canonical manifest',async(
  assert.equal(f.data.size,before);
  assert.equal(f.data.has(target+'-p0'),false);
 });
+
+test('scalable staging refuses changed source root before writing candidate parts',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const source='_migration_compact_caixas/'+f.digest;
+ f.data.set(source,{...f.data.get(source),baseRevision:'mutated'});
+ const before=f.data.size;
+ await assert.rejects(publishBoxCandidateScalable(f.store,plan),/PROMOTION_SOURCE_CHANGED/);
+ assert.equal(f.data.size,before);
+ assert.equal([...f.data.keys()].some(k=>k.startsWith('_canonical_caixas_snapshots/')),false);
+});
+
+test('scalable staging detects source root mutation while creating candidate parts',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const source='_migration_compact_caixas/'+f.digest;
+ const target='_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest;
+ let mutated=false;
+ const store:PromotionStore={
+  read:f.store.read,
+  transaction:async fn=>{
+   const result=await f.store.transaction(fn);
+   if(!mutated&&f.data.has(target+'-p0')){
+    mutated=true;f.data.set(source,{...f.data.get(source),overlayRevision:'changed'});
+   }
+   return result;
+  }
+ };
+ await assert.rejects(publishBoxCandidateScalable(store,plan),/PROMOTION_SOURCE_CHANGED/);
+ assert.equal(mutated,true);
+ assert.equal(f.data.has(target),false);
+});
+
+test('scalable staging refuses a canonical manifest published during staging',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const target='_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest;
+ let injected=false;
+ const store:PromotionStore={
+  transaction:f.store.transaction,
+  read:async path=>{
+   if(!injected&&path===target+'-p0'&&f.data.has(target+'-p0')){
+    injected=true;f.data.set(target,plan.snapshot.manifest);
+   }
+   return f.store.read(path);
+  }
+ };
+ await assert.rejects(publishBoxCandidateScalable(store,plan),/PROMOTION_CANONICAL_MANIFEST_PRESENT/);
+ assert.equal(injected,true);
+});
