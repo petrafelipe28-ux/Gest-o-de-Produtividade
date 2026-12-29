@@ -41,12 +41,15 @@ test('retirada administrativa confirma quatro livros no mesmo CAS e preserva his
  const current=await repository.load('confirmacoes_lancamentos');
  const corrupted=structuredClone(current.rows) as any[];
  corrupted[0].response.lancamentos=[row];
+ const liveAgain=await repository.load('lancamentos');
+ const indexAgain=await repository.load('indices_deduplicacao');
  await repository.replaceBatch([
   {collection:'confirmacoes_lancamentos',expectedRevision:current.revision,rows:corrupted},
-  {collection:'lancamentos',expectedRevision:2,rows:[]}
+  {collection:'lancamentos',expectedRevision:liveAgain.revision,rows:[row]},
+  {collection:'indices_deduplicacao',expectedRevision:indexAgain.revision,rows:ledger}
  ]);
  await assert.rejects(service.remove({...input,operationId:'admin_987654321012345',
-  expectedRevisions:{...input.expectedRevisions,lancamentos:3,indices_deduplicacao:2,confirmacoes_lancamentos:3,auditorias_retiradas:2}}),
+  expectedRevisions:{...input.expectedRevisions,lancamentos:3,indices_deduplicacao:3,confirmacoes_lancamentos:3,auditorias_retiradas:2}}),
   /FIRESTORE_OPERATIONAL_CORRUPT_RECEIPTS/);
 
 });
