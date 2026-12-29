@@ -554,6 +554,29 @@ class Database {
       (fresh as unknown as Record<string,unknown>)[name]=snapshot.rows;
       this.freshOperationalRevisions.set(name,snapshot.revision);
     }
+    // Optional emulator-only candidate recovery: never silently replace existing boxes.
+    const candidateDigest=process.env.FIRESTORE_ONLY_BOX_CANDIDATE_DIGEST;
+    if(candidateDigest){
+      if(!/^[a-f0-9]{64}$/.test(candidateDigest))throw Error('FIRESTORE_BOX_CANDIDATE_INVALID_DIGEST');
+      const prefix='_canonical_caixas_snapshots/'+candidateDigest;
+      const manifestDoc=await getDocFromServer(doc(client,'_canonical_caixas_snapshots',candidateDigest));
+      if(!manifestDoc.exists())throw Error('FIRESTORE_BOX_CANDIDATE_MISSING');
+      const manifest=manifestDoc.data();
+      if(manifest.digest!==candidateDigest)throw Error('FIRESTORE_BOX_CANDIDATE_DIGEST_MISMATCH');
+      const boxes=await recoverBoxesSnapshot(manifest,async index=>{
+        const part=await getDocFromServer(doc(client,'_canonical_caixas_snapshots',candidateDigest+'-p'+index));
+        if(!part.exists())throw Error('FIRESTORE_BOX_CANDIDATE_PART_MISSING');
+        return part.data();
+      });
+      const operationalBoxes=fresh.caixas_base;
+      if(operationalBoxes.length){
+        const byId=new Map(operationalBoxes.map(row=>[row.id,JSON.stringify(row)]));
+        if(byId.size!==boxes.length||boxes.some(row=>byId.get(row.id)!==JSON.stringify(row)))
+          throw Error('FIRESTORE_BOX_CANDIDATE_OPERATIONAL_CONFLICT');
+      }else{
+        fresh.caixas_base=boxes as CaixaBase[];
+      }
+    }
     this.data=fresh;
     this.pendingCaixas=[];this.primaryCaixas=[];this.pendingRaw=null;
     this.pendingLancamentosCount=0;this.firebaseMirrorConfirmedCount=0;
