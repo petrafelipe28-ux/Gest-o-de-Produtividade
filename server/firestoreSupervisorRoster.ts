@@ -44,3 +44,15 @@ export async function readStableSupervisorRoster(
  if(normalized(first)!==normalized(second))throw Error('FIRESTORE_SUPERVISOR_ROSTER_CHANGED');
  return second;
 }
+
+/** Recheck identity records after operational/candidate recovery but before
+ * publishing RAM. This reduces a race window; it is not a global transaction. */
+export async function assertSupervisorRosterUnchanged(
+ reader:SupervisorReader, bootstrap:FreshBootstrapSupervisor, previous:readonly FreshBootstrapSupervisor[]
+):Promise<void>{
+ const current=await readStableSupervisorRoster(reader,bootstrap);
+ const normalized=(rows:readonly FreshBootstrapSupervisor[])=>
+  canonical([...rows].sort((a,b)=>a.id.localeCompare(b.id)));
+ if(normalized(current)!==normalized(previous))
+  throw Error('FIRESTORE_SUPERVISOR_ROSTER_CHANGED');
+}
