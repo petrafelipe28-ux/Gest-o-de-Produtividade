@@ -556,7 +556,7 @@ class Database {
     const fresh=generateInitialData();
     // O estado novo não herda exclusões de instalações históricas.
     fresh.deleted_separadores=[];
-    fresh.supervisores=supervisors as Supervisor[];
+    fresh.supervisores=supervisors as unknown as Supervisor[];
     // Read every operational collection from Firestore before publishing the RAM model.
     // A failed or corrupt read must abort startup rather than silently initialize an empty collection.
     // Receipts are recovered with the operational snapshots, never from legacy Redis.
