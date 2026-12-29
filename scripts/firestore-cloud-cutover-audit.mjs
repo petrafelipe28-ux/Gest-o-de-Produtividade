@@ -2,7 +2,7 @@
 /** Cloud Shell read-only cutover inventory. No secrets/rows are printed.
  * Does not authorize deployment. No Firestore writes are performed. */
 import {execFileSync} from 'node:child_process';
-import {OPERATIONAL_COLLECTIONS} from '../server/firestoreOperationalRepository.ts';
+const OPERATIONAL_COLLECTIONS=['separadores','lancamentos','caixas_base','reinicios_produtividade','tempos_operacao','tempos_ociosos','confirmacoes_lancamentos','estados_atividade','auditorias_retiradas','indices_deduplicacao'];
 const project='cd-produtividade',database='(default)';
 const base=`https://firestore.googleapis.com/v1/projects/${project}/databases/${encodeURIComponent(database)}/documents`;
 const token=execFileSync('gcloud',['auth','print-access-token'],{encoding:'utf8'}).trim();
