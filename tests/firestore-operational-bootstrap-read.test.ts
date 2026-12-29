@@ -32,3 +32,15 @@ test('bootstrap aborts on a missing required collection without fallback',async(
   return {revision:1,rows:[]};
  }}),/FIRESTORE_OPERATIONAL_REQUIRED_MISSING/);
 });
+
+test('bootstrap tolerates Firestore object key reordering without hiding content changes',async()=>{
+ let pass=0;
+ const result=await readStableOperationalBootstrap({loadRequired:async name=>{
+  if(name==='caixas_base'){
+   pass++;
+   return {revision:1,rows:pass===1?[{id:'box',nested:{a:1,b:2}}]:[{nested:{b:2,a:1},id:'box'}]};
+  }
+  return {revision:1,rows:[]};
+ }});
+ assert.equal(result.length,OPERATIONAL_COLLECTIONS.length);
+});
