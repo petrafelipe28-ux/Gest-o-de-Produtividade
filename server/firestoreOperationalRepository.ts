@@ -222,6 +222,54 @@ export function createFirestoreOperationalStorage(db:any):OperationalStorage{
     return true;
    });
   },
+  /** Firestore-only: operational confirmation and SharePoint outbox are
+   * committed atomically. Previously migrated held events are never replaced. */
+  async compareAndSwapBatchWithOutbox(changes,events){
+   if(!Array.isArray(events)||events.length<1||events.length>350)throw Error('FIRESTORE_OUTBOX_BATCH_LIMIT');
+   const pedidos=new Set<string>();
+   for(const row of events){
+    if(!row||typeof row.pedido!=='string'||!row.pedido||row.pedido.length>150||
+       row.pedido.includes('/')||row.pedido==='.'||row.pedido==='..'||
+       !/^[a-f0-9]{64}$/.test(row.chave_evento)||
+       !row.event||typeof row.event!=='object'||Array.isArray(row.event)||
+       row.event.pedido!==row.pedido||row.event.chave_evento!==row.chave_evento||
+       row.event.operacao!=='UPSERT'||row.event.tipo_evento!=='LANCAMENTO_EXPEDICAO'||
+       !Number.isSafeInteger(row.event.itens)||Number(row.event.itens)<1||
+       pedidos.has(row.pedido))throw Error('FIRESTORE_OUTBOX_EVENT_INVALID');
+    pedidos.add(row.pedido);
+   }
+   const {doc,runTransaction}=await import('./firestoreBudget.ts');
+   return runTransaction(db,async tx=>{
+    const refs=changes.map(change=>doc(db,'_operational_v1',change.collection));
+    const pendingRefs=events.map(row=>doc(db,'_sharepoint_outbox',row.pedido));
+    const ackRefs=events.map(row=>doc(db,'_sharepoint_ack',row.pedido));
+    // Every read is completed before the first write, including historical holds.
+    const snapshots=await Promise.all([...refs,...pendingRefs,...ackRefs].map(ref=>tx.get(ref)));
+    const operational=snapshots.slice(0,refs.length);
+    const pending=snapshots.slice(refs.length,refs.length+events.length);
+    const ack=snapshots.slice(refs.length+events.length);
+    for(let i=0;i<changes.length;i++){
+     const previous=operational[i].exists()?validateOperationalSnapshot(operational[i].data()):{revision:0,rows:[]};
+     if(previous.revision!==changes[i].expectedRevision)return false;
+    }
+    for(let i=0;i<events.length;i++){
+     const key=events[i].chave_evento;
+     if((pending[i].exists()&&pending[i].data()?.chave_evento!==key)||
+        (ack[i].exists()&&ack[i].data()?.chave_evento!==key)||
+        (pending[i].exists()&&JSON.stringify(pending[i].data()?.event)!==JSON.stringify(events[i].event)))
+      throw Object.assign(Error('FIRESTORE_OUTBOX_EVENT_CONFLICT'),{code:'FIRESTORE_OUTBOX_EVENT_CONFLICT',statusCode:409});
+    }
+    for(let i=0;i<changes.length;i++)tx.set(refs[i],changes[i].next);
+    for(let i=0;i<events.length;i++){
+     if(pending[i].exists()||ack[i].exists())continue;
+     const row=events[i];
+     tx.set(pendingRefs[i],{pedido:row.pedido,chave_evento:row.chave_evento,event:row.event,
+      status:'permanent',lastError:'migration_reconciliation_required',attempts:0,
+      leaseOwner:null,leaseExpiresAt:0,retryAt:0,createdAt:new Date().toISOString()});
+    }
+    return true;
+   });
+  },
   async compareAndSwap(collection,expectedRevision,next){
    const {doc,runTransaction}=await import('./firestoreBudget.ts');
    return runTransaction(db,async tx=>{
