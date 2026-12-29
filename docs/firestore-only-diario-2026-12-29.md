@@ -15,7 +15,7 @@ Este diário mede **12 entregas de engenharia e validação**, com resultado bin
 | 5 | Fazer leitura operacional obrigatória em duas passagens e recusar alterações detectadas | Concluído | `server/firestoreOperationalBootstrapRead.ts`; CI 52561487465 |
 | 6 | Impedir que a promoção escalável publique manifesto canônico sem prova atômica da origem | Concluído | `server/firestoreBoxesPromotion.ts`; testes de corrida; CI 52563559669 |
 | 7 | Validar bootstrap com caixas operacionais persistidas e candidata canônica, sem RAM-only | Pendente homologação | Proteção enviada; aguarda CI específico e teste end-to-end do bootstrap |
-| 8 | Conciliar supervisores, credenciais e todas as contas existentes sem substituições | Pendente | O caminho fresh ainda recupera somente o supervisor bootstrap |
+| 8 | Conciliar supervisores, credenciais e todas as contas existentes sem substituições | Pendente homologação real | O caminho fresh agora lê o cadastro completo e compara duas passagens; testes sintéticos e emulador adicionados. Falta conciliação com fonte de identidade/contas reais e prova de estabilidade atômica. |
 | 9 | Recuperar e conciliar `_migration_operational_archive`, métricas e histórico integral | Pendente | Não existe prova canônica completa dos dados reais |
 | 10 | Definir garantia efetiva de imutabilidade/congelamento da origem para finalização escalável | Pendente | Etapa escalável permanece somente em staging; não há certificado |
 | 11 | Auditar somente leitura em fonte real, com autorização própria e reconciliar todas as contagens | Pendente | Nenhuma leitura real foi executada |
@@ -41,3 +41,13 @@ Este diário mede **12 entregas de engenharia e validação**, com resultado bin
 4. Solicitar autorização específica antes de auditoria real e, separadamente, antes de qualquer escrita ou cutover.
 
 **Proibido sem autorização separada:** merge em `main`, deploy, Firebase/Firestore real (gravação e exclusão), Redis/Upstash, SharePoint ou retirada dos bloqueios de migração.
+
+## Seguimento: reconciliação de supervisores
+
+- `server/firestoreSupervisorRoster.ts`: falha fechada em perda, duplicidade, credenciais incompletas, alteração entre leituras ou divergência do bootstrap.
+- `server/db.ts`: inicialização emulada lê a coleção completa `supervisores`, sem reduzir a memória ao administrador bootstrap.
+- `tests/firestore-supervisor-roster.test.ts` e teste persistido em `tests/firestore-operational-emulator.test.ts`: recuperam contas existentes e simulam mudança concorrente de hash.
+- CI anterior `52576485185`: verde antes do teste adicional de emulador; exigir novo CI verde para este acréscimo.
+- **Limitação:** duas passagens não equivalem a um snapshot atômico nem garantem a equivalência com identidades externas. Não classificar a entrega 8 como concluída antes de auditoria de todas as contas reais autorizada separadamente.
+
+Os seis itens concluídos continuam sendo **6/12 (50%)**. Sem deploy, leitura real, remoção de gates ou promoção canônica.
