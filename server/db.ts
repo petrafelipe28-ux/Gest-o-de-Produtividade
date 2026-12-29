@@ -4106,13 +4106,21 @@ class Database {
     const dataInicio = params.periodo === 'hoje' ? weekBounds.todayDateStr : weekBounds.mondayDateStr;
     const dataFim = weekBounds.todayDateStr;
 
+    // Resolve the reset scope from authoritative Firestore data in fresh mode.
+    let separadoresParaReinicio=this.data.separadores;
+    if(firestoreOnlyRequested()){
+      const client=getFirestoreDb();
+      if(!client)throw Error('FIRESTORE_OPERATIONAL_UNAVAILABLE');
+      const snapshot=await createOperationalRepository(createFirestoreOperationalStorage(client)).load('separadores');
+      separadoresParaReinicio=snapshot.rows as Separador[];
+    }
     // Determina colaboradores afetados
     let colaboradoresAfetados: Array<{ id: string; nome: string }> = [];
     if (params.colaboradorId === 'todos') {
-      const activeSeps = this.data.separadores.filter(s => s.ativo);
+      const activeSeps = separadoresParaReinicio.filter(s => s.ativo);
       colaboradoresAfetados = activeSeps.map(s => ({ id: s.id, nome: s.nome }));
     } else {
-      const sep = this.data.separadores.find(s => s.id === params.colaboradorId);
+      const sep = separadoresParaReinicio.find(s => s.id === params.colaboradorId);
       if (!sep) {
         throw new Error(`Colaborador com ID ${params.colaboradorId} não encontrado.`);
       }
