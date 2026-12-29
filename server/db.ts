@@ -2,6 +2,7 @@ import {resourceBudget} from './resourceBudgetManager';
 import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
 import {readFreshBootstrap} from './firestoreFreshBootstrap';
+import {recoverBoxesSnapshot} from './launchSnapshotRecovery.ts';
 import {createOperationalRepository,createFirestoreOperationalStorage,OPERATIONAL_COLLECTIONS} from './firestoreOperationalRepository';
 import {auditAdministrativeReceiptCompatibility} from './firestoreAdministrativeReceiptPreflight';
 import {createOperationalTransferService} from './firestoreOperationalTransfer';
@@ -558,7 +559,6 @@ class Database {
     const candidateDigest=process.env.FIRESTORE_ONLY_BOX_CANDIDATE_DIGEST;
     if(candidateDigest){
       if(!/^[a-f0-9]{64}$/.test(candidateDigest))throw Error('FIRESTORE_BOX_CANDIDATE_INVALID_DIGEST');
-      const prefix='_canonical_caixas_snapshots/'+candidateDigest;
       const manifestDoc=await getDocFromServer(doc(client,'_canonical_caixas_snapshots',candidateDigest));
       if(!manifestDoc.exists())throw Error('FIRESTORE_BOX_CANDIDATE_MISSING');
       const manifest=manifestDoc.data();
