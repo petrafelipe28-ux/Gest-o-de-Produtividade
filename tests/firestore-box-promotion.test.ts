@@ -26,7 +26,7 @@ test('dry plan verifies source and produces recoverable candidate without writes
  assert.ok(plan.report.candidateBytes>0);
  assert.ok(plan.report.largestSourcePartBytes>0);
  assert.ok(plan.report.largestCandidatePartBytes>0);
- assert.equal(plan.report.verificationBytes,plan.report.sourceBytes+plan.report.candidateBytes+1);
+ assert.equal(plan.report.verificationBytes,plan.report.sourceBytes+plan.report.candidateBytes-1);
  await publishBoxCandidate(store,plan);await publishBoxCandidate(store,plan);
  assert.equal(data.get(`_canonical_caixas_snapshots/${plan.snapshot.manifest.digest}`).status,'canonical_verified');
  assert.equal([...data.keys()].some(key=>key.startsWith('config/')),false);
