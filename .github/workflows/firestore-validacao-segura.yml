@@ -51,6 +51,10 @@ jobs:
         run: npx tsx --test tests/firestore-operational-archive-read.test.ts
       - name: Testar bootstrap persistido e rejeicoes de consistencia
         run: npx tsx --test tests/firestore-fresh-bootstrap.test.mjs tests/firestore-existing-supervisor-bootstrap.test.mjs tests/firestore-fresh-bootstrap-target.test.ts tests/firestore-operational-bootstrap-read.test.ts tests/firestore-bootstrap-boxes.test.ts tests/firestore-single-confirmation-provenance.test.mjs
+      - name: Verificar scripts Cloud Shell sem dependencias
+        run: |
+          node --check scripts/firestore-cloud-cutover-audit.mjs
+          node --check scripts/firestore-link-existing-admin.mjs
       - name: Verificar TypeScript
         run: npm run lint
       - name: Compilar
