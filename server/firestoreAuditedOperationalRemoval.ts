@@ -38,7 +38,7 @@ export function createAuditedOperationalRemovalService(repository:Repository){
     if(!Array.isArray(row.releasedAliases)||
        row.removed.some(item=>typeof item.caixa!=='string'||typeof item.pedido!=='string'))
      throw Error('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
-    const expected=prepareOperationalAliasRelease(row.removed as Array<Row & {caixa:string;pedido:string}>,row.ids);
+    const expected=prepareOperationalAliasRelease(row.removed as Array<Row & {caixa:string;pedido:string}>,row.ids as string[]);
     if(JSON.stringify(row.releasedAliases)!==JSON.stringify(expected))
      throw Error('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
    }
