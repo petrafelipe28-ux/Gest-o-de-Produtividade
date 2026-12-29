@@ -3,6 +3,7 @@ import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
 import {readFreshBootstrap} from './firestoreFreshBootstrap';
 import {createOperationalRepository,createFirestoreOperationalStorage,OPERATIONAL_COLLECTIONS} from './firestoreOperationalRepository';
+import {auditAdministrativeReceiptCompatibility} from './firestoreAdministrativeReceiptPreflight';
 import {createOperationalTransferService} from './firestoreOperationalTransfer';
 import {firebasePrimaryTarget,currentMigrationCertificate} from './migrationAuthority';
 import {resolvePickingMissing,pickingRemoteKey,selectPickingOutcome,parsePickingBaseCheck,PickingAutomaticLookupCooldown,type RemoteOutcome} from './pickingBaseRemote';
@@ -636,14 +637,18 @@ class Database {
       const db=getFirestoreDb();
       if(!db)throw Error('FIRESTORE_OPERATIONAL_UNAVAILABLE');
       const repository=createOperationalRepository(createFirestoreOperationalStorage(db));
-      const receipts=await repository.load('confirmacoes_lancamentos');
+      const [receipts,launches]=await Promise.all([
+        repository.load('confirmacoes_lancamentos'),repository.load('lancamentos')
+      ]);
+      if(!auditAdministrativeReceiptCompatibility(receipts.rows).compatible)
+        throw Error('FIRESTORE_OPERATIONAL_CORRUPT_RECEIPTS');
       const prior=receipts.rows.find((row:any)=>row.id===identity.id) as any;
       if(!prior)return null;
       if(prior.fingerprint!==identity.fingerprint)throw Object.assign(Error('FIRESTORE_OPERATIONAL_CONFIRMATION_ID_REUSED'),{statusCode:409});
       // The receipt does not authorize resurrecting records deleted after confirmation.
       const saved=prior.response as any;
       const rows: Lancamento[]=saved.lancamentos||[saved.lancamento].filter(Boolean);
-      if(rows.some(row=>!this.data.lancamentos.some(current=>current.id===row.id)))
+      if(rows.some(row=>!launches.rows.some((current:any)=>current.id===row.id)))
         throw Object.assign(Error('FIRESTORE_OPERATIONAL_CONFIRMATION_RECORD_REMOVED'),{statusCode:409});
       return {response:saved,tempos:[]};
     }
