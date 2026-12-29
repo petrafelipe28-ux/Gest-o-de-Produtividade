@@ -93,6 +93,12 @@ export async function publishBoxCandidateScalable(store:PromotionStore,plan:Awai
  // A previously published canonical manifest requires a separate authority audit.
  // Staging must not silently accept or legitimize it, even if content matches.
  if(existing)throw Error(stable(existing)===stable(plan.snapshot.manifest)?'PROMOTION_CANONICAL_MANIFEST_PRESENT':'PROMOTION_DESTINATION_CONFLICT');
+ // Verify source metadata too: individual checksums do not protect a mutated
+ // root manifest. This is still not a global read lock or atomic freeze.
+ await store.transaction(async tx=>{
+  if(stable(await tx.read(source))!==stable(plan.source.manifest))
+   throw Error('PROMOTION_SOURCE_CHANGED');
+ });
  // Verify each source part in its own bounded transaction.
  for(let i=0;i<plan.source.parts.length;i++){
   const path=source+'-p'+i,expectedPart=plan.source.parts[i];
@@ -111,6 +117,9 @@ export async function publishBoxCandidateScalable(store:PromotionStore,plan:Awai
    if(!current)tx.create(path,part);
   });
  }
+ // A source manifest changed during staging must never be treated as verified.
+ if(stable(await store.read(source))!==stable(plan.source.manifest))
+  throw Error('PROMOTION_SOURCE_CHANGED');
  // Recheck every part after staging; a partial failure leaves no manifest.
  // This detects changes during staging but does not make mutable source parts
  // atomic with manifest creation. Production requires immutable source evidence.
@@ -118,6 +127,11 @@ export async function publishBoxCandidateScalable(store:PromotionStore,plan:Awai
   if(stable(await store.read(source+'-p'+i))!==stable(plan.source.parts[i]))throw Error('PROMOTION_SOURCE_CHANGED');
  for(let i=0;i<plan.snapshot.parts.length;i++)
   if(stable(await store.read(target+'-p'+i))!==stable(plan.snapshot.parts[i]))throw Error('PROMOTION_DESTINATION_INCOMPLETE');
+ // A second manifest check detects modifications during the final part scan.
+ // It cannot establish global atomicity or rule out ABA mutations.
+ if(stable(await store.read(source))!==stable(plan.source.manifest))
+  throw Error('PROMOTION_SOURCE_CHANGED');
+ if(await store.read(target))throw Error('PROMOTION_CANONICAL_MANIFEST_PRESENT');
  // Fail closed: independent bounded transactions cannot prove source immutability
  // between the last part read and a canonical manifest commit. Stage parts only.
  // A separately designed atomic finalizer or externally enforceable immutable
