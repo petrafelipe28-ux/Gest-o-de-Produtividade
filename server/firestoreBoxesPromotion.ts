@@ -35,12 +35,20 @@ export async function planCompactBoxPromotion(reader:Reader,id:string,overlayRec
  const largestCandidatePartBytes=Math.max(...snapshot.parts.map(part=>Buffer.byteLength(stable(part))));
  // Dry-run must report measured limits rather than hiding them behind an exception.
  // Publication still fails closed until a scalable atomic verification strategy exists.
- return {source:{manifest,parts},snapshot,report:{input:recovered.items.length,output:snapshot.manifest.count,rejected:0,divergences:0,sourceDigest:id,snapshotDigest:snapshot.manifest.digest,parts:snapshot.parts.length,verificationBytes:bytes,verificationDocuments,verificationWithinLimit,sourceBytes,candidateBytes,largestSourcePartBytes,largestCandidatePartBytes,authorityPublished:false}};
+ return {source:{manifest,parts,overlayReceipts},snapshot,report:{input:recovered.items.length,output:snapshot.manifest.count,rejected:0,divergences:0,sourceDigest:id,snapshotDigest:snapshot.manifest.digest,parts:snapshot.parts.length,verificationBytes:bytes,verificationDocuments,verificationWithinLimit,sourceBytes,candidateBytes,largestSourcePartBytes,largestCandidatePartBytes,authorityPublished:false}};
 }
 
 /** Emulator caller only: immutable create-only parts, then a transaction verifies both
  * source and candidate and creates the manifest. It does not publish an authority. */
 export async function publishBoxCandidate(store:PromotionStore,plan:Awaited<ReturnType<typeof planCompactBoxPromotion>>){
+ // Reject modified plans before any write, independently of the dry-run report.
+ const sourceRows=await recoverCompactCaixas(plan.source.manifest,async index=>{
+  const part=plan.source.parts[index];if(!part)throw Error('PROMOTION_SOURCE_PART_MISSING');return part;
+ },plan.source.overlayReceipts);
+ const expectedRevision='1:'+hash(stable(sourceRows.items));
+ const expectedSnapshot=buildPartitionedSnapshot(sourceRows.items,'boxes',1,expectedRevision);
+ if(stable(expectedSnapshot.manifest)!==stable(plan.snapshot.manifest)||
+    stable(expectedSnapshot.parts)!==stable(plan.snapshot.parts))throw Error('PROMOTION_PLAN_DIVERGENCE');
  // Never trust a caller-supplied report flag to authorize a transaction.
  const actualBytes=Buffer.byteLength(stable([plan.source.manifest,...plan.source.parts,plan.snapshot.manifest,...plan.snapshot.parts]));
  const actualDocuments=plan.source.parts.length+plan.snapshot.parts.length+2;
