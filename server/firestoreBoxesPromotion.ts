@@ -29,9 +29,13 @@ export async function planCompactBoxPromotion(reader:Reader,id:string,overlayRec
  const bytes=Buffer.byteLength(stable([manifest,...parts,snapshot.manifest,...snapshot.parts]));
  const verificationDocuments=parts.length+snapshot.parts.length+2;
  const verificationWithinLimit=verificationDocuments<=400&&bytes<=8_000_000;
+ const sourceBytes=Buffer.byteLength(stable([manifest,...parts]));
+ const candidateBytes=Buffer.byteLength(stable([snapshot.manifest,...snapshot.parts]));
+ const largestSourcePartBytes=Math.max(...parts.map(part=>Buffer.byteLength(stable(part))));
+ const largestCandidatePartBytes=Math.max(...snapshot.parts.map(part=>Buffer.byteLength(stable(part))));
  // Dry-run must report measured limits rather than hiding them behind an exception.
  // Publication still fails closed until a scalable atomic verification strategy exists.
- return {source:{manifest,parts},snapshot,report:{input:recovered.items.length,output:snapshot.manifest.count,rejected:0,divergences:0,sourceDigest:id,snapshotDigest:snapshot.manifest.digest,parts:snapshot.parts.length,verificationBytes:bytes,verificationDocuments,verificationWithinLimit,authorityPublished:false}};
+ return {source:{manifest,parts},snapshot,report:{input:recovered.items.length,output:snapshot.manifest.count,rejected:0,divergences:0,sourceDigest:id,snapshotDigest:snapshot.manifest.digest,parts:snapshot.parts.length,verificationBytes:bytes,verificationDocuments,verificationWithinLimit,sourceBytes,candidateBytes,largestSourcePartBytes,largestCandidatePartBytes,authorityPublished:false}};
 }
 
 /** Emulator caller only: immutable create-only parts, then a transaction verifies both
