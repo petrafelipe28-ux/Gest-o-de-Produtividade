@@ -325,3 +325,40 @@ test('Firestore Emulator: combined bootstrap rehearsal uses persisted boxes, can
   assert.throws(()=>reconcileBootstrapBoxes(changed.find(x=>x.name==='caixas_base')!.snapshot.rows as typeof boxes,restored),/FIRESTORE_BOX_CANDIDATE_OPERATIONAL_CONFLICT/);
  }finally{await terminate(db);await deleteApp(app);}
 });
+
+
+test('Firestore Emulator: confirmed launch and SharePoint event commit atomically; held event never overwritten',async(t)=>{
+ const address=process.env.FIRESTORE_EMULATOR_HOST;
+ if(!address){t.skip('Firestore emulator required');return;}
+ const [host,port]=address.split(':');
+ const projectId='demo-outbox-atomic-'+process.pid;
+ const app=initializeApp({apiKey:'emulator-only',projectId},'outbox-atomic-'+process.pid);
+ const db=getFirestore(app);connectFirestoreEmulator(db,host,Number(port));
+ try{
+  const repo=createOperationalRepository(createFirestoreOperationalStorage(db));
+  const launch={id:'lancamento_atomic_001',pedido:'545123456',caixa:'1667000001',itens:3,separador_id:'sep_a',data:'2026-12-29T10:00:00Z'};
+  const event={tipo_evento:'LANCAMENTO_EXPEDICAO',operacao:'UPSERT',pedido:'545123456',caixa:'1667000001',itens:3,chave_evento:'a'.repeat(64)};
+  const input={id:'receipt_outbox_0001',fingerprint:'b'.repeat(64),lancamentos:[launch],tempos:[],
+   expectedRevisions:{lancamentos:0,tempos_operacao:0,confirmacoes_lancamentos:0},
+   response:{lancamentos:[launch]},outboxEvents:[{pedido:event.pedido,chave_evento:event.chave_evento,event}]};
+  const saved=await repo.confirmBatch(input);
+  assert.equal(saved.replayed,false);
+  const pending=await getDoc(doc(db,'_sharepoint_outbox',event.pedido));
+  assert.equal(pending.exists(),true);
+  assert.equal(pending.data()?.status,'permanent');
+  assert.equal(pending.data()?.lastError,'migration_reconciliation_required');
+  assert.deepEqual(pending.data()?.event,event);
+  assert.equal((await repo.load('lancamentos')).revision,1);
+  assert.equal((await repo.confirmBatch(input)).replayed,true);
+  const conflicting={...event,chave_evento:'c'.repeat(64)};
+  const next={...launch,id:'lancamento_atomic_002'};
+  await assert.rejects(repo.confirmBatch({
+   id:'receipt_outbox_0002',fingerprint:'d'.repeat(64),lancamentos:[launch,next],tempos:[],
+   expectedRevisions:{lancamentos:1,tempos_operacao:1,confirmacoes_lancamentos:1},
+   response:{lancamentos:[next]},
+   outboxEvents:[{pedido:event.pedido,chave_evento:conflicting.chave_evento,event:conflicting}]
+  }),{code:'FIRESTORE_OUTBOX_EVENT_CONFLICT'});
+  assert.equal((await repo.load('lancamentos')).revision,1);
+  assert.deepEqual((await getDoc(doc(db,'_sharepoint_outbox',event.pedido))).data()?.event,event);
+ }finally{await terminate(db);await deleteApp(app);}
+});
