@@ -98,3 +98,13 @@ test('reset caller reads fresh Firestore snapshots and does not persist legacy c
  assert.match(fresh,/times:currentTimes,resets:currentResets,states:currentStates/);
  assert.doesNotMatch(fresh,/this\.persist\(\)/);
 });
+
+test('confirmation replay reads authoritative launches and validates receipt ledger',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ const method=source.slice(source.indexOf('private async consultarConfirmacao'),source.indexOf('private lancamentosDirtyToken'));
+ assert.match(method,/repository\.load\('confirmacoes_lancamentos'\),repository\.load\('lancamentos'\)/);
+ assert.match(method,/auditAdministrativeReceiptCompatibility\(receipts\.rows\)/);
+ assert.match(method,/launches\.rows\.some/);
+ assert.doesNotMatch(method,/this\.data\.lancamentos\.some/);
+});
