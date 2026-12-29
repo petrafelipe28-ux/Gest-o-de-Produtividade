@@ -53,7 +53,7 @@ if(!supervisors)throw Error('ADMIN_IDENTITY_CHANGED');
 const admin=Object.fromEntries(Object.entries(supervisors.fields||{}).map(([k,v])=>[k,decode(v)]));
 if(admin.id!==adminId||admin.role!=='administrador'||
  typeof admin.name!=='string'||!admin.name.trim()||
- typeof admin.email!=='string'||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(admin.email)||
+ typeof admin.email!=='string'||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(admin.email)||
  typeof admin.passwordHash!=='string'||!admin.passwordHash||
  typeof admin.passwordSalt!=='string'||!admin.passwordSalt)
  throw Error('ADMIN_IDENTITY_CHANGED');
