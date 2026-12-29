@@ -118,6 +118,20 @@ export function createOperationalRepository(storage:OperationalStorage){
       input.states.some((row:any)=>!row||typeof row!=='object'||typeof row.operadorId!=='string')||
       new Set(input.states.map((row:any)=>row.operadorId)).size!==input.states.length||
       affected.size===0)throw Error('FIRESTORE_OPERATIONAL_INVALID_RESET');
+   // Never accept caller-provided partial snapshots as the basis for a destructive reset.
+   const [persistedTimes,persistedResets,persistedStates]=await Promise.all([
+    this.load('tempos_operacao'),this.load('reinicios_produtividade'),this.load('estados_atividade')
+   ]);
+   if(persistedTimes.revision!==input.expectedRevisions.tempos_operacao||
+      persistedResets.revision!==input.expectedRevisions.reinicios_produtividade||
+      persistedStates.revision!==input.expectedRevisions.estados_atividade)
+    throw Error('FIRESTORE_OPERATIONAL_CONFLICT');
+   if(JSON.stringify(persistedTimes.rows)!==JSON.stringify(input.times)||
+      JSON.stringify(persistedResets.rows)!==JSON.stringify(input.resets)||
+      JSON.stringify(persistedStates.rows)!==JSON.stringify(input.states))
+    throw Error('FIRESTORE_OPERATIONAL_RESET_SNAPSHOT_MISMATCH');
+   if(!input.affectedOperatorIds.every(id=>input.states.some((row:any)=>row.operadorId===id)))
+    throw Error('FIRESTORE_OPERATIONAL_INVALID_RESET');
    const nextStates=input.states.map((row:any)=>affected.has(row.operadorId)?{
     ...row,status:'ativo',encerradoEm:null,encerradoPor:null,
     ociosidadeAdicionalConsolidadaMinutos:0,updatedAt:input.updatedAt
