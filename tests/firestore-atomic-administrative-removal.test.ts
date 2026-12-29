@@ -38,4 +38,15 @@ test('retirada administrativa confirma quatro livros no mesmo CAS e preserva his
  assert.equal(changed.removedRows[0].id,'l1');
  assert.equal((await repository.load('auditorias_retiradas')).rows.length,1);
  await assert.rejects(service.remove(input),/FIRESTORE_OPERATIONAL_CONFLICT/);
+ const current=await repository.load('confirmacoes_lancamentos');
+ const corrupted=structuredClone(current.rows) as any[];
+ corrupted[0].response.lancamentos=[row];
+ await repository.replaceBatch([
+  {collection:'confirmacoes_lancamentos',expectedRevision:current.revision,rows:corrupted},
+  {collection:'lancamentos',expectedRevision:2,rows:[]}
+ ]);
+ await assert.rejects(service.remove({...input,operationId:'admin_987654321012345',
+  expectedRevisions:{...input.expectedRevisions,lancamentos:3,indices_deduplicacao:2,confirmacoes_lancamentos:3,auditorias_retiradas:2}}),
+  /FIRESTORE_OPERATIONAL_CORRUPT_RECEIPTS/);
+
 });
