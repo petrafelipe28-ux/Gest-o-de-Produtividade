@@ -4,7 +4,13 @@
 
 ## Constatações do código
 
-A inicialização Firestore-only em `server/db.ts` chama `carregarEstadoMigradoFirestore()` de `server/firebase.ts`. O carregamento de caixas **não lê** `_migration_caixas_stage` nem `_migration_compact_caixas`: `recoverMigratedCaixas()` exige certificado de migração, revisão de caixas e manifesto/partes em `_canonical_caixas_snapshots`, com contagem igual a `proof.boxCount`. Sem essas condições, lança erro; não promove staging automaticamente.
+Correção da análise anterior: `Database.initialize()` seleciona `initializeFreshFirestore()` quando `FIRESTORE_ONLY=true`. Esse caminho é restrito ao emulador, exige um supervisor bootstrap e lê `_operational_v1` (ou os manifestos operacionais experimentais); não lê os snapshots canônicos de caixas abaixo. O caminho separado `initializeMigratedFirestore()` chama `carregarEstadoMigradoFirestore()`. Neste último, `recoverMigratedCaixas()` exige certificado, revisão e manifesto/partes em `_canonical_caixas_snapshots`, com contagem igual a `proof.boxCount`. Nenhum dos dois promove staging automaticamente.
+
+## Candidata de caixas no emulador
+
+`scripts/firestore-box-promotion-emulator.ts` usa exclusivamente `_migration_compact_caixas` já presente no Firestore Emulator; não lê Redis nem `_migration_caixas_stage`. O padrão é dry-run. A opção explícita `--commit-emulator` prepara partes imutáveis e somente então cria o manifesto da candidata, após revalidar origem e destino numa transação. O processo exige projeto `demo-firestore-only` e host `127.0.0.1:18082`; não cria certificado, ponteiros de configuração ou dados operacionais. A quantidade de recibos do overlay deve ser fornecida porque integra o checksum original e não está no manifesto observado; não é inferida.
+
+O limite conservador de 8 MB para a verificação transacional pode bloquear o conjunto real; nenhum volume real foi medido. A candidata não é uma promoção operacional nem cobre lançamentos, métricas ou bootstrap. A implementação ainda não está pronta para escrita controlada no Firestore real; requer estratégia de escala e evidências de recuperação e reconciliação das demais coleções.
 
 Os lançamentos dependem de `config/lancamentos_recovery_revision` e de um manifesto/partes em `_launch_snapshots`. Outras dependências incluem `supervisores`, `separadores`, `tempos_ociosos`, `tempos_operacao`, `produtos`, reinícios e documentos `config/estados_atividade_operadores`, `config/metricas_controle`, `config/tempos_operacao`, `config/migration_pending_caixas` e `config/intervalos_excluidos`.
 

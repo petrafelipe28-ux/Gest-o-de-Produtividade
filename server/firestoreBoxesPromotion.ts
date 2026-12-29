@@ -1,0 +1,55 @@
+import {createHash} from 'node:crypto';
+import {recoverCompactCaixas} from './compactCaixasRecovery.ts';
+import {buildPartitionedSnapshot,recoverBoxesSnapshot} from './launchSnapshotRecovery.ts';
+
+const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
+const sort=(value:any):any=>Array.isArray(value)?value.map(sort):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,sort(value[k])])):value;
+const stable=(value:unknown)=>JSON.stringify(sort(value));
+type Reader={read(path:string):Promise<any|null>};
+type Transaction={read(path:string):Promise<any|null>;create(path:string,value:unknown):void};
+export type PromotionStore=Reader&{transaction<T>(fn:(tx:Transaction)=>Promise<T>):Promise<T>};
+
+/** Compiles only immutable candidate box snapshots. It never constructs authority or operational records. */
+export async function planCompactBoxPromotion(reader:Reader,id:string,overlayReceipts:number){
+ if(!/^[a-f0-9]{64}$/.test(id)||!Number.isSafeInteger(overlayReceipts)||overlayReceipts<0)throw Error('PROMOTION_INVALID_ARGUMENT');
+ const prefix=`_migration_compact_caixas/${id}`,manifest=await reader.read(prefix);
+ if(!manifest||manifest.digest!==id)throw Error('PROMOTION_SOURCE_MISSING');
+ const parts:any[]=[];
+ const recovered=await recoverCompactCaixas(manifest,async index=>{
+  const part=await reader.read(`${prefix}-p${index}`);if(!part)throw Error('PROMOTION_SOURCE_PART_MISSING');parts.push(part);return part;
+ },overlayReceipts);
+ for(const row of recovered.items){
+  if(row.id.includes('/')||row.id==='.'||row.id==='..'||/^__.*__$/.test(row.id)||Buffer.byteLength(row.id)>1500)
+   throw Error('PROMOTION_INVALID_BOX_ID');
+ }
+ const revision='1:'+hash(stable(recovered.items));
+ const snapshot=buildPartitionedSnapshot(recovered.items,'boxes',1,revision);
+ await recoverBoxesSnapshot(snapshot.manifest,async index=>snapshot.parts[index]);
+ // Bound the final transaction that rechecks every source and candidate part.
+ const bytes=Buffer.byteLength(stable([manifest,...parts,snapshot.manifest,...snapshot.parts]));
+ if(parts.length+snapshot.parts.length+2>400||bytes>8_000_000)throw Error('PROMOTION_ATOMIC_VERIFICATION_LIMIT');
+ return {source:{manifest,parts},snapshot,report:{input:recovered.items.length,output:snapshot.manifest.count,rejected:0,divergences:0,sourceDigest:id,snapshotDigest:snapshot.manifest.digest,parts:snapshot.parts.length,authorityPublished:false}};
+}
+
+/** Emulator caller only: immutable create-only parts, then a transaction verifies both
+ * source and candidate and creates the manifest. It does not publish an authority. */
+export async function publishBoxCandidate(store:PromotionStore,plan:Awaited<ReturnType<typeof planCompactBoxPromotion>>){
+ const source=`_migration_compact_caixas/${plan.source.manifest.digest}`;
+ const target=`_canonical_caixas_snapshots/${plan.snapshot.manifest.digest}`;
+ for(let i=0;i<plan.snapshot.parts.length;i++){
+  const path=`${target}-p${i}`,part=plan.snapshot.parts[i];
+  await store.transaction(async tx=>{const current=await tx.read(path);if(current&&stable(current)!==stable(part))throw Error('PROMOTION_DESTINATION_CONFLICT');if(!current)tx.create(path,part);});
+ }
+ await store.transaction(async tx=>{
+  const sourcePaths=[source,...plan.source.parts.map((_,i)=>`${source}-p${i}`)];
+  const targetPaths=[target,...plan.snapshot.parts.map((_,i)=>`${target}-p${i}`)];
+  const values=await Promise.all([...sourcePaths,...targetPaths].map(path=>tx.read(path)));
+  const expectedSource=[plan.source.manifest,...plan.source.parts],expectedTarget=[plan.snapshot.manifest,...plan.snapshot.parts];
+  if(expectedSource.some((item,i)=>stable(values[i])!==stable(item)))throw Error('PROMOTION_SOURCE_CHANGED');
+  const current=values.slice(sourcePaths.length);
+  if(current.slice(1).some((item,i)=>stable(item)!==stable(expectedTarget[i+1])))throw Error('PROMOTION_DESTINATION_INCOMPLETE');
+  if(current[0]&&stable(current[0])!==stable(expectedTarget[0]))throw Error('PROMOTION_DESTINATION_CONFLICT');
+  if(!current[0])tx.create(target,expectedTarget[0]);
+ });
+ return plan.report;
+}

@@ -5,6 +5,8 @@ service cloud.firestore {
   match /_operational_v1/{collection} {
    allow read, write: if true;
   }
+  match /_migration_compact_caixas/{document} { allow read, write: if true; }
+  match /_canonical_caixas_snapshots/{document} { allow read, write: if true; }
   match /{document=**} {
    allow read, write: if false;
   }

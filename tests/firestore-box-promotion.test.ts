@@ -1,0 +1,42 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {planCompactBoxPromotion,publishBoxCandidate,type PromotionStore} from '../server/firestoreBoxesPromotion.ts';
+
+const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
+function fixture(rows=[{kind:'base',row:{id:'a',caixa:'c1',pedido:'p1',itens:1}}]){
+ const payload=JSON.stringify(rows),checksum=hash(payload),digest=hash(JSON.stringify({base:['b',String(rows.length)],overlay:['o','0','b','0'],parts:[[rows.length,checksum]]}));
+ const data=new Map<string,any>([[`_migration_compact_caixas/${digest}`,{digest,status:'preliminary_verified',source:'redis_durable_plus_additive_overlay',count:rows.length,parts:1,baseRevision:'b',overlayRevision:'o',baseCount:rows.length,overlayCount:0}],[`_migration_compact_caixas/${digest}-p0`,{payload,checksum,count:rows.length,index:0,snapshot:digest}]]);
+ const store:PromotionStore={read:async path=>structuredClone(data.get(path)??null),transaction:async fn=>{
+  const writes:Array<[string,unknown]>=[];
+  const result=await fn({read:async path=>structuredClone(data.get(path)??null),create:(path,value)=>{writes.push([path,structuredClone(value)])}});
+  for(const [path,value] of writes)data.set(path,value);return result;
+ }};
+ return {digest,data,store};
+}
+test('dry plan verifies source and produces recoverable candidate without writes',async()=>{
+ const {digest,data,store}=fixture(),before=data.size;
+ const plan=await planCompactBoxPromotion(store,digest,0);
+ assert.equal(data.size,before);assert.equal(plan.report.input,1);assert.equal(plan.report.output,1);assert.equal(plan.report.authorityPublished,false);
+ await publishBoxCandidate(store,plan);await publishBoxCandidate(store,plan);
+ assert.equal(data.get(`_canonical_caixas_snapshots/${plan.snapshot.manifest.digest}`).status,'canonical_verified');
+ assert.equal([...data.keys()].some(key=>key.startsWith('config/')),false);
+});
+test('missing part, corruption, revision mismatch and duplicate IDs fail without publishing',async()=>{
+ for(const mode of ['missing','corrupt','revision','duplicate'] as const){
+  const f=mode==='duplicate'?fixture([{kind:'base',row:{id:'a',caixa:'c1',pedido:'p1',itens:1}},{kind:'base',row:{id:'a',caixa:'c2',pedido:'p2',itens:1}}]):fixture();
+  const key=`_migration_compact_caixas/${f.digest}`;
+  if(mode==='missing')f.data.delete(`${key}-p0`);
+  if(mode==='corrupt')f.data.set(`${key}-p0`,{...f.data.get(`${key}-p0`),payload:'[]'});
+  if(mode==='revision')f.data.set(key,{...f.data.get(key),baseRevision:'changed'});
+  await assert.rejects(planCompactBoxPromotion(f.store,f.digest,0));
+  assert.equal([...f.data.keys()].some(path=>path.startsWith('_canonical_caixas_snapshots/')),false);
+ }
+});
+test('CLI refuses cloud or non-isolated targets before opening a connection',()=>{
+ const result=spawnSync(process.execPath,['--import','tsx','scripts/firestore-box-promotion-emulator.ts',`--compact-id=${'a'.repeat(64)}`,'--overlay-receipts=0','--commit-emulator'],{
+  encoding:'utf8',env:{...process.env,FIRESTORE_EMULATOR_HOST:'',FIREBASE_PROJECT_ID:'cd-produtividade'}
+ });
+ assert.notEqual(result.status,0);assert.match(result.stderr,/PROMOTION_EMULATOR_REQUIRED/);
+});
