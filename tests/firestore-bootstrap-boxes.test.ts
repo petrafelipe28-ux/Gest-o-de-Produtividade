@@ -20,3 +20,8 @@ test('duplicate IDs fail closed in candidate or operational data',()=>{
  assert.throws(()=>reconcileBootstrapBoxes([],[a,a]),/FIRESTORE_BOX_CANDIDATE_INVALID/);
  assert.throws(()=>reconcileBootstrapBoxes([a,a],[a]),/FIRESTORE_BOX_CANDIDATE_OPERATIONAL_CONFLICT/);
 });
+
+test('matching box content ignores object key ordering',()=>{
+ const rearranged={pedido:'P1',itens:1,caixa:'CX1',id:'1'};
+ assert.deepEqual(reconcileBootstrapBoxes([a],[rearranged]),[a]);
+});
