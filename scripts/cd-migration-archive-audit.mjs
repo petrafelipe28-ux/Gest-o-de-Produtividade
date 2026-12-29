@@ -37,5 +37,9 @@ export function auditEncryptedArchive({payload,salt,iv,tag,digest},password,oper
   }
  }
  catch(error){const message=String(error?.message||'');reconciliationError=/^[a-z_]+$/.test(message)?message:'archive_reconciliation_failed';}
+ if(operationalComparison&&!operationalComparison.complete){
+  importable=false;
+  reconciliationError='archive_operational_mismatch';
+ }
  return {authenticated:true,importable,state,counts,reconciliation,reconciliationError,operationalComparison,source:'historical_preliminary_not_current',authorityReady:false};
 }
