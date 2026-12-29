@@ -4,7 +4,7 @@ Estado: **decisão de escopo registrada; não autoriza execução destrutiva**.
 
 ## Decisão
 
-Na futura transição para Firestore-only, **não é obrigatório preservar nem reconciliar o histórico de caixas antigas** armazenado nas chaves legadas Redis/Upstash. Uma coleção operacional de caixas vazia pode ser um estado inicial válido, desde que os fluxos de cadastro, importação, consulta e operação funcionem corretamente com esse estado.
+Na futura transição para Firestore-only, **a base inicial de caixas deve refletir as caixas já existentes e atualmente utilizadas no sistema**, a partir de um snapshot autoritativo identificado e validado. Não é obrigatório preservar nem reconciliar integralmente todo o histórico antigo de caixas armazenado nas chaves legadas Redis/Upstash. **Não iniciar com uma base vazia por padrão, não gerar caixas fictícias e não presumir que o recibo preliminar de 5.000 registros é o snapshot correto.** A escolha do recorte atual exige evidência de origem, critérios de seleção e verificação de integridade.
 
 **É obrigatório preservar integralmente**, até reconciliação e aceite explícitos:
 - lançamentos e confirmações, inclusive controles de idempotência;
@@ -27,11 +27,11 @@ Esses números representam fontes e recortes diferentes e **não devem ser somad
 
 ## Critérios de aceite técnico
 
-1. Inicialização Firestore-only com `caixas_base=[]` deve ser suportada sem sementes automáticas ou leitura obrigatória do Redis.
-2. Importação e inclusão de novas caixas devem funcionar no Firestore sem reconstruir automaticamente o catálogo histórico legado.
+1. Inicialização Firestore-only deve carregar as caixas existentes no snapshot autoritativo aprovado, sem sementes automáticas ou leitura obrigatória do Redis. Um estado vazio somente é aceitável se a fonte autoritativa efetivamente não contiver caixas, não como estratégia padrão de migração.
+2. Importação e inclusão de novas caixas devem funcionar no Firestore sem reconstruir automaticamente todo o catálogo histórico legado. O conjunto de caixas atuais deve ser preservado e sua origem documentada.
 3. Confirmações, lançamentos, métricas, operadores e históricos não podem ser apagados, reinicializados ou alterados para contornar a ausência de caixas antigas.
 4. Fluxos que exigirem referência de caixa devem apresentar erro explícito e seguro, nunca criar dados fictícios nem excluir dados históricos.
-5. Testes de integração e concorrência devem cobrir a base de caixas vazia, a inclusão posterior de caixas e a preservação de registros operacionais existentes.
+5. Testes de integração e concorrência devem cobrir a base atual de caixas recuperada do Firestore, a inclusão posterior de caixas, ausência de overlays Redis e a preservação de registros operacionais existentes.
 6. Auditoria e reconciliação dos dados **não descartáveis** continuam obrigatórias antes da transição real.
 
 ## Restrições operacionais
@@ -42,5 +42,5 @@ Executar mudanças somente na branch `validacao-firestore-only`. Não realizar m
 
 - Inventariar persistência e leitura de lançamentos, tempos, estados, confirmações e históricos, identificando as fontes reais sem expor dados sensíveis.
 - Identificar fluxos de caixas que ainda acionam Redis no modo Firestore-only.
-- Executar testes automatizados para base vazia e recuperação de falhas.
+- Executar testes automatizados para o snapshot de caixas existentes, ausência de overlays legados e recuperação de falhas.
 - Preparar procedimento de reconciliação **somente** para os dados obrigatoriamente preservados.
