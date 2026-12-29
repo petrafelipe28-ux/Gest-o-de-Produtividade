@@ -40,6 +40,10 @@ export async function publishBoxCandidate(store:PromotionStore,plan:Awaited<Retu
  if(!plan.report.verificationWithinLimit)throw Error('PROMOTION_ATOMIC_VERIFICATION_LIMIT');
  const source=`_migration_compact_caixas/${plan.source.manifest.digest}`;
  const target=`_canonical_caixas_snapshots/${plan.snapshot.manifest.digest}`;
+ // Reject an existing incompatible manifest before creating any candidate parts.
+ // An interrupted candidate may have parts without a manifest; those are verified below.
+ const existingManifest=await store.read(target);
+ if(existingManifest&&stable(existingManifest)!==stable(plan.snapshot.manifest))throw Error('PROMOTION_DESTINATION_CONFLICT');
  for(let i=0;i<plan.snapshot.parts.length;i++){
   const path=`${target}-p${i}`,part=plan.snapshot.parts[i];
   await store.transaction(async tx=>{const current=await tx.read(path);if(current&&stable(current)!==stable(part))throw Error('PROMOTION_DESTINATION_CONFLICT');if(!current)tx.create(path,part);});
