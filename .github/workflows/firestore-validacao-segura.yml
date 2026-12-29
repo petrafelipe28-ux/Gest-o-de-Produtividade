@@ -56,6 +56,7 @@ jobs:
           node --check scripts/firestore-cloud-cutover-audit.mjs
           node --check scripts/firestore-verify-compact-caixas.mjs
           node --check scripts/firestore-stage-immutable-caixas.mjs
+          node --check scripts/firestore-verify-staged-caixas.mjs
           node --check scripts/firestore-link-existing-admin.mjs
       - name: Verificar TypeScript
         run: npm run lint
