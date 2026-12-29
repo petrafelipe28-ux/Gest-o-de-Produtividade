@@ -6,6 +6,8 @@ import {createOperationalRepository,createFirestoreOperationalStorage} from '../
 import {createOperationalTransferService} from '../server/firestoreOperationalTransfer.ts';
 import {createOperationalRemovalService} from '../server/firestoreOperationalRemoval.ts';
 import {createAuditedOperationalRemovalService} from '../server/firestoreAuditedOperationalRemoval.ts';
+import {createAtomicAdministrativeRemoval} from '../server/firestoreAtomicAdministrativeRemoval.ts';
+import {caixaAliases} from '../server/caixaLookupIndex.ts';
 
 test('Firestore Emulator: transfer CAS, replay and stale revision',async(t)=>{
  const address=process.env.FIRESTORE_EMULATOR_HOST;
@@ -55,6 +57,45 @@ test('Firestore Emulator: transfer CAS, replay and stale revision',async(t)=>{
   await assert.rejects(audited.remove(input),/FIRESTORE_OPERATIONAL_CORRUPT_AUDIT/);
   assert.deepEqual((await repo.load('lancamentos')).rows,[]);
   assert.equal((await repo.load('lancamentos')).revision,5);
+ }finally{
+  await terminate(db);
+  await deleteApp(app);
+ }
+});
+
+test('Firestore Emulator: retirada atomica disputa real entre duas transacoes',async(t)=>{
+ const address=process.env.FIRESTORE_EMULATOR_HOST;
+ if(!address){t.skip('FIRESTORE_EMULATOR_HOST required');return;}
+ const [host,portText]=address.split(':');
+ const app=initializeApp({apiKey:'emulator-only',projectId:'demo-firestore-only'},'admin-race-'+process.pid);
+ const db=getFirestore(app);
+ connectFirestoreEmulator(db,host,Number(portText));
+ try{
+  const repo=createOperationalRepository(createFirestoreOperationalStorage(db));
+  const row={id:'race_l1',caixa:'CX-987654',pedido:'PED-123456',separador_id:'op',
+   autor:'Importação administrativa (contingência)'};
+  const ledger=[...new Set([...caixaAliases(row.caixa),...caixaAliases(row.pedido)])].map(id=>({id,ownerId:row.id}));
+  const receipt={id:'receipt_race_123456789',fingerprint:'b'.repeat(64),rows:[row],
+   response:{lancamentos:[row],totalInserted:1}};
+  const current=await Promise.all(['lancamentos','indices_deduplicacao','confirmacoes_lancamentos','auditorias_retiradas'].map(c=>repo.load(c as any)));
+  await repo.replaceBatch([
+   {collection:'lancamentos',expectedRevision:current[0].revision,rows:[row]},
+   {collection:'indices_deduplicacao',expectedRevision:current[1].revision,rows:ledger},
+   {collection:'confirmacoes_lancamentos',expectedRevision:current[2].revision,rows:[receipt]},
+   {collection:'auditorias_retiradas',expectedRevision:current[3].revision,rows:[]}
+  ]);
+  const service=createAtomicAdministrativeRemoval(repo);
+  const input={operationId:'admin_emulator_race_001',operatorId:'op',ids:[row.id],expectedRevisions:{
+   lancamentos:current[0].revision+1,indices_deduplicacao:current[1].revision+1,
+   confirmacoes_lancamentos:current[2].revision+1,auditorias_retiradas:current[3].revision+1}};
+  const outcomes=await Promise.allSettled([service.remove(input),service.remove(input)]);
+  assert.equal(outcomes.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(outcomes.filter(r=>r.status==='rejected').length,1);
+  assert.deepEqual((await repo.load('lancamentos')).rows,[]);
+  assert.deepEqual((await repo.load('indices_deduplicacao')).rows,[]);
+  const confirmations=await repo.load('confirmacoes_lancamentos');
+  assert.equal(((confirmations.rows[0] as any).removedRows||[]).length,1);
+  assert.equal((await repo.load('auditorias_retiradas')).rows.length,1);
  }finally{
   await terminate(db);
   await deleteApp(app);
