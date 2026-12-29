@@ -8,6 +8,8 @@ test('preflight reconhece comprovante de lote e rejeita formatos legados sem rep
   rows:[row],response:{lancamentos:[row]},tempos:[]};
  assert.equal(checkAdministrativeReceiptCompatibility(receipt).compatible,true);
  assert.equal(checkAdministrativeReceiptCompatibility({...receipt,response:{lancamento:row}}).reason,'UNSUPPORTED_RECEIPT_SHAPE');
+ // confirmBatch currently persists {id,fingerprint,response}, without row provenance.
+ assert.equal(checkAdministrativeReceiptCompatibility({id:receipt.id,fingerprint:receipt.fingerprint,response:receipt.response}).reason,'UNSUPPORTED_RECEIPT_SHAPE');
  assert.equal(checkAdministrativeReceiptCompatibility({...receipt,rows:[],response:{lancamentos:[row]}}).reason,'INCONSISTENT_RECEIPT');
  assert.equal(checkAdministrativeReceiptCompatibility({...receipt,removedRows:[row]}).reason,'INCONSISTENT_RECEIPT');
  assert.equal(auditAdministrativeReceiptCompatibility([receipt,receipt]).duplicateIds,true);
