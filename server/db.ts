@@ -571,6 +571,10 @@ class Database {
         if(!part.exists())throw Error('FIRESTORE_BOX_CANDIDATE_PART_MISSING');
         return part.data();
       });
+      // A candidate cannot become the only in-memory copy of operational boxes.
+      // Require an independently persisted operational snapshot before startup.
+      if(!fresh.caixas_base.length&&boxes.length)
+        throw Error('FIRESTORE_BOX_CANDIDATE_NOT_COMMITTED_TO_OPERATIONAL');
       fresh.caixas_base=reconcileBootstrapBoxes(fresh.caixas_base,boxes) as CaixaBase[];
     }
     // Publish revision tokens only after all required operational snapshots and the
