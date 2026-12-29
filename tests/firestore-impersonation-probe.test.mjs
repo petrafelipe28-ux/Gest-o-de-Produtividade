@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {probe} from '../scripts/firestore-impersonation-probe.mjs';
 
 test('auth check never reads Firestore or reveals the credential',async()=>{
@@ -34,4 +35,30 @@ test('inventory uses only fixed read-only aggregation queries and suppresses par
  let count=0;
  await assert.rejects(probe({mode:'inventory',tokenProvider:async()=>'x',request:async()=>++count===2?{ok:false,status:403}:{ok:true,json:async()=>[{result:{aggregateFields:{n:{integerValue:'1'}}}}]}}),/LEITURA_FIRESTORE_FALHOU_403/);
  assert.equal(count,2);
+});
+test('staging audit checks parts and encrypted digest without publishing rows, tokens or a root claim',async()=>{
+ const hash=s=>createHash('sha256').update(s).digest('hex');
+ const str=value=>({stringValue:value}),integer=value=>({integerValue:String(value)});
+ const compactId='a'.repeat(64),payload=JSON.stringify([{kind:'base',row:{id:'private-id',caixa:'private-box',pedido:'private-order',itens:4}}]);
+ const encrypted='synthetic-encrypted-payload',archiveId=hash(encrypted);
+ const compact={name:'root/'+compactId,fields:{status:str('preliminary_verified'),digest:str(compactId),parts:integer(1),count:integer(1),baseCount:integer(1),overlayCount:integer(0),source:str('redis_durable_plus_additive_overlay')}};
+ const archive={name:'root/'+archiveId,fields:{status:str('preliminary_not_canonical'),digest:str(archiveId),parts:integer(1),format:str('operational-preliminary-v1')}};
+ let corrupt=false;const seen=[];
+ const request=async(url,options)=>{
+  seen.push({url,method:options.method});let body;
+  if(url.includes('_migration_compact_caixas?pageSize='))body={documents:[compact]};
+  else if(url.includes('_migration_operational_archive?pageSize='))body={documents:[archive]};
+  else if(url.endsWith(`${compactId}-p0`))body={fields:{payload:str(payload),checksum:str(corrupt?'0'.repeat(64):hash(payload)),index:integer(0),snapshot:str(compactId),count:integer(1)}};
+  else if(url.endsWith(`${archiveId}-p0`))body={fields:{payload:str(encrypted),checksum:str(hash(encrypted)),index:integer(0)}};
+  else throw Error('unexpected endpoint');
+  return {ok:true,json:async()=>body};
+ };
+ const input={mode:'staging',tokenProvider:async()=>'synthetic-token',request};
+ const report=await probe(input);
+ assert.equal(report.readRequests,4);assert.equal(report.compact.verifiedRows,1);
+ assert.equal(report.compact.rootCommitment,'not_verified_overlay_receipts_missing');
+ assert.equal(report.archive.decryption,'not_performed');assert.equal(report.writes,0);
+ assert.ok(seen.every(item=>item.method==='GET'));
+ assert.doesNotMatch(JSON.stringify(report),/private|synthetic-token|synthetic-encrypted-payload/);
+ corrupt=true;await assert.rejects(probe(input),/STAGING_PARTE_INVALIDA/);
 });

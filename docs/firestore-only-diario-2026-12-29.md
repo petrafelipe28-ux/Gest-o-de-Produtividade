@@ -86,3 +86,7 @@ Em `2026-12-29T18:16:29.806303+00:00`, o operador informou o resultado de consul
 | `_canonical_caixas_snapshots`, `_launch_snapshots`, `config` | 0 cada |
 
 As contagens são consultas independentes, não um snapshot global; não incluem subcoleções e não comprovam conteúdo, integridade nem equivalência. Os 58 e 8 documentos compactos/arquivo **não** são contagens de caixas ou lançamentos. A ausência de documentos nas coleções operacionais de primeiro nível impede concluir a recuperação, mas não prova perda: o arquivo preliminar e outras fontes autorizadas ainda precisam ser inspecionados. Nenhum dado foi escrito.
+
+Em consulta posterior de metadados, o operador informou um manifesto compacto com `status=preliminary_verified`, 57 partes e 42.143 caixas declaradas (41.687 base e 456 overlay), e um manifesto de arquivo operacional com `status=preliminary_not_canonical`, 7 partes e formato `operational-preliminary-v1`. Não havia próxima página nas duas listagens. Esses valores são metadados declarados, não verificação de conteúdo nem prova de integridade.
+
+O modo `--verify-staging` da sonda foi preparado para verificar checksums de partes e contagens em memória, sem imprimir registros. O compromisso de raiz do compacto ainda depende do número original de recibos do overlay; o arquivo cifrado não é autenticado ou decifrado por essa sonda. Uma única passagem não prova imutabilidade. Testes sintéticos não são evidência de execução real.
