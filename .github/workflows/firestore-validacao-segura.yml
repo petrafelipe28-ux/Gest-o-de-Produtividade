@@ -47,6 +47,8 @@ jobs:
         run: npx tsx --test tests/firestore-supervisor-roster.test.ts
       - name: Auditar arquivo operacional criptografado e integridade de staging
         run: npx tsx --test tests/firestore-operational-archive-read.test.ts
+      - name: Testar bootstrap persistido e rejeicoes de consistencia
+        run: npx tsx --test tests/firestore-fresh-bootstrap.test.mjs tests/firestore-operational-bootstrap-read.test.ts tests/firestore-bootstrap-boxes.test.ts
       - name: Verificar TypeScript
         run: npm run lint
       - name: Compilar
