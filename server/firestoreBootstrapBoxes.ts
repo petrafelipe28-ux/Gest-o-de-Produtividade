@@ -19,7 +19,7 @@ export function reconcileBootstrapBoxes<T extends {id:string}>(operational:reado
    throw Error('FIRESTORE_BOX_CANDIDATE_OPERATIONAL_CONFLICT');
   current.set(row.id,canonical(row));
  }
- if(current.size!==candidate.length||candidate.some(row=>current.get(row.id)!==JSON.stringify(row)))
+ if(current.size!==candidate.length||candidate.some(row=>current.get(row.id)!==canonical(row)))
   throw Error('FIRESTORE_BOX_CANDIDATE_OPERATIONAL_CONFLICT');
  return [...operational];
 }
