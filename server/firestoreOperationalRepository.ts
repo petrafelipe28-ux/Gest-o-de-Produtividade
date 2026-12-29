@@ -17,12 +17,14 @@ function assertDocumentBudget(value: unknown): void {
   throw Error('FIRESTORE_OPERATIONAL_DOCUMENT_TOO_LARGE');
 }
 
+export interface OperationalOutboxEvent {pedido:string; chave_evento:string; event:Record<string,unknown>}
 export interface OperationalSnapshot<T=unknown> { revision:number; rows:T[] }
 export interface OperationalStorage {
  read(collection:OperationalCollection):Promise<unknown>;
  compareAndSwap(collection:OperationalCollection,expectedRevision:number,next:OperationalSnapshot):Promise<boolean>;
  partitionedCollections?:ReadonlySet<OperationalCollection>;
  compareAndSwapBatch?(changes:ReadonlyArray<{collection:OperationalCollection;expectedRevision:number;next:OperationalSnapshot}>):Promise<boolean>;
+ compareAndSwapBatchWithOutbox?(changes:ReadonlyArray<{collection:OperationalCollection;expectedRevision:number;next:OperationalSnapshot}>,events:readonly OperationalOutboxEvent[]):Promise<boolean>;
 }
 export function validateOperationalSnapshot(value:unknown,partitioned=false):OperationalSnapshot {
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('FIRESTORE_OPERATIONAL_CORRUPT');
@@ -47,7 +49,7 @@ export function createOperationalRepository(storage:OperationalStorage){
   },
   /** Atomic, replay-safe confirmation across the two business snapshots and a receipt ledger.
    * Caller must serialize confirmations locally and re-read after any CAS conflict. */
-  async confirmBatch(input:{id:string;fingerprint:string;lancamentos:unknown[];tempos:unknown[];expectedRevisions:{lancamentos:number;tempos_operacao:number;confirmacoes_lancamentos:number};response:unknown}):Promise<{replayed:boolean;response:unknown;revisions?:Record<string,number>}>{
+  async confirmBatch(input:{id:string;fingerprint:string;lancamentos:unknown[];tempos:unknown[];expectedRevisions:{lancamentos:number;tempos_operacao:number;confirmacoes_lancamentos:number};response:unknown;outboxEvents?:readonly OperationalOutboxEvent[]}):Promise<{replayed:boolean;response:unknown;revisions?:Record<string,number>}>{
    if(!/^[a-zA-Z0-9_-]{16,100}$/.test(input.id)||!/^[a-f0-9]{64}$/.test(input.fingerprint)||!Array.isArray(input.lancamentos)||!Array.isArray(input.tempos))throw Error('FIRESTORE_OPERATIONAL_INVALID_CONFIRMATION');
    const receipts=await this.load('confirmacoes_lancamentos');
    if(!auditAdministrativeReceiptCompatibility(receipts.rows).compatible)
@@ -85,7 +87,7 @@ export function createOperationalRepository(storage:OperationalStorage){
      {collection:'lancamentos',expectedRevision:input.expectedRevisions.lancamentos,rows:input.lancamentos},
      {collection:'tempos_operacao',expectedRevision:input.expectedRevisions.tempos_operacao,rows:input.tempos},
      {collection:'confirmacoes_lancamentos',expectedRevision:receipts.revision,rows:[...receipts.rows,cleanReceipt]}
-    ]);
+    ],input.outboxEvents||[]);
     return {replayed:false,response:input.response,revisions:Object.fromEntries(Object.entries(next).map(([key,value])=>[key,(value as OperationalSnapshot).revision]))};
    } catch(error) {
     // Another server may have committed this exact confirmation after our first
@@ -170,7 +172,7 @@ export function createOperationalRepository(storage:OperationalStorage){
    ]);
    return {tempos_operacao:committed.tempos_operacao,reinicios_produtividade:committed.reinicios_produtividade,estados_atividade:committed.estados_atividade,separadores:committed.separadores};
   },
-  async replaceBatch(changes:ReadonlyArray<{collection:OperationalCollection;expectedRevision:number;rows:unknown[]}>):Promise<Record<string,OperationalSnapshot>>{
+  async replaceBatch(changes:ReadonlyArray<{collection:OperationalCollection;expectedRevision:number;rows:unknown[]}>,outboxEvents:readonly OperationalOutboxEvent[]=[]):Promise<Record<string,OperationalSnapshot>>{
    if(!Array.isArray(changes)||changes.length<2||changes.length>OPERATIONAL_COLLECTIONS.length||!storage.compareAndSwapBatch)throw Error('FIRESTORE_OPERATIONAL_BATCH_UNAVAILABLE');
    const seen=new Set<string>();
    const prepared=changes.map(({collection,expectedRevision,rows})=>{
@@ -179,7 +181,11 @@ export function createOperationalRepository(storage:OperationalStorage){
     seen.add(collection);
     return {collection,expectedRevision,next:validateOperationalSnapshot({revision:expectedRevision+1,rows},storage.partitionedCollections?.has(collection))};
    });
-   const committed=await storage.compareAndSwapBatch(prepared);
+   if(!Array.isArray(outboxEvents)||outboxEvents.length>350)throw Error('FIRESTORE_OUTBOX_BATCH_LIMIT');
+   if(outboxEvents.length&&!storage.compareAndSwapBatchWithOutbox)throw Error('FIRESTORE_OUTBOX_ATOMIC_BATCH_UNAVAILABLE');
+   const committed=outboxEvents.length
+    ?await storage.compareAndSwapBatchWithOutbox!(prepared,outboxEvents)
+    :await storage.compareAndSwapBatch(prepared);
    if(!committed)throw Object.assign(Error('FIRESTORE_OPERATIONAL_CONFLICT'),{code:'FIRESTORE_OPERATIONAL_CONFLICT'});
    return Object.fromEntries(prepared.map(change=>[change.collection,change.next]));
   },
