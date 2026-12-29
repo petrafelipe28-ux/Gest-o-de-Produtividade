@@ -34,3 +34,16 @@ export function auditAdministrativeReceiptCompatibility(receipts:readonly unknow
   checked:results.length,unsupported:results.filter(item=>!item.compatible),
   duplicateIds:duplicates};
 }
+
+/** Checks the exact operational snapshot without changing it or revealing receipt payloads. */
+export async function inspectAdministrativeReceiptLedger(repository:{
+ load(collection:'confirmacoes_lancamentos'):Promise<{revision:number;rows:unknown[]}>;
+}){
+ const snapshot=await repository.load('confirmacoes_lancamentos');
+ const report=auditAdministrativeReceiptCompatibility(snapshot.rows);
+ const counts:Record<string,number>={};
+ for(const item of report.unsupported)counts[item.reason||'UNKNOWN']=(counts[item.reason||'UNKNOWN']||0)+1;
+ return {compatible:report.compatible,revision:snapshot.revision,checked:report.checked,
+  duplicateIds:report.duplicateIds,unsupportedCount:report.unsupported.length,
+  reasons:counts};
+}
