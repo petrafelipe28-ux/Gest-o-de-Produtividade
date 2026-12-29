@@ -1,5 +1,10 @@
 import {OPERATIONAL_COLLECTIONS,type OperationalCollection,type OperationalSnapshot} from './firestoreOperationalRepository.ts';
 
+// Preserve row order while ignoring incidental Firestore object property ordering.
+const stable=(value:unknown):string=>JSON.stringify(value,(_key,item)=>
+ item&&typeof item==='object'&&!Array.isArray(item)
+  ?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
+
 /** Read-only emulator bootstrap verification. No writes and no fallback.
  * A second pass detects revisions changed while the first pass was assembled.
  * This does not provide a globally atomic cross-collection snapshot. */
@@ -11,7 +16,7 @@ export async function readStableOperationalBootstrap(
  const second=await read();
  for(let i=0;i<first.length;i++){
   if(first[i].snapshot.revision!==second[i].snapshot.revision||
-     JSON.stringify(first[i].snapshot.rows)!==JSON.stringify(second[i].snapshot.rows))
+     stable(first[i].snapshot.rows)!==stable(second[i].snapshot.rows))
    throw Error('FIRESTORE_OPERATIONAL_BOOTSTRAP_CHANGED');
  }
  return second;
