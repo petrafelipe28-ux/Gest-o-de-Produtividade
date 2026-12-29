@@ -105,11 +105,11 @@ export function createOperationalRepository(storage:OperationalStorage){
    * Does not update activity states; callers must not expose a complete reset until
    * those state transitions are included in the same durable workflow. */
   async prepareResetAndCommit(input:{
-   expectedRevisions:{tempos_operacao:number;reinicios_produtividade:number;estados_atividade:number};
-   times:unknown[];resets:unknown[];states:unknown[];resetRecord:Record<string,unknown>;
+   expectedRevisions:{tempos_operacao:number;reinicios_produtividade:number;estados_atividade:number;separadores:number};
+   times:unknown[];resets:unknown[];states:unknown[];separadores:unknown[];resetRecord:Record<string,unknown>;
    removedTimeIds:string[];affectedOperatorIds:string[];updatedAt:string;
   }):Promise<{tempos_operacao:OperationalSnapshot;reinicios_produtividade:OperationalSnapshot;estados_atividade:OperationalSnapshot}>{
-   if(!input||!Array.isArray(input.times)||!Array.isArray(input.resets)||!Array.isArray(input.states)||!Array.isArray(input.removedTimeIds)||!Array.isArray(input.affectedOperatorIds)||typeof input.updatedAt!=='string'||!Number.isFinite(Date.parse(input.updatedAt))||
+   if(!input||!Array.isArray(input.times)||!Array.isArray(input.resets)||!Array.isArray(input.states)||!Array.isArray(input.separadores)||!Array.isArray(input.removedTimeIds)||!Array.isArray(input.affectedOperatorIds)||typeof input.updatedAt!=='string'||!Number.isFinite(Date.parse(input.updatedAt))||
       !input.resetRecord||typeof input.resetRecord!=='object'||Array.isArray(input.resetRecord)||
       typeof input.resetRecord.id!=='string'||!input.resetRecord.id||
       input.resets.some((r:any)=>r.id===input.resetRecord.id))throw Error('FIRESTORE_OPERATIONAL_INVALID_RESET');
@@ -119,19 +119,33 @@ export function createOperationalRepository(storage:OperationalStorage){
       new Set(input.states.map((row:any)=>row.operadorId)).size!==input.states.length||
       affected.size===0)throw Error('FIRESTORE_OPERATIONAL_INVALID_RESET');
    // Never accept caller-provided partial snapshots as the basis for a destructive reset.
-   const [persistedTimes,persistedResets,persistedStates]=await Promise.all([
-    this.load('tempos_operacao'),this.load('reinicios_produtividade'),this.load('estados_atividade')
+   const [persistedTimes,persistedResets,persistedStates,persistedSeparadores]=await Promise.all([
+    this.load('tempos_operacao'),this.load('reinicios_produtividade'),this.load('estados_atividade'),this.load('separadores')
    ]);
    if(persistedTimes.revision!==input.expectedRevisions.tempos_operacao||
       persistedResets.revision!==input.expectedRevisions.reinicios_produtividade||
-      persistedStates.revision!==input.expectedRevisions.estados_atividade)
+      persistedStates.revision!==input.expectedRevisions.estados_atividade||
+      persistedSeparadores.revision!==input.expectedRevisions.separadores)
     throw Error('FIRESTORE_OPERATIONAL_CONFLICT');
    if(JSON.stringify(persistedTimes.rows)!==JSON.stringify(input.times)||
       JSON.stringify(persistedResets.rows)!==JSON.stringify(input.resets)||
-      JSON.stringify(persistedStates.rows)!==JSON.stringify(input.states))
+      JSON.stringify(persistedStates.rows)!==JSON.stringify(input.states)||
+      JSON.stringify(persistedSeparadores.rows)!==JSON.stringify(input.separadores))
     throw Error('FIRESTORE_OPERATIONAL_RESET_SNAPSHOT_MISMATCH');
    if(!input.affectedOperatorIds.every(id=>input.states.some((row:any)=>row.operadorId===id)))
     throw Error('FIRESTORE_OPERATIONAL_INVALID_RESET');
+   const roster=input.separadores as Array<{id?:unknown;nome?:unknown;ativo?:unknown}>;
+   if(roster.some(row=>!row||typeof row.id!=='string'||typeof row.nome!=='string')||
+      new Set(roster.map(row=>row.id)).size!==roster.length)throw Error('FIRESTORE_OPERATIONAL_INVALID_RESET');
+   const record=input.resetRecord as {tipoEscopo?:unknown;colaboradorId?:unknown;colaboradoresAfetados?:unknown};
+   const expectedScope=record.tipoEscopo==='todos'
+    ?roster.filter(row=>row.ativo===true).map(row=>({id:row.id,nome:row.nome}))
+    :roster.filter(row=>row.id===record.colaboradorId).map(row=>({id:row.id,nome:row.nome}));
+   if((record.tipoEscopo!=='todos'&&record.tipoEscopo!=='individual')||
+      expectedScope.length===0||
+      JSON.stringify(expectedScope)!==JSON.stringify(record.colaboradoresAfetados)||
+      JSON.stringify(expectedScope.map(row=>row.id))!==JSON.stringify(input.affectedOperatorIds))
+    throw Error('FIRESTORE_OPERATIONAL_RESET_SCOPE_MISMATCH');
    const nextStates=input.states.map((row:any)=>affected.has(row.operadorId)?{
     ...row,status:'ativo',encerradoEm:null,encerradoPor:null,
     ociosidadeAdicionalConsolidadaMinutos:0,updatedAt:input.updatedAt
@@ -145,7 +159,8 @@ export function createOperationalRepository(storage:OperationalStorage){
    const committed=await this.replaceBatch([
     {collection:'tempos_operacao',expectedRevision:input.expectedRevisions.tempos_operacao,rows:remaining},
     {collection:'reinicios_produtividade',expectedRevision:input.expectedRevisions.reinicios_produtividade,rows:[input.resetRecord,...input.resets]},
-    {collection:'estados_atividade',expectedRevision:input.expectedRevisions.estados_atividade,rows:nextStates}
+    {collection:'estados_atividade',expectedRevision:input.expectedRevisions.estados_atividade,rows:nextStates},
+    {collection:'separadores',expectedRevision:input.expectedRevisions.separadores,rows:input.separadores}
    ]);
    return {tempos_operacao:committed.tempos_operacao,reinicios_produtividade:committed.reinicios_produtividade,estados_atividade:committed.estados_atividade};
   },
