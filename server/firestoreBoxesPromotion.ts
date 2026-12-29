@@ -90,7 +90,9 @@ export async function publishBoxCandidateScalable(store:PromotionStore,plan:Awai
  const source='_migration_compact_caixas/'+plan.source.manifest.digest;
  const target='_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest;
  const existing=await store.read(target);
- if(existing&&stable(existing)!==stable(plan.snapshot.manifest))throw Error('PROMOTION_DESTINATION_CONFLICT');
+ // A previously published canonical manifest requires a separate authority audit.
+ // Staging must not silently accept or legitimize it, even if content matches.
+ if(existing)throw Error(stable(existing)===stable(plan.snapshot.manifest)?'PROMOTION_CANONICAL_MANIFEST_PRESENT':'PROMOTION_DESTINATION_CONFLICT');
  // Verify each source part in its own bounded transaction.
  for(let i=0;i<plan.source.parts.length;i++){
   const path=source+'-p'+i,expectedPart=plan.source.parts[i];
