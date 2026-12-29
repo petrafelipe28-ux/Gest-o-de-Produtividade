@@ -90,3 +90,22 @@ test('relatorio detecta auditoria historica adulterada sem executar retirada',as
  assert.equal(report.readyForRemoval,false);
  assert.equal(writes,0);
 });
+
+test('relatorio identifica divergencia entre auditoria e comprovante sem gravar',async()=>{
+ let writes=0;
+ const row={id:'l1',separador_id:'op',caixa:'CX-1',pedido:'PED-1'};
+ const {createHash}=await import('node:crypto');
+ const fingerprint=createHash('sha256').update(JSON.stringify(['op',['l1']])).digest('hex');
+ const {prepareOperationalAliasRelease}=await import('../server/firestoreOperationalAliasRelease.ts');
+ const audit={id:'removal_1234567890123',operatorId:'op',ids:['l1'],fingerprint,
+  removed:[row],releasedAliases:prepareOperationalAliasRelease([row],['l1'])};
+ const repository=createOperationalRepository({
+  async read(collection:string){return {revision:1,rows:collection==='auditorias_retiradas'?[audit]:[]};},
+  async compareAndSwap(){writes++;throw Error('UNEXPECTED_WRITE');}
+ } as never);
+ const report=await createProtectedAdministrativeRemoval(repository).readinessReport();
+ assert.equal(report.auditCompatible,true);
+ assert.equal(report.provenanceCompatible,false);
+ assert.equal(report.provenanceFailureReason,'AUDIT_RECEIPT_PROVENANCE_MISMATCH');
+ assert.equal(writes,0);
+});
