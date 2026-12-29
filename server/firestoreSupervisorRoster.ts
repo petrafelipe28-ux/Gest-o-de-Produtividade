@@ -5,6 +5,15 @@ const canonical=(value:unknown):string=>JSON.stringify(value,(_key,item)=>
  item&&typeof item==='object'&&!Array.isArray(item)
   ?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
 
+/** A Firestore document key must not silently replace a conflicting payload id. */
+export function assertSupervisorDocumentIdentity(pathId:string,value:unknown):FreshBootstrapSupervisor{
+ if(!value||typeof value!=='object'||Array.isArray(value)||
+    typeof (value as FreshBootstrapSupervisor).id!=='string'||
+    (value as FreshBootstrapSupervisor).id!==pathId)
+  throw Error('FIRESTORE_SUPERVISOR_DOCUMENT_ID_MISMATCH');
+ return value as FreshBootstrapSupervisor;
+}
+
 /** Read-only roster recovery. Two identical complete reads are necessary but
  * not sufficient to prove an atomic snapshot across concurrent writers. */
 export async function readStableSupervisorRoster(
