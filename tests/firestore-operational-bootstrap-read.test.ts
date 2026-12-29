@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {OPERATIONAL_COLLECTIONS,type OperationalCollection} from '../server/firestoreOperationalRepository.ts';
-import {readStableOperationalBootstrap} from '../server/firestoreOperationalBootstrapRead.ts';
+import {readStableOperationalBootstrap,assertOperationalBootstrapUnchanged} from '../server/firestoreOperationalBootstrapRead.ts';
 
 test('bootstrap validates two complete passes of every operational collection',async()=>{
  const calls=new Map<string,number>();
@@ -43,4 +43,19 @@ test('bootstrap tolerates Firestore object key reordering without hiding content
   return {revision:1,rows:[]};
  }});
  assert.equal(result.length,OPERATIONAL_COLLECTIONS.length);
+});
+
+test('final operational fence aborts when a collection changes during candidate verification',async()=>{
+ const saved=await readStableOperationalBootstrap({loadRequired:async name=>({revision:1,rows:[{id:name}]})});
+ let calls=0;
+ await assert.rejects(assertOperationalBootstrapUnchanged({loadRequired:async name=>{
+  if(name==='caixas_base')calls++;
+  return {revision:name==='caixas_base'?2:1,rows:[{id:name}]};
+ }},saved),/FIRESTORE_OPERATIONAL_BOOTSTRAP_CHANGED/);
+ assert.equal(calls,2);
+});
+test('final operational fence tolerates property reordering but never row mutation',async()=>{
+ const original=await readStableOperationalBootstrap({loadRequired:async name=>({revision:1,rows:[{id:name,nested:{a:1,b:2}}]})});
+ await assert.doesNotReject(assertOperationalBootstrapUnchanged({loadRequired:async name=>({revision:1,rows:[{nested:{b:2,a:1},id:name}]})},original));
+ await assert.rejects(assertOperationalBootstrapUnchanged({loadRequired:async name=>({revision:1,rows:[{id:name,nested:{a:1,b:3}}]})},original),/FIRESTORE_OPERATIONAL_BOOTSTRAP_CHANGED/);
 });
