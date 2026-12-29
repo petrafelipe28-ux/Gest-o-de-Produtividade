@@ -3225,8 +3225,21 @@ class Database {
     });
   }
 
+  private async refreshLaunchesForFirestoreEdit(): Promise<void> {
+    const db=getFirestoreDb();
+    if(!db)throw Error('FIRESTORE_OPERATIONAL_UNAVAILABLE');
+    const repository=createOperationalRepository(createFirestoreOperationalStorage(db));
+    const [launches,separadores]=await Promise.all([repository.load('lancamentos'),repository.load('separadores')]);
+    this.data.lancamentos=launches.rows as Lancamento[];
+    this.data.separadores=separadores.rows as Separador[];
+    this.freshOperationalRevisions.set('lancamentos',launches.revision);
+    this.freshOperationalRevisions.set('separadores',separadores.revision);
+    this.launchIndex.invalidate();
+  }
+
   public updateLancamento(id: string, updates: Partial<{ separador_id: string; caixa: string; pedido: string; itens: number; observacoes: string }>): Promise<Lancamento | null> {
     const operation=async()=>{
+      if(firestoreOnlyRequested())await this.refreshLaunchesForFirestoreEdit();
       const current = this.data.lancamentos.find(l => l.id === id);
       if (!current) return null;
       const item = this.prepareLancamentoEdit(current, updates);
@@ -3265,11 +3278,15 @@ class Database {
       if(!db)throw Error('FIRESTORE_OPERATIONAL_UNAVAILABLE');
       const expected=this.freshOperationalRevisions.get('lancamentos');
       if(expected===undefined)throw Error('FIRESTORE_OPERATIONAL_NOT_RECOVERED');
+      const repository=createOperationalRepository(createFirestoreOperationalStorage(db));
+      const current=await repository.load('lancamentos');
+      if(current.revision!==expected||JSON.stringify(current.rows)!==JSON.stringify(this.data.lancamentos))
+        throw Error('FIRESTORE_OPERATIONAL_CONFLICT');
       const replacements=new Map(items.map(item=>[item.id,item]));
-      if(replacements.size!==items.length||items.some(item=>!this.data.lancamentos.some(old=>old.id===item.id)))
+      if(replacements.size!==items.length||items.some(item=>!(current.rows as Lancamento[]).some(old=>old.id===item.id)))
         throw Error('FIRESTORE_OPERATIONAL_INVALID_EDIT');
-      const nextRows=this.data.lancamentos.map(item=>replacements.get(item.id)||item);
-      const next=await createOperationalRepository(createFirestoreOperationalStorage(db)).replace('lancamentos',expected,nextRows);
+      const nextRows=(current.rows as Lancamento[]).map(item=>replacements.get(item.id)||item);
+      const next=await repository.replace('lancamentos',current.revision,nextRows);
       this.data.lancamentos=nextRows;
       this.freshOperationalRevisions.set('lancamentos',next.revision);
       this.launchIndex.invalidate();
@@ -3366,6 +3383,7 @@ class Database {
 
   public bulkUpdateLancamentos(ids: string[], updates: { separador_id?: string; observacoes?: string; itens?: number }): Promise<{ updatedCount: number; updated: Lancamento[] }> {
     const operation=async()=>{
+      if(firestoreOnlyRequested())await this.refreshLaunchesForFirestoreEdit();
       const idSet = new Set(ids);
       const changes = { separador_id: updates.separador_id, observacoes: updates.observacoes, itens: updates.itens };
       const updated = this.data.lancamentos.filter(item => idSet.has(item.id)).map(item => this.prepareLancamentoEdit(item, changes));
