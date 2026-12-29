@@ -2981,8 +2981,10 @@ class Database {
         return {...(committed.response as object),replayed:true};
       }
       for(const [name,revision] of Object.entries(committed.revisions||{}))this.freshOperationalRevisions.set(name,revision);
-      this.data.lancamentos.push(...rows);
-      this.data.tempos_operacao.unshift(...tempos);
+      // Mirror the exact arrays persisted by confirmBatch, including their order.
+      // A different in-memory order can corrupt the next revision-based operation.
+      this.data.lancamentos=[...this.data.lancamentos,...rows];
+      this.data.tempos_operacao=[...tempos,...(this.data.tempos_operacao||[])];
       this.launchIndex.invalidate();
       // Never call publishConfirmedLancamentos here: it invokes Redis and activity writers.
       return {...(committed.response as object),replayed:false};
