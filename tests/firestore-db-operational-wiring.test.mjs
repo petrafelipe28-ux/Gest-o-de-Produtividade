@@ -14,3 +14,9 @@ test('fresh startup uses recovered box count, never a fabricated zero',()=>{
  assert.match(fresh,/cloudCaixasTotal=this\.data\.caixas_base\.length/);
  assert.match(fresh,/snapshotCount:this\.data\.caixas_base\.length/);
 });
+
+test('candidate cannot be published to RAM without durable operational boxes',()=>{
+ assert.match(fresh,/FIRESTORE_BOX_CANDIDATE_NOT_COMMITTED_TO_OPERATIONAL/);
+ assert.ok(fresh.indexOf('FIRESTORE_BOX_CANDIDATE_NOT_COMMITTED_TO_OPERATIONAL')<fresh.indexOf('this.data=fresh'));
+ assert.ok(fresh.indexOf('FIRESTORE_BOX_CANDIDATE_NOT_COMMITTED_TO_OPERATIONAL')<fresh.indexOf('this.freshOperationalRevisions=recoveredRevisions'));
+});
