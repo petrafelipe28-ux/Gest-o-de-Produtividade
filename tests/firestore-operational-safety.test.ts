@@ -160,7 +160,7 @@ test('launch edits refresh authoritative Firestore state and reject stale revisi
  assert.match(section,/repository\.load\('lancamentos'\)/);
  assert.match(section,/repository\.load\('separadores'\)/);
  assert.match(section,/if\(firestoreOnlyRequested\(\)\)await this\.refreshLaunchesForFirestoreEdit\(\)/);
- assert.match(section,/current\.revision!==expected/);
- assert.match(section,/JSON\.stringify\(current\.rows\)!==JSON\.stringify\(this\.data\.lancamentos\)/);
- assert.match(section,/repository\.replace\('lancamentos',current\.revision,nextRows\)/);
+ assert.match(section,/commitFreshLaunchEdits\(repository/);
+ assert.match(section,/roster:\{revision:expectedRoster,rows:this\.data\.separadores\}/);
+ assert.match(section,/runFreshEditWrite\(operation\)/);
 });

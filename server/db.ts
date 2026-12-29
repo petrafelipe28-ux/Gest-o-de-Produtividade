@@ -21,6 +21,7 @@ import { CaixaLookupIndex } from './caixaLookupIndex';
 import { LaunchIndex, BoxStatsIndex } from './launchIndex';
 import {sharePointOutbox} from './sharepointOutbox';
 import {planFreshLaunchDeletion} from './firestoreLaunchDeletion.ts';
+import {commitFreshLaunchEdits} from './firestoreLaunchEdit.ts';
 import { modoContingencia, readContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, retirarLucasProvisorios11, reconciliarDiario673, reconciliarDiarioPicking, recoverPickingCompletions, type Receipt, type Identity } from './lancamentosContingencia';
 import { getRedisClient } from './redis';
 import { CAIXAS_IMPORTACAO_PENDENTE_KEY, parseCaixasPendentes, combinarCaixasPendentes } from './caixasImportacaoPendente';
@@ -2905,6 +2906,12 @@ class Database {
     return result;
   }
 
+  private runFreshEditWrite<T>(operation:()=>Promise<T>):Promise<T>{
+    const result=this.lancamentosWriteTail.then(operation);
+    this.lancamentosWriteTail=result.then(()=>{},()=>{});
+    return result;
+  }
+
   public addLancamento(entry: Parameters<Database['performAddLancamento']>[0], confirmacaoId?: string) {
     return this.runFreshConfirmationWrite(() => this.performAddLancamento(entry, confirmacaoId));
   }
@@ -3253,7 +3260,7 @@ class Database {
       await this.commitLancamentoEdits([item]);
       return item;
     };
-    return firestoreOnlyRequested()?this.runFreshConfirmationWrite(operation):this.runLancamentosWrite(operation);
+    return firestoreOnlyRequested()?this.runFreshEditWrite(operation):this.runLancamentosWrite(operation);
   }
 
   private prepareLancamentoEdit(current: Lancamento, updates: Partial<Pick<Lancamento, 'separador_id' | 'caixa' | 'pedido' | 'itens' | 'observacoes'>>): Lancamento {
@@ -3277,18 +3284,17 @@ class Database {
       const db=getFirestoreDb();
       if(!db)throw Error('FIRESTORE_OPERATIONAL_UNAVAILABLE');
       const expected=this.freshOperationalRevisions.get('lancamentos');
-      if(expected===undefined)throw Error('FIRESTORE_OPERATIONAL_NOT_RECOVERED');
+      const expectedRoster=this.freshOperationalRevisions.get('separadores');
+      if(expected===undefined||expectedRoster===undefined)throw Error('FIRESTORE_OPERATIONAL_NOT_RECOVERED');
       const repository=createOperationalRepository(createFirestoreOperationalStorage(db));
-      const current=await repository.load('lancamentos');
-      if(current.revision!==expected||JSON.stringify(current.rows)!==JSON.stringify(this.data.lancamentos))
-        throw Error('FIRESTORE_OPERATIONAL_CONFLICT');
-      const replacements=new Map(items.map(item=>[item.id,item]));
-      if(replacements.size!==items.length||items.some(item=>!(current.rows as Lancamento[]).some(old=>old.id===item.id)))
-        throw Error('FIRESTORE_OPERATIONAL_INVALID_EDIT');
-      const nextRows=(current.rows as Lancamento[]).map(item=>replacements.get(item.id)||item);
-      const next=await repository.replace('lancamentos',current.revision,nextRows);
-      this.data.lancamentos=nextRows;
-      this.freshOperationalRevisions.set('lancamentos',next.revision);
+      const next=await commitFreshLaunchEdits(repository,{
+        launches:{revision:expected,rows:this.data.lancamentos},
+        roster:{revision:expectedRoster,rows:this.data.separadores},
+        items:items as unknown as Array<{id:string;[key:string]:unknown}>
+      });
+      this.data.lancamentos=next.lancamentos.rows as Lancamento[];
+      this.freshOperationalRevisions.set('lancamentos',next.lancamentos.revision);
+      this.freshOperationalRevisions.set('separadores',next.separadores.revision);
       this.launchIndex.invalidate();
       this.persist();
       return;
@@ -3390,7 +3396,7 @@ class Database {
       await this.commitLancamentoEdits(updated);
       return { updatedCount: updated.length, updated };
     };
-    return firestoreOnlyRequested()?this.runFreshConfirmationWrite(operation):this.runLancamentosWrite(operation);
+    return firestoreOnlyRequested()?this.runFreshEditWrite(operation):this.runLancamentosWrite(operation);
   }
 
   public resetToSeeds(): DatabaseSchema {

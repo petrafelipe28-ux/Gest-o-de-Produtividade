@@ -8,6 +8,7 @@ import {createOperationalRemovalService} from '../server/firestoreOperationalRem
 import {createAuditedOperationalRemovalService} from '../server/firestoreAuditedOperationalRemoval.ts';
 import {createAtomicAdministrativeRemoval} from '../server/firestoreAtomicAdministrativeRemoval.ts';
 import {caixaAliases} from '../server/caixaLookupIndex.ts';
+import {commitFreshLaunchEdits} from '../server/firestoreLaunchEdit.ts';
 
 test('Firestore Emulator: transfer CAS, replay and stale revision',async(t)=>{
  const address=process.env.FIRESTORE_EMULATOR_HOST;
@@ -61,6 +62,32 @@ test('Firestore Emulator: transfer CAS, replay and stale revision',async(t)=>{
   await terminate(db);
   await deleteApp(app);
  }
+});
+
+test('Firestore Emulator: edicoes simultaneas preservam o vencedor e rejeitam cadastro alterado',async(t)=>{
+ const address=process.env.FIRESTORE_EMULATOR_HOST;
+ if(!address){t.skip('FIRESTORE_EMULATOR_HOST required');return;}
+ const [host,port]=address.split(':');
+ const app=initializeApp({apiKey:'emulator-only',projectId:'demo-firestore-only'},'edit-race-'+process.pid);
+ const db=getFirestore(app);connectFirestoreEmulator(db,host,Number(port));
+ try{
+  const repo=createOperationalRepository(createFirestoreOperationalStorage(db));
+  const [oldLaunches,oldRoster]=await Promise.all([repo.load('lancamentos'),repo.load('separadores')]);
+  await repo.replaceBatch([
+   {collection:'lancamentos',expectedRevision:oldLaunches.revision,rows:[{id:'edit1',itens:1,separador_id:'op1'}]},
+   {collection:'separadores',expectedRevision:oldRoster.revision,rows:[{id:'op1',nome:'A',ativo:true}]}
+  ]);
+  const [launches,roster]=await Promise.all([repo.load('lancamentos'),repo.load('separadores')]);
+  const results=await Promise.allSettled([2,3].map(itens=>commitFreshLaunchEdits(repo,{launches,roster,items:[{id:'edit1',itens,separador_id:'op1'}]})));
+  assert.equal(results.filter(result=>result.status==='fulfilled').length,1);
+  const rejected=results.find(result=>result.status==='rejected');
+  assert.equal(rejected?.status==='rejected'&&rejected.reason.code,'FIRESTORE_OPERATIONAL_CONFLICT');
+  const after=await repo.load('lancamentos'),newRoster=await repo.load('separadores');
+  assert.ok([2,3].includes((after.rows[0] as {itens:number}).itens));
+  await repo.replace('separadores',newRoster.revision,[{id:'op1',nome:'B',ativo:false}]);
+  await assert.rejects(commitFreshLaunchEdits(repo,{launches:after,roster:newRoster,items:[{id:'edit1',itens:4,separador_id:'op1'}]}),{code:'FIRESTORE_OPERATIONAL_CONFLICT'});
+  assert.deepEqual(await repo.load('lancamentos'),after);
+ }finally{await terminate(db);await deleteApp(app);}
 });
 
 test('Firestore Emulator: retirada atomica disputa real entre duas transacoes',async(t)=>{

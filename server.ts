@@ -1161,7 +1161,8 @@ app.post('/api/admin/picking/import',async(req:Request,res:Response)=>{
   }
 });
 
-app.put('/api/lancamentos/:id', async (req: Request, res: Response) => {
+app.put('/api/lancamentos/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
   const { id } = req.params;
   const updated = await db.updateLancamento(id, req.body);
   if (!updated) {
@@ -1171,6 +1172,7 @@ app.put('/api/lancamentos/:id', async (req: Request, res: Response) => {
   invalidateCache(`Lançamento ${id} atualizado`,'launches');
   broadcastSSE('LANCAMENTO_UPDATED', { lancamento: updated }, req.body.autor || 'Supervisor');
   res.json(updated);
+  } catch (error) { next(error); }
 });
 
 app.post('/api/lancamentos/bulk-delete', async (req: Request, res: Response) => {
@@ -1191,7 +1193,8 @@ app.post('/api/lancamentos/bulk-delete', async (req: Request, res: Response) => 
   res.json({ success: true, ...result });
 });
 
-app.post('/api/lancamentos/bulk-update', async (req: Request, res: Response) => {
+app.post('/api/lancamentos/bulk-update', async (req: Request, res: Response, next: NextFunction) => {
+  try {
   const { ids, updates, autor } = req.body;
   if (!Array.isArray(ids) || ids.length === 0) {
     return res.status(400).json({ error: 'Nenhum ID fornecido para atualização' });
@@ -1207,6 +1210,7 @@ app.post('/api/lancamentos/bulk-update', async (req: Request, res: Response) => 
   }, autor || 'Supervisor');
 
   res.json({ success: true, ...result });
+  } catch (error) { next(error); }
 });
 
 app.delete('/api/lancamentos/:id', async (req: Request, res: Response) => {
