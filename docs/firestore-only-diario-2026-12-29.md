@@ -14,10 +14,10 @@ Este diário mede **12 entregas de engenharia e validação**, com resultado bin
 | 4 | Testar preservação de dez coleções operacionais no Firestore Emulator | Concluído | `tests/firestore-operational-emulator.test.ts`; CI 52561877076 |
 | 5 | Fazer leitura operacional obrigatória em duas passagens e recusar alterações detectadas | Concluído | `server/firestoreOperationalBootstrapRead.ts`; CI 52561487465 |
 | 6 | Impedir que a promoção escalável publique manifesto canônico sem prova atômica da origem | Concluído | `server/firestoreBoxesPromotion.ts`; testes de corrida; CI 52563559669 |
-| 7 | Validar bootstrap com caixas operacionais persistidas e candidata canônica, sem RAM-only | Pendente homologação | Proteção enviada; aguarda CI específico e teste end-to-end do bootstrap |
+| 7 | Validar bootstrap com caixas operacionais persistidas e candidata canônica, sem RAM-only | Pendente homologação da aplicação | Ensaio combinado com dados persistidos no Firestore Emulator, candidato reconciliado e duas contas; ainda falta boot completo do servidor e serviços. |
 | 8 | Conciliar supervisores, credenciais e todas as contas existentes sem substituições | Pendente homologação real | O caminho fresh agora lê o cadastro completo e compara duas passagens; testes sintéticos e emulador adicionados. Falta conciliação com fonte de identidade/contas reais e prova de estabilidade atômica. |
-| 9 | Recuperar e conciliar `_migration_operational_archive`, métricas e histórico integral | Pendente | Não existe prova canônica completa dos dados reais |
-| 10 | Definir garantia efetiva de imutabilidade/congelamento da origem para finalização escalável | Pendente | Etapa escalável permanece somente em staging; não há certificado |
+| 9 | Recuperar e conciliar `_migration_operational_archive`, métricas e histórico integral | Pendente auditoria real e escopo integral | Leitor criptografado em duas passagens, autenticação e comparação sintética de seis categorias implementados; demais fontes e integridade real não comprovadas. |
+| 10 | Definir garantia efetiva de imutabilidade/congelamento da origem para finalização escalável | Pendente prova externa de congelamento | Manifesto raiz revalidado antes/durante/depois do staging, mas não há snapshot global atômico ou certificado; finalizador continua bloqueado. |
 | 11 | Auditar somente leitura em fonte real, com autorização própria e reconciliar todas as contagens | Pendente | Nenhuma leitura real foi executada |
 | 12 | Homologar reversão, certificados e cutover mediante autorização explícita | Pendente | `FIRESTORE_ONLY_NOT_READY` e `FIRESTORE_OPERATIONAL_ADMIN_REMOVAL_NOT_READY` preservados |
 
@@ -51,3 +51,13 @@ Este diário mede **12 entregas de engenharia e validação**, com resultado bin
 - **Limitação:** duas passagens não equivalem a um snapshot atômico nem garantem a equivalência com identidades externas. Não classificar a entrega 8 como concluída antes de auditoria de todas as contas reais autorizada separadamente.
 
 Os seis itens concluídos continuam sendo **6/12 (50%)**. Sem deploy, leitura real, remoção de gates ou promoção canônica.
+
+## Seguimento: revisão sênior do bootstrap, arquivo e concorrência
+
+- **Bootstrap:** ensaio combinado no Firestore Emulator com coleção operacional persistida, candidatas, lançamento, supervisor bootstrap e conta adicional; conflito de caixas dispara erro sem sobrescrever a base. A verificação de identidade do documento `supervisores/{id}` bloqueia `id` divergente, e a comparação de snapshots não considera mudanças superficiais na ordem das propriedades.
+- **Arquivo operacional:** `server/firestoreOperationalArchiveRead.ts` recompõe o envelope cifrado com validação estrita de raiz, partes e checksum em duas leituras. `auditEncryptedArchive` compara os registros reconciliados com seis coleções operacionais **em memória**. Ausência ou divergência torna `importable=false`; não entrega certificados ou dados sensíveis.
+- **Escala e concorrência:** `publishBoxCandidateScalable` verifica também o manifesto de origem em fases separadas e rejeita manifesto canônico concorrente, mas não publica manifesto/certificado. Uma alteração ABA ou alteração depois da última leitura ainda demanda congelamento externo efetivo. Contrato e matriz de aceite em `docs/firestore-only-cutover-contract.md`.
+- **CI:** testes do novo leitor de arquivo, reconciliação e bootstrap incluídos na validação automática. Resultados devem ser vinculados ao SHA final, não inferidos de execuções anteriores.
+- **Progresso honesto:** permanecem 6 de 12 concluídas (50%). Os itens 7–12 não são homologados em produção. Nenhuma conta real, Firestore real, Redis/Upstash ou SharePoint foi auditado ou modificado nesta continuação.
+
+**Próximo gate sem autorização implícita:** acesso read-only a fontes reais somente após autorização específica; deploy/cutover após outra aprovação. Não fundir `main`, remover gates ou assumir imutabilidade apenas por duas leituras.
