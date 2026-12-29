@@ -24,7 +24,7 @@ import {planCaixasImport} from './caixasImportPlan';
 import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from './firestoreBudget';
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import { LaunchIndex, BoxStatsIndex } from './launchIndex';
-import {sharePointOutbox} from './sharepointOutbox';
+import {sharePointOutbox,makeEvent} from './sharepointOutbox';
 import {planFreshLaunchDeletion} from './firestoreLaunchDeletion.ts';
 import {commitFreshLaunchEdits} from './firestoreLaunchEdit.ts';
 import { modoContingencia, readContingencia, loadContingencia, loadContingenciaIdentificada, commitContingencia, corrigirSeparadorContingencia, retirarItalloContingencia, retirarLucasProvisorios11, reconciliarDiario673, reconciliarDiarioPicking, recoverPickingCompletions, type Receipt, type Identity } from './lancamentosContingencia';
@@ -3026,12 +3026,20 @@ class Database {
         'lancamento' in response&&!('lancamentos' in response))
         ? {...response,lancamentos:rows}
         :response;
+      // Stage every complete SharePoint UPSERT in the SAME transaction as the
+      // business snapshots and confirmation receipt. Until reconciliation,
+      // events are held permanently and cannot be dispatched by a worker.
+      const outboxEvents=rows.filter(row=>!row.pedidoPendente).map(row=>{
+        const event=makeEvent(row,'UPSERT');
+        return {pedido:event.pedido,chave_evento:event.chave_evento,event};
+      });
       const committed=await repository.confirmBatch({
         id:identity.id,fingerprint:identity.fingerprint,
         lancamentos:[...this.data.lancamentos,...rows],
         tempos:[...tempos,...(this.data.tempos_operacao||[])],
         expectedRevisions:expectedRevisions as {lancamentos:number;tempos_operacao:number;confirmacoes_lancamentos:number},
-        response:receiptResponse
+        response:receiptResponse,
+        outboxEvents
       });
       if(committed.replayed){
         // A concurrent process committed this ID: refresh before answering.
