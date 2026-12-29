@@ -24,3 +24,13 @@
 
 ## Estado
 **PENDENTE — relatorio historico real indisponivel; retirada em producao NAO conectada.**
+
+## Execucao direta somente leitura
+Com credenciais de leitura do Firebase disponiveis no ambiente autorizado, execute:
+```bash
+FIRESTORE_ADMIN_REPORT_READONLY=true FIRESTORE_ADMIN_REPORT_LIVE_ACK=true FIREBASE_PROJECT_ID=<projeto> npx tsx scripts/firestore-administrative-readonly-report.ts
+```
+O script nao grava no Firestore e imprime apenas contagens, revisoes e motivos de incompatibilidade.
+Para o emulador, defina `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`; a confirmacao de ambiente live nao e necessaria.
+Se faltar autenticacao ou permissao de leitura, a execucao falha sem inventar resultados.
+A flag de confirmacao live apenas autoriza o diagnostico de leitura, nunca a retirada.
