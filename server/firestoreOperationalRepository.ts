@@ -234,7 +234,7 @@ export function createFirestoreOperationalStorage(db:any):OperationalStorage{
        !row.event||typeof row.event!=='object'||Array.isArray(row.event)||
        row.event.pedido!==row.pedido||row.event.chave_evento!==row.chave_evento||
        row.event.operacao!=='UPSERT'||row.event.tipo_evento!=='LANCAMENTO_EXPEDICAO'||
-       !Number.isSafeInteger(row.event.itens)||Number(row.event.itens)<1||
+       typeof row.event.itens!=='number'||!Number.isSafeInteger(row.event.itens)||row.event.itens<1||
        pedidos.has(row.pedido))throw Error('FIRESTORE_OUTBOX_EVENT_INVALID');
     pedidos.add(row.pedido);
    }
@@ -252,11 +252,14 @@ export function createFirestoreOperationalStorage(db:any):OperationalStorage{
      const previous=operational[i].exists()?validateOperationalSnapshot(operational[i].data()):{revision:0,rows:[]};
      if(previous.revision!==changes[i].expectedRevision)return false;
     }
+    const stable=(value:unknown):string=>JSON.stringify(value,(_key,entry)=>
+      entry&&typeof entry==='object'&&!Array.isArray(entry)
+       ?Object.fromEntries(Object.keys(entry).sort().map(key=>[key,entry[key]])):entry);
     for(let i=0;i<events.length;i++){
      const key=events[i].chave_evento;
      if((pending[i].exists()&&pending[i].data()?.chave_evento!==key)||
         (ack[i].exists()&&ack[i].data()?.chave_evento!==key)||
-        (pending[i].exists()&&JSON.stringify(pending[i].data()?.event)!==JSON.stringify(events[i].event)))
+        (pending[i].exists()&&stable(pending[i].data()?.event)!==stable(events[i].event)))
       throw Object.assign(Error('FIRESTORE_OUTBOX_EVENT_CONFLICT'),{code:'FIRESTORE_OUTBOX_EVENT_CONFLICT',statusCode:409});
     }
     for(let i=0;i<changes.length;i++)tx.set(refs[i],changes[i].next);
