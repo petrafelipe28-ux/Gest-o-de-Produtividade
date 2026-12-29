@@ -27,13 +27,17 @@ export async function planCompactBoxPromotion(reader:Reader,id:string,overlayRec
  await recoverBoxesSnapshot(snapshot.manifest,async index=>snapshot.parts[index]);
  // Bound the final transaction that rechecks every source and candidate part.
  const bytes=Buffer.byteLength(stable([manifest,...parts,snapshot.manifest,...snapshot.parts]));
- if(parts.length+snapshot.parts.length+2>400||bytes>8_000_000)throw Error('PROMOTION_ATOMIC_VERIFICATION_LIMIT');
- return {source:{manifest,parts},snapshot,report:{input:recovered.items.length,output:snapshot.manifest.count,rejected:0,divergences:0,sourceDigest:id,snapshotDigest:snapshot.manifest.digest,parts:snapshot.parts.length,authorityPublished:false}};
+ const verificationDocuments=parts.length+snapshot.parts.length+2;
+ const verificationWithinLimit=verificationDocuments<=400&&bytes<=8_000_000;
+ // Dry-run must report measured limits rather than hiding them behind an exception.
+ // Publication still fails closed until a scalable atomic verification strategy exists.
+ return {source:{manifest,parts},snapshot,report:{input:recovered.items.length,output:snapshot.manifest.count,rejected:0,divergences:0,sourceDigest:id,snapshotDigest:snapshot.manifest.digest,parts:snapshot.parts.length,verificationBytes:bytes,verificationDocuments,verificationWithinLimit,authorityPublished:false}};
 }
 
 /** Emulator caller only: immutable create-only parts, then a transaction verifies both
  * source and candidate and creates the manifest. It does not publish an authority. */
 export async function publishBoxCandidate(store:PromotionStore,plan:Awaited<ReturnType<typeof planCompactBoxPromotion>>){
+ if(!plan.report.verificationWithinLimit)throw Error('PROMOTION_ATOMIC_VERIFICATION_LIMIT');
  const source=`_migration_compact_caixas/${plan.source.manifest.digest}`;
  const target=`_canonical_caixas_snapshots/${plan.snapshot.manifest.digest}`;
  for(let i=0;i<plan.snapshot.parts.length;i++){
