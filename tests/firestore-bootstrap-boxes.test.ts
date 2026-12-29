@@ -25,3 +25,14 @@ test('matching box content ignores object key ordering',()=>{
  const rearranged={pedido:'P1',itens:1,caixa:'CX1',id:'1'};
  assert.deepEqual(reconcileBootstrapBoxes([a],[rearranged]),[a]);
 });
+
+test('nested box metadata key order does not cause a false conflict',()=>{
+ const original={id:'3',caixa:'CX3',pedido:'P3',itens:3,metadata:{origem:'importacao',controle:{a:1,b:2}}};
+ const reordered={...original,metadata:{controle:{b:2,a:1},origem:'importacao'}};
+ assert.deepEqual(reconcileBootstrapBoxes([original],[reordered]),[original]);
+});
+test('candidate mismatch never mutates the operational input',()=>{
+ const operational=[{...a}],before=structuredClone(operational);
+ assert.throws(()=>reconcileBootstrapBoxes(operational,[{...a,itens:99}]),/FIRESTORE_BOX_CANDIDATE_OPERATIONAL_CONFLICT/);
+ assert.deepEqual(operational,before);
+});
