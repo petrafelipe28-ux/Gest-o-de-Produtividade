@@ -76,3 +76,51 @@ export async function publishBoxCandidate(store:PromotionStore,plan:Awaited<Retu
  });
  return plan.report;
 }
+
+/** Emulator-only scalable candidate publisher. Each transaction reads at most one
+ * source part and one destination part; no migration authority is issued.
+ * Source parts must be immutable for the duration of this operation. */
+export async function publishBoxCandidateScalable(store:PromotionStore,plan:Awaited<ReturnType<typeof planCompactBoxPromotion>>){
+ const sourceRows=await recoverCompactCaixas(plan.source.manifest,async index=>{
+  const part=plan.source.parts[index];if(!part)throw Error('PROMOTION_SOURCE_PART_MISSING');return part;
+ },plan.source.overlayReceipts);
+ const expected=buildPartitionedSnapshot(sourceRows.items,'boxes',1,'1:'+hash(stable(sourceRows.items)));
+ if(stable(expected.manifest)!==stable(plan.snapshot.manifest)||stable(expected.parts)!==stable(plan.snapshot.parts))
+  throw Error('PROMOTION_PLAN_DIVERGENCE');
+ const source='_migration_compact_caixas/'+plan.source.manifest.digest;
+ const target='_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest;
+ const existing=await store.read(target);
+ if(existing&&stable(existing)!==stable(plan.snapshot.manifest))throw Error('PROMOTION_DESTINATION_CONFLICT');
+ // Verify each source part in its own bounded transaction.
+ for(let i=0;i<plan.source.parts.length;i++){
+  const path=source+'-p'+i,expectedPart=plan.source.parts[i];
+  if(Buffer.byteLength(stable(expectedPart))>500000)throw Error('PROMOTION_PART_TOO_LARGE');
+  await store.transaction(async tx=>{
+   if(stable(await tx.read(path))!==stable(expectedPart))throw Error('PROMOTION_SOURCE_CHANGED');
+  });
+ }
+ // Create immutable destination parts with create-only semantics, idempotently.
+ for(let i=0;i<plan.snapshot.parts.length;i++){
+  const path=target+'-p'+i,part=plan.snapshot.parts[i];
+  if(Buffer.byteLength(stable(part))>500000)throw Error('PROMOTION_PART_TOO_LARGE');
+  await store.transaction(async tx=>{
+   const current=await tx.read(path);
+   if(current&&stable(current)!==stable(part))throw Error('PROMOTION_DESTINATION_CONFLICT');
+   if(!current)tx.create(path,part);
+  });
+ }
+ // Recheck every part after staging; a partial failure leaves no manifest.
+ for(let i=0;i<plan.source.parts.length;i++)
+  if(stable(await store.read(source+'-p'+i))!==stable(plan.source.parts[i]))throw Error('PROMOTION_SOURCE_CHANGED');
+ for(let i=0;i<plan.snapshot.parts.length;i++)
+  if(stable(await store.read(target+'-p'+i))!==stable(plan.snapshot.parts[i]))throw Error('PROMOTION_DESTINATION_INCOMPLETE');
+ // The final transaction only commits the candidate manifest after source
+ // manifest revalidation. This is not a production handoff certificate.
+ await store.transaction(async tx=>{
+  if(stable(await tx.read(source))!==stable(plan.source.manifest))throw Error('PROMOTION_SOURCE_CHANGED');
+  const current=await tx.read(target);
+  if(current&&stable(current)!==stable(plan.snapshot.manifest))throw Error('PROMOTION_DESTINATION_CONFLICT');
+  if(!current)tx.create(target,plan.snapshot.manifest);
+ });
+ return {...plan.report,publicationStrategy:'bounded_per_part',authorityPublished:false};
+}
