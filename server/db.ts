@@ -3,6 +3,7 @@ import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
 import {readFreshBootstrap} from './firestoreFreshBootstrap';
 import {recoverBoxesSnapshot} from './launchSnapshotRecovery.ts';
+import {reconcileBootstrapBoxes} from './firestoreBootstrapBoxes.ts';
 import {createOperationalRepository,createFirestoreOperationalStorage,OPERATIONAL_COLLECTIONS} from './firestoreOperationalRepository';
 import {auditAdministrativeReceiptCompatibility} from './firestoreAdministrativeReceiptPreflight';
 import {createOperationalTransferService} from './firestoreOperationalTransfer';
@@ -568,14 +569,7 @@ class Database {
         if(!part.exists())throw Error('FIRESTORE_BOX_CANDIDATE_PART_MISSING');
         return part.data();
       });
-      const operationalBoxes=fresh.caixas_base;
-      if(operationalBoxes.length){
-        const byId=new Map(operationalBoxes.map(row=>[row.id,JSON.stringify(row)]));
-        if(byId.size!==boxes.length||boxes.some(row=>byId.get(row.id)!==JSON.stringify(row)))
-          throw Error('FIRESTORE_BOX_CANDIDATE_OPERATIONAL_CONFLICT');
-      }else{
-        fresh.caixas_base=boxes as CaixaBase[];
-      }
+      fresh.caixas_base=reconcileBootstrapBoxes(fresh.caixas_base,boxes) as CaixaBase[];
     }
     this.data=fresh;
     this.pendingCaixas=[];this.primaryCaixas=[];this.pendingRaw=null;
