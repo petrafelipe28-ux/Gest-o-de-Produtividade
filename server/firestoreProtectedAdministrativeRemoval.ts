@@ -1,6 +1,6 @@
 import {createOperationalRepository} from './firestoreOperationalRepository.ts';
 import {createAtomicAdministrativeRemoval} from './firestoreAtomicAdministrativeRemoval.ts';
-import {inspectAdministrativeReceiptLedger} from './firestoreAdministrativeReceiptPreflight.ts';
+import {inspectAdministrativeReceiptLedger,buildAdministrativeRemovalReadinessReport} from './firestoreAdministrativeReceiptPreflight.ts';
 
 type Repository=ReturnType<typeof createOperationalRepository>;
 type RemovalInput=Parameters<ReturnType<typeof createAtomicAdministrativeRemoval>['remove']>[0];
@@ -10,6 +10,9 @@ export function createProtectedAdministrativeRemoval(repository:Repository){
  return {
   async report(){
    return inspectAdministrativeReceiptLedger(repository);
+  },
+  async readinessReport(){
+   return buildAdministrativeRemovalReadinessReport(repository);
   },
   async remove(input:RemovalInput,options:{stagingAuthorized:boolean;sharePointReady:boolean}){
    if(!options?.stagingAuthorized)throw Error('FIRESTORE_OPERATIONAL_ADMIN_REMOVAL_NOT_READY');
