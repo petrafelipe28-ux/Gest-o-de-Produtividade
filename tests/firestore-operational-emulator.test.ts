@@ -9,6 +9,8 @@ import {createAuditedOperationalRemovalService} from '../server/firestoreAudited
 import {createAtomicAdministrativeRemoval} from '../server/firestoreAtomicAdministrativeRemoval.ts';
 import {caixaAliases} from '../server/caixaLookupIndex.ts';
 import {commitFreshLaunchEdits} from '../server/firestoreLaunchEdit.ts';
+import {OPERATIONAL_COLLECTIONS} from '../server/firestoreOperationalRepository.ts';
+import {readStableOperationalBootstrap} from '../server/firestoreOperationalBootstrapRead.ts';
 
 test('Firestore Emulator: required box snapshot must exist before recovery',async(t)=>{
  const address=process.env.FIRESTORE_EMULATOR_HOST;
@@ -141,4 +143,53 @@ test('Firestore Emulator: retirada atomica disputa real entre duas transacoes',a
   await terminate(db);
   await deleteApp(app);
  }
+});
+
+test('Firestore Emulator: bootstrap preserves every required operational ledger and rejects changed snapshots',async(t)=>{
+ const address=process.env.FIRESTORE_EMULATOR_HOST;
+ if(!address){t.skip('FIRESTORE_EMULATOR_HOST required; no production access');return;}
+ const [host,portText]=address.split(':');
+ if(!host||!Number.isSafeInteger(Number(portText))||Number(portText)<=0)throw Error('INVALID_EMULATOR_HOST');
+ // A separate emulator project prevents this preservation fixture from touching
+ // concurrent test data in demo-firestore-only.
+ const projectId='demo-bootstrap-preservation-'+process.pid;
+ const app=initializeApp({apiKey:'emulator-only',projectId},'bootstrap-preservation-'+process.pid);
+ const db=getFirestore(app);connectFirestoreEmulator(db,host,Number(portText));
+ try{
+  const repo=createOperationalRepository(createFirestoreOperationalStorage(db));
+  const fixtures:Record<string,unknown[]>={
+   separadores:[{id:'op-1',nome:'Operador',ativo:true}],
+   lancamentos:[{id:'launch-1',caixa:'CX-1',pedido:'P-1',separador_id:'op-1',itens:1,data:'2026-12-29'}],
+   caixas_base:[{id:'box-1',caixa:'CX-1',pedido:'P-1',itens:1}],
+   reinicios_produtividade:[{id:'reset-1',operadorId:'op-1',data:'2026-12-29'}],
+   tempos_operacao:[{id:'time-1',operadorId:'op-1',duracao:90}],
+   tempos_ociosos:[{id:'idle-1',operadorId:'op-1',duracao:30}],
+   confirmacoes_lancamentos:[{id:'receipt-1',fingerprint:'a'.repeat(64),response:{lancamentos:[{id:'launch-1'}]}}],
+   estados_atividade:[{id:'activity-1',operadorId:'op-1',ativo:true}],
+   auditorias_retiradas:[{id:'audit-1',operadorId:'op-1',tipo:'historico'}],
+   indices_deduplicacao:[{id:'dedup-1',ownerId:'launch-1'}]
+  };
+  for(const name of OPERATIONAL_COLLECTIONS){
+   assert.equal((await repo.load(name)).revision,0);
+   await repo.replace(name,0,fixtures[name]);
+  }
+  const recovered=await readStableOperationalBootstrap(repo);
+  assert.equal(recovered.length,OPERATIONAL_COLLECTIONS.length);
+  for(const {name,snapshot} of recovered){
+   assert.equal(snapshot.revision,1);
+   assert.deepEqual(snapshot.rows,fixtures[name]);
+  }
+  // The second pass must detect a writer changing a stored ledger mid-bootstrap.
+  let receiptReads=0;
+  await assert.rejects(readStableOperationalBootstrap({loadRequired:async name=>{
+   const snapshot=await repo.loadRequired(name);
+   if(name==='confirmacoes_lancamentos'&&++receiptReads===2){
+    await repo.replace(name,snapshot.revision,[...snapshot.rows,{id:'receipt-2'}]);
+    return repo.loadRequired(name);
+   }
+   return snapshot;
+  }}),/FIRESTORE_OPERATIONAL_BOOTSTRAP_CHANGED/);
+  assert.deepEqual((await repo.loadRequired('lancamentos')).rows,fixtures.lancamentos);
+  assert.deepEqual((await repo.loadRequired('caixas_base')).rows,fixtures.caixas_base);
+ }finally{await terminate(db);await deleteApp(app);}
 });
