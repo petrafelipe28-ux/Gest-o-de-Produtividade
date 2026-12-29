@@ -77,9 +77,12 @@ test('archive content reconciles all six operational categories without exposing
  const corrupt={...operational,lancamentos:[{id:'launch-0',itens:999}]};
  const changed=auditEncryptedArchive(archive,password,corrupt);
  assert.equal(changed.operationalComparison.complete,false);
+ assert.equal(changed.importable,false);
+ assert.equal(changed.reconciliationError,'archive_operational_mismatch');
  assert.deepEqual(changed.operationalComparison.mismatchedCollections,['lancamentos']);
  assert.equal(changed.authorityReady,false);
  const missing=auditEncryptedArchive(archive,password,{...operational,supervisores:undefined});
  assert.equal(missing.operationalComparison.complete,false);
+ assert.equal(missing.importable,false);
  assert.deepEqual(missing.operationalComparison.mismatchedCollections,['supervisores']);
 });
