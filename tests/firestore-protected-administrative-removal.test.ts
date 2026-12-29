@@ -46,6 +46,7 @@ test('inventario dry-run dos quatro livros nao expõe linhas e nao autoriza reti
  } as never);
  const report=await createProtectedAdministrativeRemoval(repository).readinessReport();
  assert.equal(report.readyForRemoval,false);
+ assert.equal(report.auditCompatible,true);
  assert.equal(report.indexCompatible,false);
  assert.equal(report.indexFailureReason,'FIRESTORE_OPERATIONAL_CORRUPT_INDEX');
  assert.equal(report.reason,'PRODUCTION_GUARD_AND_SHAREPOINT_PENDING');
@@ -71,6 +72,21 @@ test('inventario identifica colisao de aliases sem alterar livros',async()=>{
  const report=await createProtectedAdministrativeRemoval(repository).readinessReport();
  assert.equal(report.indexCompatible,false);
  assert.equal(report.indexFailureReason,'FIRESTORE_OPERATIONAL_ALIAS_COLLISION');
+ assert.equal(report.readyForRemoval,false);
+ assert.equal(writes,0);
+});
+
+test('relatorio detecta auditoria historica adulterada sem executar retirada',async()=>{
+ let writes=0;
+ const repository=createOperationalRepository({
+  async read(collection:string){return {revision:4,rows:collection==='auditorias_retiradas'?
+   [{id:'removal_1234567890123',operatorId:'op',ids:['l1'],fingerprint:'a'.repeat(64),
+    removed:[{id:'l1',separador_id:'op',caixa:'CX-1',pedido:'PED-1'}],releasedAliases:[]}]:[]};},
+  async compareAndSwap(){writes++;throw Error('UNEXPECTED_WRITE');}
+ } as never);
+ const report=await createProtectedAdministrativeRemoval(repository).readinessReport();
+ assert.equal(report.auditCompatible,false);
+ assert.equal(report.auditFailureReason,'CORRUPT_AUDIT');
  assert.equal(report.readyForRemoval,false);
  assert.equal(writes,0);
 });
