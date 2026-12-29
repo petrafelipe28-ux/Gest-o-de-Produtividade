@@ -21,3 +21,17 @@ export async function readStableOperationalBootstrap(
  }
  return second;
 }
+
+/** Revalidate every operational collection after optional candidate and identity
+ * recovery, before RAM publication. Does not imply a globally atomic snapshot. */
+export async function assertOperationalBootstrapUnchanged(
+ reader:{loadRequired(name:OperationalCollection):Promise<OperationalSnapshot>},
+ previous:ReadonlyArray<{name:OperationalCollection;snapshot:OperationalSnapshot}>
+):Promise<void>{
+ const current=await readStableOperationalBootstrap(reader);
+ if(previous.length!==current.length||
+    current.some((row,i)=>row.name!==previous[i].name||
+      row.snapshot.revision!==previous[i].snapshot.revision||
+      stable(row.snapshot.rows)!==stable(previous[i].snapshot.rows)))
+  throw Error('FIRESTORE_OPERATIONAL_BOOTSTRAP_CHANGED');
+}
