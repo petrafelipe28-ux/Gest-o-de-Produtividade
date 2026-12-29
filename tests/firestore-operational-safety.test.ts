@@ -121,3 +121,22 @@ test('reset scope resolves operators from Firestore instead of the stale in-memo
  assert.match(scope,/separadoresParaReinicio\.filter\(s => s\.ativo\)/);
  assert.match(scope,/separadoresParaReinicio\.find\(s => s\.id === params\.colaboradorId\)/);
 });
+
+test('reset rejects a concurrently changed operator roster without changing times or audit',async()=>{
+ const storage=fakeStorage(),repo=createOperationalRepository(storage);
+ const original=[{id:'op1',nome:'Operador 1',ativo:true}];
+ await repo.replace('separadores',0,original);
+ await repo.replace('tempos_operacao',0,[{id:'t1'}]);
+ await repo.replace('estados_atividade',0,[{operadorId:'op1',status:'encerrado'}]);
+ const before=await repo.load('separadores');
+ await repo.replace('separadores',before.revision,[{id:'op1',nome:'Operador 1',ativo:false}]);
+ await assert.rejects(repo.prepareResetAndCommit({
+  expectedRevisions:{separadores:before.revision,tempos_operacao:1,reinicios_produtividade:0,estados_atividade:1},
+  separadores:original,times:[{id:'t1'}],resets:[],states:[{operadorId:'op1',status:'encerrado'}],
+  resetRecord:{id:'reset-race',tipoEscopo:'todos',colaboradorId:null,colaboradoresAfetados:[{id:'op1',nome:'Operador 1'}]},
+  removedTimeIds:['t1'],affectedOperatorIds:['op1'],updatedAt:'2026-12-28T00:00:00.000Z'
+ }),/FIRESTORE_OPERATIONAL_CONFLICT/);
+ assert.deepEqual((await repo.load('tempos_operacao')).rows,[{id:'t1'}]);
+ assert.deepEqual((await repo.load('reinicios_produtividade')).rows,[]);
+ assert.equal((await repo.load('estados_atividade')).rows[0] && ((await repo.load('estados_atividade')).rows[0] as {status:string}).status,'encerrado');
+});
