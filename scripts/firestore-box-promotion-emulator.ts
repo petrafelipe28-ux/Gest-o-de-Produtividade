@@ -19,8 +19,8 @@ async function main(){
  };
  try{
   const plan=await planCompactBoxPromotion(store,id,Number(receipts));
-  if(args.includes('--commit-emulator'))await publishBoxCandidateScalable(store,plan);
-  console.log(JSON.stringify({...plan.report,mode:args.includes('--commit-emulator')?'emulator_candidate':'dry_run',productionActivated:false}));
+  const staged=args.includes('--commit-emulator')?await publishBoxCandidateScalable(store,plan):null;
+  console.log(JSON.stringify({...plan.report,...staged,mode:staged?'emulator_staged_unverified':'dry_run',canonicalManifestPublished:false,productionActivated:false}));
  }finally{await terminate(db);await deleteApp(app);}
 }
 main().catch((error:unknown)=>{const code=error instanceof Error&&/^[A-Z_]+$/.test(error.message)?error.message:'PROMOTION_FAILED';console.error(code);process.exitCode=1;});
