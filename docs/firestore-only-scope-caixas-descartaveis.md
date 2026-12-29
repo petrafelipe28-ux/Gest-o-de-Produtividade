@@ -14,6 +14,14 @@ Na futura transição para Firestore-only, **a base inicial de caixas deve refle
 
 A dispensa de reconciliação de caixas **não** permite excluir lançamentos vinculados a caixas antigas, limpar históricos, reescrever referências ou eliminar controles de integridade. Referências históricas a caixas podem continuar existindo sem exigir importação de todo o catálogo antigo; validar o comportamento das consultas e relatórios.
 
+## Diretriz atual: utilizar somente o Firestore existente
+
+A preparação passa a considerar **exclusivamente os documentos que já existem no projeto Firestore `cd-produtividade`** como candidatos à base inicial. Não planejar importação, sincronização, recuperação nem leitura de Redis/Upstash para compor a nova base. Não inferir que dados presentes em coleções de staging ou recibos preliminares já estão publicados como dados operacionais.
+
+**Critério de go/no-go sem acesso às bases antigas:** validar diretamente no Firestore a existência, integridade e leitura pela aplicação de caixas atuais, lançamentos, confirmações, produtividade/tempos, operadores, supervisores e históricos. Registrar para cada conjunto a coleção canônica, contagem, evidência de leitura e resultado de teste; não fabricar contagens nem afirmar preservação histórica que não possa ser demonstrada. Se faltar dado obrigatório, marcar o conjunto como pendente e manter a ativação bloqueada; não contornar a ausência apagando dados ou preenchendo com sementes.
+
+Esta diretriz substitui qualquer etapa anterior de seleção/importação de caixas a partir de Redis/Upstash. A dispensa do legado não equivale a autorização para perda de lançamentos, produtividade, operadores ou históricos.
+
 ## Evidências observadas, não conclusões de migração
 
 - Redis `base:caixas:redis_primary:v1`: HASH, `__count=877` (declarado).
@@ -41,6 +49,6 @@ Executar mudanças somente na branch `validacao-firestore-only`. Não realizar m
 ## Próximas verificações
 
 - Inventariar persistência e leitura de lançamentos, tempos, estados, confirmações e históricos, identificando as fontes reais sem expor dados sensíveis.
-- Identificar fluxos de caixas que ainda acionam Redis no modo Firestore-only.
+- Identificar fluxos de caixas que ainda acionam Redis no modo Firestore-only, removendo dependências apenas na branch de validação.
 - Executar testes automatizados para o snapshot de caixas existentes, ausência de overlays legados e recuperação de falhas.
-- Preparar procedimento de reconciliação **somente** para os dados obrigatoriamente preservados.
+- Verificar diretamente no Firestore a cobertura dos dados obrigatórios; não depender de importação ou reconciliação contra Redis/Upstash.
