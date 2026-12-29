@@ -47,3 +47,19 @@ export async function inspectAdministrativeReceiptLedger(repository:{
   duplicateIds:report.duplicateIds,unsupportedCount:report.unsupported.length,
   reasons:counts};
 }
+
+/** Dry-run inventory: never returns original receipt contents or performs writes. */
+export async function buildAdministrativeRemovalReadinessReport(repository:{
+ load(collection:'lancamentos'|'indices_deduplicacao'|'confirmacoes_lancamentos'|'auditorias_retiradas'):Promise<{revision:number;rows:unknown[]}>;
+}){
+ const names=['lancamentos','indices_deduplicacao','confirmacoes_lancamentos','auditorias_retiradas'] as const;
+ const snapshots=await Promise.all(names.map(name=>repository.load(name)));
+ const receipts=auditAdministrativeReceiptCompatibility(snapshots[2].rows);
+ const reasons:Record<string,number>={};
+ for(const item of receipts.unsupported)reasons[item.reason||'UNKNOWN']=(reasons[item.reason||'UNKNOWN']||0)+1;
+ const revisions=Object.fromEntries(names.map((name,i)=>[name,snapshots[i].revision]));
+ const counts=Object.fromEntries(names.map((name,i)=>[name,snapshots[i].rows.length]));
+ return {readyForRemoval:false,reason:'PRODUCTION_GUARD_AND_SHAREPOINT_PENDING',
+  receiptCompatible:receipts.compatible,receiptUnsupported:receipts.unsupported.length,
+  receiptReasons:reasons,duplicateReceiptIds:receipts.duplicateIds,revisions,counts};
+}
