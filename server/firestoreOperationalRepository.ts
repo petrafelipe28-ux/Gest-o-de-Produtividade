@@ -58,8 +58,19 @@ export function createOperationalRepository(storage:OperationalStorage){
     return {replayed:true,response:prior.response};
    }
    if(receipts.revision!==input.expectedRevisions.confirmacoes_lancamentos)throw Error('FIRESTORE_OPERATIONAL_CONFLICT');
-   if(!storage.partitionedCollections?.has('confirmacoes_lancamentos'))assertDocumentBudget({revision:receipts.revision+1,rows:[...receipts.rows,{id:input.id,fingerprint:input.fingerprint,response:input.response}]});
-   const cleanReceipt=JSON.parse(JSON.stringify({id:input.id,fingerprint:input.fingerprint,response:input.response}));
+   // Preserve only confirmed rows, never the entire operational snapshot.
+   // A receipt without exact provenance cannot authorize later administrative removal.
+   const response=input.response as {lancamentos?:unknown[]}|null;
+   if(!response||!Array.isArray(response.lancamentos)||
+      response.lancamentos.some(row=>!row||typeof row!=='object'||typeof (row as {id?:unknown}).id!=='string')||
+      new Set(response.lancamentos.map(row=>(row as {id:string}).id)).size!==response.lancamentos.length||
+      response.lancamentos.some(row=>!input.lancamentos.some(current=>
+       JSON.stringify(current)===JSON.stringify(row))))
+    throw Error('FIRESTORE_OPERATIONAL_CONFIRMATION_PROVENANCE_REQUIRED');
+   const cleanReceipt=JSON.parse(JSON.stringify({id:input.id,fingerprint:input.fingerprint,
+    response:input.response,rows:response.lancamentos}));
+   if(!storage.partitionedCollections?.has('confirmacoes_lancamentos'))
+    assertDocumentBudget({revision:receipts.revision+1,rows:[...receipts.rows,cleanReceipt]});
    try {
     const next=await this.replaceBatch([
      {collection:'lancamentos',expectedRevision:input.expectedRevisions.lancamentos,rows:input.lancamentos},
