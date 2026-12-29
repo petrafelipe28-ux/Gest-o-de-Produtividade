@@ -1427,6 +1427,9 @@ class Database {
   }
 
   public getCaixasBase(): CaixaBase[] {
+    // No modo Firestore-only, nunca recompor a base a partir de overlays Redis/legados.
+    // O snapshot recuperado do Firestore representa as caixas existentes no sistema.
+    if (firestoreOnlyRequested()) return this.data.caixas_base;
     if (!this.caixasBaseStatus.ready || (!this.pendingCaixas.length&&!this.primaryCaixas.length)) return this.data.caixas_base;
     if (this.combinedOfficial !== this.data.caixas_base || this.combinedPending !== this.pendingCaixas || this.combinedRevision !== this.caixasCacheRevision) {
       this.combinedRevision = this.caixasCacheRevision;
