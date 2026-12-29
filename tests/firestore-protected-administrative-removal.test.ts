@@ -37,3 +37,20 @@ test('comprovante legado impede retirada mesmo com autorizacao e SharePoint sina
   /FIRESTORE_OPERATIONAL_RECEIPT_PREFLIGHT_FAILED/);
  assert.equal(writes,0);
 });
+
+test('inventario dry-run dos quatro livros nao expõe linhas e nao autoriza retirada',async()=>{
+ let writes=0;
+ const repository=createOperationalRepository({
+  async read(collection:string){return {revision:3,rows:collection==='lancamentos'?[{id:'private_row_1'}]:[]};},
+  async compareAndSwap(){writes++;throw Error('UNEXPECTED_WRITE');}
+ } as never);
+ const report=await createProtectedAdministrativeRemoval(repository).readinessReport();
+ assert.equal(report.readyForRemoval,false);
+ assert.equal(report.reason,'PRODUCTION_GUARD_AND_SHAREPOINT_PENDING');
+ assert.deepEqual(report.revisions,{lancamentos:3,indices_deduplicacao:3,
+  confirmacoes_lancamentos:3,auditorias_retiradas:3});
+ assert.deepEqual(report.counts,{lancamentos:1,indices_deduplicacao:0,
+  confirmacoes_lancamentos:0,auditorias_retiradas:0});
+ assert.equal(JSON.stringify(report).includes('private_row_1'),false);
+ assert.equal(writes,0);
+});
