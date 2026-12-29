@@ -1,7 +1,7 @@
 import {resourceBudget} from './resourceBudgetManager';
 import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
-import {readFreshBootstrap} from './firestoreFreshBootstrap';
+import {readFreshBootstrap,type FreshBootstrapMarker} from './firestoreFreshBootstrap';
 import {assertFreshBootstrapTarget} from './firestoreFreshBootstrapTarget';
 import {readStableSupervisorRoster,assertSupervisorDocumentIdentity,assertSupervisorRosterUnchanged} from './firestoreSupervisorRoster.ts';
 import {readStableOperationalBootstrap,assertOperationalBootstrapUnchanged} from './firestoreOperationalBootstrapRead.ts';
@@ -535,7 +535,7 @@ class Database {
     const supervisor=await readFreshBootstrap({
       marker:async()=>{
         const snapshot=await getDocFromServer(doc(client,'config','firestore_only_bootstrap_v1'));
-        return snapshot.exists()?snapshot.data() as {version:number;supervisorId:string}:null;
+        return snapshot.exists()?snapshot.data() as FreshBootstrapMarker:null;
       },
       supervisor:async id=>{
         const snapshot=await getDocFromServer(doc(client,'supervisores',id));
