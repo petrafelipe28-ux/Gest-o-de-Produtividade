@@ -52,10 +52,12 @@ test('57 compact source parts promote 42143 synthetic boxes within bounded trans
  const published=await publishBoxCandidateScalable(store,plan);
  assert.equal(published.authorityPublished,false);
  assert.equal(published.publicationStrategy,'bounded_per_part');
+ assert.equal(published.publicationStatus,'staged_unverified');
  assert.ok(maxReads<=2,'no global source/destination transaction');
  assert.ok(transactions>=sourceParts);
  const target='_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest;
- const actual=await recoverBoxesSnapshot(data.get(target),async i=>data.get(target+'-p'+i));
+ assert.equal(data.has(target),false,'staged parts must never be canonical authority');
+ const actual=await recoverBoxesSnapshot(plan.snapshot.manifest,async i=>data.get(target+'-p'+i));
  assert.equal(actual.length,total);
  assert.equal(new Set(actual.map(row=>row.id)).size,total);
  assert.equal(new Set(actual.map(row=>row.caixa)).size,total);
