@@ -80,3 +80,11 @@ test('reset rejects incomplete caller snapshots and preserves every collection',
   affectedOperatorIds:['missing']}),
   /FIRESTORE_OPERATIONAL_INVALID_RESET/);
 });
+
+test('caller mirrors the exact persisted confirmation order for later CAS operations',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const dbSource=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ assert.match(dbSource,/tempos:\[\.\.\.tempos,\.\.\.\(this\.data\.tempos_operacao\|\|\[\]\)\]/);
+ assert.match(dbSource,/this\.data\.tempos_operacao=\[\.\.\.tempos,\.\.\.\(this\.data\.tempos_operacao\|\|\[\]\)\]/);
+ assert.doesNotMatch(dbSource,/this\.data\.tempos_operacao\.unshift\(\.\.\.tempos\)/);
+});
