@@ -134,3 +134,31 @@ test('scalable publisher handles 57 compact parts without a large transaction',a
  assert.ok(transactions>=count);
  assert.equal(data.get('_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest).count,1140);
 });
+
+test('scalable publisher detects source mutation during candidate staging',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const source='_migration_compact_caixas/'+f.digest+'-p0';
+ const target='_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest;
+ let changed=false;
+ const store:PromotionStore={
+  read:f.store.read,
+  transaction:async fn=>{
+   const result=await f.store.transaction(fn);
+   if(!changed&&f.data.has(target+'-p0')){
+    changed=true;
+    f.data.set(source,{...f.data.get(source),payload:'[]'});
+   }
+   return result;
+  }
+ };
+ await assert.rejects(publishBoxCandidateScalable(store,plan),/PROMOTION_SOURCE_CHANGED/);
+ assert.equal(changed,true);
+ assert.equal(f.data.has(target),false);
+});
+test('scalable publisher rejects conflicting candidate part without publishing manifest',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const target='_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest;
+ f.data.set(target+'-p0',{payload:'foreign'});
+ await assert.rejects(publishBoxCandidateScalable(f.store,plan),/PROMOTION_DESTINATION_CONFLICT/);
+ assert.equal(f.data.has(target),false);
+});
