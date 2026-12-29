@@ -34,6 +34,7 @@ export function createOperationalIndexConfirmationService(repository:Repository)
     throw Error('FIRESTORE_OPERATIONAL_CONFIRMATION_MISMATCH');
    // CAS validates both revisions together; never repair corrupted data implicitly.
    await repository.replaceBatch([
+    {collection:'lancamentos',expectedRevision:expectedLancamentosRevision,rows},
     {collection:'indices_deduplicacao',expectedRevision:expectedIndexRevision,rows:current},
     {collection:'confirmacoes_lancamentos',expectedRevision:expectedConfirmationRevision,rows:confirmations}
    ]);
