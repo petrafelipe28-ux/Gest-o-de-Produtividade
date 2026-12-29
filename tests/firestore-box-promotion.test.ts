@@ -61,3 +61,12 @@ test('existing incompatible canonical manifest fails before creating any parts',
  assert.equal(f.data.size,before);
  assert.equal([...f.data.keys()].filter(path=>path.startsWith(target+'-p')).length,0);
 });
+
+test('publication recomputes limits even if a caller forges the dry-run flag',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const oversized={...plan,source:{...plan.source,parts:[...plan.source.parts,{payload:'x'.repeat(8_000_001)}]}};
+ const before=f.data.size;
+ await assert.rejects(publishBoxCandidate(f.store,oversized),/PROMOTION_ATOMIC_VERIFICATION_LIMIT/);
+ assert.equal(f.data.size,before);
+ assert.equal([...f.data.keys()].some(path=>path.startsWith('_canonical_caixas_snapshots/')),false);
+});
