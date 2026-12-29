@@ -46,11 +46,31 @@ test('inventario dry-run dos quatro livros nao expõe linhas e nao autoriza reti
  } as never);
  const report=await createProtectedAdministrativeRemoval(repository).readinessReport();
  assert.equal(report.readyForRemoval,false);
+ assert.equal(report.indexCompatible,false);
+ assert.equal(report.indexFailureReason,'FIRESTORE_OPERATIONAL_CORRUPT_INDEX');
  assert.equal(report.reason,'PRODUCTION_GUARD_AND_SHAREPOINT_PENDING');
  assert.deepEqual(report.revisions,{lancamentos:3,indices_deduplicacao:3,
   confirmacoes_lancamentos:3,auditorias_retiradas:3});
  assert.deepEqual(report.counts,{lancamentos:1,indices_deduplicacao:0,
   confirmacoes_lancamentos:0,auditorias_retiradas:0});
  assert.equal(JSON.stringify(report).includes('private_row_1'),false);
+ assert.equal(writes,0);
+});
+
+test('inventario identifica colisao de aliases sem alterar livros',async()=>{
+ let writes=0;
+ const repository=createOperationalRepository({
+  async read(collection:string){
+   if(collection==='lancamentos')return {revision:2,rows:[
+    {id:'a',caixa:'CX-123',pedido:'PED-1'},
+    {id:'b',caixa:'CX-123',pedido:'PED-2'}]};
+   return {revision:2,rows:[]};
+  },
+  async compareAndSwap(){writes++;throw Error('WRITE_NOT_ALLOWED');}
+ } as never);
+ const report=await createProtectedAdministrativeRemoval(repository).readinessReport();
+ assert.equal(report.indexCompatible,false);
+ assert.equal(report.indexFailureReason,'FIRESTORE_OPERATIONAL_ALIAS_COLLISION');
+ assert.equal(report.readyForRemoval,false);
  assert.equal(writes,0);
 });
