@@ -552,9 +552,10 @@ class Database {
     // Receipts are recovered with the operational snapshots, never from legacy Redis.
     const operational=createOperationalRepository(createFirestoreOperationalStorage(client));
     const recovered=await Promise.all(OPERATIONAL_COLLECTIONS.map(async name=>({name,snapshot:await operational.loadRequired(name)})));
+    const recoveredRevisions=new Map<string,number>();
     for(const {name,snapshot} of recovered){
       (fresh as unknown as Record<string,unknown>)[name]=snapshot.rows;
-      this.freshOperationalRevisions.set(name,snapshot.revision);
+      recoveredRevisions.set(name,snapshot.revision);
     }
     // Optional emulator-only candidate recovery: never silently replace existing boxes.
     const candidateDigest=process.env.FIRESTORE_ONLY_BOX_CANDIDATE_DIGEST;
@@ -571,6 +572,9 @@ class Database {
       });
       fresh.caixas_base=reconcileBootstrapBoxes(fresh.caixas_base,boxes) as CaixaBase[];
     }
+    // Publish revision tokens only after all required operational snapshots and the
+    // optional canonical box candidate have passed their integrity checks.
+    this.freshOperationalRevisions=recoveredRevisions;
     this.data=fresh;
     this.pendingCaixas=[];this.primaryCaixas=[];this.pendingRaw=null;
     this.pendingLancamentosCount=0;this.firebaseMirrorConfirmedCount=0;
