@@ -2,7 +2,7 @@ import {createManifestAwareStorage,manifestActivationRequested} from './firestor
 import {createFirestoreManifestStore} from './firestoreOperationalManifest.ts';
 /** Fresh-install operational persistence. No Redis fallback, no silent writes.
  * The revision is a compare-and-swap token: callers must retry after conflicts. */
-export const OPERATIONAL_COLLECTIONS = ['separadores','lancamentos','caixas_base','reinicios_produtividade','tempos_operacao','tempos_ociosos','confirmacoes_lancamentos','estados_atividade','auditorias_retiradas'] as const;
+export const OPERATIONAL_COLLECTIONS = ['separadores','lancamentos','caixas_base','reinicios_produtividade','tempos_operacao','tempos_ociosos','confirmacoes_lancamentos','estados_atividade','auditorias_retiradas','indices_deduplicacao'] as const;
 export type OperationalCollection = typeof OPERATIONAL_COLLECTIONS[number];
 // Until collections are sharded, reject snapshots well below Firestore's 1 MiB document limit.
 export const OPERATIONAL_DOCUMENT_MAX_BYTES = 700_000;
