@@ -34,6 +34,22 @@ for(const name of OPERATIONAL_COLLECTIONS){
  operational.push({collection:name,present:true,valid:true,revision,count:rows.length});
  if(name==='caixas_base'&&rows.length===0)flags.push('BOXES_NOT_POPULATED');
 }
+// Inventory immutable preliminary box archives; this is NOT canonical box authority.
+const candidates=[];
+let cursor='';
+do{
+ const params=new URLSearchParams({pageSize:'100'});
+ for(const field of ['status','count','parts','digest'])params.append('mask.fieldPaths',field);
+ if(cursor)params.set('pageToken',cursor);
+ const page=await call('/_migration_compact_caixas?'+params.toString());
+ for(const doc of page?.documents||[]){
+  if(doc.fields?.status?.stringValue!=='preliminary_verified')continue;
+  const count=Number(doc.fields?.count?.integerValue),parts=Number(doc.fields?.parts?.integerValue);
+  if(Number.isSafeInteger(count)&&count>0&&Number.isSafeInteger(parts)&&parts>0)
+   candidates.push({count,parts,source:'preliminary_backup_not_canonical'});
+ }
+ cursor=page?.nextPageToken||'';
+}while(cursor&&candidates.length<10);
 const marker=await call('/config/firestore_only_bootstrap_v1');
 if(!marker)flags.push('BOOTSTRAP_MARKER_MISSING');
 else if(![1,2].includes(Number(marker.fields?.version?.integerValue)))flags.push('BOOTSTRAP_MARKER_INVALID');
@@ -48,6 +64,7 @@ const output={project,database,mode:'READ_ONLY',ready:false,operational,
  bootstrapMarker:{present:!!marker,version:marker?Number(marker.fields?.version?.integerValue):null},
  sharepointOutboxCount:Number.isSafeInteger(pending)?pending:null,
  baseCaixasReady:operational.some(x=>x.collection==='caixas_base'&&x.valid&&x.count>0),
+ preliminaryBoxCandidates:candidates,
  staticGuardsRemaining:true,
  blockers:flags,reads};
 console.log(JSON.stringify(output,null,2));
