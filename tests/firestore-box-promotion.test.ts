@@ -102,3 +102,35 @@ test('scalable publisher refuses source mutation before committing manifest',asy
  await assert.rejects(publishBoxCandidateScalable(f.store,plan),/PROMOTION_SOURCE_CHANGED/);
  assert.equal([...f.data.keys()].some(path=>path.startsWith('_canonical_caixas_snapshots/')),false);
 });
+
+test('scalable publisher handles 57 compact parts without a large transaction',async()=>{
+ const count=57,rowsPerPart=20,parts:any[]=[],proofs:Array<[number,string]>=[];
+ for(let i=0;i<count;i++){
+  const rows=Array.from({length:rowsPerPart},(_,j)=>{
+   const id=String(i*rowsPerPart+j).padStart(6,'0');
+   return {kind:'base',row:{id,caixa:'BOX-'+id,pedido:'P-'+id,itens:1}};
+  });
+  const payload=JSON.stringify(rows),checksum=hash(payload);
+  parts.push({payload,checksum,count:rows.length,index:i});
+  proofs.push([rows.length,checksum]);
+ }
+ const digest=hash(JSON.stringify({base:['b',String(count*rowsPerPart)],overlay:['o','0','b','0'],parts:proofs}));
+ const manifest={digest,status:'preliminary_verified',source:'redis_durable_plus_additive_overlay',count:count*rowsPerPart,parts:count,baseRevision:'b',overlayRevision:'o',baseCount:count*rowsPerPart,overlayCount:0};
+ const data=new Map<string,any>([['_migration_compact_caixas/'+digest,manifest]]);
+ parts.forEach((part,i)=>data.set('_migration_compact_caixas/'+digest+'-p'+i,{...part,snapshot:digest}));
+ let maxReads=0,transactions=0;
+ const store:PromotionStore={read:async path=>structuredClone(data.get(path)??null),transaction:async fn=>{
+  transactions++;let reads=0;const writes:Array<[string,unknown]>=[];
+  const result=await fn({read:async path=>{reads++;return structuredClone(data.get(path)??null);},create:(path,value)=>writes.push([path,structuredClone(value)])});
+  maxReads=Math.max(maxReads,reads);
+  for(const [path,value] of writes)data.set(path,value);
+  return result;
+ }};
+ const plan=await planCompactBoxPromotion(store,digest,0);
+ assert.equal(plan.report.input,1140);
+ const result=await publishBoxCandidateScalable(store,plan);
+ assert.equal(result.publicationStrategy,'bounded_per_part');
+ assert.ok(maxReads<=2,'each transaction reads no more than two documents');
+ assert.ok(transactions>=count);
+ assert.equal(data.get('_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest).count,1140);
+});
