@@ -3019,12 +3019,19 @@ class Database {
         confirmacoes_lancamentos:this.freshOperationalRevisions.get('confirmacoes_lancamentos')
       };
       if(Object.values(expectedRevisions).some(value=>value===undefined))throw Error('FIRESTORE_OPERATIONAL_NOT_RECOVERED');
+      // A single scan returns {lancamento}, while durable receipt provenance
+      // requires {lancamentos}. Persist both shapes for compatibility with the
+      // existing API without changing the response returned to the caller.
+      const receiptResponse=(response&&typeof response==='object'&&!Array.isArray(response)&&
+        'lancamento' in response&&!('lancamentos' in response))
+        ? {...response,lancamentos:rows}
+        :response;
       const committed=await repository.confirmBatch({
         id:identity.id,fingerprint:identity.fingerprint,
         lancamentos:[...this.data.lancamentos,...rows],
         tempos:[...tempos,...(this.data.tempos_operacao||[])],
         expectedRevisions:expectedRevisions as {lancamentos:number;tempos_operacao:number;confirmacoes_lancamentos:number},
-        response
+        response:receiptResponse
       });
       if(committed.replayed){
         // A concurrent process committed this ID: refresh before answering.
