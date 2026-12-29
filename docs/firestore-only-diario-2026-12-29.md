@@ -105,3 +105,9 @@ O operador informou a execução no Cloud Shell de `node scripts/firestore-imper
 - Provedor de identidade não verificado (`identityProvider: not_checked`); credenciais não lidas (`credentials: not_read`).
 
 **Interpretação:** cadastro estrutural verificado nesta passagem, com resultado transmitido pelo operador; não equivale à homologação da entrega 8, que exige conciliação de credenciais, identidades e estabilidade da origem. As entregas homologadas permanecem **6/12**. Nenhum cutover, deploy, merge, promoção canônica ou remoção de bloqueios foi realizado.
+
+## Rastreamento da chave do arquivo operacional — 2026-12-29
+
+A inspeção do código da branch identificou a origem do envelope: `scripts/cd-migration-operational-archive.mjs` recebe a frase secreta exclusivamente por `process.env.CD_MIGRATION_ARCHIVE_PASSWORD` no processo de captura. `encrypt` usa `scryptSync(password,salt,32)`, AES-256-GCM e gzip; o manifesto Firestore guarda `salt`, `iv`, `tag` e o digest do payload base64, **não** a frase secreta. `scripts/cd-migration-archive-audit.mjs` implementa autenticação/decifragem em memória e relatório agregado, e `scripts/cd-migration-operational-import.mjs` tem modo de auditoria, mas depende também de credenciais Firebase e não deve ser acionado como importação.
+
+O operador verificou que o Cloud Shell atual não expõe variáveis com nomes de segredo/arquivo; a API Secret Manager do projeto foi reportada como desabilitada. Isso **não prova ausência da frase secreta no ambiente original** de captura. Não tentar adivinhar, regenerar ou imprimir a frase. Investigar primeiro registros de configuração do processo de captura e do operador, retornando somente existência e localização, nunca valores. Não solicitar ativação da API Secret Manager. Até recuperar a frase original e verificar autenticação, o arquivo permanece `preliminary_not_canonical`, sem autoridade para importação ou cutover. Progresso homologado permanece 6/12.
