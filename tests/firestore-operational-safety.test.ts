@@ -140,3 +140,15 @@ test('reset rejects a concurrently changed operator roster without changing time
  assert.deepEqual((await repo.load('reinicios_produtividade')).rows,[]);
  assert.equal((await repo.load('estados_atividade')).rows[0] && ((await repo.load('estados_atividade')).rows[0] as {status:string}).status,'encerrado');
 });
+
+test('launch deletion uses authoritative Firestore rows and revisions',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ const method=source.slice(source.indexOf('public bulkDeleteLancamentos('),source.indexOf('public bulkUpdateLancamentos('));
+ assert.match(method,/repository\.load\('lancamentos'\)/);
+ assert.match(method,/repository\.load\('tempos_operacao'\)/);
+ assert.match(method,/planFreshLaunchDeletion\(launches\.rows as Lancamento\[\],times\.rows as TempoOperacao\[\],ids\)/);
+ assert.match(method,/expectedRevision:launches\.revision/);
+ assert.match(method,/expectedRevision:times\.revision/);
+ assert.doesNotMatch(method,/planFreshLaunchDeletion\(this\.data\.lancamentos/);
+});
