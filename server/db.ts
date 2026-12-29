@@ -549,7 +549,7 @@ class Database {
     // A failed or corrupt read must abort startup rather than silently initialize an empty collection.
     // Receipts are recovered with the operational snapshots, never from legacy Redis.
     const operational=createOperationalRepository(createFirestoreOperationalStorage(client));
-    const recovered=await Promise.all(OPERATIONAL_COLLECTIONS.map(async name=>({name,snapshot:await operational.load(name)})));
+    const recovered=await Promise.all(OPERATIONAL_COLLECTIONS.map(async name=>({name,snapshot:await operational.loadRequired(name)})));
     for(const {name,snapshot} of recovered){
       (fresh as unknown as Record<string,unknown>)[name]=snapshot.rows;
       this.freshOperationalRevisions.set(name,snapshot.revision);

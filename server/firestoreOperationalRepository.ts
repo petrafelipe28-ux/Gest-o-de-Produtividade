@@ -39,6 +39,12 @@ export function createOperationalRepository(storage:OperationalStorage){
    const stored=await storage.read(collection);
    return stored===null?{revision:0,rows:[]}:validateOperationalSnapshot(stored,storage.partitionedCollections?.has(collection));
   },
+  async loadRequired(collection:OperationalCollection):Promise<OperationalSnapshot>{
+   assertOperationalCollection(collection);
+   const stored=await storage.read(collection);
+   if(stored===null)throw Object.assign(Error(`FIRESTORE_OPERATIONAL_REQUIRED_MISSING:${collection}`),{code:'FIRESTORE_OPERATIONAL_REQUIRED_MISSING',statusCode:503});
+   return validateOperationalSnapshot(stored,storage.partitionedCollections?.has(collection));
+  },
   /** Atomic, replay-safe confirmation across the two business snapshots and a receipt ledger.
    * Caller must serialize confirmations locally and re-read after any CAS conflict. */
   async confirmBatch(input:{id:string;fingerprint:string;lancamentos:unknown[];tempos:unknown[];expectedRevisions:{lancamentos:number;tempos_operacao:number;confirmacoes_lancamentos:number};response:unknown}):Promise<{replayed:boolean;response:unknown;revisions?:Record<string,number>}>{

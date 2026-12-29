@@ -10,6 +10,20 @@ import {createAtomicAdministrativeRemoval} from '../server/firestoreAtomicAdmini
 import {caixaAliases} from '../server/caixaLookupIndex.ts';
 import {commitFreshLaunchEdits} from '../server/firestoreLaunchEdit.ts';
 
+test('Firestore Emulator: required box snapshot must exist before recovery',async(t)=>{
+ const address=process.env.FIRESTORE_EMULATOR_HOST;
+ if(!address){t.skip('FIRESTORE_EMULATOR_HOST required');return;}
+ const [host,port]=address.split(':');
+ const app=initializeApp({apiKey:'emulator-only',projectId:'demo-firestore-only'},'required-recovery-'+process.pid);
+ const db=getFirestore(app);connectFirestoreEmulator(db,host,Number(port));
+ try{
+  const repo=createOperationalRepository(createFirestoreOperationalStorage(db));
+  await assert.rejects(repo.loadRequired('caixas_base'),{code:'FIRESTORE_OPERATIONAL_REQUIRED_MISSING'});
+  await repo.replace('caixas_base',0,[]);
+  assert.deepEqual(await repo.loadRequired('caixas_base'),{revision:1,rows:[]});
+ }finally{await terminate(db);await deleteApp(app);}
+});
+
 test('Firestore Emulator: transfer CAS, replay and stale revision',async(t)=>{
  const address=process.env.FIRESTORE_EMULATOR_HOST;
  if(!address){t.skip('FIRESTORE_EMULATOR_HOST required; never connect to production');return;}

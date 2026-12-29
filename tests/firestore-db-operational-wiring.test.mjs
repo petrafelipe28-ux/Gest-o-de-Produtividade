@@ -6,6 +6,7 @@ const fresh=source.slice(source.indexOf('private async initializeFreshFirestore(
 test('fresh startup reads all six operational snapshots before publishing RAM state',()=>{
  assert.match(fresh,/createOperationalRepository\(createFirestoreOperationalStorage\(client\)\)/);
  assert.match(fresh,/Promise\.all\(OPERATIONAL_COLLECTIONS\.map/);
+ assert.match(fresh,/operational\.loadRequired\(name\)/);
  assert.ok(fresh.indexOf('await Promise.all')<fresh.indexOf('this.data=fresh'));
 });
 test('fresh startup uses recovered box count, never a fabricated zero',()=>{

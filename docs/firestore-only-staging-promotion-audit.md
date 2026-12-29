@@ -6,6 +6,8 @@
 
 Correção da análise anterior: `Database.initialize()` seleciona `initializeFreshFirestore()` quando `FIRESTORE_ONLY=true`. Esse caminho é restrito ao emulador, exige um supervisor bootstrap e lê `_operational_v1` (ou os manifestos operacionais experimentais); não lê os snapshots canônicos de caixas abaixo. O caminho separado `initializeMigratedFirestore()` chama `carregarEstadoMigradoFirestore()`. Neste último, `recoverMigratedCaixas()` exige certificado, revisão e manifesto/partes em `_canonical_caixas_snapshots`, com contagem igual a `proof.boxCount`. Nenhum dos dois promove staging automaticamente.
 
+O bootstrap operacional exige agora documentos explícitos para todas as coleções operacionais: documento ausente é erro, enquanto um snapshot vazio válido e explicitamente persistido pode ser recuperado. Isso não demonstra que dados reais estejam completos, nem cria esses documentos automaticamente.
+
 ## Candidata de caixas no emulador
 
 `scripts/firestore-box-promotion-emulator.ts` usa exclusivamente `_migration_compact_caixas` já presente no Firestore Emulator; não lê Redis nem `_migration_caixas_stage`. O padrão é dry-run. A opção explícita `--commit-emulator` prepara partes imutáveis e somente então cria o manifesto da candidata, após revalidar origem e destino numa transação. O processo exige projeto `demo-firestore-only` e host `127.0.0.1:18082`; não cria certificado, ponteiros de configuração ou dados operacionais. A quantidade de recibos do overlay deve ser fornecida porque integra o checksum original e não está no manifesto observado; não é inferida.
