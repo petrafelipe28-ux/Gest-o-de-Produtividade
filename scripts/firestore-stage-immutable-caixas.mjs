@@ -75,7 +75,7 @@ for(let i=0;i<57;i++){
 if(ids.size!==42143||base!==41687||overlay!==456)throw Error('TOTALS_MISMATCH');
 const baseRevision=field(manifest,'baseRevision','stringValue');
 const overlayRevision=field(manifest,'overlayRevision','stringValue');
-const rootProof=hash({base:[baseRevision,'41687'],overlay:[overlayRevision,'456',baseRevision,'5'],parts:proofs});
+const rootProof=createHash('sha256').update(JSON.stringify({base:[baseRevision,'41687'],overlay:[overlayRevision,'456',baseRevision,'5'],parts:proofs})).digest('hex');
 if(rootProof!==expected)throw Error('ROOT_DIGEST_MISMATCH');
 console.log(JSON.stringify({phase:'validated',project,mode:apply?'STAGE_ONLY':'DRY_RUN',boxes:ids.size,pages:pages.length,rootDigest:expected,authorityReady:false}));
 if(!apply)process.exit(0);
