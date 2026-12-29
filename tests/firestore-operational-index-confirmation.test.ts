@@ -8,10 +8,11 @@ test('indices e confirmacoes: CAS conjunto e falha sem gravacao parcial',async()
  const data=new Map<string,{revision:number;rows:Record<string,unknown>[]}>();
  const storage={
   async load(collection:string){return structuredClone(data.get(collection)||{revision:0,rows:[]});},
-  async compareAndSwapBatch(changes:Array<{collection:string;expectedRevision:number;rows:Record<string,unknown>[]}>) {
+  async compareAndSwapBatch(changes:Array<{collection:string;expectedRevision:number;next:{revision:number;rows:Record<string,unknown>[]}}>) {
    if(changes.some(c=>(data.get(c.collection)?.revision||0)!==c.expectedRevision))
-    throw Object.assign(Error('FIRESTORE_OPERATIONAL_CONFLICT'),{code:'FIRESTORE_OPERATIONAL_CONFLICT'});
-   for(const c of changes)data.set(c.collection,{revision:c.expectedRevision+1,rows:structuredClone(c.rows)});
+    return false;
+   for(const c of changes)data.set(c.collection,{revision:c.expectedRevision+1,rows:structuredClone(c.next.rows)});
+   return true;
   }
  };
  const repository=createOperationalRepository(storage as never);
