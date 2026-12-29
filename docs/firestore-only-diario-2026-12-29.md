@@ -94,3 +94,14 @@ O modo `--verify-staging` da sonda foi preparado para verificar checksums de par
 Em `2026-12-29T18:21:46.936Z`, o operador informou execução bem-sucedida dessa sonda: 66 leituras, nenhuma escrita, 42.143 linhas nas 57 partes compactas e checksums individuais corretos; 7 partes do arquivo com checksums e digest cifrado conferidos. O compromisso de raiz do compacto, a autenticação/decifragem do arquivo e o conteúdo operacional continuam não verificados. O resultado é de passagem única, não prova imutabilidade, e foi transmitido pelo operador.
 
 O modo `--verify-rosters` prepara a análise paginada de campos cadastrais dos supervisores e separadores em memória, retornando apenas contagens de registros inválidos e emails duplicados. Não solicita hashes ou sais, não retorna nomes, emails ou identificadores e não concilia a fonte externa de identidade. Credenciais permanecem sem verificação. Nenhuma execução real desse modo é presumida aqui.
+
+## Evidência real: diagnóstico estrutural dos cadastros — 2026-12-29
+
+O operador informou a execução no Cloud Shell de `node scripts/firestore-impersonation-probe.mjs --verify-rosters` em `2026-12-29T18:29:41.028Z`, utilizando a conta de auditoria `firestore-auditoria-ro@cd-produtividade.iam.gserviceaccount.com` no projeto `cd-produtividade`, banco `(default)`.
+
+- `supervisores`: 8 documentos, 0 inválidos, 0 e-mails duplicados, 1 página.
+- `separadores`: 19 documentos, 0 inválidos, 0 e-mails duplicados, 1 página.
+- 2 requisições de leitura; 0 escritas. Escopo: `masked_fields_single_pass_not_atomic`.
+- Provedor de identidade não verificado (`identityProvider: not_checked`); credenciais não lidas (`credentials: not_read`).
+
+**Interpretação:** cadastro estrutural verificado nesta passagem, com resultado transmitido pelo operador; não equivale à homologação da entrega 8, que exige conciliação de credenciais, identidades e estabilidade da origem. As entregas homologadas permanecem **6/12**. Nenhum cutover, deploy, merge, promoção canônica ou remoção de bloqueios foi realizado.
