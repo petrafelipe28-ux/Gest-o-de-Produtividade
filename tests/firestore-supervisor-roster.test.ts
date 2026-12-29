@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {readStableSupervisorRoster} from '../server/firestoreSupervisorRoster.ts';
+import {readStableSupervisorRoster,assertSupervisorDocumentIdentity} from '../server/firestoreSupervisorRoster.ts';
 
 const admin={id:'sup_bootstrap_'+ 'a'.repeat(64),name:'Administrator',email:'admin@example.test',role:'administrador',passwordHash:'hash-a',passwordSalt:'salt-a'};
 const other={id:'sup_other',name:'Existing supervisor',email:'other@example.test',role:'supervisor',passwordHash:'hash-b',passwordSalt:'salt-b'};
@@ -24,4 +24,10 @@ test('rejects duplicate identity and normalized email',async()=>{
 test('rejects missing or malformed credential records',async()=>{
  await assert.rejects(readStableSupervisorRoster({list:async()=>[admin,{...other,passwordSalt:''}]},admin),/FIRESTORE_SUPERVISOR_ROSTER_INVALID/);
  await assert.rejects(readStableSupervisorRoster({list:async()=>[]},admin),/FIRESTORE_SUPERVISOR_ROSTER_MISSING/);
+});
+
+test('Firestore document keys cannot conceal inconsistent stored supervisor ids',()=>{
+ assert.deepEqual(assertSupervisorDocumentIdentity(admin.id,admin),admin);
+ assert.throws(()=>assertSupervisorDocumentIdentity('different',admin),/FIRESTORE_SUPERVISOR_DOCUMENT_ID_MISMATCH/);
+ assert.throws(()=>assertSupervisorDocumentIdentity(admin.id,{...admin,id:undefined}),/FIRESTORE_SUPERVISOR_DOCUMENT_ID_MISMATCH/);
 });
