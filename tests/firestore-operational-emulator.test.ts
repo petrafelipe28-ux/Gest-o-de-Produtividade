@@ -42,6 +42,7 @@ test('Firestore Emulator: transfer CAS, replay and stale revision',async(t)=>{
   assert.equal(first.replayed,false);
   assert.equal((await repo.load('lancamentos')).revision,5);
   assert.equal((await repo.load('auditorias_retiradas')).revision,1);
+  assert.ok(((await repo.load('auditorias_retiradas')).rows[0] as {releasedAliases:Array<{alias:string;ownerId:string}>}).releasedAliases.some(item=>item.alias==='prefix:102'&&item.ownerId==='l2'));
   assert.equal((await audited.remove(input)).replayed,true);
   await assert.rejects(audited.remove({...input,operatorId:'origem'}),/FIRESTORE_OPERATIONAL_REMOVAL_ID_REUSED/);
   assert.deepEqual((await repo.load('lancamentos')).rows,[]);
