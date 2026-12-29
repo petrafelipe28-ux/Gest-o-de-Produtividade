@@ -1,5 +1,6 @@
 import {createManifestAwareStorage,manifestActivationRequested} from './firestoreManifestActivation.ts';
 import {createFirestoreManifestStore} from './firestoreOperationalManifest.ts';
+import {auditAdministrativeReceiptCompatibility} from './firestoreAdministrativeReceiptPreflight.ts';
 /** Fresh-install operational persistence. No Redis fallback, no silent writes.
  * The revision is a compare-and-swap token: callers must retry after conflicts. */
 export const OPERATIONAL_COLLECTIONS = ['separadores','lancamentos','caixas_base','reinicios_produtividade','tempos_operacao','tempos_ociosos','confirmacoes_lancamentos','estados_atividade','auditorias_retiradas','indices_deduplicacao'] as const;
@@ -43,6 +44,8 @@ export function createOperationalRepository(storage:OperationalStorage){
   async confirmBatch(input:{id:string;fingerprint:string;lancamentos:unknown[];tempos:unknown[];expectedRevisions:{lancamentos:number;tempos_operacao:number;confirmacoes_lancamentos:number};response:unknown}):Promise<{replayed:boolean;response:unknown;revisions?:Record<string,number>}>{
    if(!/^[a-zA-Z0-9_-]{16,100}$/.test(input.id)||!/^[a-f0-9]{64}$/.test(input.fingerprint)||!Array.isArray(input.lancamentos)||!Array.isArray(input.tempos))throw Error('FIRESTORE_OPERATIONAL_INVALID_CONFIRMATION');
    const receipts=await this.load('confirmacoes_lancamentos');
+   if(!auditAdministrativeReceiptCompatibility(receipts.rows).compatible)
+    throw Error('FIRESTORE_OPERATIONAL_CORRUPT_RECEIPTS');
    // A damaged or duplicated receipt ledger must never authorize a replay.
    const receiptIds=new Set<string>();
    for(const row of receipts.rows as Record<string,unknown>[]){
@@ -83,6 +86,8 @@ export function createOperationalRepository(storage:OperationalStorage){
     // receipt read. Re-read authoritative storage; never retry stale snapshots.
     if((error as {code?:string})?.code!=='FIRESTORE_OPERATIONAL_CONFLICT')throw error;
     const current=await this.load('confirmacoes_lancamentos');
+    if(!auditAdministrativeReceiptCompatibility(current.rows).compatible)
+     throw Error('FIRESTORE_OPERATIONAL_CORRUPT_RECEIPTS');
     const seen=new Set<string>();
     for(const row of current.rows as Record<string,unknown>[]){
      if(typeof row.id!=='string'||!/^[a-zA-Z0-9_-]{16,100}$/.test(row.id)||
