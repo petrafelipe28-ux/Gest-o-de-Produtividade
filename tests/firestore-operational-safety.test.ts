@@ -108,3 +108,14 @@ test('confirmation replay reads authoritative launches and validates receipt led
  assert.match(method,/launches\.rows\.some/);
  assert.doesNotMatch(method,/this\.data\.lancamentos\.some/);
 });
+
+test('reset scope resolves operators from Firestore instead of the stale in-memory roster',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ const reset=source.slice(source.indexOf('private async performReiniciarMetricasProdutividade'));
+ const scope=reset.slice(0,reset.indexOf('const reinicioRecord:'));
+ assert.match(scope,/\.load\('separadores'\)/);
+ assert.match(scope,/separadoresParaReinicio=snapshot\.rows as Separador\[\]/);
+ assert.match(scope,/separadoresParaReinicio\.filter\(s => s\.ativo\)/);
+ assert.match(scope,/separadoresParaReinicio\.find\(s => s\.id === params\.colaboradorId\)/);
+});
