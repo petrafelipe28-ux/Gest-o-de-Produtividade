@@ -3309,16 +3309,15 @@ class Database {
   public bulkDeleteLancamentos(ids: string[]): Promise<{ deletedCount: number; deletedIds: string[] }> {
     if(firestoreOnlyRequested())return this.runFreshConfirmationWrite(async()=>{
       this.requireLancamentosReady();
-      const plan=planFreshLaunchDeletion(this.data.lancamentos,this.data.tempos_operacao,ids);
-      if(!plan.removed.length)return {deletedCount:0,deletedIds:[]};
       const db=getFirestoreDb();
       if(!db)throw Error('FIRESTORE_OPERATIONAL_UNAVAILABLE');
-      const launchRevision=this.freshOperationalRevisions.get('lancamentos');
-      const timeRevision=this.freshOperationalRevisions.get('tempos_operacao');
-      if(launchRevision===undefined||timeRevision===undefined)throw Error('FIRESTORE_OPERATIONAL_NOT_RECOVERED');
-      const snapshots=await createOperationalRepository(createFirestoreOperationalStorage(db)).replaceBatch([
-        {collection:'lancamentos',expectedRevision:launchRevision,rows:plan.remaining},
-        {collection:'tempos_operacao',expectedRevision:timeRevision,rows:plan.nextTimes}
+      const repository=createOperationalRepository(createFirestoreOperationalStorage(db));
+      const [launches,times]=await Promise.all([repository.load('lancamentos'),repository.load('tempos_operacao')]);
+      const plan=planFreshLaunchDeletion(launches.rows as Lancamento[],times.rows as TempoOperacao[],ids);
+      if(!plan.removed.length)return {deletedCount:0,deletedIds:[]};
+      const snapshots=await repository.replaceBatch([
+        {collection:'lancamentos',expectedRevision:launches.revision,rows:plan.remaining},
+        {collection:'tempos_operacao',expectedRevision:times.revision,rows:plan.nextTimes}
       ]);
       this.data.lancamentos=plan.remaining;
       this.data.tempos_operacao=plan.nextTimes;
