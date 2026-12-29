@@ -79,7 +79,7 @@ test('reset manifest opt-in requires confirmation mode',()=>{
  assert.throws(()=>manifestActivationRequested({FIRESTORE_MANIFEST_V2_RESETS:'true',FIRESTORE_ONLY:'true',FIREBASE_PROJECT_ID:'demo-cd-validation',FIRESTORE_EMULATOR_HOST:'127.0.0.1:18082'}),/RESETS_REQUIRE_CONFIRMATIONS/);
  assert.throws(()=>createManifestAwareStorage({}, {}, true,false,true),/RESETS_REQUIRE_CONFIRMATIONS/);
 });
-test('reset trio commits atomically and incomplete workflow fails closed',async()=>{
+test('reset including roster commits atomically and incomplete workflow fails closed',async()=>{
  const f=fixture(),pages=new Map();
  const store={
   async readManifest(c){return f.manifests.get(c)??null},
@@ -89,13 +89,31 @@ test('reset trio commits atomically and incomplete workflow fails closed',async(
   async publishManifests(changes){if(changes.some(c=>(f.manifests.get(c.collection)?.revision??0)!==c.expectedRevision))return false;for(const c of changes)f.manifests.set(c.collection,c.next);return true}
  };
  const storage=createManifestAwareStorage(f.legacy,store,true,true,true);
- const names=['tempos_operacao','reinicios_produtividade','estados_atividade'];
+ const names=['tempos_operacao','reinicios_produtividade','estados_atividade','separadores'];
  const batch=names.map(collection=>({collection,expectedRevision:0,next:{revision:1,rows:[{id:collection}]}}));
  assert.equal(await storage.compareAndSwapBatch(batch),true);
  for(const collection of names)assert.deepEqual((await storage.read(collection)).rows,[{id:collection}]);
  assert.equal(await storage.compareAndSwapBatch(batch),false);
  await assert.rejects(storage.compareAndSwapBatch(batch.slice(0,2)),/BATCH_NOT_SUPPORTED/);
  await assert.rejects(storage.compareAndSwapBatch([...batch.slice(0,2),{collection:'caixas_base',expectedRevision:0,next:{revision:1,rows:[]}}]),/BATCH_NOT_SUPPORTED/);
+});
+test('edit manifest batch validates both revisions atomically',async()=>{
+ const f=fixture(),pages=new Map();
+ const store={
+  async readManifest(c){return f.manifests.get(c)??null},
+  async readPage(c,id){return pages.get(c+'/'+id)??null},
+  async stagePage(c,id,rows){pages.set(c+'/'+id,rows)},
+  async publishManifest(c,r,next){if((f.manifests.get(c)?.revision??0)!==r)return false;f.manifests.set(c,next);return true},
+  async publishManifests(changes){if(changes.some(c=>(f.manifests.get(c.collection)?.revision??0)!==c.expectedRevision))return false;for(const c of changes)f.manifests.set(c.collection,c.next);return true}
+ };
+ const storage=createManifestAwareStorage(f.legacy,store,true,true);
+ const batch=['lancamentos','separadores'].map(collection=>({collection,expectedRevision:0,next:{revision:1,rows:[{id:collection}]}}));
+ assert.equal(await storage.compareAndSwapBatch(batch),true);
+ assert.equal(await storage.compareAndSwap('separadores',1,{revision:2,rows:[{id:'changed'}]}),true);
+ const stale=batch.map(c=>({...c,expectedRevision:1,next:{revision:2,rows:[{id:'edit'}]}}));
+ assert.equal(await storage.compareAndSwapBatch(stale),false);
+ assert.deepEqual((await storage.read('lancamentos')).rows,[{id:'lancamentos'}]);
+ assert.deepEqual((await storage.read('separadores')).rows,[{id:'changed'}]);
 });
 test('confirmation mode rejects incomplete manifest batches',async()=>{
  const f=fixture();

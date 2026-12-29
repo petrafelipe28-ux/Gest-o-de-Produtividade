@@ -4,7 +4,8 @@ import {createManifestRepository,stageManifestBatch,type ManifestBatchStore} fro
 import type {OperationalCollection,OperationalStorage} from './firestoreOperationalRepository.ts';
 
 const confirmationCollections=new Set<OperationalCollection>(['lancamentos','tempos_operacao','confirmacoes_lancamentos']);
-const resetCollections=new Set<OperationalCollection>(['tempos_operacao','reinicios_produtividade','estados_atividade']);
+const resetCollections=new Set<OperationalCollection>(['tempos_operacao','reinicios_produtividade','estados_atividade','separadores']);
+const editCollections=new Set<OperationalCollection>(['lancamentos','separadores']);
 function exactBatch(changes:ReadonlyArray<{collection:OperationalCollection}>, expected:ReadonlySet<OperationalCollection>):boolean {
  return changes.length===expected.size&&changes.every(change=>expected.has(change.collection))&&new Set(changes.map(change=>change.collection)).size===expected.size;
 }
@@ -43,6 +44,7 @@ export function createManifestAwareStorage(legacy:OperationalStorage,store:Manif
    if(partitioned.length!==changes.length)throw Error('FIRESTORE_MANIFEST_BATCH_NOT_SUPPORTED');
    // Only complete, known atomic workflows may publish a manifest batch.
    if(!(confirmations&&exactBatch(changes,confirmationCollections))&&
+      !(confirmations&&exactBatch(changes,editCollections))&&
       !(resets&&exactBatch(changes,resetCollections)))
     throw Error('FIRESTORE_MANIFEST_BATCH_NOT_SUPPORTED');
    for(const change of changes)await assertNoLegacy(change.collection);

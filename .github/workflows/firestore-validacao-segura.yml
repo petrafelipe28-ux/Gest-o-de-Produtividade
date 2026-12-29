@@ -35,6 +35,8 @@ jobs:
         run: node --test tests/firestore-interval-exclusions-guard.test.mjs tests/firestore-redis-audit.test.mjs tests/firestore-only-no-redis.test.mjs tests/firestore-lancamento-edit-wiring.test.mjs tests/firestore-launch-edit-route.test.mjs
       - name: Testar concorrencia de edicao de lancamentos
         run: npx tsx --test tests/firestore-launch-edit-concurrency.test.ts
+      - name: Validar transacoes de manifestos
+        run: node --import tsx --test tests/firestore-manifest-activation.test.mjs
       - name: Testes operacionais Firestore sem acesso a producao
         run: npx tsx --test tests/firestore-operational-safety.test.ts tests/firestore-operational-mutations.test.ts tests/firestore-operational-transfer.test.ts tests/firestore-operational-removal.test.ts tests/firestore-operational-alias-release.test.ts tests/firestore-operational-index-integrity.test.ts tests/firestore-operational-index-confirmation.test.ts tests/firestore-atomic-administrative-removal.test.ts tests/firestore-atomic-administrative-removal-concurrency.test.ts tests/firestore-administrative-receipt-preflight.test.ts tests/firestore-operational-confirmation-provenance.test.ts tests/firestore-protected-administrative-removal.test.ts tests/firestore-administrative-full-report.test.ts
       - name: Verificar TypeScript
