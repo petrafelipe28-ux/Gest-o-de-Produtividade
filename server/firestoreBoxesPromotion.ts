@@ -79,7 +79,7 @@ export async function publishBoxCandidate(store:PromotionStore,plan:Awaited<Retu
 
 /** Emulator-only scalable candidate publisher. Each transaction reads at most one
  * source part and one destination part; no migration authority is issued.
- * Source parts must be immutable for the duration of this operation. */
+ * This stages parts without publishing a canonical manifest or authority. */
 export async function publishBoxCandidateScalable(store:PromotionStore,plan:Awaited<ReturnType<typeof planCompactBoxPromotion>>){
  const sourceRows=await recoverCompactCaixas(plan.source.manifest,async index=>{
   const part=plan.source.parts[index];if(!part)throw Error('PROMOTION_SOURCE_PART_MISSING');return part;
@@ -116,13 +116,9 @@ export async function publishBoxCandidateScalable(store:PromotionStore,plan:Awai
   if(stable(await store.read(source+'-p'+i))!==stable(plan.source.parts[i]))throw Error('PROMOTION_SOURCE_CHANGED');
  for(let i=0;i<plan.snapshot.parts.length;i++)
   if(stable(await store.read(target+'-p'+i))!==stable(plan.snapshot.parts[i]))throw Error('PROMOTION_DESTINATION_INCOMPLETE');
- // The final transaction only commits the candidate manifest after source
- // manifest revalidation. This is not a production handoff certificate.
- await store.transaction(async tx=>{
-  if(stable(await tx.read(source))!==stable(plan.source.manifest))throw Error('PROMOTION_SOURCE_CHANGED');
-  const current=await tx.read(target);
-  if(current&&stable(current)!==stable(plan.snapshot.manifest))throw Error('PROMOTION_DESTINATION_CONFLICT');
-  if(!current)tx.create(target,plan.snapshot.manifest);
- });
- return {...plan.report,publicationStrategy:'bounded_per_part',authorityPublished:false};
+ // Fail closed: independent bounded transactions cannot prove source immutability
+ // between the last part read and a canonical manifest commit. Stage parts only.
+ // A separately designed atomic finalizer or externally enforceable immutable
+ // source proof is required before this candidate can become canonical.
+ return {...plan.report,publicationStrategy:'bounded_per_part',publicationStatus:'staged_unverified',authorityPublished:false};
 }
