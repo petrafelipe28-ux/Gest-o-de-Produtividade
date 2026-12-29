@@ -64,7 +64,25 @@ Os seis itens concluídos continuam sendo **6/12 (50%)**. Sem deploy, leitura re
 
 ## Seguimento: preparação de acesso read-only por impersonação
 
-- `scripts/firestore-impersonation-probe.mjs` prepara duas operações distintas: teste de impersonação sem leitura e, depois, uma leitura limitada a no máximo um documento de supervisores, retornando apenas metadados agregados. O token e o conteúdo do documento não são impressos.
+- `scripts/firestore-impersonation-probe.mjs` prepara operações separadas: teste de impersonação sem leitura, leitura limitada a no máximo um documento de supervisores e inventário de contagens de coleções de primeiro nível. O token e o conteúdo dos documentos não são impressos. Contagens separadas não constituem snapshot global atômico.
 - `tests/firestore-impersonation-probe.test.mjs` testa isolamento de dados, alvo fixo, requisição única e falhas com dependências simuladas. Isso **não** comprova IAM, acesso real ou integridade de dados.
-- O ambiente desta execução não possui sessão Google Cloud conectada; nenhuma política IAM foi consultada ou alterada e nenhuma leitura de produção foi realizada. Persistem o erro de impersonação informado e a necessidade de validar a permissão efetiva antes de executar a leitura.
+- O ambiente desta execução não possui sessão Google Cloud conectada. O operador informou que uma consulta à política mostrou o papel Token Creator diretamente na conta de auditoria; em seguida informou `AUTENTICACAO_OK` e uma leitura que retornou um documento na primeira página de supervisores. Trata-se de evidência transmitida pelo operador, não de verificação direta por este ambiente. Nenhuma política IAM foi alterada nesta execução.
 - O relatório de uma única página não é contagem nem auditoria completa. As entregas permanecem 6/12; congelamento global e rollback seguem não homologados.
+
+## Evidência de inventário agregado informada pelo operador
+
+Em `2026-12-29T18:16:29.806303+00:00`, o operador informou o resultado de consultas de contagem de primeiro nível, somente leitura, autenticadas por impersonação no projeto `cd-produtividade`, banco `(default)`. Esta execução não teve acesso direto ao Cloud Shell para verificar o resultado de forma independente.
+
+| Coleção | Documentos declarados na resposta |
+| --- | ---: |
+| `supervisores` | 8 |
+| `separadores` | 19 |
+| `lancamentos`, `tempos_ociosos`, `tempos_operacao`, `reinicios_produtividade` | 0 cada |
+| `_operational_v1` | 0 |
+| `_migration_caixas_stage` | 5000 |
+| `_migration_compact_caixas` | 58 |
+| `_migration_operational_archive` | 8 |
+| `_migration_receipts` | 23 |
+| `_canonical_caixas_snapshots`, `_launch_snapshots`, `config` | 0 cada |
+
+As contagens são consultas independentes, não um snapshot global; não incluem subcoleções e não comprovam conteúdo, integridade nem equivalência. Os 58 e 8 documentos compactos/arquivo **não** são contagens de caixas ou lançamentos. A ausência de documentos nas coleções operacionais de primeiro nível impede concluir a recuperação, mas não prova perda: o arquivo preliminar e outras fontes autorizadas ainda precisam ser inspecionados. Nenhum dado foi escrito.

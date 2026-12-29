@@ -22,3 +22,16 @@ test('invalid modes, credential failures, malformed results and access denial fa
  await assert.rejects(probe({mode:'sample',tokenProvider:async()=>'x',request:async()=>({ok:false,status:403})}),/LEITURA_FIRESTORE_FALHOU_403/);
  await assert.rejects(probe({mode:'sample',tokenProvider:async()=>'x',request:async()=>({ok:true,json:async()=>({documents:[{},{}]})})}),/RESPOSTA_INVALIDA/);
 });
+test('inventory uses only fixed read-only aggregation queries and suppresses partial reports on failure',async()=>{
+ const seen=[];
+ const report=await probe({mode:'inventory',tokenProvider:async()=>'synthetic-token',request:async(url,options)=>{
+  seen.push({url,options});return {ok:true,json:async()=>[{result:{aggregateFields:{n:{integerValue:'3'}}}}]};
+ }});
+ assert.equal(seen.length,14);assert.equal(report.readRequests,14);assert.equal(report.counts.supervisores,3);
+ assert.ok(seen.every(item=>item.options.method==='POST'&&item.url.endsWith('documents:runAggregationQuery')));
+ assert.ok(seen.every(item=>JSON.parse(item.options.body).structuredAggregationQuery.aggregations[0].count));
+ assert.doesNotMatch(JSON.stringify(report),/synthetic-token/);
+ let count=0;
+ await assert.rejects(probe({mode:'inventory',tokenProvider:async()=>'x',request:async()=>++count===2?{ok:false,status:403}:{ok:true,json:async()=>[{result:{aggregateFields:{n:{integerValue:'1'}}}}]}}),/LEITURA_FIRESTORE_FALHOU_403/);
+ assert.equal(count,2);
+});
