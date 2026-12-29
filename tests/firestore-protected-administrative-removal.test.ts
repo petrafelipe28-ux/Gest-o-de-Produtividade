@@ -16,3 +16,24 @@ test('conexao protegida produz relatorio e bloqueia retirada sem autorizacao ou 
  await assert.rejects(service.remove(input,{stagingAuthorized:true,sharePointReady:false}),
   /FIRESTORE_OPERATIONAL_SHAREPOINT_NOT_READY/);
 });
+
+test('comprovante legado impede retirada mesmo com autorizacao e SharePoint sinalizados',async()=>{
+ let writes=0;
+ const legacy={id:'legacy_receipt_123456',fingerprint:'a'.repeat(64),
+  response:{lancamentos:[{id:'l1'}]}};
+ const repo=createOperationalRepository({
+  async read(collection:string){return {revision:1,rows:collection==='confirmacoes_lancamentos'?[legacy]:[]};},
+  async compareAndSwap(){writes++;throw Error('UNEXPECTED_WRITE');},
+  async compareAndSwapBatch(){writes++;throw Error('UNEXPECTED_WRITE');}
+ } as never);
+ const service=createProtectedAdministrativeRemoval(repo);
+ const report=await service.report();
+ assert.equal(report.compatible,false);
+ assert.equal(report.unsupportedCount,1);
+ assert.deepEqual(report.reasons,{UNSUPPORTED_RECEIPT_SHAPE:1});
+ const input={operationId:'admin_123456789012345',operatorId:'op',ids:['l1'],
+  expectedRevisions:{lancamentos:1,indices_deduplicacao:1,confirmacoes_lancamentos:1,auditorias_retiradas:1}};
+ await assert.rejects(service.remove(input,{stagingAuthorized:true,sharePointReady:true}),
+  /FIRESTORE_OPERATIONAL_RECEIPT_PREFLIGHT_FAILED/);
+ assert.equal(writes,0);
+});
