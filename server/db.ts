@@ -2,6 +2,7 @@ import {resourceBudget} from './resourceBudgetManager';
 import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
 import {readFreshBootstrap} from './firestoreFreshBootstrap';
+import {assertFreshBootstrapTarget} from './firestoreFreshBootstrapTarget';
 import {readStableSupervisorRoster,assertSupervisorDocumentIdentity,assertSupervisorRosterUnchanged} from './firestoreSupervisorRoster.ts';
 import {readStableOperationalBootstrap,assertOperationalBootstrapUnchanged} from './firestoreOperationalBootstrapRead.ts';
 import {recoverBoxesSnapshot} from './launchSnapshotRecovery.ts';
@@ -528,11 +529,7 @@ class Database {
    * This prepares the in-memory model only. Server startup remains fenced until
    * all operational writers have been migrated and tested end-to-end. */
   private async initializeFreshFirestore():Promise<boolean>{
-    if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:18082'||
-       process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:19099'||
-       process.env.FIRESTORE_BACKEND_PROJECT_ID!=='demo-cd-validation'){
-      throw Object.assign(Error('FIRESTORE_ONLY_EMULATOR_REQUIRED'),{code:'FIRESTORE_ONLY_EMULATOR_REQUIRED'});
-    }
+    assertFreshBootstrapTarget();
     const client=getFirestoreDb();
     if(!client)throw Error('Firestore indisponível para inicialização nova.');
     const supervisor=await readFreshBootstrap({
