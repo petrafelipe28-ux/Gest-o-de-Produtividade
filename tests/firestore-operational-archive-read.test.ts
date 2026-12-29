@@ -5,6 +5,7 @@ import {readStagedOperationalArchive} from '../server/firestoreOperationalArchiv
 import {encrypt} from '../scripts/cd-migration-operational-archive.mjs';
 import {auditEncryptedArchive} from '../scripts/cd-migration-archive-audit.mjs';
 import {migrationFixture} from '../scripts/cd-migration-self-test.mjs';
+import {reconcile} from '../scripts/cd-migration-reconcile.mjs';
 
 const sha=(x:string)=>createHash('sha256').update(x).digest('hex');
 const password='synthetic-archive-password-123456';
@@ -60,4 +61,25 @@ test('reject unbounded archive metadata before reading parts',async()=>{
  const f=fixture(),manifest=f.data.get(f.root) as object;
  f.data.set(f.root,{...manifest,parts:181});
  await assert.rejects(readStagedOperationalArchive(f.reader,f.digest),/ARCHIVE_MANIFEST_INVALID/);
+});
+
+test('archive content reconciles all six operational categories without exposing secrets',async()=>{
+ const f=fixture(),archive=await readStagedOperationalArchive(f.reader,f.digest);
+ const {snapshot}=migrationFixture(2);
+ const entries=reconcile(snapshot).records;
+ const names=['supervisores','separadores','lancamentos','tempos_operacao','tempos_ociosos','reinicios_produtividade'];
+ const operational=Object.fromEntries(names.map(name=>[name,entries.filter((entry:{collection:string})=>entry.collection===name).map((entry:{data:unknown})=>entry.data)]));
+ const report=auditEncryptedArchive(archive,password,operational);
+ assert.equal(report.operationalComparison.complete,true);
+ assert.equal(report.operationalComparison.matchingCollections,6);
+ assert.equal(report.authorityReady,false);
+ assert.equal(JSON.stringify(report).includes('preserve-synthetic-hash'),false);
+ const corrupt={...operational,lancamentos:[{id:'launch-0',itens:999}]};
+ const changed=auditEncryptedArchive(archive,password,corrupt);
+ assert.equal(changed.operationalComparison.complete,false);
+ assert.deepEqual(changed.operationalComparison.mismatchedCollections,['lancamentos']);
+ assert.equal(changed.authorityReady,false);
+ const missing=auditEncryptedArchive(archive,password,{...operational,supervisores:undefined});
+ assert.equal(missing.operationalComparison.complete,false);
+ assert.deepEqual(missing.operationalComparison.mismatchedCollections,['supervisores']);
 });
