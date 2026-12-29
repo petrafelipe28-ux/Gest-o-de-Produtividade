@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {planCompactBoxPromotion,publishBoxCandidate,type PromotionStore} from '../server/firestoreBoxesPromotion.ts';
+import {planCompactBoxPromotion,publishBoxCandidate,publishBoxCandidateScalable,type PromotionStore} from '../server/firestoreBoxesPromotion.ts';
 
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 function fixture(rows=[{kind:'base',row:{id:'a',caixa:'c1',pedido:'p1',itens:1}}]){
@@ -82,5 +82,23 @@ test('publication rejects forged candidate before any writes',async()=>{
  const before=f.data.size;
  await assert.rejects(publishBoxCandidate(f.store,forged),/PROMOTION_PLAN_DIVERGENCE/);
  assert.equal(f.data.size,before);
+ assert.equal([...f.data.keys()].some(path=>path.startsWith('_canonical_caixas_snapshots/')),false);
+});
+
+test('scalable candidate publication succeeds without global verification transaction',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const largeReport={...plan,report:{...plan.report,verificationWithinLimit:false,verificationBytes:9_000_000}};
+ const result=await publishBoxCandidateScalable(f.store,largeReport);
+ assert.equal(result.publicationStrategy,'bounded_per_part');
+ assert.equal(result.authorityPublished,false);
+ await publishBoxCandidateScalable(f.store,largeReport);
+ assert.equal(f.data.get('_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest).digest,plan.snapshot.manifest.digest);
+ assert.equal([...f.data.keys()].some(path=>path.startsWith('config/')),false);
+});
+test('scalable publisher refuses source mutation before committing manifest',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const key='_migration_compact_caixas/'+f.digest+'-p0';
+ f.data.set(key,{...f.data.get(key),payload:'[]'});
+ await assert.rejects(publishBoxCandidateScalable(f.store,plan),/PROMOTION_SOURCE_CHANGED/);
  assert.equal([...f.data.keys()].some(path=>path.startsWith('_canonical_caixas_snapshots/')),false);
 });
