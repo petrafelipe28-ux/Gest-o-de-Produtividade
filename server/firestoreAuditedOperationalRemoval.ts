@@ -57,7 +57,21 @@ export function createAuditedOperationalRemovalService(repository:Repository){
    }catch(error){
     if((error as {code?:string})?.code!=='FIRESTORE_OPERATIONAL_CONFLICT')throw error;
     const latest=await repository.load('auditorias_retiradas');
-    const replay=(latest.rows as Audit[]).find(row=>row.id===operationId);
+    // A conflicting writer may have changed the ledger: validate the entire
+   // authoritative snapshot before accepting a replay, not only the winner ID.
+   const latestAudits=latest.rows as Audit[];
+   if(latestAudits.some(row=>!row||typeof row!=='object'||Array.isArray(row)||
+      typeof row.id!=='string'||typeof row.fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(row.fingerprint)||
+      !Array.isArray(row.removed)||typeof row.operatorId!=='string'||!Array.isArray(row.ids)||
+      row.ids.some(id=>typeof id!=='string'||!id)||new Set(row.ids).size!==row.ids.length||
+      row.removed.length!==row.ids.length||
+      row.removed.some(item=>!item||typeof item!=='object'||Array.isArray(item)||
+       typeof item.id!=='string'||item.separador_id!==row.operatorId)||
+      JSON.stringify([...row.ids].sort())!==JSON.stringify(row.removed.map(item=>item.id).sort())||
+      createHash('sha256').update(JSON.stringify([row.operatorId,[...row.ids].sort()])).digest('hex')!==row.fingerprint)||
+      new Set(latestAudits.map(row=>row.id)).size!==latestAudits.length)
+    throw Error('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
+   const replay=latestAudits.find(row=>row.id===operationId);
     if(!replay)throw error;
     if(replay.fingerprint!==fingerprint)throw Error('FIRESTORE_OPERATIONAL_REMOVAL_ID_REUSED');
     return {replayed:true,removed:structuredClone(replay.removed)};
