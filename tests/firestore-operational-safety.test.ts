@@ -152,3 +152,15 @@ test('launch deletion uses authoritative Firestore rows and revisions',async()=>
  assert.match(method,/expectedRevision:times\.revision/);
  assert.doesNotMatch(method,/planFreshLaunchDeletion\(this\.data\.lancamentos/);
 });
+
+test('launch edits refresh authoritative Firestore state and reject stale revisions',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ const section=source.slice(source.indexOf('private async refreshLaunchesForFirestoreEdit'),source.indexOf('public resetToSeeds()'));
+ assert.match(section,/repository\.load\('lancamentos'\)/);
+ assert.match(section,/repository\.load\('separadores'\)/);
+ assert.match(section,/if\(firestoreOnlyRequested\(\)\)await this\.refreshLaunchesForFirestoreEdit\(\)/);
+ assert.match(section,/current\.revision!==expected/);
+ assert.match(section,/JSON\.stringify\(current\.rows\)!==JSON\.stringify\(this\.data\.lancamentos\)/);
+ assert.match(section,/repository\.replace\('lancamentos',current\.revision,nextRows\)/);
+});
