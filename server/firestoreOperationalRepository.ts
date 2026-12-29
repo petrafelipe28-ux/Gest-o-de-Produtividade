@@ -108,7 +108,7 @@ export function createOperationalRepository(storage:OperationalStorage){
    expectedRevisions:{tempos_operacao:number;reinicios_produtividade:number;estados_atividade:number;separadores:number};
    times:unknown[];resets:unknown[];states:unknown[];separadores:unknown[];resetRecord:Record<string,unknown>;
    removedTimeIds:string[];affectedOperatorIds:string[];updatedAt:string;
-  }):Promise<{tempos_operacao:OperationalSnapshot;reinicios_produtividade:OperationalSnapshot;estados_atividade:OperationalSnapshot}>{
+  }):Promise<{tempos_operacao:OperationalSnapshot;reinicios_produtividade:OperationalSnapshot;estados_atividade:OperationalSnapshot;separadores:OperationalSnapshot}>{
    if(!input||!Array.isArray(input.times)||!Array.isArray(input.resets)||!Array.isArray(input.states)||!Array.isArray(input.separadores)||!Array.isArray(input.removedTimeIds)||!Array.isArray(input.affectedOperatorIds)||typeof input.updatedAt!=='string'||!Number.isFinite(Date.parse(input.updatedAt))||
       !input.resetRecord||typeof input.resetRecord!=='object'||Array.isArray(input.resetRecord)||
       typeof input.resetRecord.id!=='string'||!input.resetRecord.id||
@@ -162,7 +162,7 @@ export function createOperationalRepository(storage:OperationalStorage){
     {collection:'estados_atividade',expectedRevision:input.expectedRevisions.estados_atividade,rows:nextStates},
     {collection:'separadores',expectedRevision:input.expectedRevisions.separadores,rows:input.separadores}
    ]);
-   return {tempos_operacao:committed.tempos_operacao,reinicios_produtividade:committed.reinicios_produtividade,estados_atividade:committed.estados_atividade};
+   return {tempos_operacao:committed.tempos_operacao,reinicios_produtividade:committed.reinicios_produtividade,estados_atividade:committed.estados_atividade,separadores:committed.separadores};
   },
   async replaceBatch(changes:ReadonlyArray<{collection:OperationalCollection;expectedRevision:number;rows:unknown[]}>):Promise<Record<string,OperationalSnapshot>>{
    if(!Array.isArray(changes)||changes.length<2||changes.length>OPERATIONAL_COLLECTIONS.length||!storage.compareAndSwapBatch)throw Error('FIRESTORE_OPERATIONAL_BATCH_UNAVAILABLE');
