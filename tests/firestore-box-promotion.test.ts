@@ -90,9 +90,11 @@ test('scalable candidate publication succeeds without global verification transa
  const largeReport={...plan,report:{...plan.report,verificationWithinLimit:false,verificationBytes:9_000_000}};
  const result=await publishBoxCandidateScalable(f.store,largeReport);
  assert.equal(result.publicationStrategy,'bounded_per_part');
+ assert.equal(result.publicationStatus,'staged_unverified');
  assert.equal(result.authorityPublished,false);
  await publishBoxCandidateScalable(f.store,largeReport);
- assert.equal(f.data.get('_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest).digest,plan.snapshot.manifest.digest);
+ assert.equal(f.data.has('_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest),false);
+ assert.ok(f.data.has('_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest+'-p0'));
  assert.equal([...f.data.keys()].some(path=>path.startsWith('config/')),false);
 });
 test('scalable publisher refuses source mutation before committing manifest',async()=>{
@@ -132,7 +134,8 @@ test('scalable publisher handles 57 compact parts without a large transaction',a
  assert.equal(result.publicationStrategy,'bounded_per_part');
  assert.ok(maxReads<=2,'each transaction reads no more than two documents');
  assert.ok(transactions>=count);
- assert.equal(data.get('_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest).count,1140);
+ assert.equal(data.has('_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest),false);
+ assert.equal(data.get('_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest+'-p0').snapshot,plan.snapshot.manifest.digest);
 });
 
 test('scalable publisher detects source mutation during candidate staging',async()=>{
@@ -165,3 +168,23 @@ test('scalable publisher rejects conflicting candidate part without publishing m
 
 // Include full-scale synthetic volume coverage in the existing CI test entrypoint.
 import './firestore-box-promotion-volume.test.ts';
+
+test('scalable publisher never commits a canonical manifest even if source changes after its final read',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const source='_migration_compact_caixas/'+f.digest+'-p0';
+ const target='_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest;
+ let sourceReads=0;
+ const store:PromotionStore={
+  transaction:f.store.transaction,
+  read:async path=>{
+   const result=await f.store.read(path);
+   if(path===source&&++sourceReads===2)
+    f.data.set(source,{...result,payload:'[]'});
+   return result;
+  }
+ };
+ const report=await publishBoxCandidateScalable(store,plan);
+ assert.equal(report.publicationStatus,'staged_unverified');
+ assert.equal(f.data.has(target),false);
+ assert.ok(f.data.has(target+'-p0'));
+});
