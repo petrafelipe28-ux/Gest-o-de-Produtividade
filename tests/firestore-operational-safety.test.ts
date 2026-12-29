@@ -45,20 +45,21 @@ test('confirmation is atomic, idempotent and rejects reused identifiers',async()
 test('reset updates times, audit and operator state in one atomic batch',async()=>{
  const storage=fakeStorage(),repo=createOperationalRepository(storage);
  await repo.replace('tempos_operacao',0,[{id:'t1'},{id:'t2'}]);
+ await repo.replace('separadores',0,[{id:'op1',nome:'Operador 1',ativo:true},{id:'op2',nome:'Operador 2',ativo:true}]);
  await repo.replace('estados_atividade',0,[{operadorId:'op1',status:'encerrado'},{operadorId:'op2',status:'encerrado'}]);
  const result=await repo.prepareResetAndCommit({
-  expectedRevisions:{tempos_operacao:1,reinicios_produtividade:0,estados_atividade:1},
-  times:[{id:'t1'},{id:'t2'}],resets:[],states:[{operadorId:'op1',status:'encerrado'},{operadorId:'op2',status:'encerrado'}],
-  resetRecord:{id:'reset1'},removedTimeIds:['t1'],affectedOperatorIds:['op1'],updatedAt:'2026-12-28T00:00:00.000Z'
+  expectedRevisions:{tempos_operacao:1,reinicios_produtividade:0,estados_atividade:1,separadores:1},
+  separadores:[{id:'op1',nome:'Operador 1',ativo:true},{id:'op2',nome:'Operador 2',ativo:true}],times:[{id:'t1'},{id:'t2'}],resets:[],states:[{operadorId:'op1',status:'encerrado'},{operadorId:'op2',status:'encerrado'}],
+  resetRecord:{id:'reset1',tipoEscopo:'individual',colaboradorId:'op1',colaboradoresAfetados:[{id:'op1',nome:'Operador 1'}]},removedTimeIds:['t1'],affectedOperatorIds:['op1'],updatedAt:'2026-12-28T00:00:00.000Z'
  });
  assert.deepEqual(result.tempos_operacao.rows,[{id:'t2'}]);
  assert.equal((result.estados_atividade.rows[0] as {status:string}).status,'ativo');
  assert.equal((result.estados_atividade.rows[1] as {status:string}).status,'encerrado');
  assert.equal(result.reinicios_produtividade.rows.length,1);
  await assert.rejects(repo.prepareResetAndCommit({
-  expectedRevisions:{tempos_operacao:1,reinicios_produtividade:0,estados_atividade:1},
-  times:[{id:'t1'},{id:'t2'}],resets:[],states:[{operadorId:'op1',status:'encerrado'}],
-  resetRecord:{id:'reset2'},removedTimeIds:['t1'],affectedOperatorIds:['op1'],updatedAt:'2026-12-28T00:00:00.000Z'
+  expectedRevisions:{tempos_operacao:1,reinicios_produtividade:0,estados_atividade:1,separadores:1},
+  separadores:[{id:'op1',nome:'Operador 1',ativo:true},{id:'op2',nome:'Operador 2',ativo:true}],times:[{id:'t1'},{id:'t2'}],separadores:[{id:'op1',nome:'Operador 1',ativo:true},{id:'op2',nome:'Operador 2',ativo:true}],resets:[],states:[{operadorId:'op1',status:'encerrado'}],
+  resetRecord:{id:'reset2',tipoEscopo:'individual',colaboradorId:'op1',colaboradoresAfetados:[{id:'op1',nome:'Operador 1'}]},removedTimeIds:['t1'],affectedOperatorIds:['op1'],updatedAt:'2026-12-28T00:00:00.000Z'
  }),/FIRESTORE_OPERATIONAL_CONFLICT/);
  assert.equal((await repo.load('reinicios_produtividade')).rows.length,1);
 });
@@ -66,10 +67,11 @@ test('reset updates times, audit and operator state in one atomic batch',async()
 test('reset rejects incomplete caller snapshots and preserves every collection',async()=>{
  const storage=fakeStorage(),repo=createOperationalRepository(storage);
  await repo.replace('tempos_operacao',0,[{id:'t1'},{id:'t2'}]);
+ await repo.replace('separadores',0,[{id:'op1',nome:'Operador 1',ativo:true},{id:'op2',nome:'Operador 2',ativo:true}]);
  await repo.replace('estados_atividade',0,[{operadorId:'op1',status:'encerrado'}]);
- const base={expectedRevisions:{tempos_operacao:1,reinicios_produtividade:0,estados_atividade:1},
+ const base={expectedRevisions:{tempos_operacao:1,reinicios_produtividade:0,estados_atividade:1,separadores:1},
   resets:[],states:[{operadorId:'op1',status:'encerrado'}],
-  resetRecord:{id:'reset2'},removedTimeIds:['t1'],affectedOperatorIds:['op1'],
+  resetRecord:{id:'reset2',tipoEscopo:'individual',colaboradorId:'op1',colaboradoresAfetados:[{id:'op1',nome:'Operador 1'}]},removedTimeIds:['t1'],affectedOperatorIds:['op1'],
   updatedAt:'2026-12-28T00:00:00.000Z'};
  await assert.rejects(repo.prepareResetAndCommit({...base,times:[{id:'t1'}]}),
   /FIRESTORE_OPERATIONAL_RESET_SNAPSHOT_MISMATCH/);
