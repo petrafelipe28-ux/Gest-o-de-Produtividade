@@ -33,7 +33,7 @@ test('operational revisions reject stale writes without changing persisted rows'
 
 test('confirmation is atomic, idempotent and rejects reused identifiers',async()=>{
  const storage=fakeStorage(),repo=createOperationalRepository(storage);
- const input={id:'confirmation_test_0001',fingerprint:'a'.repeat(64),lancamentos:[{id:'l1'}],tempos:[{id:'t1'}],expectedRevisions:{lancamentos:0,tempos_operacao:0,confirmacoes_lancamentos:0},response:{ok:true}};
+ const input={id:'confirmation_test_0001',fingerprint:'a'.repeat(64),lancamentos:[{id:'l1'}],tempos:[{id:'t1'}],expectedRevisions:{lancamentos:0,tempos_operacao:0,confirmacoes_lancamentos:0},response:{lancamentos:[{id:'l1'}],ok:true}};
  assert.deepEqual((await repo.confirmBatch(input)).replayed,false);
  assert.deepEqual((await repo.confirmBatch(input)).replayed,true);
  await assert.rejects(repo.confirmBatch({...input,fingerprint:'b'.repeat(64)}),/FIRESTORE_OPERATIONAL_CONFIRMATION_ID_REUSED/);
