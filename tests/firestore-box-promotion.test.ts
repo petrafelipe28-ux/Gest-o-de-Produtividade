@@ -173,18 +173,22 @@ test('scalable publisher never commits a canonical manifest even if source chang
  const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
  const source='_migration_compact_caixas/'+f.digest+'-p0';
  const target='_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest;
- let sourceReads=0;
+ let changed=false;
  const store:PromotionStore={
   transaction:f.store.transaction,
   read:async path=>{
    const result=await f.store.read(path);
-   if(path===source&&++sourceReads===2)
-    f.data.set(source,{...result,payload:'[]'});
+   // Mutate source just after its final recheck, while destination is read.
+   if(!changed&&path===target+'-p0'){
+    changed=true;
+    f.data.set(source,{...f.data.get(source),payload:'[]'});
+   }
    return result;
   }
  };
  const report=await publishBoxCandidateScalable(store,plan);
  assert.equal(report.publicationStatus,'staged_unverified');
+ assert.equal(changed,true);
  assert.equal(f.data.has(target),false);
  assert.ok(f.data.has(target+'-p0'));
 });
