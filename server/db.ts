@@ -2,7 +2,7 @@ import {resourceBudget} from './resourceBudgetManager';
 import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
 import {readFreshBootstrap} from './firestoreFreshBootstrap';
-import {readStableSupervisorRoster} from './firestoreSupervisorRoster.ts';
+import {readStableSupervisorRoster,assertSupervisorDocumentIdentity} from './firestoreSupervisorRoster.ts';
 import {readStableOperationalBootstrap} from './firestoreOperationalBootstrapRead.ts';
 import {recoverBoxesSnapshot} from './launchSnapshotRecovery.ts';
 import {reconcileBootstrapBoxes} from './firestoreBootstrapBoxes.ts';
@@ -550,7 +550,7 @@ class Database {
     const supervisors=await readStableSupervisorRoster({
       list:async()=>{
         const snapshot=await getDocsFromServer(collection(client,'supervisores'));
-        return snapshot.docs.map(entry=>({...entry.data(),id:entry.id}) as any);
+        return snapshot.docs.map(entry=>assertSupervisorDocumentIdentity(entry.id,entry.data()));
       }
     },supervisor);
     const fresh=generateInitialData();
