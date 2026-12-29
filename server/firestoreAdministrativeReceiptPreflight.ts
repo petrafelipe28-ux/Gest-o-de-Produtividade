@@ -94,12 +94,45 @@ export async function buildAdministrativeRemovalReadinessReport(repository:{
  let indexFailureReason:string|undefined;
  try {validateOperationalIndexSnapshot(snapshots[0].rows as any,snapshots[1].rows as any);}
  catch(error){indexCompatible=false;indexFailureReason=error instanceof Error?error.message:'FIRESTORE_OPERATIONAL_CORRUPT_INDEX';}
+ // Reconcile historical removals against receipt provenance, without exposing row payloads.
+ const receiptRemoved=new Map<string,string>();
+ let provenanceCompatible=true;
+ let provenanceFailureReason:string|undefined;
+ for(const receipt of snapshots[2].rows as any[]){
+  if(!receipt||!Array.isArray(receipt.removedRows))continue;
+  for(const row of receipt.removedRows){
+   if(!row||typeof row.id!=='string'||receiptRemoved.has(row.id)){
+    provenanceCompatible=false;provenanceFailureReason='DUPLICATE_REMOVED_PROVENANCE';break;
+   }
+   receiptRemoved.set(row.id,JSON.stringify(row));
+  }
+  if(!provenanceCompatible)break;
+ }
+ const auditRemoved=new Map<string,string>();
+ if(provenanceCompatible&&audits.compatible){
+  for(const audit of snapshots[3].rows as any[]){
+   for(const row of audit.removed){
+    if(auditRemoved.has(row.id)){
+     provenanceCompatible=false;provenanceFailureReason='DUPLICATE_AUDIT_REMOVAL';break;
+    }
+    auditRemoved.set(row.id,JSON.stringify(row));
+   }
+   if(!provenanceCompatible)break;
+  }
+ }
+ if(provenanceCompatible&&audits.compatible&&receipts.compatible){
+  if(receiptRemoved.size!==auditRemoved.size||
+     [...receiptRemoved].some(([id,row])=>auditRemoved.get(id)!==row)){
+   provenanceCompatible=false;provenanceFailureReason='AUDIT_RECEIPT_PROVENANCE_MISMATCH';
+  }
+ }
  const reasons:Record<string,number>={};
  for(const item of receipts.unsupported)reasons[item.reason||'UNKNOWN']=(reasons[item.reason||'UNKNOWN']||0)+1;
  const revisions=Object.fromEntries(names.map((name,i)=>[name,snapshots[i].revision]));
  const counts=Object.fromEntries(names.map((name,i)=>[name,snapshots[i].rows.length]));
  return {readyForRemoval:false,reason:'PRODUCTION_GUARD_AND_SHAREPOINT_PENDING',
   indexCompatible,indexFailureReason,auditCompatible:audits.compatible,
+  provenanceCompatible,provenanceFailureReason,
   auditFailureReason:'reason' in audits?audits.reason:undefined,
   receiptCompatible:receipts.compatible,receiptUnsupported:receipts.unsupported.length,
   receiptReasons:reasons,duplicateReceiptIds:receipts.duplicateIds,revisions,counts};
