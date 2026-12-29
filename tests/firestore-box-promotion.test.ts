@@ -162,4 +162,6 @@ test('scalable publisher rejects conflicting candidate part without publishing m
  await assert.rejects(publishBoxCandidateScalable(f.store,plan),/PROMOTION_DESTINATION_CONFLICT/);
  assert.equal(f.data.has(target),false);
 });
-\n// Include full-scale synthetic volume coverage in the existing CI test entrypoint.\nimport './firestore-box-promotion-volume.test.ts';\n
+
+// Include full-scale synthetic volume coverage in the existing CI test entrypoint.
+import './firestore-box-promotion-volume.test.ts';
