@@ -19,6 +19,6 @@ test('Firestore-only guard precedes Redis client construction',async()=>{
 });
 test('unfinished empty-database mode fails before backend initialization or listener',async()=>{
  const source=await readFile('server.ts','utf8'),start=source.indexOf('async function startServer()');
- const guard=source.indexOf('firestoreOnlyRequested()',start),identity=source.indexOf("runStartupStage('firebase_identity'",start),listener=source.indexOf('app.listen(',start);
+ const guard=source.indexOf('assertFirestoreOnlyStartupSafe()',start),identity=source.indexOf("runStartupStage('firebase_identity'",start),listener=source.indexOf('app.listen(',start);
  assert(start>=0&&guard>start&&guard<identity&&guard<listener);
 });

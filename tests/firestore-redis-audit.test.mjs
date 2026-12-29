@@ -24,3 +24,8 @@ test('removed edit and delete guards do not regress',()=>{
  assert.equal(ids.has('FS-002'),false);
  assert.equal(ids.has('FS-003'),false);
 });
+test('audit reports the active Firestore-only startup blocker at its actual location',()=>{
+ const blocker=report().findings.find(item=>item.id==='FS-001');
+ assert.equal(blocker?.file,'server/firestoreStartupPolicy.ts');
+ assert.equal(blocker?.severity,'critical');
+});

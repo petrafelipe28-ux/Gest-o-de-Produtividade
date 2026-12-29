@@ -318,6 +318,7 @@ class Database {
   private intervalosExcluidos = new Set<string>();
 
   public async atualizarExclusoesIntervalos(): Promise<void> {
+    if (firestoreOnlyRequested()) throw Object.assign(Error('FIRESTORE_ONLY_INTERVAL_EXCLUSIONS_NOT_READY'), {code:'FIRESTORE_ONLY_INTERVAL_EXCLUSIONS_NOT_READY'});
     const registros = await carregarExclusoesIntervalos();
 
     this.intervalosExcluidos = new Set(
@@ -4218,6 +4219,7 @@ class Database {
     intervaloId?: string;
     administradorId: string;
   }): Promise<{ quantidade: number }> {
+    if (firestoreOnlyRequested()) throw Object.assign(Error('FIRESTORE_ONLY_INTERVAL_EXCLUSIONS_NOT_READY'), {code:'FIRESTORE_ONLY_INTERVAL_EXCLUSIONS_NOT_READY'});
     const administrador = this.data.supervisores.find(
       pessoa => pessoa.id === params.administradorId
     );
