@@ -10,7 +10,19 @@ const token=execFileSync('gcloud',['auth','print-access-token'],{encoding:'utf8'
 const expected='b0b6e270f584d2d3a564535ffe66bd792dc431ddd2c066dfeacfafab710bde06';
 const apply=process.argv.includes('--apply');
 if(process.argv.some(x=>x!=='--apply'&&x!==process.argv[0]&&x!==process.argv[1]))throw Error('UNKNOWN_ARGUMENT');
-const hash=v=>createHash('sha256').update(typeof v==='string'?v:JSON.stringify(v)).digest('hex');
+const stable=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)
+ ?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
+const hash=v=>createHash('sha256').update(typeof v==='string'?v:stable(v)).digest('hex');
+function decode(v){
+ if('stringValue'in v)return v.stringValue;
+ if('integerValue'in v)return Number(v.integerValue);
+ if('doubleValue'in v)return v.doubleValue;
+ if('booleanValue'in v)return v.booleanValue;
+ if('nullValue'in v)return null;
+ if('arrayValue'in v)return (v.arrayValue.values||[]).map(decode);
+ if('mapValue'in v)return Object.fromEntries(Object.entries(v.mapValue.fields||{}).map(([k,x])=>[k,decode(x)]));
+ throw Error('UNSUPPORTED_FIRESTORE_VALUE');
+}
 function value(v){
  if(v===null)return {nullValue:null};
  if(typeof v==='string')return {stringValue:v};
@@ -77,7 +89,7 @@ for(const page of pages){
    Number(field(doc,'rowCount','integerValue'))!==page.rows.length||
    Number(field(doc,'bytes','integerValue'))!==page.bytes)throw Error('STAGED_PAGE_CONFLICT_'+page.id);
   // Metadata alone is not enough: compare all existing row content.
-  if(hash(doc.fields?.rows)!==hash(value(page.rows)))throw Error('STAGED_PAGE_CONTENT_CONFLICT_'+page.id);
+  if(!doc.fields?.rows||hash(decode(doc.fields.rows))!==hash(page.rows))throw Error('STAGED_PAGE_CONTENT_CONFLICT_'+page.id);
   existing++;continue;
  }
  const fields={sourceDigest:expected,sha256:page.sha256,rowCount:page.rows.length,bytes:page.bytes,rows:page.rows};
