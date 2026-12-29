@@ -4145,7 +4145,7 @@ class Database {
 
     const affected=new Set(colaboradoresAfetados.map(c=>c.id));
     if(firestoreOnlyRequested()){
-      const names=['tempos_operacao','reinicios_produtividade','estados_atividade'] as const;
+      const names=['tempos_operacao','reinicios_produtividade','estados_atividade','separadores'] as const;
       const client=getFirestoreDb();
       if(!client)throw Error('FIRESTORE_OPERATIONAL_UNAVAILABLE');
       const repository=createOperationalRepository(createFirestoreOperationalStorage(client));
@@ -4154,6 +4154,8 @@ class Database {
       const currentTimes=snapshots[0].rows as TempoOperacao[];
       const currentResets=snapshots[1].rows as RegistroReinicioProdutividade[];
       const currentStates=snapshots[2].rows as EstadoAtividadeOperador[];
+      // Abort if the roster changed after scope selection; the commit also CAS-protects it.
+      if(JSON.stringify(snapshots[3].rows)!==JSON.stringify(separadoresParaReinicio))throw Error('FIRESTORE_OPERATIONAL_RESET_SCOPE_MISMATCH');
       const removedTimeIds=currentTimes.filter(record=>{
         const timestamp=Date.parse(record.timestampConfirmacao);
         if(!Number.isFinite(timestamp))throw Error('FIRESTORE_OPERATIONAL_INVALID_TIME');
@@ -4161,14 +4163,15 @@ class Database {
         return timestamp<=nowMs&&day>=dataInicio&&day<=dataFim&&affected.has(record.operadorId);
       }).map(record=>record.id);
       const committed=await repository.prepareResetAndCommit({
-        expectedRevisions:{tempos_operacao:revisions[0]!,reinicios_produtividade:revisions[1]!,estados_atividade:revisions[2]!},
-        times:currentTimes,resets:currentResets,states:currentStates,
+        expectedRevisions:{tempos_operacao:revisions[0]!,reinicios_produtividade:revisions[1]!,estados_atividade:revisions[2]!,separadores:revisions[3]!},
+        times:currentTimes,resets:currentResets,states:currentStates,separadores:snapshots[3].rows,
         resetRecord:reinicioRecord as unknown as Record<string,unknown>,removedTimeIds,affectedOperatorIds:[...affected],updatedAt:nowIso
       });
       for(const name of names)this.freshOperationalRevisions.set(name,committed[name].revision);
       this.data.tempos_operacao=committed.tempos_operacao.rows as typeof this.data.tempos_operacao;
       this.data.reinicios_produtividade=committed.reinicios_produtividade.rows as RegistroReinicioProdutividade[];
       this.data.estados_atividade=committed.estados_atividade.rows as EstadoAtividadeOperador[];
+      this.data.separadores=committed.separadores.rows as Separador[];
       return reinicioRecord;
     }
     if(firebasePrimaryTarget()){ 
