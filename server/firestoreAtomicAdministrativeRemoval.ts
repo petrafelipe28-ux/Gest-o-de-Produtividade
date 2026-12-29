@@ -27,9 +27,20 @@ export function createAtomicAdministrativeRemoval(repository:Repository){
   ]);
   const [live,index,receipts,audits]=snapshots;
   const fingerprint=createHash('sha256').update(JSON.stringify([operatorId,[...ids].sort()])).digest('hex');
+  if(audits.rows.some((r:any)=>!r||typeof r.id!=='string'||!r.id||
+     typeof r.fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(r.fingerprint)||
+     !Array.isArray(r.removed)||!Array.isArray(r.ids)||!Array.isArray(r.releasedAliases)||
+     typeof r.operatorId!=='string'||r.ids.length!==r.removed.length||
+     r.ids.some((id:unknown)=>typeof id!=='string')||
+     new Set(r.ids).size!==r.ids.length||
+     JSON.stringify([...r.ids].sort())!==JSON.stringify(r.removed.map((x:any)=>x?.id).sort())||
+     createHash('sha256').update(JSON.stringify([r.operatorId,[...r.ids].sort()])).digest('hex')!==r.fingerprint)||
+     new Set(audits.rows.map((r:any)=>r.id)).size!==audits.rows.length)
+   fail('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
   const existing=audits.rows.find((r:any)=>r?.id===operationId) as any;
   if(existing){
    if(existing.fingerprint!==fingerprint)fail('FIRESTORE_OPERATIONAL_REMOVAL_ID_REUSED');
+   if(!Array.isArray(existing.removed)||existing.removed.length!==ids.length)fail('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
    // No replay without checking all four ledgers and their revision consistency.
    if(Object.entries(rev).some(([name,value])=>snapshots[
     ['lancamentos','indices_deduplicacao','confirmacoes_lancamentos','auditorias_retiradas'].indexOf(name)
@@ -52,11 +63,28 @@ export function createAtomicAdministrativeRemoval(repository:Repository){
    fail('FIRESTORE_OPERATIONAL_CORRUPT_INDEX');
   const updated=structuredClone(receipts.rows) as Receipt[];
   const found=new Set<string>();
+  const receiptIds=new Set<string>();
+  const historicalIds=new Set<string>();
   for(const receipt of updated){
    if(!receipt||typeof receipt.id!=='string'||typeof receipt.fingerprint!=='string'||
       !Array.isArray(receipt.rows)||!Array.isArray(receipt.response?.lancamentos)||
       (receipt.removedRows!==undefined&&!Array.isArray(receipt.removedRows)))
     fail('FIRESTORE_OPERATIONAL_CORRUPT_RECEIPTS');
+   if(!/^[a-zA-Z0-9_-]{16,100}$/.test(receipt.id)||
+      !/^[a-f0-9]{64}$/.test(receipt.fingerprint)||receiptIds.has(receipt.id)||
+      receipt.rows.some(r=>!r||typeof r.id!=='string'||!r.id)||
+      receipt.response.lancamentos.some(r=>!r||typeof r.id!=='string'||!r.id)||
+      new Set(receipt.rows.map(r=>r.id)).size!==receipt.rows.length||
+      new Set(receipt.response.lancamentos.map(r=>r.id)).size!==receipt.response.lancamentos.length||
+      receipt.rows.length!==receipt.response.lancamentos.length||
+      receipt.rows.some(r=>JSON.stringify(receipt.response.lancamentos.find(x=>x.id===r.id))!==JSON.stringify(r))||
+      (receipt.removedRows||[]).some(r=>!r||typeof r.id!=='string'||!r.id)||
+      [...receipt.rows,...(receipt.removedRows||[])].some(r=>{
+       if(historicalIds.has(r.id))return true;
+       historicalIds.add(r.id);return false;
+      }))
+    fail('FIRESTORE_OPERATIONAL_CORRUPT_RECEIPTS');
+   receiptIds.add(receipt.id);
    const matches=receipt.rows.filter(r=>selected.has(r.id));
    if(!matches.length)continue;
    const responseIds=new Set(receipt.response.lancamentos.map(r=>r.id));
