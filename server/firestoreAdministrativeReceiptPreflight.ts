@@ -1,0 +1,36 @@
+/** Read-only migration gate for historical confirmation shapes.
+ * No conversion, write, or silent repair: unsupported receipts block activation. */
+export type ReceiptCompatibility={compatible:boolean;reason?:string;id?:string};
+export function checkAdministrativeReceiptCompatibility(value:unknown):ReceiptCompatibility{
+ if(!value||typeof value!=='object'||Array.isArray(value))return {compatible:false,reason:'INVALID_RECEIPT'};
+ const receipt=value as Record<string,any>;
+ if(typeof receipt.id!=='string'||!/^[a-zA-Z0-9_-]{16,100}$/.test(receipt.id))
+  return {compatible:false,reason:'INVALID_ID'};
+ if(typeof receipt.fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(receipt.fingerprint))
+  return {compatible:false,reason:'INVALID_FINGERPRINT',id:receipt.id};
+ if(!Array.isArray(receipt.rows)||!receipt.response||!Array.isArray(receipt.response.lancamentos))
+  return {compatible:false,reason:'UNSUPPORTED_RECEIPT_SHAPE',id:receipt.id};
+ if(receipt.removedRows!==undefined&&!Array.isArray(receipt.removedRows))
+  return {compatible:false,reason:'INVALID_REMOVAL_HISTORY',id:receipt.id};
+ const rows=receipt.rows as Array<Record<string,unknown>>;
+ const response=receipt.response.lancamentos as Array<Record<string,unknown>>;
+ const removed=(receipt.removedRows||[]) as Array<Record<string,unknown>>;
+ if([...rows,...response,...removed].some(row=>!row||typeof row!=='object'||Array.isArray(row)||
+   typeof row.id!=='string'||!row.id)||
+   rows.length!==response.length||
+   new Set(rows.map(row=>row.id)).size!==rows.length||
+   new Set(response.map(row=>row.id)).size!==response.length||
+   new Set([...rows,...removed].map(row=>row.id)).size!==rows.length+removed.length||
+   rows.some(row=>JSON.stringify(response.find(item=>item.id===row.id))!==JSON.stringify(row)))
+  return {compatible:false,reason:'INCONSISTENT_RECEIPT',id:receipt.id};
+ return {compatible:true,id:receipt.id};
+}
+export function auditAdministrativeReceiptCompatibility(receipts:readonly unknown[]){
+ if(!Array.isArray(receipts))throw Error('FIRESTORE_OPERATIONAL_CORRUPT_RECEIPTS');
+ const results=receipts.map(checkAdministrativeReceiptCompatibility);
+ const ids=results.filter(item=>item.id).map(item=>item.id);
+ const duplicates=new Set(ids).size!==ids.length;
+ return {compatible:!duplicates&&results.every(item=>item.compatible),
+  checked:results.length,unsupported:results.filter(item=>!item.compatible),
+  duplicateIds:duplicates};
+}
