@@ -41,6 +41,10 @@ export async function planCompactBoxPromotion(reader:Reader,id:string,overlayRec
 /** Emulator caller only: immutable create-only parts, then a transaction verifies both
  * source and candidate and creates the manifest. It does not publish an authority. */
 export async function publishBoxCandidate(store:PromotionStore,plan:Awaited<ReturnType<typeof planCompactBoxPromotion>>){
+ // Never trust a caller-supplied report flag to authorize a transaction.
+ const actualBytes=Buffer.byteLength(stable([plan.source.manifest,...plan.source.parts,plan.snapshot.manifest,...plan.snapshot.parts]));
+ const actualDocuments=plan.source.parts.length+plan.snapshot.parts.length+2;
+ if(actualBytes>8_000_000||actualDocuments>400||!plan.report.verificationWithinLimit)throw Error('PROMOTION_ATOMIC_VERIFICATION_LIMIT');
  // Reject modified plans before any write, independently of the dry-run report.
  const sourceRows=await recoverCompactCaixas(plan.source.manifest,async index=>{
   const part=plan.source.parts[index];if(!part)throw Error('PROMOTION_SOURCE_PART_MISSING');return part;
@@ -49,10 +53,6 @@ export async function publishBoxCandidate(store:PromotionStore,plan:Awaited<Retu
  const expectedSnapshot=buildPartitionedSnapshot(sourceRows.items,'boxes',1,expectedRevision);
  if(stable(expectedSnapshot.manifest)!==stable(plan.snapshot.manifest)||
     stable(expectedSnapshot.parts)!==stable(plan.snapshot.parts))throw Error('PROMOTION_PLAN_DIVERGENCE');
- // Never trust a caller-supplied report flag to authorize a transaction.
- const actualBytes=Buffer.byteLength(stable([plan.source.manifest,...plan.source.parts,plan.snapshot.manifest,...plan.snapshot.parts]));
- const actualDocuments=plan.source.parts.length+plan.snapshot.parts.length+2;
- if(actualBytes>8_000_000||actualDocuments>400||!plan.report.verificationWithinLimit)throw Error('PROMOTION_ATOMIC_VERIFICATION_LIMIT');
  const source=`_migration_compact_caixas/${plan.source.manifest.digest}`;
  const target=`_canonical_caixas_snapshots/${plan.snapshot.manifest.digest}`;
  // Reject an existing incompatible manifest before creating any candidate parts.
