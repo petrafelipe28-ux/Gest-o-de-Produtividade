@@ -192,3 +192,13 @@ test('scalable publisher never commits a canonical manifest even if source chang
  assert.equal(f.data.has(target),false);
  assert.ok(f.data.has(target+'-p0'));
 });
+
+test('scalable staging refuses a preexisting matching canonical manifest',async()=>{
+ const f=fixture(),plan=await planCompactBoxPromotion(f.store,f.digest,0);
+ const target='_canonical_caixas_snapshots/'+plan.snapshot.manifest.digest;
+ f.data.set(target,structuredClone(plan.snapshot.manifest));
+ const before=f.data.size;
+ await assert.rejects(publishBoxCandidateScalable(f.store,plan),/PROMOTION_CANONICAL_MANIFEST_PRESENT/);
+ assert.equal(f.data.size,before);
+ assert.equal(f.data.has(target+'-p0'),false);
+});
