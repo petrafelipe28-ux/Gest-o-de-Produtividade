@@ -33,6 +33,15 @@ export function createAuditedOperationalRemovalService(repository:Repository){
       JSON.stringify([...row.ids].sort())!==JSON.stringify(row.removed.map(item=>item.id).sort())||
       createHash('sha256').update(JSON.stringify([row.operatorId,[...row.ids].sort()])).digest('hex')!==row.fingerprint)||new Set(audits.map(row=>row.id)).size!==audits.length)
     throw Error('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
+   // Never replay a ledger whose release plan disagrees with the removed rows.
+   for(const row of audits){
+    if(!Array.isArray(row.releasedAliases)||
+       row.removed.some(item=>typeof item.caixa!=='string'||typeof item.pedido!=='string'))
+     throw Error('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
+    const expected=prepareOperationalAliasRelease(row.removed as Array<Row & {caixa:string;pedido:string}>,row.ids);
+    if(JSON.stringify(row.releasedAliases)!==JSON.stringify(expected))
+     throw Error('FIRESTORE_OPERATIONAL_CORRUPT_AUDIT');
+   }
    const prior=audits.find(row=>row.id===operationId);
    if(prior){
     if(prior.fingerprint!==fingerprint)throw Error('FIRESTORE_OPERATIONAL_REMOVAL_ID_REUSED');
