@@ -13,7 +13,8 @@ import {OPERATIONAL_COLLECTIONS} from '../server/firestoreOperationalRepository.
 import {readStableOperationalBootstrap} from '../server/firestoreOperationalBootstrapRead.ts';
 import {buildPartitionedSnapshot,recoverBoxesSnapshot} from '../server/launchSnapshotRecovery.ts';
 import {reconcileBootstrapBoxes} from '../server/firestoreBootstrapBoxes.ts';
-import {readStableSupervisorRoster} from '../server/firestoreSupervisorRoster.ts';
+import {readStableSupervisorRoster,assertSupervisorDocumentIdentity} from '../server/firestoreSupervisorRoster.ts';
+import {readFreshBootstrap} from '../server/firestoreFreshBootstrap.ts';
 
 test('Firestore Emulator: required box snapshot must exist before recovery',async(t)=>{
  const address=process.env.FIRESTORE_EMULATOR_HOST;
@@ -269,5 +270,58 @@ test('Firestore Emulator: supervisor roster retains every account and fails on c
   }},admin),/FIRESTORE_SUPERVISOR_ROSTER_CHANGED/);
   const changed=await list();
   assert.equal(changed.find(s=>s.id===existing.id)?.passwordHash,'mutated','read-only reconciliation must not rewrite accounts');
+ }finally{await terminate(db);await deleteApp(app);}
+});
+
+test('Firestore Emulator: combined bootstrap rehearsal uses persisted boxes, candidate and complete supervisor roster',async t=>{
+ const address=process.env.FIRESTORE_EMULATOR_HOST;
+ if(!address){t.skip('emulator required');return;}
+ const [host,portText]=address.split(':');
+ if(host!=='127.0.0.1'||!Number.isSafeInteger(Number(portText))||Number(portText)<=0)
+  throw Error('FIRESTORE_EMULATOR_ISOLATION_REQUIRED');
+ const projectId='demo-combined-bootstrap-'+process.pid;
+ const app=initializeApp({apiKey:'emulator-only',projectId},'combined-bootstrap-'+process.pid);
+ const db=getFirestore(app);connectFirestoreEmulator(db,host,Number(portText));
+ const admin={id:'sup_bootstrap_'+'c'.repeat(64),name:'Admin',email:'admin-combined@example.test',role:'administrador',passwordHash:'h1',passwordSalt:'s1'};
+ const operator={id:'sup-operator',name:'Supervisor',email:'supervisor-combined@example.test',role:'supervisor',passwordHash:'h2',passwordSalt:'s2'};
+ try{
+  const repo=createOperationalRepository(createFirestoreOperationalStorage(db));
+  const boxes=[{id:'box-1',caixa:'CX-100',pedido:'P-100',itens:2}];
+  const lancamentos=[{id:'launch-1',caixa:'CX-100',pedido:'P-100',itens:2,separador_id:'op-1',data:'2026-12-29'}];
+  for(const name of OPERATIONAL_COLLECTIONS){
+   await repo.replace(name,0,name==='caixas_base'?boxes:name==='lancamentos'?lancamentos:[]);
+  }
+  await setDoc(doc(db,'supervisores',admin.id),admin);
+  await setDoc(doc(db,'supervisores',operator.id),operator);
+  await setDoc(doc(db,'config','firestore_only_bootstrap_v1'),{version:1,supervisorId:admin.id});
+  const candidate=buildPartitionedSnapshot(boxes,'boxes',1,'combined-bootstrap');
+  const root='_canonical_caixas_snapshots';
+  await setDoc(doc(db,root,candidate.manifest.digest),candidate.manifest);
+  for(let i=0;i<candidate.parts.length;i++)
+   await setDoc(doc(db,root,candidate.manifest.digest+'-p'+i),candidate.parts[i]);
+  const boot=await readFreshBootstrap({
+   marker:async()=>{const snap=await getDoc(doc(db,'config','firestore_only_bootstrap_v1'));return snap.exists()?snap.data() as any:null},
+   supervisor:async id=>{const snap=await getDoc(doc(db,'supervisores',id));return snap.exists()?snap.data() as any:null}
+  });
+  const supervisors=await readStableSupervisorRoster({list:async()=>{
+   const snap=await getDocsFromServer(collection(db,'supervisores'));
+   return snap.docs.map(entry=>assertSupervisorDocumentIdentity(entry.id,entry.data()));
+  }},boot);
+  const recovered=await readStableOperationalBootstrap(repo);
+  const manifestDoc=await getDoc(doc(db,root,candidate.manifest.digest));
+  assert.ok(manifestDoc.exists());
+  const restored=await recoverBoxesSnapshot(manifestDoc.data(),async index=>{
+   const part=await getDoc(doc(db,root,candidate.manifest.digest+'-p'+index));
+   if(!part.exists())throw Error('FIRESTORE_BOX_CANDIDATE_PART_MISSING');
+   return part.data();
+  });
+  assert.deepEqual(reconcileBootstrapBoxes(recovered.find(x=>x.name==='caixas_base')!.snapshot.rows as typeof boxes,restored),boxes);
+  assert.equal(supervisors.length,2);
+  assert.equal(supervisors.find(s=>s.id===operator.id)?.passwordHash,operator.passwordHash);
+  assert.deepEqual(recovered.find(x=>x.name==='lancamentos')!.snapshot.rows,lancamentos);
+  assert.deepEqual(await readStableOperationalBootstrap(repo),recovered,'rehearsal cannot mutate operational state');
+  await repo.replace('caixas_base',1,[{...boxes[0],itens:99}]);
+  const changed=await readStableOperationalBootstrap(repo);
+  assert.throws(()=>reconcileBootstrapBoxes(changed.find(x=>x.name==='caixas_base')!.snapshot.rows as typeof boxes,restored),/FIRESTORE_BOX_CANDIDATE_OPERATIONAL_CONFLICT/);
  }finally{await terminate(db);await deleteApp(app);}
 });
