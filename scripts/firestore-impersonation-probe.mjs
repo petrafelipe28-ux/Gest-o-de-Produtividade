@@ -14,11 +14,12 @@ const collections=['supervisores','separadores','lancamentos','tempos_ociosos','
 
 /** Auth check or one bounded read. The credential and document payload never leave this function. */
 export async function probe({mode,tokenProvider,request,now=()=>new Date()}){
- if(!['auth','sample','inventory','staging'].includes(mode))throw Error('MODO_INVALIDO');
+ if(!['auth','sample','inventory','staging','roster'].includes(mode))throw Error('MODO_INVALIDO');
  const token=await tokenProvider();
  if(typeof token!=='string'||!token.trim()||/[\r\n]/.test(token.trim()))throw Error('IMPERSONACAO_FALHOU');
  if(mode==='auth')return {status:'AUTENTICACAO_OK',principal,project,readRequests:0};
  if(mode==='staging')return verifyStaging(token.trim(),request,now);
+ if(mode==='roster')return verifyRosters(token.trim(),request,now);
  if(mode==='inventory'){
   const counts={};
   for(const collection of collections){
@@ -47,6 +48,39 @@ const n=(fields,key)=>{
  if(typeof value!=='string'||!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value)))throw Error('STAGING_INVALIDO');
  return Number(value);
 };
+async function verifyRosters(token,request,now){
+ const definitions=[
+  {collection:'supervisores',fields:['id','name','email','role']},
+  {collection:'separadores',fields:['id','nome','ativo']}
+ ];
+ const totals={};let reads=0;
+ for(const definition of definitions){
+  const ids=new Set(),emails=new Set();let next='',pages=0,total=0,invalid=0,duplicateEmails=0;
+  do{
+   if(++pages>10)throw Error('CADASTRO_LIMITE');
+   const mask=definition.fields.map(field=>'mask.fieldPaths='+encodeURIComponent(field)).join('&');
+   const query=`${definition.collection}?pageSize=100&${mask}`+(next?'&pageToken='+encodeURIComponent(next):'');
+   const response=await request(documentBase+query,{method:'GET',headers:{Authorization:`Bearer ${token}`},redirect:'error',signal:AbortSignal.timeout(30000)});reads++;
+   if(!response.ok)throw Error('LEITURA_FIRESTORE_FALHOU_'+response.status);
+   const body=await response.json(),documents=body?.documents??[];
+   if(!Array.isArray(documents)||documents.length>100||typeof (body?.nextPageToken??'')!=='string')throw Error('CADASTRO_RESPOSTA_INVALIDA');
+   for(const doc of documents){
+    const fields=doc?.fields,pathId=typeof doc?.name==='string'?doc.name.split('/').at(-1):'',id=s(fields,'id');
+    let valid=!!pathId&&typeof id==='string'&&id===pathId&&!ids.has(id);ids.add(id);
+    if(definition.collection==='supervisores'){
+     const email=s(fields,'email'),name=s(fields,'name'),role=s(fields,'role');
+     valid=valid&&typeof email==='string'&&!!email.trim()&&typeof name==='string'&&!!name.trim()&&typeof role==='string'&&!!role.trim();
+     if(typeof email==='string'&&email.trim()){const key=email.trim().toLowerCase();if(emails.has(key))duplicateEmails++;emails.add(key);}
+    }else valid=valid&&typeof s(fields,'nome')==='string'&&!!s(fields,'nome').trim()&&typeof fields?.ativo?.booleanValue==='boolean';
+    if(!valid)invalid++;total++;
+   }
+   next=body.nextPageToken??'';
+  }while(next);
+  totals[definition.collection]={documents:total,invalid,duplicateEmails,pages};
+ }
+ return {status:'CADASTROS_DIAGNOSTICADOS',principal,project,database:'(default)',at:now().toISOString(),
+  collections:totals,scope:'masked_fields_single_pass_not_atomic',identityProvider:'not_checked',credentials:'not_read',readRequests:reads,writes:0};
+}
 async function verifyStaging(token,request,now){
  let reads=0;
  async function get(path){
@@ -105,9 +139,9 @@ function getToken(){
 }
 async function main(){
  const args=process.argv.slice(2);
- if(args.length!==1||!['--check-auth','--sample','--inventory','--verify-staging'].includes(args[0]))throw Error('MODO_INVALIDO');
- const report=await probe({mode:args[0]==='--sample'?'sample':args[0]==='--inventory'?'inventory':args[0]==='--verify-staging'?'staging':'auth',tokenProvider:getToken,request:fetch});
+ if(args.length!==1||!['--check-auth','--sample','--inventory','--verify-staging','--verify-rosters'].includes(args[0]))throw Error('MODO_INVALIDO');
+ const report=await probe({mode:args[0]==='--sample'?'sample':args[0]==='--inventory'?'inventory':args[0]==='--verify-staging'?'staging':args[0]==='--verify-rosters'?'roster':'auth',tokenProvider:getToken,request:fetch});
  console.log(JSON.stringify(report));
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
- main().catch(error=>{const code=String(error?.message||'');console.error(/^(MODO_INVALIDO|IMPERSONACAO_FALHOU|RESPOSTA_INVALIDA|STAGING_[A-Z_]+|LEITURA_FIRESTORE_FALHOU_\d{3})$/.test(code)?code:'SONDAGEM_FALHOU');process.exitCode=1;});
+ main().catch(error=>{const code=String(error?.message||'');console.error(/^(MODO_INVALIDO|IMPERSONACAO_FALHOU|RESPOSTA_INVALIDA|STAGING_[A-Z_]+|CADASTRO_[A-Z_]+|LEITURA_FIRESTORE_FALHOU_\d{3})$/.test(code)?code:'SONDAGEM_FALHOU');process.exitCode=1;});

@@ -62,3 +62,21 @@ test('staging audit checks parts and encrypted digest without publishing rows, t
  assert.doesNotMatch(JSON.stringify(report),/private|synthetic-token|synthetic-encrypted-payload/);
  corrupt=true;await assert.rejects(probe(input),/STAGING_PARTE_INVALIDA/);
 });
+test('roster diagnostics paginate and report only aggregate issues, never identity or credentials',async()=>{
+ const str=value=>({stringValue:value}),bool=value=>({booleanValue:value}),seen=[];
+ const supervisor=(id,email)=>({name:'root/'+id,fields:{id:str(id),name:str('private-name'),email:str(email),role:str('administrador'),passwordHash:str('private-hash'),passwordSalt:str('private-salt')}});
+ const request=async(url,options)=>{
+  seen.push({url,method:options.method});
+  const body=url.includes('/supervisores?')?(url.includes('pageToken=')?{documents:[supervisor('s2','USER@example.com')]}:{documents:[supervisor('s1','user@example.com')],nextPageToken:'opaque'}):
+   {documents:[{name:'root/op1',fields:{id:str('op1'),nome:str('private-operator'),ativo:bool(true)}}]};
+  return {ok:true,json:async()=>body};
+ };
+ const report=await probe({mode:'roster',tokenProvider:async()=>'private-token',request});
+ assert.equal(report.collections.supervisores.documents,2);assert.equal(report.collections.supervisores.duplicateEmails,1);
+ assert.equal(report.collections.supervisores.pages,2);assert.equal(seen.length,3);
+ assert.equal(report.collections.separadores.invalid,0);assert.equal(report.identityProvider,'not_checked');assert.equal(report.writes,0);
+ assert.ok(seen.every(item=>item.method==='GET'));
+ assert.ok(seen.every(item=>!item.url.includes('passwordHash')&&!item.url.includes('passwordSalt')));
+ assert.equal(report.credentials,'not_read');
+ assert.doesNotMatch(JSON.stringify(report),/private|example\.com|s1|s2/);
+});
