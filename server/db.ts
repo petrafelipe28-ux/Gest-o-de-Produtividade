@@ -2,7 +2,7 @@ import {resourceBudget} from './resourceBudgetManager';
 import {assertHybridOperationReady} from './hybridMode';
 import {firestoreOnlyRequested} from './firestoreOnlyConfig';
 import {readFreshBootstrap} from './firestoreFreshBootstrap';
-import {readStableSupervisorRoster,assertSupervisorDocumentIdentity} from './firestoreSupervisorRoster.ts';
+import {readStableSupervisorRoster,assertSupervisorDocumentIdentity,assertSupervisorRosterUnchanged} from './firestoreSupervisorRoster.ts';
 import {readStableOperationalBootstrap} from './firestoreOperationalBootstrapRead.ts';
 import {recoverBoxesSnapshot} from './launchSnapshotRecovery.ts';
 import {reconcileBootstrapBoxes} from './firestoreBootstrapBoxes.ts';
@@ -547,12 +547,13 @@ class Database {
     });
     // Fail closed on missing/changed accounts before publishing in-memory state.
     // Never substitute the bootstrap account for an existing supervisor roster.
-    const supervisors=await readStableSupervisorRoster({
+    const supervisorReader={
       list:async()=>{
         const snapshot=await getDocsFromServer(collection(client,'supervisores'));
         return snapshot.docs.map(entry=>assertSupervisorDocumentIdentity(entry.id,entry.data()));
       }
-    },supervisor);
+    };
+    const supervisors=await readStableSupervisorRoster(supervisorReader,supervisor);
     const fresh=generateInitialData();
     // O estado novo não herda exclusões de instalações históricas.
     fresh.deleted_separadores=[];
@@ -586,6 +587,9 @@ class Database {
         throw Error('FIRESTORE_BOX_CANDIDATE_NOT_COMMITTED_TO_OPERATIONAL');
       fresh.caixas_base=reconcileBootstrapBoxes(fresh.caixas_base,boxes) as CaixaBase[];
     }
+    // Catch supervisor writes that occur while other operational collections
+    // and the optional candidate are being recovered. Still not globally atomic.
+    await assertSupervisorRosterUnchanged(supervisorReader,supervisor,supervisors);
     // Publish revision tokens only after all required operational snapshots and the
     // optional canonical box candidate have passed their integrity checks.
     this.freshOperationalRevisions=recoveredRevisions;
