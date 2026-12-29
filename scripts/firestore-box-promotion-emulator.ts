@@ -1,6 +1,6 @@
 import {initializeApp,deleteApp} from 'firebase/app';
 import {getFirestore,connectFirestoreEmulator,doc,getDocFromServer,runTransaction,terminate} from 'firebase/firestore';
-import {planCompactBoxPromotion,publishBoxCandidate,type PromotionStore} from '../server/firestoreBoxesPromotion.ts';
+import {planCompactBoxPromotion,publishBoxCandidateScalable,type PromotionStore} from '../server/firestoreBoxesPromotion.ts';
 
 async function main(){
  const args=process.argv.slice(2),id=args.find(x=>x.startsWith('--compact-id='))?.slice(13),receipts=args.find(x=>x.startsWith('--overlay-receipts='))?.slice(19);
@@ -19,7 +19,7 @@ async function main(){
  };
  try{
   const plan=await planCompactBoxPromotion(store,id,Number(receipts));
-  if(args.includes('--commit-emulator'))await publishBoxCandidate(store,plan);
+  if(args.includes('--commit-emulator'))await publishBoxCandidateScalable(store,plan);
   console.log(JSON.stringify({...plan.report,mode:args.includes('--commit-emulator')?'emulator_candidate':'dry_run',productionActivated:false}));
  }finally{await terminate(db);await deleteApp(app);}
 }
