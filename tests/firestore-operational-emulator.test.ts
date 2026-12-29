@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {initializeApp,deleteApp} from 'firebase/app';
-import {getFirestore,connectFirestoreEmulator,terminate,doc,setDoc,getDoc} from 'firebase/firestore';
+import {getFirestore,connectFirestoreEmulator,terminate,doc,setDoc,getDoc,collection,getDocsFromServer} from 'firebase/firestore';
 import {createOperationalRepository,createFirestoreOperationalStorage} from '../server/firestoreOperationalRepository.ts';
 import {createOperationalTransferService} from '../server/firestoreOperationalTransfer.ts';
 import {createOperationalRemovalService} from '../server/firestoreOperationalRemoval.ts';
@@ -13,6 +13,7 @@ import {OPERATIONAL_COLLECTIONS} from '../server/firestoreOperationalRepository.
 import {readStableOperationalBootstrap} from '../server/firestoreOperationalBootstrapRead.ts';
 import {buildPartitionedSnapshot,recoverBoxesSnapshot} from '../server/launchSnapshotRecovery.ts';
 import {reconcileBootstrapBoxes} from '../server/firestoreBootstrapBoxes.ts';
+import {readStableSupervisorRoster} from '../server/firestoreSupervisorRoster.ts';
 
 test('Firestore Emulator: required box snapshot must exist before recovery',async(t)=>{
  const address=process.env.FIRESTORE_EMULATOR_HOST;
@@ -239,5 +240,34 @@ test('Firestore Emulator: canonical box candidate is verified against operationa
   assert.deepEqual(after,before,'canonical candidate validation must not rewrite operational records');
   await assert.rejects(Promise.resolve().then(()=>reconcileBootstrapBoxes(boxes,[{...boxes[0],itens:999}])),/FIRESTORE_BOX_CANDIDATE_OPERATIONAL_CONFLICT/);
   assert.deepEqual(await readStableOperationalBootstrap(repo),before);
+ }finally{await terminate(db);await deleteApp(app);}
+});
+
+test('Firestore Emulator: supervisor roster retains every account and fails on concurrent mutation',async t=>{
+ const address=process.env.FIRESTORE_EMULATOR_HOST;
+ if(!address){t.skip('Firestore Emulator required; no production access');return;}
+ const [host,portText]=address.split(':');
+ if(host!=='127.0.0.1'||!Number.isSafeInteger(Number(portText))||Number(portText)<=0)
+  throw Error('FIRESTORE_EMULATOR_ISOLATION_REQUIRED');
+ const projectId='demo-supervisor-reconciliation-'+process.pid;
+ const app=initializeApp({apiKey:'emulator-only',projectId},'supervisor-reconciliation-'+process.pid);
+ const db=getFirestore(app);connectFirestoreEmulator(db,host,Number(portText));
+ const admin={id:'sup_bootstrap_'+ 'a'.repeat(64),name:'Admin',email:'admin@example.test',role:'administrador',passwordHash:'hash-a',passwordSalt:'salt-a'};
+ const existing={id:'sup-existing',name:'Existing',email:'existing@example.test',role:'supervisor',passwordHash:'hash-b',passwordSalt:'salt-b'};
+ try{
+  await Promise.all([setDoc(doc(db,'supervisores',admin.id),admin),setDoc(doc(db,'supervisores',existing.id),existing)]);
+  const list=async()=>{const snap=await getDocsFromServer(collection(db,'supervisores'));return snap.docs.map(d=>({...d.data(),id:d.id} as typeof admin));};
+  const recovered=await readStableSupervisorRoster({list},admin);
+  assert.equal(recovered.length,2);
+  assert.deepEqual(new Set(recovered.map(s=>s.id)),new Set([admin.id,existing.id]));
+  assert.equal(recovered.find(s=>s.id===existing.id)?.passwordHash,existing.passwordHash);
+  let pass=0;
+  await assert.rejects(readStableSupervisorRoster({list:async()=>{
+   const rows=await list();
+   if(++pass===1)await setDoc(doc(db,'supervisores',existing.id),{...existing,passwordHash:'mutated'});
+   return rows;
+  }},admin),/FIRESTORE_SUPERVISOR_ROSTER_CHANGED/);
+  const changed=await list();
+  assert.equal(changed.find(s=>s.id===existing.id)?.passwordHash,'mutated','read-only reconciliation must not rewrite accounts');
  }finally{await terminate(db);await deleteApp(app);}
 });
