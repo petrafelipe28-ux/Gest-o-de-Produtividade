@@ -34,6 +34,12 @@ export function calculateRanking(
   const relevantSeparadores = onlyActive 
     ? separadores.filter(s => s.ativo) 
     : separadores;
+  if (onlyActive) {
+    const activeIds = new Set(relevantSeparadores.map(s => s.id));
+    // Apply the same population to rows, aggregates and scores. Unknown
+    // operators cannot be assumed active and remain visible without the filter.
+    filtered = filtered.filter(l => activeIds.has(l.separador_id));
+  }
 
   // Group launches by separador_id
   const map = new Map<string, {

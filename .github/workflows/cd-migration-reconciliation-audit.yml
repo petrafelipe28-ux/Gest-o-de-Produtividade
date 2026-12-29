@@ -1,0 +1,33 @@
+name: CD Produtividade - read-only archive reconciliation
+on:
+  push:
+    branches: [migration/cd-produtividade-preflight]
+    paths:
+      - '.github/workflows/cd-migration-reconciliation-audit.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cd-migration-reconciliation-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Offline reconciliation and compact recovery failure tests
+        run: node --test tests/cd-migration-reconciliation.test.mjs tests/compact-caixas-recovery.test.mjs
+      - name: Verify compact root and one read-only legacy tombstone document; counts only
+        env:
+          CD_MIGRATION_CAPTURE_AUTHORIZED: ${{ secrets.CD_MIGRATION_CAPTURE_AUTHORIZED }}
+          CD_MIGRATION_ARCHIVE_PASSWORD: ${{ secrets.CD_MIGRATION_ARCHIVE_PASSWORD }}
+          CD_MIGRATION_FIREBASE_API_KEY: ${{ secrets.CD_MIGRATION_FIREBASE_API_KEY }}
+          CD_MIGRATION_FIREBASE_EMAIL: ${{ secrets.CD_MIGRATION_FIREBASE_EMAIL }}
+          CD_MIGRATION_FIREBASE_PASSWORD: ${{ secrets.CD_MIGRATION_FIREBASE_PASSWORD }}
+          CD_MIGRATION_COMPACT_OVERLAY_RECEIPTS: '5'
+        run: node scripts/cd-migration-operational-import.mjs --audit-compact --probe-old-deletions

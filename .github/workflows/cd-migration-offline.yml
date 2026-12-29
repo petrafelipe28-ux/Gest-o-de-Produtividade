@@ -1,0 +1,45 @@
+name: CD Produtividade - migration offline checks
+on:
+  push:
+    branches: [migration/cd-produtividade-preflight]
+    paths:
+      - 'scripts/cd-migration-*.mjs'
+      - '.github/workflows/cd-migration-offline.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax checks
+        run: |
+          node --check scripts/cd-migration-capture.mjs
+          node --check scripts/cd-migration-firebase-probe.mjs
+          node --check scripts/cd-migration-audit.mjs
+      - name: Firebase synthetic identity test
+        run: node scripts/cd-migration-firebase-probe.mjs --self-test
+      - name: Offline snapshot audit synthetic test
+        run: node scripts/cd-migration-audit.mjs --self-test
+      - name: Check capture plan without connecting
+        run: |
+          node scripts/cd-migration-capture.mjs > "$RUNNER_TEMP/cd-plan.json"
+          node --input-type=module -e 'import fs from "node:fs"; import assert from "node:assert/strict"; const p=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/cd-plan.json","utf8")); assert.equal(p.mode,"offline-plan"); assert.equal(p.destination,"cd-produtividade/(default)"); assert.equal(p.firestoreReads,0); assert.equal(p.firestoreWrites,0); assert.equal(p.requestCap,250); console.log("Offline capture plan OK");'
+      - name: Capture requires explicit pause
+        run: |
+          if CD_MIGRATION_PAUSED=no node scripts/cd-migration-capture.mjs --capture; then
+            echo "Capture unexpectedly allowed"
+            exit 1
+          fi
+
+      - name: Deterministic create-only batch planning
+        run: node scripts/cd-migration-batch-plan.mjs --self-test
+
+      - name: Synthetic reconciliation checks (no credentials or network)
+        run: node scripts/cd-migration-operational-import.mjs --self-test

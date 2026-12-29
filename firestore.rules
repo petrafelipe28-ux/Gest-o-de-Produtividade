@@ -2,13 +2,32 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Assumed access model: the application server is the only direct
+    // Firestore client. End users use the application API and are not granted
+    // direct access to operational records. The server signs in as this UID.
+    // Business schemas are validated below; internal journals are server-only.
+
     // =========================================================================
     // FUNÇÕES DE SEGURANÇA E VALIDAÇÃO GERAL
     // =========================================================================
 
     // 1. Exige autenticação ativa no Firebase Auth
     function isAuthenticated() {
-      return request.auth != null && request.auth.uid != null;
+      return request.auth != null &&
+        request.auth.uid == 'PLBc4nourMW6OsxipJWzVPop3Qg2';
+    }
+
+    // Bounded top-level shape for server-owned metadata and migration records.
+    function isValidBackendDocument(data) {
+      return data is map && data.keys().size() <= 100;
+    }
+
+    function isValidCaixaChange(data) {
+      return isValidBackendDocument(data) &&
+        'sequence' in data && data.sequence is int && data.sequence >= 0 &&
+        'revision' in data && isValidString(data.revision, 1, 100) &&
+        'items' in data && data.items is list && data.items.size() <= 2000 &&
+        'deletedIds' in data && data.deletedIds is list && data.deletedIds.size() <= 2000;
     }
 
     // Validação de texto com limites mínimo e máximo
@@ -118,71 +137,116 @@ service cloud.firestore {
     // =========================================================================
 
     match /supervisores/{supervisorId} {
-      allow read: if true;
-      allow create, update: if isValidSupervisor(request.resource.data);
-      allow delete: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidSupervisor(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /separadores/{separadorId} {
-      allow read: if true;
-      allow create, update: if isValidSeparador(request.resource.data);
-      allow delete: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidSeparador(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /caixas_base/{caixaId} {
-      allow read: if true;
-      allow create, update: if isValidCaixaBase(request.resource.data);
-      allow delete: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidCaixaBase(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /lancamentos/{lancamentoId} {
-      allow read: if true;
-      allow create, update: if isValidLancamento(request.resource.data);
-      allow delete: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidLancamento(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /tempos_ociosos/{tempoOciosoId} {
-      allow read: if true;
-      allow create, update: if isValidTempoOcioso(request.resource.data);
-      allow delete: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidTempoOcioso(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /tempos_operacao/{tempoOperacaoId} {
-      allow read, write: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidTempoOperacao(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /config/{configId} {
-      allow read, write: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /produtos/{produtoId} {
-      allow read: if true;
-      allow create, update: if isValidProduto(request.resource.data);
-      allow delete: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidProduto(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /reinicios_produtividade/{reinicioId} {
-      allow read: if true;
-      allow create, update: if isValidReinicio(request.resource.data);
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidReinicio(request.resource.data);
       allow delete: if false; // Preservação permanente para auditoria
     }
 
     match /_cache_snapshots/{docId} {
-      allow read, write: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /exclusoes_metricas_antigas/{exclusaoId} {
-      allow read, write: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+      allow delete: if isAuthenticated();
     }
 
     match /caixas_base_changes/{changeId} {
-      allow read: if true;
-      allow create, update: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidCaixaChange(request.resource.data);
       allow delete: if false; // Preservação permanente para auditoria e histórico de mudanças
     }
 
     match /zeragens_metricas/{zeragemId} {
-      allow read, write: if true;
+      allow read: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+      allow delete: if isAuthenticated();
+    }
+
+    // Migration tools use the same backend identity, bounded document shapes,
+    // and create-only preconditions. No public or end-user access is granted.
+    match /_migration_checks/{documentId} {
+      allow read, delete: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+    }
+    match /_migration_receipts/{documentId} {
+      allow read, delete: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+    }
+    match /_migration_budgets/{documentId} {
+      allow read, delete: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+    }
+    match /_migration_operational_archive/{documentId} {
+      allow read, delete: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+    }
+    match /_migration_compact_caixas/{documentId} {
+      allow read, delete: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+    }
+    match /_migration_caixas_stage/{documentId} {
+      allow read, delete: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+    }
+    match /_launch_snapshots/{documentId} {
+      allow read, delete: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
+    }
+    match /_canonical_caixas_snapshots/{documentId} {
+      allow read, delete: if isAuthenticated();
+      allow create, update: if isAuthenticated() && isValidBackendDocument(request.resource.data);
     }
 
     // Bloqueia qualquer outra coleção ou caminho não autorizado
