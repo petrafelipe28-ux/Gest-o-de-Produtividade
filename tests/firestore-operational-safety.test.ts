@@ -164,3 +164,14 @@ test('launch edits refresh authoritative Firestore state and reject stale revisi
  assert.match(section,/roster:\{revision:expectedRoster,rows:this\.data\.separadores\}/);
  assert.match(section,/runFreshEditWrite\(operation\)/);
 });
+
+test('Firestore-only box reads use recovered system boxes without Redis overlays',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ const method=source.slice(source.indexOf('public getCaixasBase(): CaixaBase[]'),source.indexOf('public getCaixasBaseStats():'));
+ assert.match(method,/if \(firestoreOnlyRequested\(\)\) return this\.data\.caixas_base;/);
+ assert.ok(method.indexOf('if (firestoreOnlyRequested())')<method.indexOf('combinarCaixasPendentes('));
+ const recovery=source.slice(source.indexOf('private async initializeMigratedFirestore()'),source.indexOf('private pendingLancamentosCount'));
+ assert.match(recovery,/this\.data=\{\.\.\.recovered\.data/);
+ assert.match(recovery,/this\.pendingCaixas=\[\];this\.primaryCaixas=\[\]/);
+});
