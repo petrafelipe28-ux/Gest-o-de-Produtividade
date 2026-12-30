@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {evaluateStartupPolicy,assertFirestoreOnlyStartupSafe} from '../server/firestoreStartupPolicy.ts';
 import {redisRequiredForStartup} from '../server/migrationAuthority.ts';
+import {assertFreshBootstrapTarget} from '../server/firestoreFreshBootstrapTarget.ts';
 
 test('fresh Firestore-only selects Firestore without Redis or legacy recovery portal',()=>{
  const env={FIRESTORE_ONLY:'true'};
@@ -30,4 +31,10 @@ test('real server uses policy and keeps startup blocker',async()=>{
  assert.match(source,/const firestorePrimary=startupPolicy\.firebasePrimary/);
  assert.match(source,/assertFirestoreOnlyStartupSafe\(\)/);
  assert.match(source,/startupPolicy\.allowsRedisRecoveryPortal/);
+});
+
+test('authorized production bootstrap UID matches the configured backend identity',()=>{
+ const env={FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_ALLOW_CLOUD:'true',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_BACKEND_DATABASE_ID:'(default)',FIRESTORE_BACKEND_UID:'1BpEc97g8WRY2aFzvomjwX1BPso2',FIRESTORE_BACKEND_API_KEY:'synthetic-key'};
+ assert.doesNotThrow(()=>assertFreshBootstrapTarget(env));
+ assert.throws(()=>assertFreshBootstrapTarget({...env,FIRESTORE_BACKEND_UID:'unapproved-user'}),{code:'FIRESTORE_ONLY_TARGET_NOT_AUTHORIZED'});
 });
