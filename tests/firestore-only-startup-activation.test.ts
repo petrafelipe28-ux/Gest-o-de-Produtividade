@@ -20,3 +20,16 @@ test('server recovery and writer lease follow the selected Firestore authority',
  assert.match(server,/if\(firestorePrimary\)return isFirestoreIdentityReady\(\) && hasFirestoreWriterLease\(\) && db\.hasRecoveredOperationalData\(\)/);
  assert.match(server,/if\(firestorePrimary\)await runStartupStage\('firebase_writer'/);
 });
+
+test('Firestore-only never invokes the Redis automatic picking reconciler',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ const start=source.indexOf('public async reconciliarPickingAutomatico()');
+ assert.ok(start>=0,'automatic picking entry point must exist');
+ const body=source.slice(start,source.indexOf('public async importarLoteContingencia(',start));
+ assert.match(body,/if\(firestoreOnlyRequested\(\)\)return \[\];/);
+ assert.ok(body.indexOf('if(firestoreOnlyRequested())return [];')<body.indexOf('resolvePickingBaseMissing('),
+  'Firestore-only guard must precede remote lookups');
+ assert.ok(body.indexOf('if(firestoreOnlyRequested())return [];')<body.indexOf('runLancamentosWrite('),
+  'Firestore-only guard must precede legacy journal writes');
+});
