@@ -63,3 +63,15 @@ test('Firestore-only confirmations commit before acknowledging and never invoke 
  assert.doesNotMatch(branch,/saveLancamentosToUpstash\(/);
  assert.doesNotMatch(branch,/commitContingencia\(/);
 });
+
+test('Firestore-only launch deletion atomically stages held DELETE events',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ const start=source.indexOf('public bulkDeleteLancamentos(ids: string[])');
+ const legacy=source.indexOf('    return this.runLancamentosWrite(',start);
+ assert.ok(start>=0&&legacy>start);
+ const branch=source.slice(start,legacy);
+ assert.match(branch,/makeEvent\(row,'DELETE'\)/);
+ assert.match(branch,/\],outboxEvents\);/);
+ assert.doesNotMatch(branch,/sharePointOutbox\.stage\(/);
+});
