@@ -14,7 +14,7 @@ service cloud.firestore {
     // 1. Exige autenticação ativa no Firebase Auth
     function isAuthenticated() {
       return request.auth != null &&
-        request.auth.uid == 'PLBc4nourMW6OsxipJWzVPop3Qg2';
+        request.auth.uid == '1BpEc97g8WRY2aFzvomjwX1BPso2';
     }
 
     // Bounded top-level shape for server-owned metadata and migration records.
