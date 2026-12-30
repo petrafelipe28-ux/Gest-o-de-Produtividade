@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
-import {checkMonitoringAccess,parseMonitoringIdentity} from '../server/firestoreMonitoringProbe.ts';
+import {checkMonitoringAccess,observeFirestoreMetrics,parseMonitoringIdentity} from '../server/firestoreMonitoringProbe.ts';
 
 const project='cd-produtividade';
 const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
@@ -30,4 +30,23 @@ test('monitoring probe only reads metric descriptors and never certifies a quota
 
 test('monitoring probe fails closed on denied permissions',async()=>{
  await assert.rejects(checkMonitoringAccess({project,credentialsJson:credentials,fetcher:async url=>String(url).includes('/token')?{ok:true,json:async()=>({access_token:'test'})}:{ok:false,status:403}}),/MONITORING_PERMISSION_DENIED/);
+});
+
+
+test('monitoring observations sum provider points but never certify a quota baseline',async()=>{
+ const usage=await observeFirestoreMetrics({project,credentialsJson:credentials,now:()=>Date.parse('2026-12-30T12:00:00Z'),fetcher:async(url)=>{
+  if(String(url).includes('/token'))return {ok:true,json:async()=>({access_token:'test-token'})};
+  return {ok:true,json:async()=>({timeSeries:[{points:[{value:{int64Value:'7'},interval:{endTime:'2026-12-30T11:00:00Z'}}]}]})};
+ }});
+ assert.equal(usage.day,'2026-12-30');
+ assert.equal(usage.observations.reads.reported,7);
+ assert.equal(usage.observations.writes.reported,7);
+ assert.equal(usage.observations.deletes.reported,7);
+ assert.equal(usage.quotaBaselineCertified,false);
+});
+
+test('empty monitoring series is unknown, not zero',async()=>{
+ const usage=await observeFirestoreMetrics({project,credentialsJson:credentials,now:()=>Date.parse('2026-12-30T12:00:00Z'),fetcher:async(url)=>String(url).includes('/token')?{ok:true,json:async()=>({access_token:'test'})}:{ok:true,json:async()=>({timeSeries:[]})}});
+ assert.equal(usage.observations.reads.reported,null);
+ assert.equal(usage.quotaBaselineCertified,false);
 });
