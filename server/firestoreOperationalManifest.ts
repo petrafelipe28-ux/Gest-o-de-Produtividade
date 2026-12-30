@@ -14,7 +14,11 @@ export interface ManifestStore {
  deletePage?(collection:string,id:string):Promise<void>;
  publishManifest(collection:string,expectedRevision:number,next:PageManifest):Promise<boolean>;
 }
-const digest=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// Firestore map field ordering is not guaranteed across SDK serialization.
+const stable=(value:unknown):string=>JSON.stringify(value,(_key,item)=>
+ item&&typeof item==='object'&&!Array.isArray(item)
+  ?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
+const digest=(value:unknown)=>createHash('sha256').update(stable(value)).digest('hex');
 function validateManifest(value:unknown):PageManifest {
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('FIRESTORE_MANIFEST_CORRUPT');
  const m=value as PageManifest;
