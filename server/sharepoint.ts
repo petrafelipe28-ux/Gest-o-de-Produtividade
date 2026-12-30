@@ -207,6 +207,7 @@ class SharePointService {
    * Dispara teste imediato para validar webhook
    */
   public async testConnection(url?: string): Promise<{ success: boolean; message: string }> {
+    if(process.env.SHAREPOINT_MIGRATION_ISOLATED==='true')return {success:false,message:'Sincronização SharePoint isolada para conciliação.'};
     const targetUrl = (typeof url === 'string' && url.trim()) || this.config.webhookUrl;
     if (!allowedWebhook(targetUrl)) {
       return { success: false, message: 'Informe um endereço HTTPS válido do Power Automate.' };
@@ -258,6 +259,7 @@ class SharePointService {
   }
 
   public async processQueue() {
+    if(process.env.SHAREPOINT_MIGRATION_ISOLATED==='true')return;
     if(this.getHistory&&this.config.enabled&&this.config.syncLancamentos&&allowedWebhook(this.config.webhookUrl))void resourceBudget.run('sharepoint-dispatch','optional',()=>sharePointOutbox.dispatch(this.config.webhookUrl,this.getHistory!));
     if (this.isProcessing || this.queue.length === 0 || !this.config.enabled || !allowedWebhook(this.config.webhookUrl)) {
       return;

@@ -1,0 +1,394 @@
+{
+  "ready": false,
+  "blockers": [
+    {
+      "id": "startup_guard",
+      "unresolved": true
+    },
+    {
+      "id": "operational_redis_consumers",
+      "unresolved": true,
+      "count": 91
+    },
+    {
+      "id": "durable_fresh_recovery",
+      "unresolved": true
+    },
+    {
+      "id": "emulator_e2e_evidence",
+      "unresolved": true,
+      "note": "Requires live emulator, login, CRUD and restart tests"
+    },
+    {
+      "id": "lint_build_evidence",
+      "unresolved": true,
+      "note": "Requires successful dependency install, lint and build"
+    }
+  ],
+  "redisConsumerLocations": [
+    {
+      "file": "server/db.ts",
+      "line": 9
+    },
+    {
+      "file": "server/db.ts",
+      "line": 21
+    },
+    {
+      "file": "server/db.ts",
+      "line": 26
+    },
+    {
+      "file": "server/db.ts",
+      "line": 116
+    },
+    {
+      "file": "server/db.ts",
+      "line": 117
+    },
+    {
+      "file": "server/db.ts",
+      "line": 118
+    },
+    {
+      "file": "server/db.ts",
+      "line": 479
+    },
+    {
+      "file": "server/db.ts",
+      "line": 510
+    },
+    {
+      "file": "server/db.ts",
+      "line": 824
+    },
+    {
+      "file": "server/db.ts",
+      "line": 846
+    },
+    {
+      "file": "server/db.ts",
+      "line": 850
+    },
+    {
+      "file": "server/db.ts",
+      "line": 882
+    },
+    {
+      "file": "server/db.ts",
+      "line": 885
+    },
+    {
+      "file": "server/db.ts",
+      "line": 905
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1043
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1044
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1045
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1489
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1540
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1563
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1588
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1613
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1672
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1685
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1718
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1741
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1755
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1760
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1811
+    },
+    {
+      "file": "server/db.ts",
+      "line": 1846
+    },
+    {
+      "file": "server/db.ts",
+      "line": 2593
+    },
+    {
+      "file": "server/db.ts",
+      "line": 3044
+    },
+    {
+      "file": "server/db.ts",
+      "line": 3059
+    },
+    {
+      "file": "server/db.ts",
+      "line": 3082
+    },
+    {
+      "file": "server/db.ts",
+      "line": 3097
+    },
+    {
+      "file": "server/db.ts",
+      "line": 4586
+    },
+    {
+      "file": "server/lancamentosContingencia.ts",
+      "line": 6
+    },
+    {
+      "file": "server/lancamentosContingencia.ts",
+      "line": 13
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 20
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 104
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 120
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 137
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 158
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 186
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 241
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 255
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 269
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 283
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 295
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 310
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 339
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 354
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 372
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 382
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 398
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 444
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 631
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 633
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 648
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 650
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 673
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 687
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 689
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 704
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 728
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 742
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 756
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 769
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 794
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 826
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 851
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 860
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 869
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 881
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 891
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 901
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 903
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 904
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 911
+    },
+    {
+      "file": "server/redis.ts",
+      "line": 912
+    },
+    {
+      "file": "server/redisPrimaryCaixas.ts",
+      "line": 10
+    },
+    {
+      "file": "server/sharepointOutbox.ts",
+      "line": 4
+    },
+    {
+      "file": "server/sharepointOutbox.ts",
+      "line": 20
+    },
+    {
+      "file": "server.ts",
+      "line": 16
+    },
+    {
+      "file": "server.ts",
+      "line": 30
+    },
+    {
+      "file": "server.ts",
+      "line": 84
+    },
+    {
+      "file": "server.ts",
+      "line": 196
+    },
+    {
+      "file": "server.ts",
+      "line": 206
+    },
+    {
+      "file": "server.ts",
+      "line": 1443
+    },
+    {
+      "file": "server.ts",
+      "line": 2604
+    },
+    {
+      "file": "server.ts",
+      "line": 2609
+    }
+  ]
+}

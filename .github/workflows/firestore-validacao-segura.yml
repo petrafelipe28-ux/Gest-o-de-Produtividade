@@ -1,0 +1,119 @@
+name: Firestore - validacao segura
+
+on:
+  push:
+    branches:
+      - validacao-firestore-only
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validar:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      FIRESTORE_ONLY: "false"
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v4
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Instalar dependencias
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Validar alvo Firestore-only autorizado
+        run: |
+          grep -q 'assertFreshBootstrapTarget(env)' server/firestoreStartupPolicy.ts
+          grep -q "firebasePrimaryTarget()&&!firestoreOnlyRequested()" server.ts
+      - name: Testar inicializacao sem Redis
+        run: npx tsx --test tests/firestore-only-startup-activation.test.ts
+      - name: Testes sinteticos de migracao
+        run: npm run migration:test
+      - name: Verificar bloqueios e auditoria Firestore-only
+        run: node --test tests/firestore-interval-exclusions-guard.test.mjs tests/firestore-redis-audit.test.mjs tests/firestore-only-no-redis.test.mjs tests/firestore-lancamento-edit-wiring.test.mjs tests/firestore-launch-edit-route.test.mjs
+      - name: Testar concorrencia de edicao de lancamentos
+        run: npx tsx --test tests/firestore-launch-edit-concurrency.test.ts
+      - name: Validar transacoes de manifestos
+        run: node --import tsx --test tests/firestore-manifest-activation.test.mjs
+      - name: Validar preparacao de caixas sem Redis
+        run: npx tsx --test tests/firestore-box-promotion.test.ts
+      - name: Validar sonda read-only de impersonacao
+        run: node --test tests/firestore-impersonation-probe.test.mjs
+      - name: Rejeitar snapshots operacionais ausentes
+        run: npx tsx --test tests/firestore-required-recovery.test.ts tests/firestore-db-operational-wiring.test.mjs
+      - name: Testes operacionais Firestore sem acesso a producao
+        run: npx tsx --test tests/firestore-operational-safety.test.ts tests/firestore-operational-mutations.test.ts tests/firestore-operational-transfer.test.ts tests/firestore-operational-removal.test.ts tests/firestore-operational-alias-release.test.ts tests/firestore-operational-index-integrity.test.ts tests/firestore-operational-index-confirmation.test.ts tests/firestore-atomic-administrative-removal.test.ts tests/firestore-atomic-administrative-removal-concurrency.test.ts tests/firestore-administrative-receipt-preflight.test.ts tests/firestore-operational-confirmation-provenance.test.ts tests/firestore-protected-administrative-removal.test.ts tests/firestore-administrative-full-report.test.ts
+      - name: Verificar reconciliacao de supervisores
+        run: npx tsx --test tests/firestore-supervisor-roster.test.ts
+      - name: Auditar arquivo operacional criptografado e integridade de staging
+        run: npx tsx --test tests/firestore-operational-archive-read.test.ts
+      - name: Testar bootstrap persistido e rejeicoes de consistencia
+        run: npx tsx --test tests/firestore-fresh-bootstrap.test.mjs tests/firestore-existing-supervisor-bootstrap.test.mjs tests/firestore-fresh-bootstrap-target.test.ts tests/firestore-operational-bootstrap-read.test.ts tests/firestore-bootstrap-boxes.test.ts tests/firestore-single-confirmation-provenance.test.mjs
+      - name: Testar snapshots de caixas paginados com CAS
+        run: npx tsx --test tests/firestore-paged-boxes.test.ts
+      - name: Testar gate somente leitura da virada Redis para Firestore
+        run: npx tsx --test tests/firestore-cutover-readonly-gate.test.ts
+      - name: Testar planejamento da publicacao operacional de caixas
+        run: npx tsx --test tests/firestore-box-promotion-plan.test.ts
+      - name: Testar conexao das caixas publicadas no projeto Firestore
+        run: npx tsx --test tests/firestore-paged-boxes-production.test.ts
+      - name: Testar isolamento da autoridade das caixas e outbox
+        run: npx tsx --test tests/firestore-paged-boxes-authority.test.ts
+      - name: Testar preflight de revisoes em lotes de manifestos
+        run: npx tsx --test tests/firestore-manifest-batch-preflight.test.ts
+      - name: Testar rejeicao antecipada de revisao obsoleta
+        run: npx tsx --test tests/firestore-manifest-preflight.test.ts
+      - name: Testar leitura paginada com concorrencia limitada
+        run: npx tsx --test tests/firestore-manifest-read-concurrency.test.ts
+      - name: Testar staging de paginas com concorrencia limitada
+        run: npx tsx --test tests/firestore-manifest-staging-concurrency.test.ts
+      - name: Testar exclusoes de intervalos no Firestore-only
+        run: npx tsx --test tests/firestore-interval-exclusions.test.ts
+      - name: Verificar leitor read-only de paginas de caixas
+        run: npx tsx --test tests/firestore-staged-box-reader.test.ts
+      - name: Verificar scripts Cloud Shell sem dependencias
+        run: |
+          node --check scripts/firestore-cloud-cutover-audit.mjs
+          node --check scripts/firestore-verify-compact-caixas.mjs
+          node --check scripts/firestore-stage-immutable-caixas.mjs
+          node --check scripts/firestore-verify-staged-caixas.mjs
+          node --check scripts/firestore-bootstrap-nonbox-operational.mjs
+          node --check scripts/firestore-reconcile-redis-boxes.mjs
+          node --check scripts/firestore-verify-reconciled-caixas.mjs
+          node --check scripts/firestore-link-existing-admin.mjs
+      - name: Verificar TypeScript
+        run: npm run lint
+      - name: Compilar
+        run: npm run build
+      - name: Verificar build
+        run: |
+          test -s dist/server.cjs
+          test -f dist/index.html
+
+  emulator:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    env:
+      FIRESTORE_ONLY: "false"
+      GCLOUD_PROJECT: demo-firestore-only
+    steps:
+      - name: Obter codigo
+        uses: actions/checkout@v4
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Preparar Java para Firestore Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Instalar dependencias
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Testar transferencia contra Firestore Emulator isolado
+        run: npx --yes firebase-tools@14.24.2 emulators:exec --config tests/firebase.emulator.json --only firestore --project demo-firestore-only "npx tsx --test tests/firestore-operational-emulator.test.ts tests/firestore-box-promotion-emulator.test.ts tests/firestore-paged-boxes-emulator.test.ts tests/firestore-interval-exclusions-emulator.test.ts tests/firestore-restart-recovery-emulator.test.ts tests/firestore-delete-outbox-emulator.test.ts"

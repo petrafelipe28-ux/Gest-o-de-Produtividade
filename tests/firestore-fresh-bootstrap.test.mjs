@@ -1,0 +1,12 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFreshBootstrap} from '../server/firestoreFreshBootstrap.ts';
+const id='sup_bootstrap_'+'a'.repeat(64);
+const user={id,name:'Supervisor de teste',email:'teste@example.com',role:'administrador',passwordHash:'hash',passwordSalt:'salt'};
+const reader=(marker={version:1,supervisorId:id},supervisor=user)=>({marker:async()=>marker,supervisor:async key=>key===id?supervisor:null});
+test('aceita somente supervisor provisionado e consistente',async()=>assert.deepEqual(await readFreshBootstrap(reader()),user));
+test('banco vazio não gera conta padrão',async()=>assert.rejects(readFreshBootstrap(reader(null)),{code:'FIRESTORE_BOOTSTRAP_REQUIRED'}));
+test('marcador inválido bloqueia inicialização',async()=>assert.rejects(readFreshBootstrap(reader({version:1,supervisorId:'sup_admin_default'})),{code:'FIRESTORE_BOOTSTRAP_REQUIRED'}));
+test('marcador sem usuário bloqueia inicialização',async()=>assert.rejects(readFreshBootstrap(reader({version:1,supervisorId:id},null)),{code:'FIRESTORE_BOOTSTRAP_INCONSISTENT'}));
+test('papel incorreto bloqueia inicialização',async()=>assert.rejects(readFreshBootstrap(reader(undefined,{...user,role:'operador'})),{code:'FIRESTORE_BOOTSTRAP_INCONSISTENT'}));
+test('falha de leitura não vira banco vazio',async()=>assert.rejects(readFreshBootstrap({marker:async()=>{throw Error('unavailable')},supervisor:async()=>user}),/unavailable/));

@@ -1,0 +1,20 @@
+// Synthetic seed for a loopback-only server boot; never reads external data.
+import {migrationFixture} from '../../scripts/cd-migration-self-test.mjs';
+import {compileHandoff} from '../../scripts/cd-migration-handoff-plan.mjs';
+import {plan} from '../../scripts/cd-migration-batch-plan.mjs';
+import {encode} from '../../scripts/cd-migration-finalize.mjs';
+import {hashPassword} from '../../server/authSecurity.ts';
+if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:18082'||process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:19099')throw Error('loopback_required');
+const uid='cd-emulator-backend',email='backend@example.invalid',password='Synthetic-server-credential-only-2026';
+let r=await fetch('http://127.0.0.1:19099/identitytoolkit.googleapis.com/v1/projects/demo-cd-validation/accounts',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer owner'},body:JSON.stringify({email,password,localId:uid})});
+if(!r.ok)throw Error('synthetic_auth_seed_failed');
+const {snapshot}=migrationFixture(1),{hash,salt}=hashPassword('synthetic-login-password-2026');
+snapshot.strings['upstash:supervisores']=JSON.stringify([{id:'manager',name:'Synthetic Manager',email:'manager@example.invalid',passwordHash:hash,passwordSalt:salt,cargo:'Gestor Logístico',role:'administrador'}]);
+const result=compileHandoff(snapshot,[],[],{baseRevision:'base-synthetic',baseCount:0,overlayRevision:'overlay-synthetic',overlayCount:0,overlayReceipts:0,frozenAt:'2026-12-14T12:00:00Z',boxesScope:'empty-authorized'});
+const p=plan(result.records),prefix='projects/cd-produtividade/databases/(default)/documents/',testPrefix='projects/demo-cd-validation/databases/(default)/documents/';
+const h='a'.repeat(64),proof={...result.certificateFields,id:h,planId:h,budget:{day:'2026-12-21',reads:0,writes:0,basis:'reserved_upper_bound'}};
+const writes=p.batches.flatMap(b=>b.body.writes.slice(0,-1)).map(w=>({...w,update:{...w.update,name:w.update.name.replace(prefix,testPrefix)}}));
+writes.push({update:{name:testPrefix+'config/migration_authority_v1',fields:encode(proof)},currentDocument:{exists:false}});
+r=await fetch('http://127.0.0.1:18082/v1/projects/demo-cd-validation/databases/(default)/documents:commit',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer owner'},body:JSON.stringify({writes})});
+if(!r.ok)throw Error('synthetic_firestore_seed_failed:'+r.status);
+console.log(JSON.stringify({synthetic:true,documents:writes.length,boxes:0,production:false}));

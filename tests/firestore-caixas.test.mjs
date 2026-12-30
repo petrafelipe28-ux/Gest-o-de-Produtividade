@@ -13,8 +13,8 @@ after(() => rm(tempDir, { recursive: true, force: true }));
 const result = await build({
   entryPoints: ['server/firebase.ts'], bundle: true, platform: 'node', format: 'esm',
   write: false, plugins: [{ name: 'sdk-mock', setup(b) {
-    b.onLoad({filter:/server\/firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
-    b.onLoad({ filter: /server\/redis\.ts$/ }, () => ({ loader: 'js', contents: `
+    b.onLoad({filter:/server[\\/]firestoreBudget\.ts$/},()=>({loader:'js',contents:"export * from 'firebase/firestore';"}));
+    b.onLoad({ filter: /server[\\/]redis\.ts$/ }, () => ({ loader: 'js', contents: `
       export const loadDurableCaixasFromUpstash=()=>globalThis.__cache?.load?.() ?? null;
       export const saveDurableCaixasToUpstash=(...args)=>globalThis.__cache?.save?.(...args) ?? true;
       export const patchDurableCaixasInUpstash=(...args)=>globalThis.__cache?.patch?.(...args) ?? true;

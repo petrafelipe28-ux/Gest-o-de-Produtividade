@@ -15,6 +15,12 @@ test('identificação exata: caixa sem pedido, quantidade real, e nova revisão 
  assert.equal(index.resolve([base],{...original,pedido:'545950929'}).kind,'conflict');
  assert.equal(index.resolve([base],{caixa:'1669092519',pedido:base.pedido}).kind,'conflict');
 });
+test('empty base does not fabricate a picking confirmation and accepts a later valid import',()=>{
+ const index=new PickingBaseIndex(),missing=index.resolve([],original);
+ assert.equal(missing.kind,'missing');assert.equal(planPickingCompletion(original,missing,false,'2026-12-12T15:00:00Z'),null);
+ const planned=planCaixasImport([],[base],'2026-12-12T15:00:00Z');
+ assert.equal(planned.inserted,1);assert.equal(index.resolve(planned.toSave,original).kind,'confirmed');
+});
 test('duplicidade de caixa ou pedido e dados inválidos nunca confirmam materiais',()=>{
  const index=new PickingBaseIndex();
  assert.equal(index.resolve([base,{...base,id:'outro'}],original).kind,'conflict');

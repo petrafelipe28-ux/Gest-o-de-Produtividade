@@ -3,7 +3,7 @@ const s=readFileSync('server/db.ts','utf8');
 const cut=(a,b)=>{const start=s.indexOf(a),end=s.indexOf(b,start+1);assert.ok(start>=0&&end>start,a);return s.slice(start,end)};
 const lookup=cut('  private caixaLookupInFlight=','  private async findCaixaByCodeRemote(');
 const reload=cut('  private async reloadCaixasSnapshot(','  public hasRecoveredOperationalData()');
-const code=`let getCaixasRevision, getDurableCaixasMetadata, loadDurableCaixasFromUpstash, carregarSnapshotCaixas;const recordDbUsage=()=>{};
+const code=`const firebasePrimaryTarget=()=>false;let getCaixasRevision, getDurableCaixasMetadata, loadDurableCaixasFromUpstash, carregarSnapshotCaixas;const recordDbUsage=()=>{};
  export function configure(f){({getCaixasRevision,getDurableCaixasMetadata,loadDurableCaixasFromUpstash,carregarSnapshotCaixas}=f)}
  export class Fixture{
   data={caixas_base:[{id:'a',caixa:'A'}]};caixasCloudRevision='1:old';caixasReloadPromise=null;caixasBaseStatus={ready:true,validated:true};caixasCacheRevision=0;cloudCaixasTotal=1;caixasSnapshotProof={rows:this.data.caixas_base,revision:'1:old',auditedAt:Date.now()};

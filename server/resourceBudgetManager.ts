@@ -1,8 +1,9 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {readFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
 export type Priority='critical'|'normal'|'optional';
 type Context={feature:string;priority:Priority;bypass?:boolean};
-type Totals={redis:number;redisReserved:number;firestoreReads:number;firestoreWrites:number;blocked:number};
+type Totals={redis:number;redisReserved:number;firestoreReads:number;firestoreWrites:number;firestoreDeletes:number;blocked:number};
 const integer=(v:unknown,fallback:number,min=0,max=Number.MAX_SAFE_INTEGER)=>{const n=Number(v);return Number.isSafeInteger(n)&&n>=min&&n<=max?n:fallback;};
 const budgetError=(code:string)=>Object.assign(new Error('Recurso temporariamente protegido; dados preservados. Tente novamente mais tarde.'),{code,statusCode:503});
 export function detectMemoryLimit(env:NodeJS.ProcessEnv=process.env,read=(p:string)=>readFileSync(p,'utf8'),constrained=()=>process.constrainedMemory?.()||0){
@@ -36,13 +37,15 @@ export class ResourceBudgetManager {
  private client:any;private rawEval?: (...args:any[])=>Promise<any>;
  private lease=0;private leasePeriod='';private setupDebt=0;private lock:Promise<unknown>=Promise.resolve();
  private ledger={month:0,day:0,period:''};private redisFailures=0;private redisNextAttempt=0;
- private firebaseLedger={day:'',reads:0,writes:0};private firebaseLease={day:'',reads:0,writes:0};private firebaseLock:Promise<unknown>=Promise.resolve();private firestoreOpenUntil=0;private firestoreFailures=0;private pending:number|null=null;
+ private firebaseLedger={day:'',reads:0,writes:0,deletes:0};private firebaseLease={day:'',reads:0,writes:0,deletes:0};private firebaseLock:Promise<unknown>=Promise.resolve();private firestoreOpenUntil=0;private firestoreFailures=0;private pending:number|null=null;
+ private firestoreReservationStore?: (request:{day:string;id:string;kind:'reads'|'writes'|'deletes';amount:number;baseline:{reads:number;writes:number;deletes:number};limits:{reads:number;writes:number;deletes:number};scope:'operational'|'migration'})=>Promise<unknown>;
  private scripts=new Map<string,(args:any[])=>number>();private workers=0;private provider:any=null;private providerSample=0;private providerRead:Promise<void>|null=null;
  constructor(readonly env:NodeJS.ProcessEnv=process.env,private clock=()=>Date.now(),private memory=()=>process.memoryUsage()){this.memoryLimit=detectMemoryLimit(env);}
  run<T>(feature:string,priority:Priority,fn:()=>T):T{return this.context.run({feature:feature.slice(0,80),priority},fn);}
  registerCleaner(clean:(critical:boolean)=>void){this.cleaners.add(clean);return()=>this.cleaners.delete(clean);}
  registerScript(script:string,cost:(args:any[])=>number){this.scripts.set(script,cost);}
- private row(){const name=this.context.getStore()?.feature||'background';const key=this.rows.has(name)||this.rows.size<96?name:'other';let row=this.rows.get(key);if(!row){row={redis:0,redisReserved:0,firestoreReads:0,firestoreWrites:0,blocked:0};this.rows.set(key,row);}return row;}
+ attachFirestoreReservationStore(store:NonNullable<ResourceBudgetManager['firestoreReservationStore']>){this.firestoreReservationStore=store;}
+ private row(){const name=this.context.getStore()?.feature||'background';const key=this.rows.has(name)||this.rows.size<96?name:'other';let row=this.rows.get(key);if(!row){row={redis:0,redisReserved:0,firestoreReads:0,firestoreWrites:0,firestoreDeletes:0,blocked:0};this.rows.set(key,row);}return row;}
  noteCache(hit:boolean){if(hit)this.cacheHits++;else this.cacheMisses++;}
  setPending(n:number|null){this.pending=n;}
  memorySnapshot(force=false){
@@ -55,7 +58,34 @@ export class ResourceBudgetManager {
  }
  assertHeavy(){if(this.memorySnapshot().level==='critical')throw budgetError('MEMORY_CRITICAL');}
  acquireWorker(){this.assertHeavy();if(this.memorySnapshot().rss+128*1024**2>this.memoryLimit.bytes*.8)throw budgetError('EXPORT_MEMORY_HEADROOM');if(this.workers)throw budgetError('EXPORT_BUSY');this.workers++;let done=false;return()=>{if(!done){done=true;this.workers--;}};}
- private firebaseDay(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(this.clock()));}
+ private firebaseDay(at=this.clock()){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(at));}
+ private firebaseScope(){return this.env.FIRESTORE_BACKEND_TARGET==='cd-produtividade'?':cd-produtividade':'';}
+ private inheritedFirestoreBudget?:{day:string;reads:number;writes:number};
+ private strictCount(value:unknown):number|null{if(typeof value!=='string'||!/^(0|[1-9]\d*)$/.test(value))return null;const n=Number(value);return Number.isSafeInteger(n)?n:null;}
+ private measuredFirestoreBaseline(day:string){
+  const local=this.env.CD_LOCAL_PRIMARY_EMULATOR==='yes'&&this.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:18082'&&this.env.FIREBASE_AUTH_EMULATOR_HOST==='127.0.0.1:19099'&&this.env.FIRESTORE_BACKEND_PROJECT_ID==='demo-cd-validation';
+  if(this.env.FIRESTORE_BACKEND_TARGET==='cd-produtividade'&&this.env.FIRESTORE_BACKEND_PROJECT_ID!=='cd-produtividade'&&!local)return null;
+  const expectedProject=local?'demo-cd-validation':this.env.FIRESTORE_BACKEND_TARGET==='cd-produtividade'?'cd-produtividade':this.env.FIRESTORE_BACKEND_PROJECT_ID;
+  if(!expectedProject||this.env.FIRESTORE_USAGE_BASELINE_PROJECT!==expectedProject||this.env.FIRESTORE_USAGE_BASELINE_DAY!==day)return null;
+  const at=this.env.FIRESTORE_USAGE_BASELINE_AT||'';
+  if(!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(at))return null;
+  const timestamp=Date.parse(at),age=this.clock()-timestamp;
+  if(!Number.isFinite(timestamp)||age < -30_000||age>300_000||this.firebaseDay(timestamp)!==day)return null;
+  const reads=this.strictCount(this.env.FIRESTORE_DAILY_READS_BASELINE),writes=this.strictCount(this.env.FIRESTORE_DAILY_WRITES_BASELINE),deletes=this.strictCount(this.env.FIRESTORE_DAILY_DELETES_BASELINE);
+  return reads===null||writes===null||deletes===null?null:{reads,writes,deletes};
+ }
+ private firebaseBaselineKnown(day:string){return this.inheritedFirestoreBudget?.day===day||this.measuredFirestoreBaseline(day)!==null;}
+ private firebaseBaseline(kind:'reads'|'writes'|'deletes',day=this.firebaseDay()){
+  const external=this.measuredFirestoreBaseline(day)?.[kind]??0;
+  const inherited=kind==='deletes'?0:(this.inheritedFirestoreBudget?.day===day?this.inheritedFirestoreBudget[kind]:0);
+  return Math.max(external,inherited);
+ }
+ public inheritFirestoreBudget(day:string,reads:number,writes:number){
+  if(!this.firebaseScope()||!/^\d{4}-\d{2}-\d{2}$/.test(day)||![reads,writes].every(n=>Number.isSafeInteger(n)&&n>=0))throw budgetError('FIRESTORE_MIGRATION_BUDGET_INVALID');
+  if(day!==this.firebaseDay())return;
+  this.inheritedFirestoreBudget={day,reads:Math.max(reads,this.inheritedFirestoreBudget?.reads||0),writes:Math.max(writes,this.inheritedFirestoreBudget?.writes||0)};
+  this.cachedAt=0;
+ }
  private periods(){const date=new Date(this.clock());return {month:date.toISOString().slice(0,7),day:date.toISOString().slice(0,10),daysLeft:new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate()-date.getUTCDate()+1};}
  private baseline(){const p=this.periods();const known=this.env.REDIS_USAGE_BASELINE_MONTH===p.month&&/^\d+$/.test(this.env.REDIS_MONTHLY_COMMANDS_BASELINE||'');const dayKnown=this.env.REDIS_USAGE_BASELINE_DAY===p.day;
   const month=known?integer(this.env.REDIS_MONTHLY_COMMANDS_BASELINE,0):0,day=dayKnown?integer(this.env.REDIS_DAILY_COMMANDS_BASELINE,0):0;
@@ -147,7 +177,61 @@ export class ResourceBudgetManager {
  assertRedisCapacity(additionalBytes:number){
   const p=this.provider;if(p?.usedMemory&&p?.maxMemory&&p.usedMemory+additionalBytes>p.maxMemory*.8)throw budgetError('REDIS_MEMORY_RESERVE');
  }
- async firestore<T>(kind:'reads'|'writes',count:number,fn:()=>Promise<T>):Promise<T>{
+ async firestore<T>(kind:'reads'|'writes'|'deletes',count:number,fn:()=>Promise<T>):Promise<T>{
+  // Isolated CI emulator only: no Redis reservation ledger exists in this sandbox.
+  // Never bypass production accounting or allow a non-loopback emulator host.
+  if(this.env.CI==='true'&&
+     this.env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:18082'&&
+     this.env.GCLOUD_PROJECT==='demo-firestore-only'&&
+     this.env.FIRESTORE_BACKEND_PROJECT_ID!=='cd-produtividade'&&
+     this.env.FIRESTORE_BACKEND_TARGET!=='cd-produtividade'){
+   if(!Number.isSafeInteger(count)||count<1)throw budgetError('FIRESTORE_UNBOUNDED');
+   return fn();
+  }
+  if(this.env.FIRESTORE_BACKEND_TARGET==='cd-produtividade'&&this.env.REDIS_PRIMARY_TEMPORARY!=='true'){
+   if(!Number.isSafeInteger(count)||count<1)throw budgetError('FIRESTORE_UNBOUNDED');
+   if(this.clock()<this.firestoreOpenUntil)throw budgetError('FIRESTORE_CIRCUIT_OPEN');
+   const day=this.firebaseDay();
+   const reserve=this.firebaseLock.then(async()=>{
+    if(this.firebaseDay()!==day)throw budgetError('FIRESTORE_DAY_CHANGED');
+    if(this.firebaseLedger.day!==day){this.firebaseLedger={day,reads:0,writes:0,deletes:0};this.firebaseLease={day,reads:0,writes:0,deletes:0};}
+    // Previously committed credits remain charged to the durable daily ledger.
+    // A stale provider measurement can never authorize a new block.
+    if(this.firebaseLease[kind]>=count){this.firebaseLease[kind]-=count;return;}
+    const measured=this.measuredFirestoreBaseline(day);
+    const inherited=this.inheritedFirestoreBudget?.day===day;
+    if(kind==='deletes'?!measured:!measured&&!inherited)throw budgetError('FIRESTORE_USAGE_UNKNOWN');
+    if(!this.firestoreReservationStore)throw budgetError('FIRESTORE_LEDGER_UNAVAILABLE');
+    const limits={reads:integer(this.env.FIRESTORE_DAILY_READ_LIMIT,50000,1,50000),writes:integer(this.env.FIRESTORE_DAILY_WRITE_LIMIT,20000,1,20000),deletes:integer(this.env.FIRESTORE_DAILY_DELETE_LIMIT,20000,1,20000)};
+    const baseline={reads:this.firebaseBaseline('reads',day),writes:this.firebaseBaseline('writes',day),deletes:this.firebaseBaseline('deletes',day)};
+    const needed=count-this.firebaseLease[kind];
+    let amount=Math.max(needed,kind==='reads'?128:32);
+    const locallyAvailable=Math.floor(limits[kind]*.9)-baseline[kind]-this.firebaseLedger[kind]-(kind==='reads'?8:kind==='writes'?2:0);
+    amount=Math.min(amount,locallyAvailable);
+    if(amount<needed)throw budgetError('FIRESTORE_BUDGET');
+    const id=randomUUID();
+    await this.firestoreReservationStore({day,id,kind,amount,baseline,limits,scope:'operational'});
+    if(this.firebaseDay()!==day)throw budgetError('FIRESTORE_DAY_CHANGED');
+    this.firebaseLedger[kind]+=amount;this.firebaseLease[kind]+=amount-count;
+   });
+   this.firebaseLock=reserve.catch(()=>{});await reserve;
+   const row=this.row();
+   if(kind==='reads')row.firestoreReads+=count;
+   else if(kind==='writes')row.firestoreWrites+=count;
+   else row.firestoreDeletes+=count;
+   try{
+    const value=await fn();
+    this.firestoreFailures=0;
+    return value;
+   }catch(error:any){
+    const code=String(error?.code||'');
+    if(/(?:^|\/)(resource-exhausted|unavailable|deadline-exceeded|internal)$/.test(code)){
+     this.firestoreFailures++;
+     this.firestoreOpenUntil=this.clock()+(code.endsWith('resource-exhausted')?6*3600000:Math.min(60000,1000*2**Math.min(this.firestoreFailures,6)));
+    }
+    throw error;
+   }
+  }
   if(this.env.REDIS_PRIMARY_TEMPORARY==='true')throw budgetError('FIRESTORE_SUSPENDED');
   if(this.clock()<this.firestoreOpenUntil)throw budgetError('FIRESTORE_CIRCUIT_OPEN');
   if(!Number.isSafeInteger(count)||count<1)throw budgetError('FIRESTORE_UNBOUNDED');
@@ -156,15 +240,20 @@ export class ResourceBudgetManager {
   // discards them. A serialized lock prevents concurrent calls spending twice.
   const work=this.firebaseLock.then(async()=>{
    const p=this.periods(),day=this.firebaseDay();
-   if(this.firebaseLease.day!==day){this.firebaseLease={day,reads:0,writes:0};this.firebaseLedger={day,reads:0,writes:0};}
+   if(this.firebaseLease.day!==day){this.firebaseLease={day,reads:0,writes:0,deletes:0};this.firebaseLedger={day,reads:0,writes:0,deletes:0};}
    if(this.clock()<this.firestoreOpenUntil)throw budgetError('FIRESTORE_CIRCUIT_OPEN');
+   const measured=this.measuredFirestoreBaseline(day),inherited=this.inheritedFirestoreBudget?.day===day;
+   if(this.firebaseScope()&&!(kind!=='deletes'&&inherited)&&!measured){this.row().blocked++;throw budgetError('FIRESTORE_USAGE_UNKNOWN');}
    if(this.firebaseLease[kind]>=count){this.firebaseLease[kind]-=count;return;}
    if(!this.rawEval)throw budgetError('RESOURCE_LEDGER_UNAVAILABLE');
-   const cap=kind==='reads'?integer(this.env.FIRESTORE_DAILY_READ_LIMIT,50000,1,50000):integer(this.env.FIRESTORE_DAILY_WRITE_LIMIT,20000,1,20000);
-   const baseline=integer(this.env[kind==='reads'?'FIRESTORE_DAILY_READS_BASELINE':'FIRESTORE_DAILY_WRITES_BASELINE'],0);
+   // Keep the migration target fail-closed before spending process-local credits:
+   // those credits cannot prove a fresh provider baseline after the window expires.
+   const cap=kind==='reads'?integer(this.env.FIRESTORE_DAILY_READ_LIMIT,50000,1,50000):kind==='writes'?integer(this.env.FIRESTORE_DAILY_WRITE_LIMIT,20000,1,20000):integer(this.env.FIRESTORE_DAILY_DELETE_LIMIT,20000,1,20000);
+   const baseline=this.firebaseBaseline(kind,day);
    const reserve=async(amount:number)=>{
     await this.take(11,'critical');
-    return this.context.run({feature:'resource-reservation',priority:'critical',bypass:true},()=>this.rawEval!(RESERVE_RESOURCE_BUDGET,2,'{gb-resource}:firebase:month:'+p.month,'{gb-resource}:firebase:day:'+day,kind,'0',this.env.FIRESTORE_USAGE_BASELINE_DAY===day?String(baseline):'0',String(amount),String(Number.MAX_SAFE_INTEGER),String(Math.floor(cap*.9))));
+    const prefix='{gb-resource}:firebase'+this.firebaseScope();
+    return this.context.run({feature:'resource-reservation',priority:'critical',bypass:true},()=>this.rawEval!(RESERVE_RESOURCE_BUDGET,2,prefix+':month:'+p.month,prefix+':day:'+day,kind,'0',String(baseline),String(amount),String(Number.MAX_SAFE_INTEGER),String(Math.floor(cap*.9))));
    };
    const needed=count-this.firebaseLease[kind];
    let amount=Math.max(needed,kind==='reads'?128:32);
@@ -176,16 +265,17 @@ export class ResourceBudgetManager {
    this.firebaseLedger[kind]=Number(result[2]);this.firebaseLease[kind]+=amount-count;
   });
   this.firebaseLock=work.catch(()=>{});await work;
-  const row=this.row();if(kind==='reads')row.firestoreReads+=count;else row.firestoreWrites+=count;
-  try{const value=await fn();this.firestoreFailures=0;return value;}catch(error:any){const code=String(error?.code||'');this.firestoreFailures++;this.firestoreOpenUntil=this.clock()+(code.includes('resource-exhausted')?6*3600000:Math.min(60000,1000*2**Math.min(this.firestoreFailures,6)));throw error;}
+  const row=this.row();if(kind==='reads')row.firestoreReads+=count;else if(kind==='writes')row.firestoreWrites+=count;else row.firestoreDeletes+=count;
+  try{const value=await fn();this.firestoreFailures=0;return value;}catch(error:any){const code=String(error?.code||'');if(/(?:^|\/)(resource-exhausted|unavailable|deadline-exceeded|internal)$/.test(code)){this.firestoreFailures++;this.firestoreOpenUntil=this.clock()+(code.endsWith('resource-exhausted')?6*3600000:Math.min(60000,1000*2**Math.min(this.firestoreFailures,6)));}throw error;}
  }
  snapshot(){
   const now=this.clock();if(this.cached&&now-this.cachedAt<5000)return this.cached;
-  const p=this.periods(),base=this.baseline(),limits=this.limits('normal');const totals=[...this.rows.values()].reduce((a,b)=>({redis:a.redis+b.redis,redisReserved:a.redisReserved+b.redisReserved,firestoreReads:a.firestoreReads+b.firestoreReads,firestoreWrites:a.firestoreWrites+b.firestoreWrites,blocked:a.blocked+b.blocked}),{redis:0,redisReserved:0,firestoreReads:0,firestoreWrites:0,blocked:0});
+  const p=this.periods(),base=this.baseline(),limits=this.limits('normal');const totals=[...this.rows.values()].reduce((a,b)=>({redis:a.redis+b.redis,redisReserved:a.redisReserved+b.redisReserved,firestoreReads:a.firestoreReads+b.firestoreReads,firestoreWrites:a.firestoreWrites+b.firestoreWrites,firestoreDeletes:a.firestoreDeletes+b.firestoreDeletes,blocked:a.blocked+b.blocked}),{redis:0,redisReserved:0,firestoreReads:0,firestoreWrites:0,firestoreDeletes:0,blocked:0});
   const cap=integer(this.env.REDIS_MONTHLY_COMMAND_LIMIT,500000,1000,500000);const used=base.month+(this.ledger.period.startsWith(p.month)?this.ledger.month:0);const hits=this.cacheHits,misses=this.cacheMisses;
   const warnings=[];if(!base.known)warnings.push('Consumo anterior e de outros clientes Redis não certificado. Configure a referência mensal antes da publicação.');if(this.memorySnapshot().level!=='normal')warnings.push('Pressão de RAM: caches descartáveis reduzidos.');if(base.known&&used>=400000)warnings.push('Redis acima de 80% do orçamento mensal.');
   if(!this.provider)warnings.push('Memória e eviction do Redis ainda não verificadas. Armazenamento não equivale a RAM.');else if(this.provider.evictedKeys>0)warnings.push('O provedor registrou evictions; verifique integridade antes de continuar.');
-  this.cachedAt=now;return this.cached={at:new Date(now).toISOString(),scope:'Reservas preventivas e estimativas desta aplicação; não substituem a medição dos provedores.',primary:this.env.REDIS_PRIMARY_TEMPORARY==='true'?'Redis':'Firestore',memory:this.memorySnapshot(),redis:{monthlyLimit:integer(this.env.REDIS_MONTHLY_COMMAND_LIMIT,500000,1000,500000),baselineKnown:base.known,monthlyReserved:used,remaining:base.known?Math.max(0,cap-used):null,dailyReserved:this.ledger.period===p.day?this.ledger.day:0,dailyAllowance:limits.daily,criticalReserve:integer(this.env.REDIS_CRITICAL_RESERVE,25000),estimatedCommands:totals.redis,exhaustionDays:base.known&&this.ledger.day>0?Math.floor(Math.max(0,cap-used)/(this.ledger.day+base.day)):null},firestore:{suspended:this.env.REDIS_PRIMARY_TEMPORARY==='true',readLimit:integer(this.env.FIRESTORE_DAILY_READ_LIMIT,50000),writeLimit:integer(this.env.FIRESTORE_DAILY_WRITE_LIMIT,20000),readsReservedThisProcess:totals.firestoreReads,writesReservedThisProcess:totals.firestoreWrites,circuitOpenUntil:this.firestoreOpenUntil||null,quotaConfirmed:false,dailyBaselineKnown:this.env.FIRESTORE_USAGE_BASELINE_DAY===this.firebaseDay(),readsRemaining:this.env.FIRESTORE_USAGE_BASELINE_DAY===this.firebaseDay()?Math.max(0,integer(this.env.FIRESTORE_DAILY_READ_LIMIT,50000)-integer(this.env.FIRESTORE_DAILY_READS_BASELINE,0)-this.firebaseLedger.reads):null,writesRemaining:this.env.FIRESTORE_USAGE_BASELINE_DAY===this.firebaseDay()?Math.max(0,integer(this.env.FIRESTORE_DAILY_WRITE_LIMIT,20000)-integer(this.env.FIRESTORE_DAILY_WRITES_BASELINE,0)-this.firebaseLedger.writes):null},provider:this.provider,sync:{pendingScope:'caixas complementares e inclusões Redis conhecidas; outros diários exigem conciliação',state:this.env.REDIS_PRIMARY_TEMPORARY==='true'?'suspensa; alterações preservadas no diário':'retomada incremental exige autorização separada',pendingChanges:this.pending},cache:{hits,misses,hitRate:hits+misses?hits/(hits+misses):null,avoidedLookups:hits},warnings,features:[...this.rows].map(([feature,counts])=>({feature,...counts}))};
+  const baselineDay=this.firebaseDay(),baselineKnown=this.firebaseBaselineKnown(baselineDay),measured=this.measuredFirestoreBaseline(baselineDay);
+  this.cachedAt=now;return this.cached={at:new Date(now).toISOString(),scope:'Reservas preventivas e estimativas desta aplicação; não substituem a medição dos provedores.',primary:this.env.REDIS_PRIMARY_TEMPORARY==='true'?'Redis':'Firestore',memory:this.memorySnapshot(),redis:{monthlyLimit:integer(this.env.REDIS_MONTHLY_COMMAND_LIMIT,500000,1000,500000),baselineKnown:base.known,monthlyReserved:used,remaining:base.known?Math.max(0,cap-used):null,dailyReserved:this.ledger.period===p.day?this.ledger.day:0,dailyAllowance:limits.daily,criticalReserve:integer(this.env.REDIS_CRITICAL_RESERVE,25000),estimatedCommands:totals.redis,exhaustionDays:base.known&&this.ledger.day>0?Math.floor(Math.max(0,cap-used)/(this.ledger.day+base.day)):null},firestore:{suspended:this.env.REDIS_PRIMARY_TEMPORARY==='true',readLimit:integer(this.env.FIRESTORE_DAILY_READ_LIMIT,50000),writeLimit:integer(this.env.FIRESTORE_DAILY_WRITE_LIMIT,20000),deleteLimit:integer(this.env.FIRESTORE_DAILY_DELETE_LIMIT,20000),readsReservedThisProcess:totals.firestoreReads,writesReservedThisProcess:totals.firestoreWrites,deletesReservedThisProcess:totals.firestoreDeletes,circuitOpenUntil:this.firestoreOpenUntil||null,quotaConfirmed:false,dailyBaselineKnown:baselineKnown,readsRemaining:baselineKnown?Math.max(0,integer(this.env.FIRESTORE_DAILY_READ_LIMIT,50000)-this.firebaseBaseline('reads',baselineDay)-this.firebaseLedger.reads):null,writesRemaining:baselineKnown?Math.max(0,integer(this.env.FIRESTORE_DAILY_WRITE_LIMIT,20000)-this.firebaseBaseline('writes',baselineDay)-this.firebaseLedger.writes):null,deletesRemaining:measured?Math.max(0,integer(this.env.FIRESTORE_DAILY_DELETE_LIMIT,20000)-this.firebaseBaseline('deletes',baselineDay)-this.firebaseLedger.deletes):null},provider:this.provider,sync:{pendingScope:'caixas complementares e inclusões Redis conhecidas; outros diários exigem conciliação',state:this.env.REDIS_PRIMARY_TEMPORARY==='true'?'suspensa; alterações preservadas no diário':'retomada incremental exige autorização separada',pendingChanges:this.pending},cache:{hits,misses,hitRate:hits+misses?hits/(hits+misses):null,avoidedLookups:hits},warnings,features:[...this.rows].map(([feature,counts])=>({feature,...counts}))};
  }
 }
 export const resourceBudget=new ResourceBudgetManager();

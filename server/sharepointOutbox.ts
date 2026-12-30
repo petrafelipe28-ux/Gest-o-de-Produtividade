@@ -4,6 +4,8 @@ import {createHash,randomUUID} from 'node:crypto';
 import {getRedisClient} from './redis';
 import type {Lancamento} from '../src/types';
 import {checkSharePointAck,isOrderRejection,sharePointRetryDelay} from './sharepointContract';
+import {firebasePrimaryTarget} from './migrationAuthority';
+import {stageFirestoreOutbox,countFirestoreOutbox,dispatchFirestoreOutbox} from './firestoreSharePointOutbox';
 
 const PENDING='sharepoint:pedidos:outbox:v1';
 const ACK='sharepoint:pedidos:ack:v1';
@@ -83,6 +85,13 @@ export class SharePointOutbox {
       if(ambiguous.size||invalid)console.warn('[SharePoint] Registros não enfileirados por identificação:',JSON.stringify({ambiguos:ambiguous.size,invalidos:invalid}));
       const list=[...events.values()].filter(e=>force||this.known.get(e.pedido)!==e.chave_evento);
       if(!list.length)return 0;
+      if(firebasePrimaryTarget()){
+        const queued=await stageFirestoreOutbox(list.map(e=>({pedido:e.pedido,chave_evento:e.chave_evento,event:e as unknown as Record<string,unknown>})));
+        for(const e of list)this.known.set(e.pedido,e.chave_evento);
+        await this.refresh();
+        if(queued)console.info('[SharePoint] Outbox Firestore:',JSON.stringify({enfileirados:queued,pendentes:this.pending,confirmados:this.acknowledged}));
+        return queued;
+      }
       const c=client();let queued=0;
       for(let i=0;i<list.length;i+=32){
         const chunk=list.slice(i,i+32);
@@ -96,10 +105,31 @@ export class SharePointOutbox {
     });
   }
   async refresh(){
+    if(firebasePrimaryTarget()){
+      const counts=await countFirestoreOutbox();
+      this.pending=counts.pending;this.acknowledged=counts.ack;return;
+    }
     const c=client();
     [this.pending,this.acknowledged]=await Promise.all([c.hlen(PENDING),c.hlen(ACK)]);
   }
   async dispatch(url:string,getHistory:()=>Order[]){
+    if(process.env.SHAREPOINT_MIGRATION_ISOLATED==='true')return;
+    if(firebasePrimaryTarget()){
+      if(this.running||process.env.SHAREPOINT_UPSERT_READY!=='true'||Date.now()<this.pauseUntil)return;
+      this.running=true;
+      try{
+        const guard=createSharePointHistoryGuard(getHistory());
+        const sent=await dispatchFirestoreOutbox(url,(event:any)=>guard(event));
+        if(sent){this.lastStatus='success';this.lastMessage='Gravação confirmada pelo fluxo Power Automate.';this.lastSync=new Date().toISOString();}
+      }catch{
+        this.pauseUntil=Date.now()+300_000;
+        this.lastStatus='error';this.lastMessage='Outbox Firestore indisponível; pendências preservadas.';
+      }finally{
+        await this.refresh().catch(()=>{});
+        this.running=false;
+      }
+      return;
+    }
     if(this.running||process.env.SHAREPOINT_UPSERT_READY!=='true'||Date.now()<this.pauseUntil)return;
     this.running=true;
     let c:ReturnType<typeof client>|undefined;const token=randomUUID();let locked=false;

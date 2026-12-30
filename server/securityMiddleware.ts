@@ -1,6 +1,8 @@
 import type { Request, Response, NextFunction } from 'express';
 import { ServerSessions, readSessionCookie, sessionCookie, clearSessionCookie, type SessionUser } from './sessionSecurity';
 import { getHierarchyLevel } from './authSecurity';
+import type { SessionStore } from './sessionSecurity';
+import type { LoginRateLimitStore } from './firestoreSessionStore';
 
 declare global { namespace Express { interface Request { authenticatedUser?: SessionUser; } } }
 export function routeLevel(method: string, path: string): number {
@@ -14,8 +16,11 @@ export function routeLevel(method: string, path: string): number {
   if (/^\/(lancamentos|separadores|caixas_base|tempo_ocioso|tempos-operacao)(\/|$)/.test(path)) return 2;
   return 3;
 }
-export function createSecurity(options: { redis:()=>any; findUser:(id:string)=>SessionUser|undefined; secret:string; origin:string; production:boolean }) {
-  const store = {
+export function createSecurity(options: { redis:()=>any; findUser:(id:string)=>SessionUser|undefined; secret:string; origin:string; production:boolean; firestorePrimary?:boolean; sessionStore?:SessionStore; loginRateLimitStore?:LoginRateLimitStore }) {
+  if(options.firestorePrimary&&(!options.sessionStore||!options.loginRateLimitStore||
+    typeof options.sessionStore.get!=='function'||typeof options.sessionStore.set!=='function'||typeof options.sessionStore.del!=='function'||
+    typeof options.loginRateLimitStore.consume!=='function'))throw Error('FIRESTORE_SECURITY_STORES_REQUIRED');
+  const store:SessionStore = options.sessionStore || {
     get: async(key:string) => {const r=options.redis();if(!r)throw Error('Session storage unavailable');return r.get(key);},
     set: async(key:string,value:string,ttl:number,existing=false) => {const r=options.redis();if(!r)throw Error('Session storage unavailable');return (existing?await r.set(key,value,'EX',ttl,'XX'):await r.set(key,value,'EX',ttl))==='OK';},
     del: async(key:string) => {const r=options.redis();if(!r)throw Error('Session storage unavailable');await r.del(key);}
@@ -36,10 +41,15 @@ export function createSecurity(options: { redis:()=>any; findUser:(id:string)=>S
       const mutable=!['GET','HEAD','OPTIONS'].includes(req.method);
       if (mutable && req.headers.origin!==options.origin) return res.status(403).json({error:'Origem da requisição não autorizada.'});
       if (['/auth/login','/auth/unlock-session','/auth/register'].includes(p) && req.method==='POST') {
-        const r=options.redis();if(!r)throw Error('Session storage unavailable');
         // Trusted socket address only; no client-controlled forwarding header.
         const key='cd:auth-rate:'+req.socket.remoteAddress;
-        const count=await r.eval("local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end return n",1,key);
+        let count:number;
+        if(options.firestorePrimary&&options.loginRateLimitStore){
+         count=await options.loginRateLimitStore.consume(key,60,60);
+        }else{
+         const r=options.redis();if(!r)throw Error('Session storage unavailable');
+         count=Number(await r.eval("local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end return n",1,key));
+        }
         if(Number(count)>60){res.setHeader('Retry-After','60');return res.status(429).json({error:'Muitas tentativas. Aguarde um minuto.'});}
         if(p!=='/auth/register')return next();
         // Account creation is an authenticated manager operation.
@@ -74,7 +84,12 @@ export function createSecurity(options: { redis:()=>any; findUser:(id:string)=>S
       const reason=['REDIS_BUDGET','REDIS_CIRCUIT_OPEN','REDIS_UNAVAILABLE','REDIS_USAGE_UNKNOWN'].includes(code)?code:'SESSION_STORE_UNAVAILABLE';
       console.warn(JSON.stringify({event:'session_validation_unavailable',reason,method:req.method,path:req.path.split('/').slice(0,4).join('/')}));
       res.setHeader('Retry-After',reason==='REDIS_BUDGET'?'60':'3');
-      res.status(503).json({error:reason==='REDIS_BUDGET'?'Orçamento preventivo do Redis indisponível; nenhuma operação deste lote foi iniciada.':'Não foi possível validar a sessão no Redis; nenhuma operação deste lote foi iniciada.',code:reason,sessionValidationUnavailable:true});
+      const unavailable=options.firestorePrimary
+        ? 'Não foi possível validar a sessão no Firestore; nenhuma operação deste lote foi iniciada.'
+        : reason==='REDIS_BUDGET'
+          ? 'Orçamento preventivo do Redis indisponível; nenhuma operação deste lote foi iniciada.'
+          : 'Não foi possível validar a sessão no Redis; nenhuma operação deste lote foi iniciada.';
+      res.status(503).json({error:unavailable,code:reason,sessionValidationUnavailable:true});
     }
   };
   const logout=async(req:Request,res:Response)=>{await sessions.revoke(readSessionCookie(req.headers.cookie));res.setHeader('Set-Cookie',clearSessionCookie(options.production));res.json({success:true});};
