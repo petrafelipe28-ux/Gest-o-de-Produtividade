@@ -19,7 +19,7 @@ export function createPagedBoxesStorage(legacy:OperationalStorage,store:Manifest
  return {
   partitionedCollections,
   async read(collection){
-   if(collection!==BOX)return legacy.read(collection);
+   if(collection!==BOX){await guard();return legacy.read(collection);}
    await guard();
    const result=await manifest.load(BOX);
    return result.revision?result:null;
