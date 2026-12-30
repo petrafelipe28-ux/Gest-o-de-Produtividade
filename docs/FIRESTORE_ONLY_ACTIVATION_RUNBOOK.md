@@ -43,11 +43,12 @@ Status: **BLOCKED — DO NOT DEPLOY/ACTIVATE**. Branch: `validacao-firestore-onl
    There must be no giant `_operational_v1/caixas_base` snapshot.
 4. **Migrate all critical write paths before lifting startup guard**:
    `FIRESTORE_ONLY_NOT_READY` (startup), `FIRESTORE_ONLY_LANCAMENTOS_WRITE_NOT_MIGRATED`,
-   `FIRESTORE_ONLY_INTERVAL_EXCLUSIONS_NOT_READY`,
    `FIRESTORE_OPERATIONAL_ADMIN_REMOVAL_NOT_READY` and any remaining Redis,
    filesystem, or RAM-only acknowledgments. Review route-level authorization,
    receipts, launch transfers/deletions, resets, idle times, box imports and
    picking. All acknowledgments need durable Firestore transaction semantics.
+   Interval exclusions now have a Firestore-only CAS ledger; confirm its emulator
+   and TypeScript tests before considering that path migrated.
 5. **SharePoint outbox reconciliation.** Validate all 5,614 held events against
    remote ACKs and source authority. Do not dispatch duplicates; no blanket
    status flip. Test one reconciled event workflow in an isolated environment.
