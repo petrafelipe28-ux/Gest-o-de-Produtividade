@@ -65,6 +65,7 @@ jobs:
           node --check scripts/firestore-verify-staged-caixas.mjs
           node --check scripts/firestore-bootstrap-nonbox-operational.mjs
           node --check scripts/firestore-reconcile-redis-boxes.mjs
+          node --check scripts/firestore-verify-reconciled-caixas.mjs
           node --check scripts/firestore-link-existing-admin.mjs
       - name: Verificar TypeScript
         run: npm run lint
