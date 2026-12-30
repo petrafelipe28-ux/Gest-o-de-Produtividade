@@ -53,6 +53,8 @@ jobs:
         run: npx tsx --test tests/firestore-fresh-bootstrap.test.mjs tests/firestore-existing-supervisor-bootstrap.test.mjs tests/firestore-fresh-bootstrap-target.test.ts tests/firestore-operational-bootstrap-read.test.ts tests/firestore-bootstrap-boxes.test.ts tests/firestore-single-confirmation-provenance.test.mjs
       - name: Testar snapshots de caixas paginados com CAS
         run: npx tsx --test tests/firestore-paged-boxes.test.ts
+      - name: Testar planejamento da publicacao operacional de caixas
+        run: npx tsx --test tests/firestore-box-promotion-plan.test.ts
       - name: Testar isolamento da autoridade das caixas e outbox
         run: npx tsx --test tests/firestore-paged-boxes-authority.test.ts
       - name: Testar preflight de revisoes em lotes de manifestos
