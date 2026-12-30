@@ -1950,7 +1950,9 @@ class Database {
     if(!missing.length)return {snapshot,outcomes};
     // A healthy Redis snapshot and its complements are the operational source
     // during contingency. Absence here must never trigger a Firebase lookup.
-    if(redisPrimaryEnabled())return {snapshot,outcomes:new Map<string,RemoteOutcome>(missing.map(row=>[pickingRemoteKey(row),{kind:'missing'}]))};
+    if(redisPrimaryEnabled()||firestoreOnlyRequested())return {snapshot,outcomes:new Map<string,RemoteOutcome>(missing.map(row=>[
+      pickingRemoteKey(row),this.caixasBaseStatus.ready?{kind:'missing'}:{kind:'unavailable'}
+    ]))};
     if(isFirestoreQuotaContingency())return {snapshot,outcomes:unavailable()};
     if(this.pickingRemoteJobs>=2||Date.now()<Math.max(this.pickingRemoteBlockedUntil,this.firebaseLookupBlockedUntil))return {snapshot,outcomes:unavailable()};
     this.pickingRemoteJobs++;
@@ -1985,7 +1987,7 @@ class Database {
     await this.ensureCaixasAtualizadas();await this.recoverPickingBaseVerification();
     if(!this.caixasBaseStatus.ready)throw Object.assign(Error('Base Geral indisponível.'),{statusCode:503});
     const remote=await this.resolvePickingBaseMissing(rows);
-    return {resultados:rows.map(row=>{const local=this.pickingBaseIndex.resolve(this.getCaixasBase(),row);const result=this.pickingOutcome(row,remote);return {...row,...result,origem:redisPrimaryEnabled()?'redis-operacional':local.kind==='missing'?'consulta-remota':'copia-local'};})};
+    return {resultados:rows.map(row=>{const local=this.pickingBaseIndex.resolve(this.getCaixasBase(),row);const result=this.pickingOutcome(row,remote);return {...row,...result,origem:firestoreOnlyRequested()?'firestore-operacional':redisPrimaryEnabled()?'redis-operacional':local.kind==='missing'?'consulta-remota':'copia-local'};})};
   }
   private pickingCursor=0;
   private pickingIsolating=0;
