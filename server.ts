@@ -2612,7 +2612,7 @@ async function startServer() {
         const usage=await observeFirestoreMetrics({project:'cd-produtividade',credentialsJson:process.env.GOOGLE_SERVICE_ACCOUNT_JSON});
         log({stage:'monitoring_usage',result:'ok',day:usage.day,observations:usage.observations,quotaBaselineCertified:false});
       }catch(error){
-        const reason=error instanceof Error&&/^MONITORING_[A-Z_]+:HTTP_\\d{3}:[A-Z0-9_]+:[A-Z0-9_]+$/.test(error.message)?error.message:'MONITORING_USAGE_ERROR';
+        const reason=error instanceof Error&&/^MONITORING_[A-Z_]+:HTTP_\d{3}:[A-Z0-9_]+:[A-Z0-9_]+$/.test(error.message)?error.message:'MONITORING_USAGE_ERROR';
         log({stage:'monitoring_usage',result:'failed',reason});
       }
     }catch(error){
