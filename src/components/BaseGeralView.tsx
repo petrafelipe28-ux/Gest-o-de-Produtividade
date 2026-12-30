@@ -140,6 +140,10 @@ export const BaseGeralView: React.FC = () => {
 
   const handleConfirmImport = async () => {
     if (!previewData) return;
+    if (previewData.summary.novas + previewData.summary.atualizar === 0) {
+      setImportError('Nenhuma linha válida para importar. Verifique a coluna de quantidade de materiais e os motivos de rejeição na pré-visualização.');
+      return;
+    }
     setImporting(true);
     try {
       const validRows = previewData.rows
@@ -882,6 +886,12 @@ export const BaseGeralView: React.FC = () => {
               </div>
             </div>
 
+            <div className="mb-3 rounded border border-[rgba(230,215,195,0.2)] p-3 text-xs text-[#D4C3B3]">
+              <p className="font-semibold text-[#F7EFE5] mb-1">Colunas identificadas no arquivo</p>
+              <p>Caixa: {previewData.mapping.caixaKey || 'não identificada'} | Pedido: {previewData.mapping.pedidoKey || 'não identificada'} | Itens: {previewData.mapping.itensKey || 'não identificada'}</p>
+              <p>Data: {previewData.mapping.dataKey || 'não identificada'} | CEP: {previewData.mapping.cepKey || 'não identificada'} | Rota: {previewData.mapping.rotaKey || 'não identificada'}</p>
+              {previewData.summary.invalidas > 0 && <p className="mt-2 text-[#E08B2B]">{previewData.summary.invalidas} linhas inválidas. {previewData.rows.find(r => r.status === 'invalido')?.erro}. Não serão importadas.</p>}
+            </div>
             {/* Preview table (first 50 rows) */}
             <div className="flex-1 overflow-y-auto border border-[rgba(230,215,195,0.15)] rounded-[6px]">
               <table className="w-full text-left text-xs">
@@ -899,7 +909,7 @@ export const BaseGeralView: React.FC = () => {
                 <tbody className="divide-y divide-[rgba(230,215,195,0.08)]">
                   {previewData.rows.slice(0, 50).map((row, idx) => (
                     <tr key={idx} className="hover:bg-[#2C1A2C]">
-                      <td className="p-2.5">
+                      <td className="p-2.5" title={row.erro || undefined}>
                         {row.status === 'novo' ? (
                           <span className="px-2 py-0.5 rounded-[4px] text-[10px] font-bold bg-[#2D8A66]/20 text-[#2D8A66] border border-[#2D8A66]/40">
                             Inserir
@@ -942,7 +952,7 @@ export const BaseGeralView: React.FC = () => {
               </button>
               <button
                 onClick={handleConfirmImport}
-                disabled={importing}
+                disabled={importing || previewData.summary.novas + previewData.summary.atualizar === 0}
                 className="px-5 py-2 bg-[#E08B2B] hover:bg-[#C87A2A] text-[#140C14] text-xs font-bold rounded-[6px] flex items-center gap-1.5 shadow-lg shadow-[#E08B2B]/20 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />

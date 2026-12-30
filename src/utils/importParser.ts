@@ -153,9 +153,24 @@ export async function parseBaseFile(file: File, existingCaixas: Set<string>): Pr
   const sheetName = workbook.SheetNames[0];
   const worksheet = workbook.Sheets[sheetName];
   
-  // Parse JSON rows
-  const rawData = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '', raw: false });
-  const rawQuantities = XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '', raw: true });
+  // A common five-column export has no header: Caixa, Pedido, Itens, Nome, Data.
+  // Detect its shape from TWO data rows before deciding whether to consume row 1 as headers.
+  const matrix = XLSX.utils.sheet_to_json<any[]>(worksheet, { header: 1, defval: '', raw: false });
+  const rawMatrix = XLSX.utils.sheet_to_json<any[]>(worksheet, { header: 1, defval: '', raw: true });
+  const looksLikeData = (row: any[]) => row.length === 5 &&
+    /^\\d{6,}$/.test(String(row[0] ?? '').trim()) &&
+    /^\\d{6,}$/.test(String(row[1] ?? '').trim()) &&
+    positiveMaterials(row[2]) !== null &&
+    typeof row[3] === 'string' && row[3].trim().length > 1 &&
+    parseDateTimeFlexible(row[4]) !== undefined;
+  const headerless = matrix.length >= 2 && looksLikeData(matrix[0]) && looksLikeData(matrix[1]);
+  const positionalHeaders = ['Caixa', 'Pedido', 'Itens', 'Nome', 'Data Captação'];
+  const positionalRows = (rows: any[][]) => rows.map(row =>
+    Object.fromEntries(positionalHeaders.map((key, index) => [key, row[index] ?? ''])));
+  const rawData: Record<string, any>[] = headerless
+    ? positionalRows(matrix) : XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '', raw: false });
+  const rawQuantities: Record<string, any>[] = headerless
+    ? positionalRows(rawMatrix) : XLSX.utils.sheet_to_json<Record<string, any>>(worksheet, { defval: '', raw: true });
   if (rawData.length === 0) {
     throw new Error('O arquivo selecionado está vazio.');
   }
