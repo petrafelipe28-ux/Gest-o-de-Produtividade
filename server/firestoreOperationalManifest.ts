@@ -41,7 +41,7 @@ export async function stageManifestBatch(store:ManifestBatchStore, changes:Reado
    throw Error('FIRESTORE_MANIFEST_INVALID_BATCH');
   seen.add(change.collection);
   const pages=planOperationalPages(change.rows);
-  if(pages.length>20)throw Error('FIRESTORE_MANIFEST_TOO_MANY_PAGES_FOR_WRITE');
+  if(pages.length>maxWritePages)throw Error('FIRESTORE_MANIFEST_TOO_MANY_PAGES_FOR_WRITE');
   const generation=randomUUID();
   staged.push({collection:change.collection,expectedRevision:change.expectedRevision,pages,
    next:{schema:2,revision:change.expectedRevision+1,generation,rowCount:change.rows.length,
@@ -54,7 +54,10 @@ export async function stageManifestBatch(store:ManifestBatchStore, changes:Reado
  return store.publishManifests(staged.map(({collection,expectedRevision,next})=>({collection,expectedRevision,next})));
 }
 
-export function createManifestRepository(store:ManifestStore){
+export function createManifestRepository(store:ManifestStore,options:{maxWritePages?:number}={}){
+ const maxWritePages=options.maxWritePages??20;
+ if(!Number.isSafeInteger(maxWritePages)||maxWritePages<1||maxWritePages>OPERATIONAL_MAX_PAGES)
+  throw Error('FIRESTORE_MANIFEST_INVALID_PAGE_LIMIT');
  return {
   async load(collection:string):Promise<{revision:number;rows:Record<string,unknown>[]}>{
    const raw=await store.readManifest(collection);
