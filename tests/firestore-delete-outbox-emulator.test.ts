@@ -22,7 +22,7 @@ test('Firestore emulator: DELETE commits atomically without overwriting held UPS
   const held=await getDocFromServer(doc(db,'_sharepoint_delete_outbox','PED-1'));
   assert.equal(held.data()?.chave_evento,deletion.chave_evento);
   assert.equal(held.data()?.status,'permanent');
-  await assert.rejects(repo.replaceBatch([{collection:'lancamentos',expectedRevision:2,rows:[]},{collection:'tempos_operacao',expectedRevision:2,rows:[]}],[{pedido:'PED-1',chave_evento:upsert.chave_evento,event:upsert}]),/FIRESTORE_OUTBOX_EVENT_CONFLICT/);
+  await assert.rejects(repo.replaceBatch([{collection:'lancamentos',expectedRevision:2,rows:[]},{collection:'tempos_operacao',expectedRevision:2,rows:[]}],[{pedido:'PED-1',chave_evento:deletion.chave_evento,event:{...deletion,itens:2}}]),/FIRESTORE_OUTBOX_EVENT_CONFLICT/);
   assert.equal((await repo.load('lancamentos')).revision,2);
  }finally{await terminate(db);await deleteApp(app);}
 });
