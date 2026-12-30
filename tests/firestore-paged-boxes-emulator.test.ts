@@ -5,6 +5,8 @@ import {getFirestore,connectFirestoreEmulator,terminate,doc,getDocFromServer} fr
 import {createOperationalRepository,createFirestoreOperationalStorage} from '../server/firestoreOperationalRepository.ts';
 import {createFirestoreManifestStore} from '../server/firestoreOperationalManifest.ts';
 import {createPagedBoxesStorage} from '../server/firestorePagedBoxes.ts';
+import {readStableOperationalBootstrap,assertOperationalBootstrapUnchanged} from '../server/firestoreOperationalBootstrapRead.ts';
+import {OPERATIONAL_COLLECTIONS} from '../server/firestoreOperationalRepository.ts';
 
 /** Uses only the isolated Firestore emulator. It intentionally never connects to cloud. */
 test('Firestore emulator: immutable box pages publish atomically and reject stale revisions',async(t)=>{
@@ -38,6 +40,20 @@ test('Firestore emulator: immutable box pages publish atomically and reject stal
   const manifest=await getDocFromServer(doc(db,'_operational_manifest_v2','caixas_base'));
   assert.equal(manifest.exists(),true);
   assert.ok(manifest.data()?.pages?.length>20);
+  // Exercise the actual ten-collection startup recovery with a paginated box
+  // manifest and nine legacy operational snapshots. No RAM-only fallback.
+  for(const name of OPERATIONAL_COLLECTIONS){
+   if(name==='caixas_base')continue;
+   await repo.replace(name,0,name==='separadores'?[{id:'op1',nome:'Operador',ativo:true}]:[]);
+  }
+  const recovered=await readStableOperationalBootstrap(repo);
+  assert.equal(recovered.length,OPERATIONAL_COLLECTIONS.length);
+  assert.equal(recovered.find(x=>x.name==='caixas_base')?.snapshot.rows.length,2500);
+  assert.deepEqual(recovered.find(x=>x.name==='separadores')?.snapshot.rows,[{id:'op1',nome:'Operador',ativo:true}]);
+  await assertOperationalBootstrapUnchanged(repo,recovered);
+  const roster=await repo.load('separadores');
+  await repo.replace('separadores',roster.revision,[{id:'op1',nome:'Alterado',ativo:true}]);
+  await assert.rejects(assertOperationalBootstrapUnchanged(repo,recovered),/FIRESTORE_OPERATIONAL_BOOTSTRAP_CHANGED/);
   await assert.rejects(repo.replace('caixas_base',0,[{id:'stale'}]),{code:'FIRESTORE_OPERATIONAL_CONFLICT'});
   const modified=[...rows];
   modified[0]={...modified[0],itens:2};
