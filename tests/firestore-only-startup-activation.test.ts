@@ -71,7 +71,7 @@ test('Firestore-only launch deletion holds DELETE in the same Firestore transact
  const legacy=source.indexOf('    return this.runLancamentosWrite(',start);
  assert.ok(start>=0&&legacy>start);
  const branch=source.slice(start,legacy);
- assert.match(branch,/makeEvent\\(row,'DELETE'\\)/);
- assert.match(branch,/\\],outboxEvents\\);/);
- assert.doesNotMatch(branch,/sharePointOutbox\\.stage\\(/);
+ assert.match(branch,/makeEvent\(row,'DELETE'\)/);
+ assert.match(branch,/\],outboxEvents\);/);
+ assert.doesNotMatch(branch,/sharePointOutbox\.stage\(/);
 });
