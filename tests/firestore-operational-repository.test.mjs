@@ -95,7 +95,7 @@ test('reset primitive commits times and audit marker atomically, rejecting stale
  assert.equal((await repo.load('tempos_operacao')).rows.length,2);
  await repo.prepareResetAndCommit(input);
  assert.deepEqual((await repo.load('tempos_operacao')).rows,[{id:'t2'}]);
- assert.deepEqual((await repo.load('reinicios_produtividade')).rows,[{id:'r1'}]);
+ assert.deepEqual((await repo.load('reinicios_produtividade')).rows,[input.resetRecord]);
  assert.equal((await repo.load('estados_atividade')).rows[0].status,'ativo');
  assert.equal((await repo.load('estados_atividade')).rows[1].status,'encerrado');
  await assert.rejects(repo.prepareResetAndCommit({...input,resetRecord:{id:'r2'}}),/CONFLICT/);
