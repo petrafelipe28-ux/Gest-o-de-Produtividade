@@ -22,7 +22,7 @@ import { parsePickingDate } from '../src/utils/parsePickingImport';
 import { picking0712Rows, picking0712PreviousRows, picking0712AdditionalRows, picking0712Day, normalizePickingName } from '../src/utils/picking0712';
 import {recordDbUsage} from './dbUsage';
 import {planCaixasImport} from './caixasImportPlan';
-import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit } from './firestoreBudget';
+import { collection, query, where, getDocsFromServer, doc, getDocFromServer, limit, startAfter } from './firestoreBudget';
 import { CaixaLookupIndex } from './caixaLookupIndex';
 import { LaunchIndex, BoxStatsIndex } from './launchIndex';
 import {sharePointOutbox,makeEvent} from './sharepointOutbox';
@@ -553,8 +553,16 @@ class Database {
     // Never substitute the bootstrap account for an existing supervisor roster.
     const supervisorReader={
       list:async()=>{
-        const snapshot=await getDocsFromServer(collection(client,'supervisores'));
-        return snapshot.docs.map(entry=>assertSupervisorDocumentIdentity(entry.id,entry.data()));
+        const roster:ReturnType<typeof assertSupervisorDocumentIdentity>[]=[];
+        const supervisors=collection(client,'supervisores');
+        const pageSize=32;
+        let cursor:import('firebase/firestore').QueryDocumentSnapshot|undefined;
+        for(;;){
+          const page=await getDocsFromServer(query(supervisors,...(cursor?[startAfter(cursor)]:[]),limit(pageSize)));
+          for(const entry of page.docs)roster.push(assertSupervisorDocumentIdentity(entry.id,entry.data()));
+          if(page.size<pageSize)return roster;
+          cursor=page.docs[page.docs.length-1];
+        }
       }
     };
     const supervisors=await readStableSupervisorRoster(supervisorReader,supervisor);

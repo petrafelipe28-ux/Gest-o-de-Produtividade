@@ -57,3 +57,22 @@ test('Monitoring rejection exposes canonical status and reason, never raw messag
  assert.equal(failure.message,'MONITORING_PERMISSION_DENIED:HTTP_403:PERMISSION_DENIED:ACCESS_TOKEN_SCOPE_INSUFFICIENT');
  assert.equal(failure.message.includes('private'),false);
 });
+
+test('scopes time series to one project, starts at Pacific midnight on DST changes and rejects partial results',async()=>{
+ for(const [now,midnight] of [['2026-03-08T20:21:37.531Z','2026-03-08T08:00:00.000Z'],['2026-11-01T19:45:10.910Z','2026-11-01T07:00:00.000Z']]){
+  const read=payload=>observeFirestoreMetrics({project,credentialsJson:credentials,now:()=>Date.parse(now),fetcher:async url=>{
+   if(String(url).includes('/token'))return Response.json({access_token:'test'});
+   const p=new URL(url).searchParams;
+   assert.equal(p.get('interval.startTime'),midnight);
+   assert.ok(p.get('filter').includes('project = "'+project+'"'));
+   assert.equal(p.get('view'),'FULL');
+   return Response.json(payload);
+  }});
+  assert.equal((await read({timeSeries:[{points:[]}]})).observations.reads.reported,null);
+  await assert.rejects(read({executionErrors:[{code:7}]}),/PARTIAL_RESPONSE/);
+ }
+});
+test('only explicit permission names are mapped from nested diagnostics',async()=>{
+ const result=await monitoringApiFailure(Response.json({error:{status:'PRIVATE',details:[{reason:'SECRET'},{metadata:{permission:'monitoring.timeSeries.list'}}]}},{status:403}));
+ assert.equal(result.message,'MONITORING_PERMISSION_DENIED:HTTP_403:UNKNOWN:TIMESERIES_LIST_DENIED');
+});
