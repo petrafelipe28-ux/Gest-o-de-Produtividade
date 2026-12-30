@@ -16,7 +16,7 @@ export function parseMonitoringIdentity(raw:string|undefined,project:string){
  return credentials as {client_email:string;private_key:string;token_uri:string};
 }
 
-export async function checkMonitoringAccess(options:{project:string;credentialsJson:string|undefined;fetcher?:typeof fetch;now?:()=>number}){
+export async function monitoringToken(options:{project:string;credentialsJson:string|undefined;fetcher?:typeof fetch;now?:()=>number}){
  const {project}=options;
  if(!/^[a-z][a-z0-9-]{4,29}$/.test(project))throw Error('MONITORING_PROJECT_INVALID');
  const identity=parseMonitoringIdentity(options.credentialsJson,project);
@@ -30,8 +30,57 @@ export async function checkMonitoringAccess(options:{project:string;credentialsJ
  if(!tokenResponse.ok)throw Error('MONITORING_TOKEN_DENIED');
  const token=await tokenResponse.json() as {access_token?:unknown};
  if(typeof token.access_token!=='string'||!token.access_token)throw Error('MONITORING_TOKEN_INVALID');
+ return {token:token.access_token,fetcher};
+}
+
+export async function checkMonitoringAccess(options:{project:string;credentialsJson:string|undefined;fetcher?:typeof fetch;now?:()=>number}){
+ const {project}=options;
+ const {token,fetcher}=await monitoringToken(options);
  const endpoint='https://monitoring.googleapis.com/v3/projects/'+encodeURIComponent(project)+'/metricDescriptors?pageSize=1&filter='+encodeURIComponent('metric.type = starts_with("firestore.googleapis.com/")');
- const response=await fetcher(endpoint,{headers:{Authorization:'Bearer '+token.access_token},signal:AbortSignal.timeout(12000)});
+ const response=await fetcher(endpoint,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(12000)});
  if(!response.ok)throw Error(response.status===403?'MONITORING_PERMISSION_DENIED':'MONITORING_API_UNAVAILABLE');
  return {project,access:'ok' as const,quotaBaselineCertified:false as const};
+}
+
+
+/** Provider observation, not a certified quota counter. Never feed into reservation authorization. */
+export async function observeFirestoreMetrics(options:{project:string;credentialsJson:string|undefined;fetcher?:typeof fetch;now?:()=>number}){
+ const {project}=options;
+ const {token,fetcher}=await monitoringToken(options);
+ const now=options.now?.()??Date.now();
+ const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
+ // Find the operational-day start in UTC; DST changes are handled by Intl, not fixed offsets.
+ let start=now-30*3600000;
+ for(let t=now;t>=start;t-=60000){
+  if(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(t))!==day){start=t+60000;break;}
+ }
+ const types={reads:'firestore.googleapis.com/document/read_count',writes:'firestore.googleapis.com/document/write_count',deletes:'firestore.googleapis.com/document/delete_count'} as const;
+ const observations:Record<string,{reported:number|null;latestEnd:string|null;series:number}>={};
+ for(const [kind,metric] of Object.entries(types)){
+  const params=new URLSearchParams({'filter':'metric.type = "'+metric+'"','interval.startTime':new Date(start).toISOString(),'interval.endTime':new Date(now).toISOString(),'pageSize':'1000'});
+  let pageToken='';let total=0;let latestEnd:string|null=null;let series=0;
+  for(let page=0;page<10;page++){
+   if(pageToken)params.set('pageToken',pageToken);else params.delete('pageToken');
+   const endpoint='https://monitoring.googleapis.com/v3/projects/'+encodeURIComponent(project)+'/timeSeries?'+params.toString();
+   const response=await fetcher(endpoint,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(12000)});
+   if(!response.ok)throw Error(response.status===403?'MONITORING_PERMISSION_DENIED':'MONITORING_API_UNAVAILABLE');
+   const payload=await response.json() as {timeSeries?:Array<{points?:Array<{interval?:{endTime?:string};value?:{int64Value?:string}}>}>,nextPageToken?:string};
+   for(const row of payload.timeSeries??[]){
+    series++;
+    for(const point of row.points??[]){
+     const n=point.value?.int64Value;
+     if(typeof n!=='string'||!/^(0|[1-9]\\d*)$/.test(n))throw Error('MONITORING_VALUE_INVALID');
+     total+=Number(n);
+     if(!Number.isSafeInteger(total))throw Error('MONITORING_VALUE_INVALID');
+     const end=point.interval?.endTime;
+     if(end&&(!latestEnd||end>latestEnd))latestEnd=end;
+    }
+   }
+   pageToken=payload.nextPageToken||'';
+   if(!pageToken)break;
+   if(page===9)throw Error('MONITORING_PAGINATION_INCOMPLETE');
+  }
+  observations[kind]={reported:series?total:null,latestEnd,series};
+ }
+ return {project,day,observedAt:new Date(now).toISOString(),observations,quotaBaselineCertified:false as const};
 }
