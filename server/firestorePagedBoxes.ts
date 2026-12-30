@@ -25,7 +25,7 @@ export function createPagedBoxesStorage(legacy:OperationalStorage,store:Manifest
    return result.revision?result:null;
   },
   async compareAndSwap(collection,expectedRevision,next:OperationalSnapshot){
-   if(collection!==BOX)return legacy.compareAndSwap(collection,expectedRevision,next);
+   if(collection!==BOX){await guard();return legacy.compareAndSwap(collection,expectedRevision,next);}
    await guard();
    if(next.revision!==expectedRevision+1)throw Error('FIRESTORE_BOX_MANIFEST_REVISION_INVALID');
    try{await manifest.replace(BOX,expectedRevision,next.rows);return true;}
