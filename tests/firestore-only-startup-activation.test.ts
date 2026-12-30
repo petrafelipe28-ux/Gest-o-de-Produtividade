@@ -1,7 +1,7 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
 import {assertFirestoreOnlyStartupSafe} from '../server/firestoreStartupPolicy.ts';
-const cloud:NodeJS.ProcessEnv={FIRESTORE_ONLY:'true',FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_ALLOW_CLOUD:'true',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_BACKEND_DATABASE_ID:'(default)',FIRESTORE_BACKEND_UID:'PLBc4nourMW6OsxipJWzVPop3Qg2',FIRESTORE_BACKEND_API_KEY:'placeholder'};
+const cloud:NodeJS.ProcessEnv={FIRESTORE_ONLY:'true',FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_ALLOW_CLOUD:'true',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_BACKEND_DATABASE_ID:'(default)',FIRESTORE_BACKEND_UID:'1BpEc97g8WRY2aFzvomjwX1BPso2',FIRESTORE_BACKEND_API_KEY:'placeholder'};
 test('authorized Firestore-only startup does not require Redis',()=>{
  const result=assertFirestoreOnlyStartupSafe(cloud);
  assert.equal(result.firestoreOnly,true);

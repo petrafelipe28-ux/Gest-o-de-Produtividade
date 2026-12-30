@@ -13,7 +13,7 @@ const cloud={
  FIRESTORE_BACKEND_ALLOW_CLOUD:'true',
  FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',
  FIRESTORE_BACKEND_DATABASE_ID:'(default)',
- FIRESTORE_BACKEND_UID:'PLBc4nourMW6OsxipJWzVPop3Qg2',
+ FIRESTORE_BACKEND_UID:'1BpEc97g8WRY2aFzvomjwX1BPso2',
  FIRESTORE_BACKEND_API_KEY:'test-placeholder-not-a-real-key'
 };
 test('isolated emulator accepted',()=>assert.doesNotThrow(()=>assertFreshBootstrapTarget(emulator)));

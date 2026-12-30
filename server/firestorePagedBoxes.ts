@@ -3,6 +3,7 @@
  * A write stages all pages, then CAS-publishes one manifest; it never mutates
  * published pages. A failed CAS leaves harmless unreferenced staged pages.
  */
+import {assertFreshBootstrapTarget} from './firestoreFreshBootstrapTarget.ts';
 import {createManifestRepository,type ManifestStore} from './firestoreOperationalManifest.ts';
 import type {OperationalStorage,OperationalSnapshot,OperationalCollection} from './firestoreOperationalRepository.ts';
 const BOX='caixas_base' as const;
@@ -50,12 +51,11 @@ export function createPagedBoxesStorage(legacy:OperationalStorage,store:Manifest
 export function pagedBoxesProductionRequested(env:NodeJS.ProcessEnv=process.env):boolean{
  if(env.FIRESTORE_ONLY!=='true'&&env.FIRESTORE_BACKEND_TARGET!=='cd-produtividade')return false;
  if(env.FIRESTORE_PAGED_BOXES_PRODUCTION==='false')throw Error('FIRESTORE_PAGED_BOXES_PRODUCTION_DISABLED');
- if(env.FIRESTORE_ONLY!=='true'||env.FIRESTORE_BACKEND_TARGET!=='cd-produtividade'||
-  env.FIRESTORE_BACKEND_ALLOW_CLOUD!=='true'||env.FIRESTORE_BACKEND_PROJECT_ID!=='cd-produtividade'||
-  env.FIRESTORE_BACKEND_DATABASE_ID!=='(default)'||
-  env.FIRESTORE_BACKEND_UID!=='PLBc4nourMW6OsxipJWzVPop3Qg2'||
-  !env.FIRESTORE_BACKEND_API_KEY?.trim()||env.FIRESTORE_EMULATOR_HOST||env.FIREBASE_AUTH_EMULATOR_HOST)
-  throw Error('FIRESTORE_PAGED_BOXES_PRODUCTION_TARGET_INVALID');
+ try {
+  if(env.FIRESTORE_ONLY!=='true'||env.FIRESTORE_BACKEND_TARGET!=='cd-produtividade'||
+     env.FIRESTORE_EMULATOR_HOST||env.FIREBASE_AUTH_EMULATOR_HOST)throw Error();
+  assertFreshBootstrapTarget(env);
+ } catch {throw Error('FIRESTORE_PAGED_BOXES_PRODUCTION_TARGET_INVALID');}
  return true;
 }
 export function pagedBoxesEmulatorRequested(env:NodeJS.ProcessEnv=process.env):boolean{

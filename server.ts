@@ -4,6 +4,8 @@ import {firebasePrimaryTarget,migrationPauseState,redisRequiredForStartup} from 
 import {firestoreOnlyRequested} from './server/firestoreOnlyConfig';
 import {evaluateStartupPolicy,assertFirestoreOnlyStartupSafe} from './server/firestoreStartupPolicy';
 import {resourceBudget} from './server/resourceBudgetManager';
+import {applicationBudgetEnabled,applicationCaps} from './server/firestoreApplicationBudget';
+import {safeFirebaseReason} from './server/firestoreIdentityDiagnostics';
 import {checkMonitoringAccess,observeFirestoreMetrics} from './server/firestoreMonitoringProbe';
 import { RECOVERY_INBOX, normalizeRecoveryCode, recordRecoveryScan, recoveryPortalHtml } from './server/recoveryPortal';
 import { positiveMaterials } from './src/utils/materialQuantity';
@@ -2605,18 +2607,22 @@ async function startServer() {
   };
   // Monitoring is diagnostic only: its delayed metrics cannot certify the daily quota.
   if(!redisPrimary && process.env.FIRESTORE_BACKEND_TARGET==='cd-produtividade'){
+    log({stage:'firestore_budget',result:'start',firestoreOnly:firestoreOnlyRequested(),applicationLimits:applicationBudgetEnabled(process.env)?applicationCaps:null});
+    const isAuditIdentity=(()=>{
+      try{return JSON.parse(process.env.GOOGLE_SERVICE_ACCOUNT_JSON||'{}')?.client_email==='firestore-auditoria-ro@cd-produtividade.iam.gserviceaccount.com';}catch{return false;}
+    })();
     try{
       const probe=await checkMonitoringAccess({project:'cd-produtividade',credentialsJson:process.env.GOOGLE_SERVICE_ACCOUNT_JSON});
-      log({stage:'monitoring_access',result:'ok',project:probe.project,quotaBaselineCertified:false});
+      log({stage:'monitoring_access',result:'ok',isAuditIdentity,project:probe.project,quotaBaselineCertified:false});
       try{
         const usage=await observeFirestoreMetrics({project:'cd-produtividade',credentialsJson:process.env.GOOGLE_SERVICE_ACCOUNT_JSON});
         log({stage:'monitoring_usage',result:'ok',day:usage.day,observations:usage.observations,quotaBaselineCertified:false});
       }catch(error){
-        const reason=error instanceof Error&&/^MONITORING_[A-Z_]+:HTTP_\d{3}:[A-Z0-9_]+:[A-Z0-9_]+$/.test(error.message)?error.message:'MONITORING_USAGE_ERROR';
+        const reason=error instanceof Error&&/^MONITORING_[A-Z_]+(?::HTTP_\d{3}:[A-Z0-9_]+:[A-Z0-9_]+)?$/.test(error.message)?error.message:'MONITORING_USAGE_ERROR';
         log({stage:'monitoring_usage',result:'failed',reason});
       }
     }catch(error){
-      const reason=error instanceof Error&&/^MONITORING_[A-Z_]+$/.test(error.message)?error.message:'MONITORING_PROBE_ERROR';
+      const reason=error instanceof Error&&/^MONITORING_[A-Z_]+(?::HTTP_\d{3}:[A-Z0-9_]+:[A-Z0-9_]+)?$/.test(error.message)?error.message:'MONITORING_PROBE_ERROR';
       log({stage:'monitoring_access',result:'failed',reason});
     }
   }
@@ -2647,7 +2653,12 @@ async function startServer() {
       const daily=summarizeLaunches(db.getLancamentos());
       console.info('[Produção] recuperação:',JSON.stringify({data:daily.data,total:daily.total,pedidos:daily.totalPedidosHoje,itens:daily.totalItensHoje,rssMiB:Math.round(process.memoryUsage.rss()/1048576)}));
       return true;
-    }catch{console.warn('[Recuperação] Inicialização incompleta; nenhuma operação liberada.');return false;}
+     }catch(error){
+      const code=error instanceof Error?error.message.split(':')[0]:'';
+      const known=['FIRESTORE_BOOTSTRAP_REQUIRED','FIRESTORE_BOOTSTRAP_INCONSISTENT','FIRESTORE_OPERATIONAL_REQUIRED_MISSING','FIRESTORE_OPERATIONAL_CORRUPT','FIRESTORE_BOX_MANIFEST_LEGACY_PRESENT','FIRESTORE_MANIFEST_CORRUPT','FIRESTORE_MANIFEST_PAGE_CORRUPT','FIRESTORE_OPERATIONAL_BOOTSTRAP_CHANGED','FIRESTORE_SUPERVISOR_ROSTER_CHANGED','FIRESTORE_PAGED_BOXES_PRODUCTION_TARGET_INVALID'];
+      log({stage:'operational_recovery',result:'failed',reason:known.includes(code)?code:safeFirebaseReason(error)});
+      return false;
+    }
     finally{clearTimeout(watchdog);}
   });
   if (process.env.NODE_ENV !== 'production') {
@@ -2685,12 +2696,12 @@ async function startServer() {
     const recoverAndStart=async()=>{
       if(!await recover()||workersStarted)return;
       workersStarted=true;
-      if(!migrationMaintenance&&!db.hasIncompleteHistory())setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
+      if(!firestoreOnlyRequested()&&!migrationMaintenance&&!db.hasIncompleteHistory())setTimeout(()=>sharePointService.startQueue(()=>db.getLancamentos()),30000).unref();
       console.info('[Recuperação] Interface original liberada:',JSON.stringify({redisPrimary,missingMonths:db.getMissingLaunchMonths()}));
     };
     void recoverAndStart();
     setInterval(()=>{if(!recoveryGate.ready())void recoverAndStart();},15*60_000).unref();
-    if(firebasePrimaryTarget()){
+    if(firebasePrimaryTarget()&&!migrationMaintenance&&!firestoreOnlyRequested()){
       let recoveringTasks=false;
       setInterval(()=>{
         if(recoveringTasks||!operationalDataReady())return;
@@ -2716,7 +2727,7 @@ async function startServer() {
     };
     setTimeout(()=>void reconcilePicking(),90_000).unref();
     setInterval(()=>void reconcilePicking(),redisPrimary?120_000:30_000).unref();
-    if(firebasePrimaryTarget()&&!migrationMaintenance){
+    if(firebasePrimaryTarget()&&!migrationMaintenance&&!firestoreOnlyRequested()){
       const compactBackoff=new RetryBackoff(300000,3600000);let compactRunning=false;
       setInterval(()=>{if(compactRunning||!compactBackoff.ready()||!operationalDataReady())return;compactRunning=true;
         void resourceBudget.run('firestore-checkpoint','optional',async()=>{const {compactMigratedLaunches,compactMigratedBoxes}=await import('./server/firebase');await compactMigratedLaunches();await compactMigratedBoxes();})

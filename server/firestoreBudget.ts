@@ -2,6 +2,9 @@
 import * as sdk from 'firebase/firestore';
 import {resourceBudget} from './resourceBudgetManager';
 import {firebasePrimaryTarget,currentMigrationCertificate} from './migrationAuthority';
+import {firestoreOnlyRequested} from './firestoreOnlyConfig';
+import {assertFreshBootstrapTarget} from './firestoreFreshBootstrapTarget';
+import {readFreshBootstrap,type FreshBootstrapMarker} from './firestoreFreshBootstrap';
 import {randomUUID} from 'node:crypto';
 export * from 'firebase/firestore';
 function bounded(ref:any){
@@ -41,10 +44,23 @@ export function hasFirestoreWriterLease(){return !firebasePrimaryTarget()||write
  * Every business transaction reads this lease, so an old in-flight transaction
  * cannot commit after takeover, even during Render's rolling deploy. */
 export async function claimFirestoreWriter(db:any){
- currentMigrationCertificate();
+ const fresh=firestoreOnlyRequested();
+ if(fresh)assertFreshBootstrapTarget();
+ else currentMigrationCertificate();
  async function renew(takeover=false){
   const expiresAt=Date.now()+300000;
   await sdk.runTransaction(db,async tx=>{
+   // Verify the marker and administrator in the same transaction as takeover.
+   if(fresh&&takeover){
+    const read=async(collection:string,id:string)=>{
+     const snapshot=await resourceBudget.firestore('reads',1,()=>tx.get(sdk.doc(db,collection,id)));
+     return snapshot.exists()?snapshot.data():null;
+    };
+    await readFreshBootstrap({
+     marker:async()=>await read('config','firestore_only_bootstrap_v1') as FreshBootstrapMarker|null,
+     supervisor:async id=>await read('supervisores',id) as any
+    });
+   }
    const ref=sdk.doc(db,'config','runtime_writer_v1');
    const previous:any=await resourceBudget.firestore('reads',1,()=>tx.get(ref));
    if(!takeover&&previous.data()?.owner!==writerId){writerExpires=0;throw Object.assign(Error('Instância substituída.'),{code:'FIRESTORE_WRITER_FENCED'});}
