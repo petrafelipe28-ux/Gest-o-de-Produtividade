@@ -99,8 +99,8 @@ export function createManifestRepository(store:ManifestStore,options:{maxWritePa
    // Fast-fail stale writers before allocating and staging a new generation.
    // The final publish transaction still handles concurrent races.
    const current=await store.readManifest(collection);
-   if(current)validateManifest(current);
-   if((current?.revision??0)!==expectedRevision)
+   const currentRevision=current===null?0:validateManifest(current).revision;
+   if(currentRevision!==expectedRevision)
     throw Object.assign(Error('FIRESTORE_MANIFEST_CONFLICT'),{code:'FIRESTORE_MANIFEST_CONFLICT'});
    const pages=planOperationalPages(rows);
    // Bound the staging workload. A larger dataset requires a separately reviewed batched protocol.
