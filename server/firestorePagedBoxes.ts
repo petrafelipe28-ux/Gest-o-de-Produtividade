@@ -8,6 +8,10 @@ import type {OperationalStorage,OperationalSnapshot,OperationalCollection} from 
 const BOX='caixas_base' as const;
 export function createPagedBoxesStorage(legacy:OperationalStorage,store:ManifestStore):OperationalStorage{
  const manifest=createManifestRepository(store,{maxWritePages:100});
+ // Never accept a mixed legacy/manifest authority. This also applies to batch
+ // workflows that do not mention boxes, since they may otherwise proceed while
+ // the box authority is ambiguous.
+
  const partitionedCollections=new Set<OperationalCollection>([...(legacy.partitionedCollections||[]),BOX]);
  const guard=async()=>{
   if(await legacy.read(BOX)!==null)throw Error('FIRESTORE_BOX_MANIFEST_LEGACY_PRESENT');
@@ -29,11 +33,13 @@ export function createPagedBoxesStorage(legacy:OperationalStorage,store:Manifest
   },
   async compareAndSwapBatch(changes){
    if(changes.some(x=>x.collection===BOX))throw Error('FIRESTORE_BOX_MANIFEST_BATCH_UNAVAILABLE');
+   await guard();
    if(!legacy.compareAndSwapBatch)throw Error('FIRESTORE_OPERATIONAL_BATCH_UNAVAILABLE');
    return legacy.compareAndSwapBatch(changes);
   },
   async compareAndSwapBatchWithOutbox(changes,events){
    if(changes.some(x=>x.collection===BOX))throw Error('FIRESTORE_BOX_MANIFEST_OUTBOX_BATCH_UNAVAILABLE');
+   await guard();
    if(!legacy.compareAndSwapBatchWithOutbox)throw Error('FIRESTORE_OUTBOX_ATOMIC_BATCH_UNAVAILABLE');
    return legacy.compareAndSwapBatchWithOutbox(changes,events);
   }
