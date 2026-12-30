@@ -1,0 +1,49 @@
+/** Box-only immutable manifest adapter. Opt-in while testing in the Firestore
+ * emulator: production authority and source freshness are separate prerequisites.
+ * A write stages all pages, then CAS-publishes one manifest; it never mutates
+ * published pages. A failed CAS leaves harmless unreferenced staged pages.
+ */
+import {createManifestRepository,type ManifestStore} from './firestoreOperationalManifest.ts';
+import type {OperationalStorage,OperationalSnapshot,OperationalCollection} from './firestoreOperationalRepository.ts';
+const BOX='caixas_base' as const;
+export function createPagedBoxesStorage(legacy:OperationalStorage,store:ManifestStore):OperationalStorage{
+ const manifest=createManifestRepository(store,{maxWritePages:100});
+ const partitionedCollections=new Set<OperationalCollection>([...(legacy.partitionedCollections||[]),BOX]);
+ const guard=async()=>{
+  if(await legacy.read(BOX)!==null)throw Error('FIRESTORE_BOX_MANIFEST_LEGACY_PRESENT');
+ };
+ return {
+  partitionedCollections,
+  async read(collection){
+   if(collection!==BOX)return legacy.read(collection);
+   await guard();
+   const result=await manifest.load(BOX);
+   return result.revision?result:null;
+  },
+  async compareAndSwap(collection,expectedRevision,next:OperationalSnapshot){
+   if(collection!==BOX)return legacy.compareAndSwap(collection,expectedRevision,next);
+   await guard();
+   if(next.revision!==expectedRevision+1)throw Error('FIRESTORE_BOX_MANIFEST_REVISION_INVALID');
+   try{await manifest.replace(BOX,expectedRevision,next.rows);return true;}
+   catch(e){if((e as {code?:string})?.code==='FIRESTORE_MANIFEST_CONFLICT')return false;throw e;}
+  },
+  async compareAndSwapBatch(changes){
+   if(changes.some(x=>x.collection===BOX))throw Error('FIRESTORE_BOX_MANIFEST_BATCH_UNAVAILABLE');
+   if(!legacy.compareAndSwapBatch)throw Error('FIRESTORE_OPERATIONAL_BATCH_UNAVAILABLE');
+   return legacy.compareAndSwapBatch(changes);
+  },
+  async compareAndSwapBatchWithOutbox(changes,events){
+   if(changes.some(x=>x.collection===BOX))throw Error('FIRESTORE_BOX_MANIFEST_OUTBOX_BATCH_UNAVAILABLE');
+   if(!legacy.compareAndSwapBatchWithOutbox)throw Error('FIRESTORE_OUTBOX_ATOMIC_BATCH_UNAVAILABLE');
+   return legacy.compareAndSwapBatchWithOutbox(changes,events);
+  }
+ };
+}
+/** Never enable in a migrated or production Firestore project by accident. */
+export function pagedBoxesEmulatorRequested(env:NodeJS.ProcessEnv=process.env):boolean{
+ if(env.FIRESTORE_PAGED_BOXES_EMULATOR!=='true')return false;
+ if(env.FIRESTORE_ONLY!=='true'||env.FIREBASE_PROJECT_ID!=='demo-cd-validation'||
+  env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:18082')
+  throw Error('FIRESTORE_PAGED_BOXES_REQUIRES_ISOLATED_EMULATOR');
+ return true;
+}
