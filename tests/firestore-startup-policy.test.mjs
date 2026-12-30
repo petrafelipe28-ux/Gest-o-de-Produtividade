@@ -8,7 +8,7 @@ test('fresh Firestore-only selects Firestore without Redis or legacy recovery po
  const env={FIRESTORE_ONLY:'true'};
  assert.deepEqual(evaluateStartupPolicy(env),{firestoreOnly:true,redisPrimary:false,firebasePrimary:true,requiresRedis:false,allowsRedisRecoveryPortal:false});
  assert.equal(redisRequiredForStartup(env),false);
- assert.throws(()=>assertFirestoreOnlyStartupSafe(env),{code:'FIRESTORE_ONLY_NOT_READY'});
+ assert.throws(()=>assertFirestoreOnlyStartupSafe(env),{code:'FIRESTORE_ONLY_TARGET_NOT_AUTHORIZED'});
 });
 test('contradictory primary mode is rejected before startup side effects',()=>{
  const env={FIRESTORE_ONLY:'true',REDIS_PRIMARY_TEMPORARY:'true'};
