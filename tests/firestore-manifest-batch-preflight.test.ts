@@ -13,10 +13,10 @@ test('stale collection prevents all immutable page writes in a manifest batch',a
   async publishManifest(){publishes++;return true},
   async publishManifests(){publishes++;return true}
  };
- await assert.rejects(stageManifestBatch(store,[
+ assert.equal(await stageManifestBatch(store,[
   {collection:'caixas_base',expectedRevision:1,rows:[{id:'box1'}]},
   {collection:'lancamentos',expectedRevision:0,rows:[{id:'launch1'}]}
- ]),{code:'FIRESTORE_MANIFEST_CONFLICT'});
+ ]),false);
  assert.equal(writes,0);
  assert.equal(publishes,0);
 });
