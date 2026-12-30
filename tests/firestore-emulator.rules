@@ -5,6 +5,12 @@ service cloud.firestore {
   match /_operational_v1/{collection} {
    allow read, write: if true;
   }
+  // Isolated CI fixture only: test immutable operational manifests and their pages.
+  match /_operational_manifest_v2/{collection} {
+   allow read, write: if true;
+   match /pages/{pageId} { allow read, write: if true; }
+  }
+  match /_operational_manifest_maintenance/{collection} { allow read, write: if true; }
   match /_migration_compact_caixas/{document} { allow read, write: if true; }
   match /_canonical_caixas_snapshots/{document} { allow read, write: if true; }
   match /{document=**} {
