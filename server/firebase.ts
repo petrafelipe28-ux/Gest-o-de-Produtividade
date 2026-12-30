@@ -393,8 +393,13 @@ export async function loadCaixasSnapshotFromFirestore(): Promise<{ items: any[];
     }
 
     const meta = metaSnap.data();
-    const totalParts = meta?.totalParts || 0;
-    if (totalParts <= 0) return null;
+    const totalParts = meta?.totalParts;
+    // A damaged manifest must never trigger an unbounded series of paid reads.
+    // The writer uses 1,500 items per part; this ceiling still permits 1.5M items.
+    if (!Number.isSafeInteger(totalParts) || totalParts < 1 || totalParts > 1000 ||
+        !Number.isSafeInteger(meta?.totalItems) || meta.totalItems < 0) {
+      throw new Error('Manifesto do snapshot inválido; recuperação interrompida antes de ler as partes.');
+    }
 
     const allCaixas: any[] = [];
     for (let i = 0; i < totalParts; i++) {
