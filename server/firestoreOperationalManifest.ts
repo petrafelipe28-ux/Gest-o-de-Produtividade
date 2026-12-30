@@ -19,6 +19,23 @@ const stable=(value:unknown):string=>JSON.stringify(value,(_key,item)=>
  item&&typeof item==='object'&&!Array.isArray(item)
   ?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
 const digest=(value:unknown)=>createHash('sha256').update(stable(value)).digest('hex');
+/** Limit concurrent reads to avoid burst traffic when a box manifest grows. */
+export const MANIFEST_READ_CONCURRENCY=8;
+export async function readManifestPagesBounded<T>(
+ pages:readonly T[],read:(page:T,index:number)=>Promise<{index:number;rows:Record<string,unknown>[];bytes:number}>
+):Promise<Array<{index:number;rows:Record<string,unknown>[];bytes:number}>>{
+ const results:Array<{index:number;rows:Record<string,unknown>[];bytes:number}>=new Array(pages.length);
+ let cursor=0;
+ async function worker(){
+  while(cursor<pages.length){
+   const index=cursor++;
+   results[index]=await read(pages[index],index);
+  }
+ }
+ await Promise.all(Array.from({length:Math.min(pages.length,MANIFEST_READ_CONCURRENCY)},()=>worker()));
+ return results;
+}
+
 function validateManifest(value:unknown):PageManifest {
  if(!value||typeof value!=='object'||Array.isArray(value))throw Error('FIRESTORE_MANIFEST_CORRUPT');
  const m=value as PageManifest;
@@ -67,11 +84,11 @@ export function createManifestRepository(store:ManifestStore,options:{maxWritePa
    const raw=await store.readManifest(collection);
    if(raw===null)return {revision:0,rows:[]};
    const manifest=validateManifest(raw);
-   const pages=await Promise.all(manifest.pages.map(async(p,index)=>{
+   const pages=await readManifestPagesBounded(manifest.pages,async(p,index)=>{
     const rows=await store.readPage(collection,p.id);
     if(!Array.isArray(rows)||digest(rows)!==p.sha256)throw Error('FIRESTORE_MANIFEST_PAGE_CORRUPT');
     return {index,rows,bytes:p.bytes};
-   }));
+   });
    const rows=verifyOperationalPages(pages,manifest.rowCount);
    const again=await store.readManifest(collection);
    if(digest(again)!==digest(manifest))throw Object.assign(Error('FIRESTORE_MANIFEST_CONFLICT'),{code:'FIRESTORE_MANIFEST_CONFLICT'});
