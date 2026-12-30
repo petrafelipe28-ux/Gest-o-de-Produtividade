@@ -25,10 +25,10 @@ jobs:
           cache: npm
       - name: Instalar dependencias
         run: npm ci --include=dev --no-audit --no-fund
-      - name: Validar bloqueio Firestore-only
+      - name: Validar alvo Firestore-only autorizado
         run: |
-          grep -q 'FIRESTORE_ONLY_NOT_READY' server/firestoreStartupPolicy.ts
-          grep -q 'if(policy.firestoreOnly)throw' server/firestoreStartupPolicy.ts
+          grep -q 'assertFreshBootstrapTarget(env)' server/firestoreStartupPolicy.ts
+          grep -q "firebasePrimaryTarget()&&!firestoreOnlyRequested()" server.ts
       - name: Testes sinteticos de migracao
         run: npm run migration:test
       - name: Verificar bloqueios e auditoria Firestore-only
