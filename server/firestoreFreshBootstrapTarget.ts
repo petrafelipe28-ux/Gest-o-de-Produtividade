@@ -1,6 +1,6 @@
 /** Fail closed unless fresh bootstrap targets the isolated emulator or the
- * explicitly authorized cd-produtividade cloud project. Startup is still
- * independently fenced by FIRESTORE_ONLY_NOT_READY. */
+ * explicitly authorized cd-produtividade cloud project. Legacy Redis-only
+ * operations are fenced separately until their Firestore writes are migrated. */
 export function assertFreshBootstrapTarget(env:NodeJS.ProcessEnv=process.env):void {
   const emulator=env.FIRESTORE_EMULATOR_HOST==='127.0.0.1:18082'&&
     env.FIREBASE_AUTH_EMULATOR_HOST==='127.0.0.1:19099'&&
