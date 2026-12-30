@@ -48,3 +48,18 @@ test('Redis-only administrative imports fail before external reads in Firestore-
   assert.ok(body.indexOf('if(firestoreOnlyRequested())throw')<body.indexOf(sideEffect),method);
  }
 });
+
+test('Firestore-only confirmations commit before acknowledging and never invoke Redis cache writers',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ const start=source.indexOf('private async confirmLancamentos<T>(');
+ const legacy=source.indexOf('const porOperador = [...new Map(rows.map(row => [row.separador_id,row])).values()];',start);
+ assert.ok(start>=0&&legacy>start);
+ const branch=source.slice(start,legacy);
+ assert.match(branch,/if\(firestoreOnlyRequested\(\)\)/);
+ assert.match(branch,/await repository\.confirmBatch\(/);
+ assert.match(branch,/return \{\.\.\.\(committed\.response as object\),replayed:false\};/);
+ assert.doesNotMatch(branch,/await this\.publishConfirmedLancamentos\(/);
+ assert.doesNotMatch(branch,/saveLancamentosToUpstash\(/);
+ assert.doesNotMatch(branch,/commitContingencia\(/);
+});
