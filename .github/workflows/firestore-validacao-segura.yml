@@ -53,6 +53,8 @@ jobs:
         run: npx tsx --test tests/firestore-fresh-bootstrap.test.mjs tests/firestore-existing-supervisor-bootstrap.test.mjs tests/firestore-fresh-bootstrap-target.test.ts tests/firestore-operational-bootstrap-read.test.ts tests/firestore-bootstrap-boxes.test.ts tests/firestore-single-confirmation-provenance.test.mjs
       - name: Testar snapshots de caixas paginados com CAS
         run: npx tsx --test tests/firestore-paged-boxes.test.ts
+      - name: Testar leitura paginada com concorrencia limitada
+        run: npx tsx --test tests/firestore-manifest-read-concurrency.test.ts
       - name: Testar staging de paginas com concorrencia limitada
         run: npx tsx --test tests/firestore-manifest-staging-concurrency.test.ts
       - name: Testar exclusoes de intervalos no Firestore-only
