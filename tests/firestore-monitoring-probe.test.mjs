@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync} from 'node:crypto';
-import {checkMonitoringAccess,observeFirestoreMetrics,parseMonitoringIdentity} from '../server/firestoreMonitoringProbe.ts';
+import {checkMonitoringAccess,observeFirestoreMetrics,monitoringApiFailure,parseMonitoringIdentity} from '../server/firestoreMonitoringProbe.ts';
 
 const project='cd-produtividade';
 const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
@@ -49,4 +49,11 @@ test('empty monitoring series is unknown, not zero',async()=>{
  const usage=await observeFirestoreMetrics({project,credentialsJson:credentials,now:()=>Date.parse('2026-12-30T12:00:00Z'),fetcher:async(url)=>String(url).includes('/token')?{ok:true,json:async()=>({access_token:'test'})}:{ok:true,json:async()=>({timeSeries:[]})}});
  assert.equal(usage.observations.reads.reported,null);
  assert.equal(usage.quotaBaselineCertified,false);
+});
+
+
+test('Monitoring rejection exposes canonical status and reason, never raw messages',async()=>{
+ const failure=await monitoringApiFailure({status:403,json:async()=>({error:{status:'PERMISSION_DENIED',message:'private credential leaked',details:[{reason:'ACCESS_TOKEN_SCOPE_INSUFFICIENT'}]}})});
+ assert.equal(failure.message,'MONITORING_PERMISSION_DENIED:HTTP_403:PERMISSION_DENIED:ACCESS_TOKEN_SCOPE_INSUFFICIENT');
+ assert.equal(failure.message.includes('private'),false);
 });
