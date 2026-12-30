@@ -69,7 +69,7 @@ export async function observeFirestoreMetrics(options:{project:string;credential
     series++;
     for(const point of row.points??[]){
      const n=point.value?.int64Value;
-     if(typeof n!=='string'||!/^(0|[1-9]\\d*)$/.test(n))throw Error('MONITORING_VALUE_INVALID');
+     if(typeof n!=='string'||!/^(0|[1-9]\d*)$/.test(n))throw Error('MONITORING_VALUE_INVALID');
      total+=Number(n);
      if(!Number.isSafeInteger(total))throw Error('MONITORING_VALUE_INVALID');
      const end=point.interval?.endTime;
