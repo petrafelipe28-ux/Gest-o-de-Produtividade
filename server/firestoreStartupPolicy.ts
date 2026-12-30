@@ -1,4 +1,5 @@
 import {firestoreOnlyRequested} from './firestoreOnlyConfig.ts';
+import {assertFreshBootstrapTarget} from './firestoreFreshBootstrapTarget.ts';
 
 /** Pure startup policy: no connections, credentials, or side effects. */
 export function evaluateStartupPolicy(env:NodeJS.ProcessEnv=process.env){
@@ -9,9 +10,9 @@ export function evaluateStartupPolicy(env:NodeJS.ProcessEnv=process.env){
  return {firestoreOnly,redisPrimary,firebasePrimary,requiresRedis:!firebasePrimary,allowsRedisRecoveryPortal:!firestoreOnly&&!redisPrimary};
 }
 
-/** No automatic activation: unfinished mutation paths still need migration. */
+/** Activate only an authorized Firestore-only target. Legacy Redis writers remain individually disabled. */
 export function assertFirestoreOnlyStartupSafe(env:NodeJS.ProcessEnv=process.env){
  const policy=evaluateStartupPolicy(env);
- if(policy.firestoreOnly)throw Object.assign(Error('FIRESTORE_ONLY_NOT_READY'),{code:'FIRESTORE_ONLY_NOT_READY'});
+ if(policy.firestoreOnly)assertFreshBootstrapTarget(env);
  return policy;
 }
