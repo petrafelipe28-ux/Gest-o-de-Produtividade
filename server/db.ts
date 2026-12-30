@@ -8,6 +8,7 @@ import {readStableOperationalBootstrap,assertOperationalBootstrapUnchanged} from
 import {recoverBoxesSnapshot} from './launchSnapshotRecovery.ts';
 import {reconcileBootstrapBoxes} from './firestoreBootstrapBoxes.ts';
 import {createOperationalRepository,createFirestoreOperationalStorage,OPERATIONAL_COLLECTIONS} from './firestoreOperationalRepository';
+import {createIntervalExclusionsRepository,createFirestoreIntervalExclusionStore} from './firestoreIntervalExclusions.ts';
 import {auditAdministrativeReceiptCompatibility} from './firestoreAdministrativeReceiptPreflight';
 import {createOperationalTransferService} from './firestoreOperationalTransfer';
 import {firebasePrimaryTarget,currentMigrationCertificate} from './migrationAuthority';
@@ -324,7 +325,13 @@ class Database {
   private intervalosExcluidos = new Set<string>();
 
   public async atualizarExclusoesIntervalos(): Promise<void> {
-    if (firestoreOnlyRequested()) throw Object.assign(Error('FIRESTORE_ONLY_INTERVAL_EXCLUSIONS_NOT_READY'), {code:'FIRESTORE_ONLY_INTERVAL_EXCLUSIONS_NOT_READY'});
+    if (firestoreOnlyRequested()) {
+      const client=getFirestoreDb();
+      if(!client)throw Error('FIRESTORE_EXCLUSIONS_UNAVAILABLE');
+      const snapshot=await createIntervalExclusionsRepository(createFirestoreIntervalExclusionStore(client)).load();
+      this.intervalosExcluidos=new Set(snapshot.rows.map(row=>JSON.stringify([row.operadorId,row.intervaloId])));
+      return;
+    }
     const registros = await carregarExclusoesIntervalos();
 
     this.intervalosExcluidos = new Set(
@@ -597,6 +604,8 @@ class Database {
     this.missingLaunchMonths=[];this.lancamentosDirtyToken=undefined;
     this.lancamentosCacheRecoveryError=false;this.reiniciosCacheRecoveryError=false;
     this.intervalosExcluidos.clear();this.launchIndex.invalidate();
+    // The exclusion ledger is independent of historical Redis. Recover it before readiness.
+    await this.atualizarExclusoesIntervalos();
     this.cloudCaixasTotal=this.data.caixas_base.length;this.caixasCacheRevision++;
     this.caixasBaseStatus={ready:true,validated:true,snapshotCount:this.data.caixas_base.length};
     this.lancamentosRecoveryBlocked=false;this.reiniciosRecoveryBlocked=false;
@@ -4312,7 +4321,6 @@ class Database {
     intervaloId?: string;
     administradorId: string;
   }): Promise<{ quantidade: number }> {
-    if (firestoreOnlyRequested()) throw Object.assign(Error('FIRESTORE_ONLY_INTERVAL_EXCLUSIONS_NOT_READY'), {code:'FIRESTORE_ONLY_INTERVAL_EXCLUSIONS_NOT_READY'});
     const administrador = this.data.supervisores.find(
       pessoa => pessoa.id === params.administradorId
     );
@@ -4379,7 +4387,15 @@ class Database {
       administradorId: administrador.id
     }));
 
-    await salvarExclusoesIntervalos(registros);
+    let created=registros.length;
+    if(firestoreOnlyRequested()){
+      const client=getFirestoreDb();
+      if(!client)throw Error('FIRESTORE_EXCLUSIONS_UNAVAILABLE');
+      const result=await createIntervalExclusionsRepository(createFirestoreIntervalExclusionStore(client)).append(registros);
+      created=result.created;
+    }else{
+      await salvarExclusoesIntervalos(registros);
+    }
 
     for (const registro of registros) {
       this.intervalosExcluidos.add(
@@ -4390,7 +4406,7 @@ class Database {
       );
     }
 
-    return { quantidade: registros.length };
+    return { quantidade: created };
   }
 
   public getPreviaExclusaoMetricasAntigas(dataCorte: string): PreviaExclusaoMetricasAntigasResponse {
