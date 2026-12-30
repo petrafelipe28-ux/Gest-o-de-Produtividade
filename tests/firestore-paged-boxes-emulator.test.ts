@@ -1,4 +1,6 @@
 import {test} from 'node:test';
+import {createHash} from 'node:crypto';
+import {planReconciledBoxPromotion} from '../server/firestoreBoxPromotionPlan.ts';
 import assert from 'node:assert/strict';
 import {initializeApp,deleteApp} from 'firebase/app';
 import {getFirestore,connectFirestoreEmulator,terminate,doc,getDocFromServer} from 'firebase/firestore';
@@ -34,7 +36,21 @@ test('Firestore emulator: immutable box pages publish atomically and reject stal
    id:'B'+n,caixa:'CX'+n,pedido:'PED'+n,itens:1,
    descricao:'a'.repeat(4200)
   }));
-  const created=await repo.replace('caixas_base',0,rows);
+  // Feed a reconciled-candidate-style source through the exact promotion
+  // planner before publishing via the real Firestore manifest adapter.
+  const stable=(value:unknown)=>JSON.stringify(value,(_key,item)=>
+   item&&typeof item==='object'&&!Array.isArray(item)
+    ?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
+  const hash=(value:unknown)=>createHash('sha256').update(stable(value)).digest('hex');
+  const sourcePages=[rows.slice(0,1200),rows.slice(1200)];
+  const sorted=[...rows].sort((a,b)=>a.id.localeCompare(b.id));
+  const sourceDigest='a'.repeat(64),baseRevision='emulator-base',overlayRevision='emulator-overlay';
+  const candidateDigest=hash({source:sourceDigest,baseRevision,overlayRevision,
+   overlayReceipts:0,boxes:hash(sorted)});
+  const plan=planReconciledBoxPromotion({sourceDigest,candidateDigest,baseRevision,
+   overlayRevision,overlayReceipts:0,boxCount:rows.length,pageHashes:sourcePages.map(hash)},sourcePages);
+  assert.ok(plan.operationalPages>20);
+  const created=await repo.replace('caixas_base',0,plan.rows);
   assert.equal(created.revision,1);
   assert.equal((await repo.loadRequired('caixas_base')).rows.length,2500);
   const manifest=await getDocFromServer(doc(db,'_operational_manifest_v2','caixas_base'));
