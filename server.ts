@@ -4,7 +4,7 @@ import {firebasePrimaryTarget,migrationPauseState,redisRequiredForStartup} from 
 import {firestoreOnlyRequested} from './server/firestoreOnlyConfig';
 import {evaluateStartupPolicy,assertFirestoreOnlyStartupSafe} from './server/firestoreStartupPolicy';
 import {resourceBudget} from './server/resourceBudgetManager';
-import {checkMonitoringAccess} from './server/firestoreMonitoringProbe';
+import {checkMonitoringAccess,observeFirestoreMetrics} from './server/firestoreMonitoringProbe';
 import { RECOVERY_INBOX, normalizeRecoveryCode, recordRecoveryScan, recoveryPortalHtml } from './server/recoveryPortal';
 import { positiveMaterials } from './src/utils/materialQuantity';
 import {redisPrimaryWriteAllowed,assertPrimaryModeCompatible} from './server/redisPrimaryCaixas';
@@ -2608,6 +2608,13 @@ async function startServer() {
     try{
       const probe=await checkMonitoringAccess({project:'cd-produtividade',credentialsJson:process.env.GOOGLE_SERVICE_ACCOUNT_JSON});
       log({stage:'monitoring_access',result:'ok',project:probe.project,quotaBaselineCertified:false});
+      try{
+        const usage=await observeFirestoreMetrics({project:'cd-produtividade',credentialsJson:process.env.GOOGLE_SERVICE_ACCOUNT_JSON});
+        log({stage:'monitoring_usage',result:'ok',day:usage.day,observations:usage.observations,quotaBaselineCertified:false});
+      }catch(error){
+        const reason=error instanceof Error&&/^MONITORING_[A-Z_]+$/.test(error.message)?error.message:'MONITORING_USAGE_ERROR';
+        log({stage:'monitoring_usage',result:'failed',reason});
+      }
     }catch(error){
       const reason=error instanceof Error&&/^MONITORING_[A-Z_]+$/.test(error.message)?error.message:'MONITORING_PROBE_ERROR';
       log({stage:'monitoring_access',result:'failed',reason});
