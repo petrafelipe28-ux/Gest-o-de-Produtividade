@@ -73,8 +73,7 @@ export async function stageManifestBatch(store:ManifestBatchStore, changes:Reado
  const current=await Promise.all(staged.map(change=>store.readManifest(change.collection)));
  for(let i=0;i<staged.length;i++){
   const revision=current[i]===null?0:validateManifest(current[i]).revision;
-  if(revision!==staged[i].expectedRevision)
-   throw Object.assign(Error('FIRESTORE_MANIFEST_CONFLICT'),{code:'FIRESTORE_MANIFEST_CONFLICT'});
+  if(revision!==staged[i].expectedRevision)return false;
  }
  await stagePagesWithFailureCleanup(store,staged.map(change=>change.pages.map(p=>({
   collection:change.collection,id:change.next.pages[p.index].id,
