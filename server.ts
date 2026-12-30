@@ -4,6 +4,7 @@ import {firebasePrimaryTarget,migrationPauseState,redisRequiredForStartup} from 
 import {firestoreOnlyRequested} from './server/firestoreOnlyConfig';
 import {evaluateStartupPolicy,assertFirestoreOnlyStartupSafe} from './server/firestoreStartupPolicy';
 import {resourceBudget} from './server/resourceBudgetManager';
+import {checkMonitoringAccess} from './server/firestoreMonitoringProbe';
 import { RECOVERY_INBOX, normalizeRecoveryCode, recordRecoveryScan, recoveryPortalHtml } from './server/recoveryPortal';
 import { positiveMaterials } from './src/utils/materialQuantity';
 import {redisPrimaryWriteAllowed,assertPrimaryModeCompatible} from './server/redisPrimaryCaixas';
@@ -2602,6 +2603,16 @@ async function startServer() {
     if (event.result === 'failed' || event.result === 'timeout') writeSync(2, line + '\n');
     else console.info(line);
   };
+  // Monitoring is diagnostic only: its delayed metrics cannot certify the daily quota.
+  if(!redisPrimary && process.env.FIRESTORE_BACKEND_TARGET==='cd-produtividade'){
+    try{
+      const probe=await checkMonitoringAccess({project:'cd-produtividade',credentialsJson:process.env.GOOGLE_SERVICE_ACCOUNT_JSON});
+      log({stage:'monitoring_access',result:'ok',project:probe.project,quotaBaselineCertified:false});
+    }catch(error){
+      const reason=error instanceof Error&&/^MONITORING_[A-Z_]+$/.test(error.message)?error.message:'MONITORING_PROBE_ERROR';
+      log({stage:'monitoring_access',result:'failed',reason});
+    }
+  }
   if(!redisPrimary)await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
   if(!redisPrimary&&!firebasePrimaryTarget())await runStartupStage('redis_primary_guard',30000,()=>assertPrimaryModeCompatible(getRedisClient(),process.env,()=>verifyMigrationHandoff(getRedisClient())),log);
   if(firebasePrimaryTarget()&&!firestoreOnlyRequested())await runStartupStage('firebase_handoff',30000,()=>restorePublishedMigrationHandoff(),log);
