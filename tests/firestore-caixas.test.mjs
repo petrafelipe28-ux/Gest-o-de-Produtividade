@@ -253,3 +253,15 @@ test('exclusão física consulta só tempos no período e propaga falha de confi
 });
 
 
+
+test('manifesto corrompido não provoca leitura ilimitada de partes do snapshot', async () => {
+  let partReads = 0;
+  globalThis.__readDoc = ref => {
+    if (ref.id === '_manifest') return snap({totalParts: 100000000, totalItems: 12, updatedAt: '2026-10-22T12:00:00.000Z'});
+    if (ref.id.startsWith('part_')) partReads++;
+    return {exists:()=>false};
+  };
+  globalThis.__readCaixas = async () => {throw Error('Varredura proibida');};
+  await assert.rejects(loadOptimized(), /cópia compacta válida/);
+  assert.equal(partReads, 0);
+});
