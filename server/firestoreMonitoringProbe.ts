@@ -16,6 +16,19 @@ export function parseMonitoringIdentity(raw:string|undefined,project:string){
  return credentials as {client_email:string;private_key:string;token_uri:string};
 }
 
+/** Expose only Google API's bounded canonical status/reason, never raw error text or credentials. */
+export async function monitoringApiFailure(response:Response){
+ let status='UNKNOWN',reason='UNKNOWN';
+ try{
+  const data=await response.json() as {error?:{status?:unknown;details?:Array<{reason?:unknown}>;errors?:Array<{reason?:unknown}>}};
+  const safe=(value:unknown)=>typeof value==='string'&&/^[A-Z][A-Z0-9_]{0,63}$/.test(value)?value:'UNKNOWN';
+  status=safe(data.error?.status);
+  reason=safe(data.error?.details?.[0]?.reason??data.error?.errors?.[0]?.reason);
+ }catch{}
+ const category=response.status===403?'MONITORING_PERMISSION_DENIED':response.status===401?'MONITORING_UNAUTHENTICATED':response.status===400?'MONITORING_QUERY_INVALID':'MONITORING_API_UNAVAILABLE';
+ return Error(category+':HTTP_'+response.status+':'+status+':'+reason);
+}
+
 export async function monitoringToken(options:{project:string;credentialsJson:string|undefined;fetcher?:typeof fetch;now?:()=>number}){
  const {project}=options;
  if(!/^[a-z][a-z0-9-]{4,29}$/.test(project))throw Error('MONITORING_PROJECT_INVALID');
@@ -38,7 +51,7 @@ export async function checkMonitoringAccess(options:{project:string;credentialsJ
  const {token,fetcher}=await monitoringToken(options);
  const endpoint='https://monitoring.googleapis.com/v3/projects/'+encodeURIComponent(project)+'/metricDescriptors?pageSize=1&filter='+encodeURIComponent('metric.type = starts_with("firestore.googleapis.com/")');
  const response=await fetcher(endpoint,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(12000)});
- if(!response.ok)throw Error(response.status===403?'MONITORING_PERMISSION_DENIED':'MONITORING_API_UNAVAILABLE');
+ if(!response.ok)throw await monitoringApiFailure(response);
  return {project,access:'ok' as const,quotaBaselineCertified:false as const};
 }
 
@@ -63,7 +76,7 @@ export async function observeFirestoreMetrics(options:{project:string;credential
    if(pageToken)params.set('pageToken',pageToken);else params.delete('pageToken');
    const endpoint='https://monitoring.googleapis.com/v3/projects/'+encodeURIComponent(project)+'/timeSeries?'+params.toString();
    const response=await fetcher(endpoint,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(12000)});
-   if(!response.ok)throw Error(response.status===403?'MONITORING_PERMISSION_DENIED':'MONITORING_API_UNAVAILABLE');
+   if(!response.ok)throw await monitoringApiFailure(response);
    const payload=await response.json() as {timeSeries?:Array<{points?:Array<{interval?:{endTime?:string};value?:{int64Value?:string}}>}>,nextPageToken?:string};
    for(const row of payload.timeSeries??[]){
     series++;
