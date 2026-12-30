@@ -1,5 +1,6 @@
 import {createManifestAwareStorage,manifestActivationRequested} from './firestoreManifestActivation.ts';
 import {createFirestoreManifestStore} from './firestoreOperationalManifest.ts';
+import {createPagedBoxesStorage,pagedBoxesEmulatorRequested} from './firestorePagedBoxes.ts';
 import {auditAdministrativeReceiptCompatibility} from './firestoreAdministrativeReceiptPreflight.ts';
 /** Fresh-install operational persistence. No Redis fallback, no silent writes.
  * The revision is a compare-and-swap token: callers must retry after conflicts. */
@@ -287,6 +288,11 @@ export function createFirestoreOperationalStorage(db:any):OperationalStorage{
  // Explicit opt-in is limited to fresh Firestore Emulator installations.
  // Never enable manifest mode for a live/migrated deployment.
  
- if(!manifestActivationRequested())return legacy;
- return createManifestAwareStorage(legacy,createFirestoreManifestStore(db),true,process.env.FIRESTORE_MANIFEST_V2_CONFIRMATIONS==='true',process.env.FIRESTORE_MANIFEST_V2_RESETS==='true');
+ const pagesRequested=pagedBoxesEmulatorRequested();
+ const existingRequested=manifestActivationRequested();
+ let adapter=existingRequested
+  ?createManifestAwareStorage(legacy,createFirestoreManifestStore(db),true,process.env.FIRESTORE_MANIFEST_V2_CONFIRMATIONS==='true',process.env.FIRESTORE_MANIFEST_V2_RESETS==='true')
+  :legacy;
+ if(pagesRequested)adapter=createPagedBoxesStorage(adapter,createFirestoreManifestStore(db));
+ return adapter;
 }
