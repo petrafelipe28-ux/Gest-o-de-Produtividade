@@ -2595,8 +2595,7 @@ app.use('/api', (error: any, _req: Request, res: Response, next: NextFunction) =
 
 // --- VITE INTEGRATION & STATIC SERVING ---
 async function startServer() {
-  // Empty-database bootstrap and every Redis consumer are not yet migrated.
-  // Refuse to expose an incomplete mode instead of silently using Redis.
+  // Firestore-only bootstrap uses persisted operational snapshots; Redis is not required.
   assertFirestoreOnlyStartupSafe();
   const log = (event: { result: string; [key: string]: unknown }) => {
     const line = JSON.stringify({ event: 'startup', ...event });
@@ -2605,7 +2604,7 @@ async function startServer() {
   };
   if(!redisPrimary)await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
   if(!redisPrimary&&!firebasePrimaryTarget())await runStartupStage('redis_primary_guard',30000,()=>assertPrimaryModeCompatible(getRedisClient(),process.env,()=>verifyMigrationHandoff(getRedisClient())),log);
-  if(firebasePrimaryTarget())await runStartupStage('firebase_handoff',30000,()=>restorePublishedMigrationHandoff(),log);
+  if(firebasePrimaryTarget()&&!firestoreOnlyRequested())await runStartupStage('firebase_handoff',30000,()=>restorePublishedMigrationHandoff(),log);
   if(firebasePrimaryTarget())await runStartupStage('firebase_writer',30000,async()=>{const {getFirestoreDb}=await import('./server/firebase');await claimFirestoreWriter(getFirestoreDb());},log);
   console.info(redisPrimary?'Modo Redis principal; Firebase suspenso.':isFirestoreQuotaContingency() ? 'Identidade técnica Firebase autenticada; leitura indisponível por cota.' : 'Identidade técnica Firebase validada; acesso de leitura confirmado.');
   if(redisRequiredForStartup())await runStartupStage('redis_ping', 20000, async () => {
