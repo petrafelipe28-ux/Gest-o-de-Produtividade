@@ -48,7 +48,7 @@ export function createPagedBoxesStorage(legacy:OperationalStorage,store:Manifest
 /** Never enable in a migrated or production Firestore project by accident. */
 /** Read the already published production box manifest only when the exact cloud target is selected. */
 export function pagedBoxesProductionRequested(env:NodeJS.ProcessEnv=process.env):boolean{
- if(env.FIRESTORE_ONLY!=='true'||env.FIRESTORE_BACKEND_TARGET!=='cd-produtividade')return false;
+ if(env.FIRESTORE_ONLY!=='true'&&env.FIRESTORE_BACKEND_TARGET!=='cd-produtividade')return false;
  if(env.FIRESTORE_PAGED_BOXES_PRODUCTION==='false')throw Error('FIRESTORE_PAGED_BOXES_PRODUCTION_DISABLED');
  if(env.FIRESTORE_ONLY!=='true'||env.FIRESTORE_BACKEND_TARGET!=='cd-produtividade'||
   env.FIRESTORE_BACKEND_ALLOW_CLOUD!=='true'||env.FIRESTORE_BACKEND_PROJECT_ID!=='cd-produtividade'||
