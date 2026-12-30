@@ -3415,16 +3415,16 @@ class Database {
       const [launches,times]=await Promise.all([repository.load('lancamentos'),repository.load('tempos_operacao')]);
       const plan=planFreshLaunchDeletion(launches.rows as Lancamento[],times.rows as TempoOperacao[],ids);
       if(!plan.removed.length)return {deletedCount:0,deletedIds:[]};
-      // Keep DELETE events in the same Firestore transaction as the removal.
-      // Existing incompatible held UPSERT events must fail closed, never be overwritten.
-      const outboxEvents=plan.removed.filter(row=>!plan.remaining.some(item=>item.pedido===row.pedido)).map(row=>{
-        const event=makeEvent(row,'DELETE');
-        return {pedido:event.pedido,chave_evento:event.chave_evento,event};
-      });
+      // The current atomic outbox protocol accepts UPSERT only. A DELETE
+      // must never be acknowledged without a durable event, nor overwrite
+      // a historical held UPSERT. Refuse before any mutation until a reviewed
+      // DELETE reconciliation protocol is available.
+      if(plan.removed.some(row=>!plan.remaining.some(item=>item.pedido===row.pedido)))
+        throw Object.assign(Error('FIRESTORE_ONLY_DELETE_OUTBOX_NOT_MIGRATED'),{code:'FIRESTORE_ONLY_DELETE_OUTBOX_NOT_MIGRATED',statusCode:503});
       const snapshots=await repository.replaceBatch([
         {collection:'lancamentos',expectedRevision:launches.revision,rows:plan.remaining},
         {collection:'tempos_operacao',expectedRevision:times.revision,rows:plan.nextTimes}
-      ],outboxEvents);
+      ]);
       this.data.lancamentos=plan.remaining;
       this.data.tempos_operacao=plan.nextTimes;
       this.freshOperationalRevisions.set('lancamentos',snapshots.lancamentos.revision);
