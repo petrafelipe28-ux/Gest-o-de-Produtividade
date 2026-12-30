@@ -5,7 +5,7 @@ import {createManifestRepository,type ManifestStore} from '../server/firestoreOp
 test('stale manifest CAS rejects before allocating immutable pages',async()=>{
  let staged=0,published=0;
  const store:ManifestStore={
-  async readManifest(){return {schema:2,revision:2,generation:'existing',
+  async readManifest(){return {schema:2,revision:2,generation:'00000000-0000-4000-8000-000000000001',
    rowCount:0,pages:[]}},
   async readPage(){return []},
   async stagePage(){staged++},
