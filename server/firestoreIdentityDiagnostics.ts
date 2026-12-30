@@ -1,4 +1,4 @@
-import { MissingFirestoreBackendApiKey } from './firestoreBackendConfig';
+import { MissingFirestoreBackendApiKey } from './firestoreBackendConfig.ts';
 
 export type IdentityStep =
   | 'firestore_client' | 'auth_sdk_load' | 'auth_instance' | 'auth_emulator'
@@ -12,6 +12,8 @@ const firestoreCodes = new Set([
   'unimplemented', 'internal', 'unavailable', 'data-loss', 'unauthenticated',
 ]);
 const knownNodeCodes = new Set(['MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND', 'ERR_REQUIRE_ESM']);
+// Stable internal budget codes are safe to expose; never log provider error messages or credentials.
+const budgetCodes = new Set(['FIRESTORE_USAGE_UNKNOWN', 'FIRESTORE_LEDGER_UNAVAILABLE', 'FIRESTORE_BUDGET', 'FIRESTORE_CIRCUIT_OPEN', 'FIRESTORE_DAY_CHANGED', 'FIRESTORE_UNBOUNDED', 'FIRESTORE_SUSPENDED']);
 
 export function safeFirebaseReason(error: unknown): string {
   if (error instanceof MissingFirestoreBackendApiKey) return 'firebase_backend_api_key_missing';
@@ -28,7 +30,7 @@ export function safeFirebaseReason(error: unknown): string {
     if (/SERVICE_DISABLED|has[- ]not[- ]been[- ]used[- ]in[- ]project|it[- ]is[- ]disabled/i.test(hint)) return 'google_api_disabled';
   }
   if (typeof code === 'string' && (/^auth\/[a-z][a-z0-9]*(?:-[a-z0-9]+){0,9}$/.test(code) && code.length <= 68
-      || firestoreCodes.has(code) || knownNodeCodes.has(code))) return code;
+      || firestoreCodes.has(code) || knownNodeCodes.has(code) || budgetCodes.has(code))) return code;
   if (message === 'Component auth has not been registered yet') return 'firebase_auth_component_unregistered';
   if (message === 'UID Firebase divergente.') return 'firebase_uid_mismatch';
   if (message === 'Token Firebase inválido.' || message === 'Identidade Firebase indisponível.') return 'firebase_token_invalid';
