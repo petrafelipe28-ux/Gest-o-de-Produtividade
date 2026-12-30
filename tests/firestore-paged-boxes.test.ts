@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {createPagedBoxesStorage,pagedBoxesEmulatorRequested} from '../server/firestorePagedBoxes.ts';
+import {createPagedBoxesStorage,pagedBoxesEmulatorRequested,pagedBoxesProductionRequested} from '../server/firestorePagedBoxes.ts';
 import {createOperationalRepository} from '../server/firestoreOperationalRepository.ts';
 function fixture(){
  const legacyDocs=new Map<string,any>(),manifests=new Map<string,any>(),pages=new Map<string,any>();
@@ -75,4 +75,14 @@ test('recovery of other operational collections fails when legacy boxes coexist 
  f.legacyDocs.set('caixas_base',{revision:1,rows:[]});
  await assert.rejects(f.repo.loadRequired('lancamentos'),/FIRESTORE_BOX_MANIFEST_LEGACY_PRESENT/);
  await assert.rejects(f.repo.loadRequired('caixas_base'),/FIRESTORE_BOX_MANIFEST_LEGACY_PRESENT/);
+});
+
+test('production manifest requires exact authorized Firebase user and nonempty API key',()=>{
+ const env={FIRESTORE_ONLY:'true',FIRESTORE_BACKEND_TARGET:'cd-produtividade',
+  FIRESTORE_BACKEND_ALLOW_CLOUD:'true',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',
+  FIRESTORE_BACKEND_DATABASE_ID:'(default)',FIRESTORE_BACKEND_UID:'PLBc4nourMW6OsxipJWzVPop3Qg2',
+  FIRESTORE_BACKEND_API_KEY:'test-key'};
+ assert.equal(pagedBoxesProductionRequested(env),true);
+ assert.throws(()=>pagedBoxesProductionRequested({...env,FIRESTORE_BACKEND_UID:'other'}),/TARGET_INVALID/);
+ assert.throws(()=>pagedBoxesProductionRequested({...env,FIRESTORE_BACKEND_API_KEY:' '}),/TARGET_INVALID/);
 });
