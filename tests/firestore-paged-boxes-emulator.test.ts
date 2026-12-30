@@ -18,6 +18,14 @@ test('Firestore emulator: immutable box pages publish atomically and reject stal
   const legacy=createFirestoreOperationalStorage(db);
   const store=createFirestoreManifestStore(db);
   const repo=createOperationalRepository(createPagedBoxesStorage(legacy,store));
+  // Published pages are immutable: even an explicit duplicate staging call
+  // must fail rather than replace a page used by a live reader.
+  await store.stagePage('caixas_base','immutable_probe_0',[{id:'original'}]);
+  await assert.rejects(
+   store.stagePage('caixas_base','immutable_probe_0',[{id:'overwritten'}]),
+   /FIRESTORE_MANIFEST_PAGE_ALREADY_EXISTS/
+  );
+  assert.deepEqual(await store.readPage('caixas_base','immutable_probe_0'),[{id:'original'}]);
   await assert.rejects(repo.loadRequired('caixas_base'),{code:'FIRESTORE_OPERATIONAL_REQUIRED_MISSING'});
   // >20 pages: prove real SDK staging is not limited by the legacy batch cap.
   const rows=Array.from({length:2500},(_,n)=>({
