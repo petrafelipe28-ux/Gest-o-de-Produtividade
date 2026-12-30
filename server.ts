@@ -92,7 +92,7 @@ const security = createSecurity({
 const migrationPause=migrationPauseState();
 const migrationMaintenance=migrationPause.effective;
 function recoveredDependencies(){
-  if(firebasePrimaryTarget())return isFirestoreIdentityReady() && hasFirestoreWriterLease() && db.hasRecoveredOperationalData();
+  if(firestorePrimary)return isFirestoreIdentityReady() && hasFirestoreWriterLease() && db.hasRecoveredOperationalData();
   return isRedisAvailable() && (redisPrimary||isFirestoreIdentityReady()) && db.hasRecoveredOperationalData();
 }
 function recoveryPortalReady(){return startupPolicy.allowsRedisRecoveryPortal && !recoveryGate.ready() && isRedisAvailable() && isFirestoreIdentityReady() && db.hasRecoveryAccess();}
@@ -2605,7 +2605,7 @@ async function startServer() {
   if(!redisPrimary)await runStartupStage('firebase_identity', 30000, () => initializeFirestoreIdentity(log), log);
   if(!redisPrimary&&!firebasePrimaryTarget())await runStartupStage('redis_primary_guard',30000,()=>assertPrimaryModeCompatible(getRedisClient(),process.env,()=>verifyMigrationHandoff(getRedisClient())),log);
   if(firebasePrimaryTarget()&&!firestoreOnlyRequested())await runStartupStage('firebase_handoff',30000,()=>restorePublishedMigrationHandoff(),log);
-  if(firebasePrimaryTarget())await runStartupStage('firebase_writer',30000,async()=>{const {getFirestoreDb}=await import('./server/firebase');await claimFirestoreWriter(getFirestoreDb());},log);
+  if(firestorePrimary)await runStartupStage('firebase_writer',30000,async()=>{const {getFirestoreDb}=await import('./server/firebase');await claimFirestoreWriter(getFirestoreDb());},log);
   console.info(redisPrimary?'Modo Redis principal; Firebase suspenso.':isFirestoreQuotaContingency() ? 'Identidade técnica Firebase autenticada; leitura indisponível por cota.' : 'Identidade técnica Firebase validada; acesso de leitura confirmado.');
   if(redisRequiredForStartup())await runStartupStage('redis_ping', 20000, async () => {
     const client = getRedisClient();
