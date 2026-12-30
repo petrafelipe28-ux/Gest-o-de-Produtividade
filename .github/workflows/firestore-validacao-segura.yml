@@ -29,6 +29,8 @@ jobs:
         run: |
           grep -q 'assertFreshBootstrapTarget(env)' server/firestoreStartupPolicy.ts
           grep -q "firebasePrimaryTarget()&&!firestoreOnlyRequested()" server.ts
+      - name: Testar inicializacao sem Redis
+        run: npx tsx --test tests/firestore-only-startup-activation.test.ts
       - name: Testes sinteticos de migracao
         run: npm run migration:test
       - name: Verificar bloqueios e auditoria Firestore-only
