@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createOperationalRepository,validateOperationalSnapshot,OPERATIONAL_COLLECTIONS} from '../server/firestoreOperationalRepository.ts';
 function fake(){const data=new Map();return {data,storage:{read:async k=>data.get(k)??null,compareAndSwap:async(k,expected,next)=>{if((data.get(k)?.revision??0)!==expected)return false;data.set(k,structuredClone(next));return true;}}};}
-test('all eight operational collections have explicit storage keys',()=>assert.equal(new Set(OPERATIONAL_COLLECTIONS).size,8));
+test('all operational collections have unique explicit storage keys',()=>{assert.equal(new Set(OPERATIONAL_COLLECTIONS).size,OPERATIONAL_COLLECTIONS.length);assert(OPERATIONAL_COLLECTIONS.includes('auditorias_retiradas'));assert(OPERATIONAL_COLLECTIONS.includes('indices_deduplicacao'));});
 test('fresh collection is empty with revision zero',async()=>{const {storage}=fake();assert.deepEqual(await createOperationalRepository(storage).load('separadores'),{revision:0,rows:[]});});
 test('durable read after creating a new repository',async()=>{const {storage}=fake();await createOperationalRepository(storage).replace('separadores',0,[{id:'a'}]);assert.deepEqual(await createOperationalRepository(storage).load('separadores'),{revision:1,rows:[{id:'a'}]});});
 test('stale writer fails rather than overwriting',async()=>{const {storage}=fake();const r=createOperationalRepository(storage);await r.replace('lancamentos',0,[{id:'1'}]);await assert.rejects(r.replace('lancamentos',0,[{id:'2'}]),/FIRESTORE_OPERATIONAL_CONFLICT/);assert.deepEqual((await r.load('lancamentos')).rows,[{id:'1'}]);});
@@ -56,7 +56,7 @@ test('confirmation receipts commit with both snapshots and replay without a seco
   writes++;for(const c of changes)data.set(c.collection,structuredClone(c.next));return true;
  }};
  const repo=createOperationalRepository(storage);
- const input={id:'confirmation_00001',fingerprint:'a'.repeat(64),lancamentos:[{id:'l1'}],tempos:[{id:'t1'}],expectedRevisions:{lancamentos:0,tempos_operacao:0,confirmacoes_lancamentos:0},response:{totalInserted:1}};
+ const input={id:'confirmation_00001',fingerprint:'a'.repeat(64),lancamentos:[{id:'l1'}],tempos:[{id:'t1'}],expectedRevisions:{lancamentos:0,tempos_operacao:0,confirmacoes_lancamentos:0},response:{totalInserted:1,lancamentos:[{id:'l1'}]}};
  assert.equal((await repo.confirmBatch(input)).replayed,false);
  assert.equal((await repo.confirmBatch(input)).replayed,true);
  assert.equal(writes,1);
@@ -88,13 +88,14 @@ test('reset primitive commits times and audit marker atomically, rejecting stale
  const repo=createOperationalRepository(storage);
  await repo.replaceBatch([{collection:'tempos_operacao',expectedRevision:0,rows:[{id:'t1'},{id:'t2'}]},
   {collection:'reinicios_produtividade',expectedRevision:0,rows:[]},
+  {collection:'separadores',expectedRevision:0,rows:[{id:'op1',nome:'Operador 1',ativo:true},{id:'op2',nome:'Operador 2',ativo:true}]},
   {collection:'estados_atividade',expectedRevision:0,rows:[{operadorId:'op1',status:'encerrado',encerradoEm:'2026-12-28',encerradoPor:'admin',ociosidadeAdicionalConsolidadaMinutos:12},{operadorId:'op2',status:'encerrado'}]}]);
- const input={expectedRevisions:{tempos_operacao:1,reinicios_produtividade:1,estados_atividade:1},times:[{id:'t1'},{id:'t2'}],resets:[],states:[{operadorId:'op1',status:'encerrado',encerradoEm:'2026-12-28',encerradoPor:'admin',ociosidadeAdicionalConsolidadaMinutos:12},{operadorId:'op2',status:'encerrado'}],resetRecord:{id:'r1'},removedTimeIds:['t1'],affectedOperatorIds:['op1'],updatedAt:'2026-12-28T10:00:00.000Z'};
+ const input={expectedRevisions:{tempos_operacao:1,reinicios_produtividade:1,estados_atividade:1,separadores:1},times:[{id:'t1'},{id:'t2'}],resets:[],separadores:[{id:'op1',nome:'Operador 1',ativo:true},{id:'op2',nome:'Operador 2',ativo:true}],states:[{operadorId:'op1',status:'encerrado',encerradoEm:'2026-12-28',encerradoPor:'admin',ociosidadeAdicionalConsolidadaMinutos:12},{operadorId:'op2',status:'encerrado'}],resetRecord:{id:'r1',tipoEscopo:'individual',colaboradorId:'op1',colaboradoresAfetados:[{id:'op1',nome:'Operador 1'}]},removedTimeIds:['t1'],affectedOperatorIds:['op1'],updatedAt:'2026-12-28T10:00:00.000Z'};
  await assert.rejects(repo.prepareResetAndCommit({...input,removedTimeIds:['missing']}),/INVALID_RESET/);
  assert.equal((await repo.load('tempos_operacao')).rows.length,2);
  await repo.prepareResetAndCommit(input);
  assert.deepEqual((await repo.load('tempos_operacao')).rows,[{id:'t2'}]);
- assert.deepEqual((await repo.load('reinicios_produtividade')).rows,[{id:'r1'}]);
+ assert.deepEqual((await repo.load('reinicios_produtividade')).rows,[input.resetRecord]);
  assert.equal((await repo.load('estados_atividade')).rows[0].status,'ativo');
  assert.equal((await repo.load('estados_atividade')).rows[1].status,'encerrado');
  await assert.rejects(repo.prepareResetAndCommit({...input,resetRecord:{id:'r2'}}),/CONFLICT/);
@@ -109,7 +110,7 @@ test('two server instances racing same confirmation return one durable write and
   if(changes.some(c=>(data.get(c.collection)?.revision??0)!==c.expectedRevision))return false;
   writes++;for(const c of changes)data.set(c.collection,structuredClone(c.next));return true;
  }};
- const input={id:'confirmation_race_0001',fingerprint:'a'.repeat(64),lancamentos:[{id:'l1'}],tempos:[{id:'t1'}],expectedRevisions:{lancamentos:0,tempos_operacao:0,confirmacoes_lancamentos:0},response:{total:1}};
+ const input={id:'confirmation_race_0001',fingerprint:'a'.repeat(64),lancamentos:[{id:'l1'}],tempos:[{id:'t1'}],expectedRevisions:{lancamentos:0,tempos_operacao:0,confirmacoes_lancamentos:0},response:{total:1,lancamentos:[{id:'l1'}]}};
  const results=await Promise.all([createOperationalRepository(storage).confirmBatch(input),createOperationalRepository(storage).confirmBatch(input)]);
  assert.equal(writes,1);assert.deepEqual(results.map(x=>x.replayed).sort(),[false,true]);
  assert.equal(data.get('lancamentos').rows.length,1);
@@ -122,7 +123,7 @@ test('two server instances with different IDs cannot silently overwrite one anot
   if(changes.some(c=>(data.get(c.collection)?.revision??0)!==c.expectedRevision))return false;
   for(const c of changes)data.set(c.collection,structuredClone(c.next));return true;
  }};
- const base={fingerprint:'a'.repeat(64),lancamentos:[{id:'l1'}],tempos:[],expectedRevisions:{lancamentos:0,tempos_operacao:0,confirmacoes_lancamentos:0},response:{ok:true}};
+ const base={fingerprint:'a'.repeat(64),lancamentos:[{id:'l1'}],tempos:[],expectedRevisions:{lancamentos:0,tempos_operacao:0,confirmacoes_lancamentos:0},response:{ok:true,lancamentos:[{id:'l1'}]}};
  const results=await Promise.allSettled([createOperationalRepository(storage).confirmBatch({...base,id:'confirmation_race_0001'}),createOperationalRepository(storage).confirmBatch({...base,id:'confirmation_race_0002'})]);
  assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
  assert.match(String(results.find(x=>x.status==='rejected').reason),/CONFLICT/);

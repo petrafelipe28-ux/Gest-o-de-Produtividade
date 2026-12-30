@@ -23,7 +23,7 @@ test('loopback emulator keeps its fixture key', () => {
   assert.equal(firestoreBackendConfig(appConfig,{NODE_ENV:'production',FIRESTORE_EMULATOR_HOST:'127.0.0.1:18082',FIRESTORE_BACKEND_API_KEY:'server-fixture'}),appConfig);
 });
 
-const newEnv={FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_ALLOW_CLOUD:'true',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_BACKEND_DATABASE_ID:'(default)',FIRESTORE_BACKEND_UID:'PLBc4nourMW6OsxipJWzVPop3Qg2',FIRESTORE_BACKEND_API_KEY:'synthetic-key'};
+const newEnv={FIRESTORE_BACKEND_TARGET:'cd-produtividade',FIRESTORE_BACKEND_ALLOW_CLOUD:'true',FIRESTORE_BACKEND_PROJECT_ID:'cd-produtividade',FIRESTORE_BACKEND_DATABASE_ID:'(default)',FIRESTORE_BACKEND_UID:'biAUHIZLedMSTQNuV2YLAKdJbBe2',FIRESTORE_BACKEND_API_KEY:'synthetic-key'};
 test('new Firebase target is opt-in and separates old browser config',()=>{
  assert.equal(selectFirestoreProject(appConfig,{}),appConfig);
  const c=selectFirestoreProject(appConfig,newEnv);

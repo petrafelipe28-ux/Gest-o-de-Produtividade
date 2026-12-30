@@ -12,6 +12,7 @@ for(const [name,marker] of [['create','performAddSeparador'],['update','performU
  });
 }
 test('recovered operational revision is stored for CAS',()=>{
- assert.match(source,/freshOperationalRevisions\.set\(name,snapshot\.revision\)/);
+ assert.match(source,/recoveredRevisions\.set\(name,snapshot\.revision\)/);
+ assert.match(source,/this\.freshOperationalRevisions=recoveredRevisions/);
  assert.match(source,/\.replace\('separadores',expected,rows\)/);
 });

@@ -12,7 +12,7 @@ export function assertFreshBootstrapTarget(env:NodeJS.ProcessEnv=process.env):vo
     env.FIRESTORE_BACKEND_ALLOW_CLOUD==='true'&&
     env.FIRESTORE_BACKEND_PROJECT_ID==='cd-produtividade'&&
     env.FIRESTORE_BACKEND_DATABASE_ID==='(default)'&&
-    env.FIRESTORE_BACKEND_UID==='PLBc4nourMW6OsxipJWzVPop3Qg2'&&
+    env.FIRESTORE_BACKEND_UID==='biAUHIZLedMSTQNuV2YLAKdJbBe2'&&
     !!env.FIRESTORE_BACKEND_API_KEY?.trim();
   if(!emulator&&!cloud)throw Object.assign(Error('FIRESTORE_ONLY_TARGET_NOT_AUTHORIZED'),{code:'FIRESTORE_ONLY_TARGET_NOT_AUTHORIZED'});
 }
