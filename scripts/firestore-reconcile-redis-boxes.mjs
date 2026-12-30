@@ -145,6 +145,29 @@ for(const row of oldOverlay){
  const next=current.get(row.caixa.trim().toUpperCase());
  assert(next&&sameBusiness(row,next),'PREVIOUS_OVERLAY_CHANGED_REVIEW_REQUIRED');
 }
+// Independently scan the entire original Redis baseline. A revision is not proof
+// against out-of-band HSET edits: compare all 41,687 business records.
+const liveBaseline=new Map();let baselineCursor='0',baselinePasses=0;
+do{
+ const result=await redis(['HSCAN',REDIS_BASE,baselineCursor,'MATCH','box:*','COUNT','500']);
+ assert(Array.isArray(result)&&result.length===2&&Array.isArray(result[1]),
+  'BASELINE_REDIS_SCAN_INVALID');
+ baselineCursor=String(result[0]);
+ for(let i=0;i<result[1].length;i+=2){
+  const field=result[1][i],item=JSON.parse(result[1][i+1]);
+  checkRow(item);
+  assert(field==='box:'+item.id&&!liveBaseline.has(item.id),
+   'BASELINE_FIELD_INTEGRITY_INVALID');
+  liveBaseline.set(item.id,item);
+ }
+ baselinePasses++;
+ assert(baselinePasses<1000,'BASELINE_SCAN_BUDGET_EXCEEDED');
+}while(baselineCursor!=='0');
+assert(liveBaseline.size===before.baseCount,'BASELINE_LIVE_COUNT_MISMATCH');
+for(const row of baseline){
+ const live=liveBaseline.get(row.id);
+ assert(live&&sameBusiness(row,live),'BASELINE_CHANGED_REVIEW_REQUIRED');
+}
 const delta=[...current].filter(([code])=>!oldCodes.has(code)).map(([,row])=>row);
 assert(delta.length===before.overlayCount-456,'REDIS_OVERLAY_DELTA_MISMATCH');
 for(const row of delta){
@@ -154,7 +177,7 @@ for(const row of delta){
 }
 const after=await redisMeta();
 assert(stable(before)===stable(after),'REDIS_CHANGED_DURING_RECONCILIATION');
-const candidate=[...baseline,...current.values()].sort((a,b)=>a.id.localeCompare(b.id));
+const candidate=[...liveBaseline.values(),...current.values()].sort((a,b)=>a.id.localeCompare(b.id));
 assert(candidate.length===before.baseCount+before.overlayCount&&
  boxIds.size===candidate.length,'RECONCILED_TOTAL_MISMATCH');
 const candidateDigest=hash({source:DIGEST,baseRevision:before.baseRevision,
