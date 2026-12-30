@@ -4,11 +4,21 @@
  */
 export interface StagedPageWrite {collection:string;id:string;write:()=>Promise<void>}
 export interface StagingCleanupStore {deletePage?(collection:string,id:string):Promise<void>}
+export const MANIFEST_STAGE_CONCURRENCY=8;
 export async function stagePagesWithFailureCleanup(store:StagingCleanupStore,writes:ReadonlyArray<StagedPageWrite[]>):Promise<void>{
  const tasks=writes.flat();
- // Wait for every write to settle: deleting while an in-flight write is still
- // running could recreate an orphan after cleanup.
- const results=await Promise.allSettled(tasks.map(t=>t.write()));
+ // Bound concurrent Firestore RPCs: a 100-page generation must not open 100
+ // simultaneous network writes. Once started, wait for ALL workers to settle.
+ const results:PromiseSettledResult<void>[] = new Array(tasks.length);
+ let cursor=0;
+ async function worker(){
+  while(cursor<tasks.length){
+   const index=cursor++;
+   try{await tasks[index].write();results[index]={status:'fulfilled',value:undefined};}
+   catch(reason){results[index]={status:'rejected',reason};}
+  }
+ }
+ await Promise.all(Array.from({length:Math.min(tasks.length,MANIFEST_STAGE_CONCURRENCY)},()=>worker()));
  const failure=results.find((r):r is PromiseRejectedResult=>r.status==='rejected');
  if(!failure)return;
  // Only pages with confirmed successful staging are eligible. An uncertain
