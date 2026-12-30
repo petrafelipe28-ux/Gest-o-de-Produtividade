@@ -18,8 +18,8 @@ function fakeStorage(){
  return {data,read,compareAndSwap,compareAndSwapBatch};
 }
 
-test('Firestore-only remains blocked even with valid configuration',()=>{
- assert.throws(()=>assertFirestoreOnlyStartupSafe({FIRESTORE_ONLY:'true'}),/FIRESTORE_ONLY_NOT_READY/);
+test('Firestore-only requires an authorized Firestore target and rejects Redis primary',()=>{
+ assert.throws(()=>assertFirestoreOnlyStartupSafe({FIRESTORE_ONLY:'true'}),/FIRESTORE_ONLY_TARGET_NOT_AUTHORIZED/);
  assert.throws(()=>assertFirestoreOnlyStartupSafe({FIRESTORE_ONLY:'true',REDIS_PRIMARY_TEMPORARY:'true'}),/FIRESTORE_ONLY_REDIS_PRIMARY_CONFLICT/);
 });
 
