@@ -3415,18 +3415,22 @@ class Database {
       const [launches,times]=await Promise.all([repository.load('lancamentos'),repository.load('tempos_operacao')]);
       const plan=planFreshLaunchDeletion(launches.rows as Lancamento[],times.rows as TempoOperacao[],ids);
       if(!plan.removed.length)return {deletedCount:0,deletedIds:[]};
+      // Keep DELETE events in the same Firestore transaction as the removal.
+      // Existing incompatible held UPSERT events must fail closed, never be overwritten.
+      const outboxEvents=plan.removed.filter(row=>!plan.remaining.some(item=>item.pedido===row.pedido)).map(row=>{
+        const event=makeEvent(row,'DELETE');
+        return {pedido:event.pedido,chave_evento:event.chave_evento,event};
+      });
       const snapshots=await repository.replaceBatch([
         {collection:'lancamentos',expectedRevision:launches.revision,rows:plan.remaining},
         {collection:'tempos_operacao',expectedRevision:times.revision,rows:plan.nextTimes}
-      ]);
+      ],outboxEvents);
       this.data.lancamentos=plan.remaining;
       this.data.tempos_operacao=plan.nextTimes;
       this.freshOperationalRevisions.set('lancamentos',snapshots.lancamentos.revision);
       this.freshOperationalRevisions.set('tempos_operacao',snapshots.tempos_operacao.revision);
       this.launchIndex.invalidate();
       this.persist();
-      await sharePointOutbox.stage(plan.removed.filter(row=>!plan.remaining.some(item=>item.pedido===row.pedido)),'DELETE')
-        .catch(()=>console.warn('[SharePoint] Exclusão confirmada; sincronização externa pendente.'));
       return {deletedCount:plan.removed.length,deletedIds:plan.removed.map(row=>row.id)};
     });
     return this.runLancamentosWrite(async () => {
