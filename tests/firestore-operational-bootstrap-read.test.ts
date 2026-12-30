@@ -59,3 +59,10 @@ test('final operational fence tolerates property reordering but never row mutati
  await assert.doesNotReject(assertOperationalBootstrapUnchanged({loadRequired:async name=>({revision:1,rows:[{nested:{b:2,a:1},id:name}]})},original));
  await assert.rejects(assertOperationalBootstrapUnchanged({loadRequired:async name=>({revision:1,rows:[{id:name,nested:{a:1,b:3}}]})},original),/FIRESTORE_OPERATIONAL_BOOTSTRAP_CHANGED/);
 });
+
+test('Firestore-only startup reports verified collection revisions and counts',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ assert.match(source,/collections:recovered\.map\(\(\{name,snapshot\}\)=>\(\{name,revision:snapshot\.revision,rows:snapshot\.rows\.length\}\)\)/);
+ assert.match(source,/supervisores:supervisors\.length,caixas:this\.data\.caixas_base\.length/);
+});
