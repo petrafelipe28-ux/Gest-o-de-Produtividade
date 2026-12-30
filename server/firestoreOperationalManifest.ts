@@ -68,6 +68,14 @@ export async function stageManifestBatch(store:ManifestBatchStore, changes:Reado
    next:{schema:2,revision:change.expectedRevision+1,generation,rowCount:change.rows.length,
     pages:pages.map(p=>({id:`${generation}_${p.index}`,bytes:p.bytes,sha256:digest(p.rows)}))}});
  }
+ // Reject stale multi-collection revisions before staging any pages.
+ // The final multi-manifest transaction still resolves concurrent writers.
+ const current=await Promise.all(staged.map(change=>store.readManifest(change.collection)));
+ for(let i=0;i<staged.length;i++){
+  const revision=current[i]===null?0:validateManifest(current[i]).revision;
+  if(revision!==staged[i].expectedRevision)
+   throw Object.assign(Error('FIRESTORE_MANIFEST_CONFLICT'),{code:'FIRESTORE_MANIFEST_CONFLICT'});
+ }
  await stagePagesWithFailureCleanup(store,staged.map(change=>change.pages.map(p=>({
   collection:change.collection,id:change.next.pages[p.index].id,
   write:()=>store.stagePage(change.collection,change.next.pages[p.index].id,p.rows)
