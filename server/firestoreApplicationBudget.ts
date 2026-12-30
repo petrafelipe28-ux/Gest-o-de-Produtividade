@@ -1,7 +1,7 @@
 import {assertFreshBootstrapTarget} from './firestoreFreshBootstrapTarget.ts';
 
 export type Counts={reads:number;writes:number;deletes:number};
-export const applicationCaps:Readonly<Counts>=Object.freeze({reads:10000,writes:4000,deletes:1000});
+export const applicationCaps:Readonly<Counts>=Object.freeze({reads:20000,writes:4000,deletes:1000});
 const kinds=['reads','writes','deletes'] as const;
 const valid=(n:unknown)=>Number.isSafeInteger(n)&&Number(n)>=0;
 const fail=(code:string)=>Object.assign(Error(code),{code,statusCode:503});
