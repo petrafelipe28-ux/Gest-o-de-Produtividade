@@ -51,6 +51,8 @@ jobs:
         run: npx tsx --test tests/firestore-operational-archive-read.test.ts
       - name: Testar bootstrap persistido e rejeicoes de consistencia
         run: npx tsx --test tests/firestore-fresh-bootstrap.test.mjs tests/firestore-existing-supervisor-bootstrap.test.mjs tests/firestore-fresh-bootstrap-target.test.ts tests/firestore-operational-bootstrap-read.test.ts tests/firestore-bootstrap-boxes.test.ts tests/firestore-single-confirmation-provenance.test.mjs
+      - name: Testar snapshots de caixas paginados com CAS
+        run: npx tsx --test tests/firestore-paged-boxes.test.ts
       - name: Verificar leitor read-only de paginas de caixas
         run: npx tsx --test tests/firestore-staged-box-reader.test.ts
       - name: Verificar scripts Cloud Shell sem dependencias
