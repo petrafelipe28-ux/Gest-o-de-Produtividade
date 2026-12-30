@@ -67,3 +67,12 @@ test('box writes cannot silently join unsupported cross-collection batches or Sh
  assert.equal(f.manifests.size,0);
  assert.deepEqual(await f.repo.load('caixas_base'),{revision:0,rows:[]});
 });
+
+test('recovery of other operational collections fails when legacy boxes coexist with manifest authority',async()=>{
+ const f=fixture();
+ f.legacyDocs.set('lancamentos',{revision:1,rows:[{id:'L'}]});
+ assert.equal((await f.repo.loadRequired('lancamentos')).rows.length,1);
+ f.legacyDocs.set('caixas_base',{revision:1,rows:[]});
+ await assert.rejects(f.repo.loadRequired('lancamentos'),/FIRESTORE_BOX_MANIFEST_LEGACY_PRESENT/);
+ await assert.rejects(f.repo.loadRequired('caixas_base'),/FIRESTORE_BOX_MANIFEST_LEGACY_PRESENT/);
+});
