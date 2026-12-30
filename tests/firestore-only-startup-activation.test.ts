@@ -64,15 +64,14 @@ test('Firestore-only confirmations commit before acknowledging and never invoke 
  assert.doesNotMatch(branch,/commitContingencia\(/);
 });
 
-test('Firestore-only launch deletion refuses unsupported DELETE outbox before mutation',async()=>{
+test('Firestore-only launch deletion holds DELETE in the same Firestore transaction',async()=>{
  const {readFileSync}=await import('node:fs');
  const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
  const start=source.indexOf('public bulkDeleteLancamentos(ids: string[])');
  const legacy=source.indexOf('    return this.runLancamentosWrite(',start);
  assert.ok(start>=0&&legacy>start);
  const branch=source.slice(start,legacy);
- const guard=branch.indexOf("FIRESTORE_ONLY_DELETE_OUTBOX_NOT_MIGRATED");
- const commit=branch.indexOf('await repository.replaceBatch(');
- assert.ok(guard>=0&&commit>guard,'unsupported DELETE must be rejected before Firestore mutation');
+ assert.match(branch,/makeEvent\\(row,'DELETE'\\)/);
+ assert.match(branch,/\\],outboxEvents\\);/);
  assert.doesNotMatch(branch,/sharePointOutbox\\.stage\\(/);
 });
