@@ -13,3 +13,10 @@ test('Firestore-only startup refuses a wrong cloud project',()=>{
 test('Firestore-only startup refuses Redis primary conflict',()=>{
  assert.throws(()=>assertFirestoreOnlyStartupSafe({...cloud,REDIS_PRIMARY_TEMPORARY:'true'}),/FIRESTORE_ONLY_REDIS_PRIMARY_CONFLICT/);
 });
+
+test('server recovery and writer lease follow the selected Firestore authority',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const server=readFileSync(new URL('../server.ts',import.meta.url),'utf8');
+ assert.match(server,/if\(firestorePrimary\)return isFirestoreIdentityReady\(\) && hasFirestoreWriterLease\(\) && db\.hasRecoveredOperationalData\(\)/);
+ assert.match(server,/if\(firestorePrimary\)await runStartupStage\('firebase_writer'/);
+});
