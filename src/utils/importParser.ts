@@ -158,8 +158,8 @@ export async function parseBaseFile(file: File, existingCaixas: Set<string>): Pr
   const matrix = XLSX.utils.sheet_to_json<any[]>(worksheet, { header: 1, defval: '', raw: false });
   const rawMatrix = XLSX.utils.sheet_to_json<any[]>(worksheet, { header: 1, defval: '', raw: true });
   const looksLikeData = (row: any[]) => row.length === 5 &&
-    /^\\d{6,}$/.test(String(row[0] ?? '').trim()) &&
-    /^\\d{6,}$/.test(String(row[1] ?? '').trim()) &&
+    /^\d{6,}$/.test(String(row[0] ?? '').trim()) &&
+    /^\d{6,}$/.test(String(row[1] ?? '').trim()) &&
     positiveMaterials(row[2]) !== null &&
     typeof row[3] === 'string' && row[3].trim().length > 1 &&
     parseDateTimeFlexible(row[4]) !== undefined;
