@@ -611,7 +611,7 @@ class Database {
     this.lancamentosRecoveryBlocked=false;this.reiniciosRecoveryBlocked=false;
     this.activityStatesLoaded=true;this.isCloudReady=true;
     this.lastFirebaseSync=new Date().toISOString();
-    console.info('[Firestore-only] Bootstrap administrativo validado; coleções operacionais recuperadas do Firestore.');
+    console.info('[Firestore-only] Bootstrap administrativo validado; coleções operacionais recuperadas do Firestore.',JSON.stringify({collections:recovered.map(({name,snapshot})=>({name,revision:snapshot.revision,rows:snapshot.rows.length})),supervisores:supervisors.length,caixas:this.data.caixas_base.length}));
     return true;
   }
 
