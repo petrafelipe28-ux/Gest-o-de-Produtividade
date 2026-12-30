@@ -53,7 +53,7 @@ test('Firestore-only confirmations commit before acknowledging and never invoke 
  const {readFileSync}=await import('node:fs');
  const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
  const start=source.indexOf('private async confirmLancamentos<T>(');
- const legacy=source.indexOf('const porOperador = [...new Map(rows.map(row => [row.separador_id,row])).values()];',start);
+ const legacy=source.indexOf('    const porOperador = [...new Map(rows.map(row => [row.separador_id, row])).values()];',start);
  assert.ok(start>=0&&legacy>start);
  const branch=source.slice(start,legacy);
  assert.match(branch,/if\(firestoreOnlyRequested\(\)\)/);
