@@ -33,3 +33,18 @@ test('Firestore-only never invokes the Redis automatic picking reconciler',async
  assert.ok(body.indexOf('if(firestoreOnlyRequested())return [];')<body.indexOf('runLancamentosWrite('),
   'Firestore-only guard must precede legacy journal writes');
 });
+
+test('Redis-only administrative imports fail before external reads in Firestore-only',async()=>{
+ const {readFileSync}=await import('node:fs');
+ const source=readFileSync(new URL('../server/db.ts',import.meta.url),'utf8');
+ for(const [method,sideEffect] of [
+  ['public async importarPickingAdministrativo(', 'await this.ensureCaixasAtualizadas()'],
+  ['public async importarLoteContingencia(', 'const input = JSON.parse(raw)']
+ ] as const){
+  const start=source.indexOf(method);
+  assert.ok(start>=0,method);
+  const body=source.slice(start,source.indexOf(sideEffect,start)+sideEffect.length);
+  assert.match(body,/if\(firestoreOnlyRequested\(\)\)throw/);
+  assert.ok(body.indexOf('if(firestoreOnlyRequested())throw')<body.indexOf(sideEffect),method);
+ }
+});
