@@ -116,4 +116,4 @@ jobs:
       - name: Instalar dependencias
         run: npm ci --include=dev --no-audit --no-fund
       - name: Testar transferencia contra Firestore Emulator isolado
-        run: npx --yes firebase-tools@14.24.2 emulators:exec --config tests/firebase.emulator.json --only firestore --project demo-firestore-only "npx tsx --test tests/firestore-operational-emulator.test.ts tests/firestore-box-promotion-emulator.test.ts tests/firestore-paged-boxes-emulator.test.ts tests/firestore-interval-exclusions-emulator.test.ts"
+        run: npx --yes firebase-tools@14.24.2 emulators:exec --config tests/firebase.emulator.json --only firestore --project demo-firestore-only "npx tsx --test tests/firestore-operational-emulator.test.ts tests/firestore-box-promotion-emulator.test.ts tests/firestore-paged-boxes-emulator.test.ts tests/firestore-interval-exclusions-emulator.test.ts tests/firestore-restart-recovery-emulator.test.ts"
