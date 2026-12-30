@@ -77,7 +77,7 @@ export function createManifestRepository(store:ManifestStore,options:{maxWritePa
    if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0||expectedRevision===Number.MAX_SAFE_INTEGER)throw Error('FIRESTORE_MANIFEST_INVALID_WRITE');
    const pages=planOperationalPages(rows);
    // Bound the staging workload. A larger dataset requires a separately reviewed batched protocol.
-   if(pages.length>20)throw Error('FIRESTORE_MANIFEST_TOO_MANY_PAGES_FOR_WRITE');
+   if(pages.length>maxWritePages)throw Error('FIRESTORE_MANIFEST_TOO_MANY_PAGES_FOR_WRITE');
    const generation=randomUUID();
    const manifest:PageManifest={schema:2,revision:expectedRevision+1,generation,rowCount:rows.length,pages:pages.map(p=>({id:`${generation}_${p.index}`,bytes:p.bytes,sha256:digest(p.rows)}))};
    await stagePagesWithFailureCleanup(store,[pages.map(p=>({
