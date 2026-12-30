@@ -234,7 +234,7 @@ export function createFirestoreOperationalStorage(db:any):OperationalStorage{
        !/^[a-f0-9]{64}$/.test(row.chave_evento)||
        !row.event||typeof row.event!=='object'||Array.isArray(row.event)||
        row.event.pedido!==row.pedido||row.event.chave_evento!==row.chave_evento||
-       row.event.operacao!=='UPSERT'||row.event.tipo_evento!=='LANCAMENTO_EXPEDICAO'||
+       !((row.event.operacao==='UPSERT'&&row.event.tipo_evento==='LANCAMENTO_EXPEDICAO')||(row.event.operacao==='DELETE'&&row.event.tipo_evento==='LANCAMENTO_EXCLUIDO'))||
        typeof row.event.itens!=='number'||!Number.isSafeInteger(row.event.itens)||row.event.itens<1||
        pedidos.has(row.pedido))throw Error('FIRESTORE_OUTBOX_EVENT_INVALID');
     pedidos.add(row.pedido);
@@ -242,8 +242,9 @@ export function createFirestoreOperationalStorage(db:any):OperationalStorage{
    const {doc,runTransaction}=await import('./firestoreBudget.ts');
    return runTransaction(db,async tx=>{
     const refs=changes.map(change=>doc(db,'_operational_v1',change.collection));
-    const pendingRefs=events.map(row=>doc(db,'_sharepoint_outbox',row.pedido));
-    const ackRefs=events.map(row=>doc(db,'_sharepoint_ack',row.pedido));
+    // DELETE has its own permanent hold so a historical UPSERT is never overwritten.
+    const pendingRefs=events.map(row=>doc(db,row.event.operacao==='DELETE'?'_sharepoint_delete_outbox':'_sharepoint_outbox',row.pedido));
+    const ackRefs=events.map(row=>doc(db,row.event.operacao==='DELETE'?'_sharepoint_delete_ack':'_sharepoint_ack',row.pedido));
     // Every read is completed before the first write, including historical holds.
     const snapshots=await Promise.all([...refs,...pendingRefs,...ackRefs].map(ref=>tx.get(ref)));
     const operational=snapshots.slice(0,refs.length);
