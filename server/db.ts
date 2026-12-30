@@ -2031,10 +2031,8 @@ class Database {
    * inventing item quantities or beep times. This is a level-3 admin operation. */
   public async importarPickingAdministrativo(input: unknown, actor: {name:string;email:string}) {
     const bad=(message:string,statusCode=400)=>Object.assign(new Error(message),{statusCode});
-    // Legacy admin picking writes via the Redis journal. Refuse before remote
-    // lookups or any other side effects until an atomic Firestore path exists.
-    if(firestoreOnlyRequested())throw bad('FIRESTORE_ONLY_LANCAMENTOS_WRITE_NOT_MIGRATED',503);
-    if(!this.contingenciaAtiva()&&!firebasePrimaryTarget())throw bad('Importação administrativa exige um diário durável confirmado.',503);
+    // Firestore-only picking commits to the revision-checked operational journal.
+    if(!firestoreOnlyRequested()&&!this.contingenciaAtiva()&&!firebasePrimaryTarget())throw bad('Importação administrativa exige um diário durável confirmado.',503);
     const body=input as {rows?:unknown;allowProvisional?:unknown;day?:unknown;allowInactiveHistorical?:unknown;captureMode?:unknown;correctProductionDate?:unknown};
     if(!body||!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>32)throw bad('Informe de 1 a 32 pedidos por lote.');
     const today=getSaoPauloDateStr(Date.now());
@@ -2058,10 +2056,10 @@ class Database {
     if(!this.caixasBaseStatus.ready)throw bad('Base Geral indisponível; nenhuma gravação foi realizada.',503);
     // Only unresolved rows require remote reads; no network lookup inside the operational write lock.
     const remote=await this.resolvePickingBaseMissing(rows.filter(row=>!this.launchIndex.candidates(this.data.lancamentos,[row.caixa,row.pedido]).some(old=>old.caixa===row.caixa&&!old.pedidoPendente&&old.pedido===row.pedido)));
-    return this.runLancamentosWrite(async()=>{
+    return (firestoreOnlyRequested()?this.runFreshConfirmationWrite.bind(this):this.runLancamentosWrite.bind(this))(async()=>{
       if(day>getSaoPauloDateStr(Date.now()))throw bad('Data futura.');
       if(!this.caixasBaseStatus.ready)throw bad('Base Geral indisponível; nenhuma gravação foi realizada.',503);
-      const prior=await readContingencia(identity);
+      const prior=firestoreOnlyRequested()?null:await readContingencia(identity);
       if(prior){
         const stillPresent=prior.rows.every(row=>this.data.lancamentos.some(old=>old.id===row.id&&old.caixa===row.caixa&&old.pedido===row.pedido&&old.separador_id===row.separador_id));
         if(!stillPresent)throw bad('Lote anterior alterado; confira o histórico antes de repetir.',409);
@@ -2114,6 +2112,20 @@ class Database {
       const response={lancamentos:additions,atualizados:updated,totalInserted:additions.length,totalUpdated:updated.length,duplicatesCount:existing,provisorios:[...additions,...updated].filter(row=>row.pedidoPendente).length,itens:additions.reduce((n,row)=>n+row.itens,0)+updated.reduce((n,row)=>n+row.itens,0)};
       if(!additions.length&&!updated.length)return response;
       if(prior&&additions.length)throw bad('Lote anterior divergente; confira o histórico.',409);
+      if(firestoreOnlyRequested()){
+        // Revision-checked Firestore transaction: no Redis journal or partial writes.
+        const expected=this.freshOperationalRevisions.get('lancamentos');
+        if(expected===undefined)throw bad('FIRESTORE_OPERATIONAL_NOT_RECOVERED',503);
+        const db=getFirestoreDb();
+        if(!db)throw bad('FIRESTORE_OPERATIONAL_UNAVAILABLE',503);
+        const patch=new Map(updated.map(row=>[row.id,row]));
+        const nextRows=[...this.data.lancamentos.map(row=>patch.get(row.id)||row),...additions];
+        const saved=await createOperationalRepository(createFirestoreOperationalStorage(db)).replace('lancamentos',expected,JSON.parse(JSON.stringify(nextRows)));
+        this.freshOperationalRevisions.set('lancamentos',saved.revision);
+        this.data.lancamentos=nextRows;
+        this.launchIndex.invalidate();
+        return response;
+      }
       if(updated.length){
         // A later material confirmation of the same order is a separate audited transition.
         const transition={payload,changes:replacements.map(({original,next})=>({id:original.id,from:[original.pedido,original.itens,original.pedidoPendente,original.data],to:[next.pedido,next.itens,next.pedidoPendente,next.data]}))};
