@@ -2023,6 +2023,9 @@ class Database {
    * inventing item quantities or beep times. This is a level-3 admin operation. */
   public async importarPickingAdministrativo(input: unknown, actor: {name:string;email:string}) {
     const bad=(message:string,statusCode=400)=>Object.assign(new Error(message),{statusCode});
+    // Legacy admin picking writes via the Redis journal. Refuse before remote
+    // lookups or any other side effects until an atomic Firestore path exists.
+    if(firestoreOnlyRequested())throw bad('FIRESTORE_ONLY_LANCAMENTOS_WRITE_NOT_MIGRATED',503);
     if(!this.contingenciaAtiva()&&!firebasePrimaryTarget())throw bad('Importação administrativa exige um diário durável confirmado.',503);
     const body=input as {rows?:unknown;allowProvisional?:unknown;day?:unknown;allowInactiveHistorical?:unknown;captureMode?:unknown;correctProductionDate?:unknown};
     if(!body||!Array.isArray(body.rows)||body.rows.length<1||body.rows.length>32)throw bad('Informe de 1 a 32 pedidos por lote.');
@@ -2221,6 +2224,8 @@ class Database {
   }
 
   public async importarLoteContingencia(raw: string) {
+    // Historical contingency batches still use Redis-specific journals.
+    if(firestoreOnlyRequested())throw Object.assign(new Error('FIRESTORE_ONLY_LANCAMENTOS_WRITE_NOT_MIGRATED'),{statusCode:503});
     if (!modoContingencia()) throw new Error('Contingência não habilitada.');
     this.requireLancamentosReady();
     const input = JSON.parse(raw);
