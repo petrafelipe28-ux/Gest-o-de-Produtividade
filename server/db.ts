@@ -2150,6 +2150,10 @@ class Database {
   /** Bounded, durable completion of existing provisional rows. No new launch,
    * no changed date/operator, and no fabricated scan time. */
   public async reconciliarPickingAutomatico(){
+    // Automatic reconciliation still uses the Redis journal. In Firestore-only,
+    // do not perform remote lookups or enter a write path that cannot commit.
+    // Pending rows remain intact for explicit, durable reconciliation later.
+    if(firestoreOnlyRequested())return [];
     if(this.lancamentosWritesPending||(!this.contingenciaAtiva()&&!firebasePrimaryTarget())||!this.caixasBaseStatus.ready||!this.data.lancamentos.some(row=>row.pedidoPendente))return [];
     await this.ensureCaixasAtualizadas();
     await this.recoverPickingBaseVerification();
