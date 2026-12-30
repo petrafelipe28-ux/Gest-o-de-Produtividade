@@ -11,6 +11,7 @@ service cloud.firestore {
    match /pages/{pageId} { allow read, write: if true; }
   }
   match /_operational_manifest_maintenance/{collection} { allow read, write: if true; }
+  match /config/interval_exclusions_firestore_only_v1 { allow read, write: if true; }
   match /_migration_compact_caixas/{document} { allow read, write: if true; }
   match /_canonical_caixas_snapshots/{document} { allow read, write: if true; }
   match /{document=**} {
