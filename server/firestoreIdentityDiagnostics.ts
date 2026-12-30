@@ -1,4 +1,4 @@
-import { MissingFirestoreBackendApiKey } from './firestoreBackendConfig';
+import { MissingFirestoreBackendApiKey } from './firestoreBackendConfig.ts';
 
 export type IdentityStep =
   | 'firestore_client' | 'auth_sdk_load' | 'auth_instance' | 'auth_emulator'
