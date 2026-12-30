@@ -129,8 +129,15 @@ export function createFirestoreManifestStore(db:any):ManifestBatchStore {
    return snap.exists()?snap.data().rows:null;
   },
   async stagePage(collection,id,rows){
-   const {setDoc}=await import('./firestoreBudget.ts');
-   await setDoc(await pageRef(collection,id),{rows,createdAtMs:Date.now()});
+   // Immutable pages must be create-only. A retry may observe an existing
+   // page, but it must never silently overwrite a published generation.
+   const {runTransaction}=await import('./firestoreBudget.ts');
+   const ref=await pageRef(collection,id);
+   await runTransaction(db,async tx=>{
+    const existing=await tx.get(ref);
+    if(existing.exists())throw Error('FIRESTORE_MANIFEST_PAGE_ALREADY_EXISTS');
+    tx.set(ref,{rows,createdAtMs:Date.now()});
+   });
   },
   async deletePage(collection,id){
    const {deleteDoc}=await import('./firestoreBudget.ts');
