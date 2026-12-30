@@ -27,7 +27,7 @@ export function selectFirestoreProject<T extends object>(config:T,env:NodeJS.Pro
     return config;
   }
   if(env.FIRESTORE_EMULATOR_HOST||env.FIREBASE_AUTH_EMULATOR_HOST)throw new Error('Migração de nuvem proibida no emulador.');
-  if(env.FIRESTORE_BACKEND_ALLOW_CLOUD!=='true'||env.FIRESTORE_BACKEND_PROJECT_ID!=='cd-produtividade'||env.FIRESTORE_BACKEND_DATABASE_ID!=='(default)'||env.FIRESTORE_BACKEND_UID!=='PLBc4nourMW6OsxipJWzVPop3Qg2')throw new Error('Identidade ou destino Firebase de migração divergente.');
+  if(env.FIRESTORE_BACKEND_ALLOW_CLOUD!=='true'||env.FIRESTORE_BACKEND_PROJECT_ID!=='cd-produtividade'||env.FIRESTORE_BACKEND_DATABASE_ID!=='(default)'||env.FIRESTORE_BACKEND_UID!=='biAUHIZLedMSTQNuV2YLAKdJbBe2')throw new Error('Identidade ou destino Firebase de migração divergente.');
   if(!env.FIRESTORE_BACKEND_API_KEY?.trim())throw new MissingFirestoreBackendApiKey();
   // New project configuration, not a mix of credentials from both projects.
   return {
