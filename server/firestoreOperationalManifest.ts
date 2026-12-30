@@ -96,6 +96,12 @@ export function createManifestRepository(store:ManifestStore,options:{maxWritePa
   },
   async replace(collection:string,expectedRevision:number,rows:unknown[]):Promise<{revision:number;rows:unknown[]}>{
    if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0||expectedRevision===Number.MAX_SAFE_INTEGER)throw Error('FIRESTORE_MANIFEST_INVALID_WRITE');
+   // Fast-fail stale writers before allocating and staging a new generation.
+   // The final publish transaction still handles concurrent races.
+   const current=await store.readManifest(collection);
+   if(current)validateManifest(current);
+   if((current?.revision??0)!==expectedRevision)
+    throw Object.assign(Error('FIRESTORE_MANIFEST_CONFLICT'),{code:'FIRESTORE_MANIFEST_CONFLICT'});
    const pages=planOperationalPages(rows);
    // Bound the staging workload. A larger dataset requires a separately reviewed batched protocol.
    if(pages.length>maxWritePages)throw Error('FIRESTORE_MANIFEST_TOO_MANY_PAGES_FOR_WRITE');
