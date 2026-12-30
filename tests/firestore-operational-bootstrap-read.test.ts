@@ -66,3 +66,21 @@ test('Firestore-only startup reports verified collection revisions and counts',a
  assert.match(source,/collections:recovered\.map\(\(\{name,snapshot\}\)=>\(\{name,revision:snapshot\.revision,rows:snapshot\.rows\.length\}\)\)/);
  assert.match(source,/supervisores:supervisors\.length,caixas:this\.data\.caixas_base\.length/);
 });
+
+// Every required snapshot must fail closed, not only the audit collection.
+test('bootstrap rejects missing snapshots in every operational collection',async()=>{
+ for(const missing of OPERATIONAL_COLLECTIONS){
+  await assert.rejects(readStableOperationalBootstrap({loadRequired:async name=>{
+   if(name===missing)throw Error('FIRESTORE_OPERATIONAL_REQUIRED_MISSING:'+name);
+   return {revision:1,rows:[]};
+  }}),/FIRESTORE_OPERATIONAL_REQUIRED_MISSING/);
+ }
+});
+
+test('bootstrap does not publish a partial recovery when one Firestore read fails',async()=>{
+ const read=readStableOperationalBootstrap({loadRequired:async name=>{
+  if(name==='tempos_operacao')throw Error('FIRESTORE_READ_UNAVAILABLE');
+  return {revision:1,rows:[{id:name}]};
+ }});
+ await assert.rejects(read,/FIRESTORE_READ_UNAVAILABLE/);
+});
