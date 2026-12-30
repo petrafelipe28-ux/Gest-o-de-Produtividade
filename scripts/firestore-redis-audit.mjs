@@ -7,6 +7,7 @@ const read=(file)=>fs.readFileSync(path.join(root,file),'utf8');
 const sources=['server.ts','server/db.ts'];
 const rules=[
  {id:'FS-001',severity:'critical',file:'server/firestoreStartupPolicy.ts',pattern:/if\(policy\.firestoreOnly\)throw Object\.assign\(Error\('FIRESTORE_ONLY_NOT_READY'\)/g,description:'Inicialização Firestore-only ainda bloqueada'},
+ {id:'FS-009',severity:'critical',file:'server/db.ts',pattern:/FIRESTORE_ONLY_LANCAMENTOS_WRITE_NOT_MIGRATED/g,description:'Operações legadas de lançamentos ainda dependem de diário Redis'},
  {id:'FS-002',severity:'critical',file:'server/db.ts',pattern:/FIRESTORE_ONLY_LANCAMENTO_EDIT_NOT_READY/g,description:'Edição de lançamentos sem gravação operacional Firestore-only'},
  {id:'FS-003',severity:'critical',file:'server/db.ts',pattern:/FIRESTORE_ONLY_LANCAMENTO_DELETE_NOT_READY/g,description:'Exclusão de lançamentos sem gravação operacional Firestore-only'},
  {id:'FS-004',severity:'high',file:'server.ts',pattern:/recordRecoveryScan\(getRedisClient\(/g,description:'Fila de contingência Redis ainda presente; verificar seleção de backend'},
